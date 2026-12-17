@@ -71,6 +71,59 @@ pub enum ZonkError {
         /// The most blocks a stack can have.
         most: usize,
     },
+    /// No stack can start.
+    #[error("nothing_to_start")]
+    NothingToStart,
+    /// A block is missing something.
+    #[error("empty_slot")]
+    EmptySlot,
+    /// No module has this block.
+    #[error("unknown_block kind={kind:?}")]
+    UnknownBlock {
+        /// The type of block.
+        kind: String,
+    },
+    /// A block has a choice that isn't on its list.
+    #[error("unknown_choice choice={choice:?}")]
+    UnknownChoice {
+        /// What was chosen.
+        choice: String,
+    },
+    /// A module doesn't fit this socket.
+    #[error("wrong_socket module={module:?} socket={socket}")]
+    WrongSocket {
+        /// The module's name.
+        module: String,
+        /// The socket that was picked.
+        socket: String,
+    },
+    /// Two modules are set to the same socket.
+    #[error("socket_shared socket={socket} first={first:?} second={second:?}")]
+    SocketShared {
+        /// The socket they share.
+        socket: String,
+        /// The module that was there first.
+        first: String,
+        /// The other module.
+        second: String,
+    },
+    /// A block plays a tune that was deleted.
+    #[error("missing_tune")]
+    MissingTune,
+    /// A tune can't be read.
+    #[error("bad_tune name={name:?} detail={detail:?}")]
+    BadTune {
+        /// The tune's name.
+        name: String,
+        /// The part that was wrong.
+        detail: String,
+    },
+    /// Morse code has something else in it.
+    #[error("bad_morse found={found:?}")]
+    BadMorse {
+        /// What was found.
+        found: String,
+    },
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
@@ -125,6 +178,31 @@ impl ZonkError {
             Self::StackTooLong { most } => format!(
                 "One stack has more than {most} blocks. Split it, and use a message to join the parts."
             ),
+            Self::NothingToStart => "Add a \"when started\" block so I know where to begin.".into(),
+            Self::EmptySlot => "This block has an empty space. Fill it in, then try again.".into(),
+            Self::UnknownBlock { .. } => {
+                "I don't know this block. Its module may be missing. Ask your teacher.".into()
+            }
+            Self::UnknownChoice { choice } => {
+                format!("I don't know what {choice} means on this block. Pick again from the list.")
+            }
+            Self::WrongSocket { module, socket } => {
+                format!("The {module} can't use {socket}. Pick another socket on this block.")
+            }
+            Self::SocketShared {
+                socket,
+                first,
+                second,
+            } => format!(
+                "The {first} and the {second} are both on {socket}. Move one to another socket."
+            ),
+            Self::MissingTune => "I can't find this tune. Pick another one on the block.".into(),
+            Self::BadTune { name, .. } => {
+                format!("I can't play the tune {name}. Open it and check its notes.")
+            }
+            Self::BadMorse { found } => {
+                format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
+            }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
             Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
             Self::PrintFailed { .. } => "I couldn't show the answer. Try again.".into(),
@@ -170,6 +248,29 @@ mod tests {
             ZonkError::ProjectUnreadable { detail: detail() },
             ZonkError::ProjectTooBig { detail: detail() },
             ZonkError::StackTooLong { most: 500 },
+            ZonkError::NothingToStart,
+            ZonkError::EmptySlot,
+            ZonkError::UnknownBlock {
+                kind: "mod:x:y".into(),
+            },
+            ZonkError::UnknownChoice {
+                choice: "H9".into(),
+            },
+            ZonkError::WrongSocket {
+                module: "distance sensor".into(),
+                socket: socket(),
+            },
+            ZonkError::SocketShared {
+                socket: socket(),
+                first: "distance sensor".into(),
+                second: "buzzer".into(),
+            },
+            ZonkError::MissingTune,
+            ZonkError::BadTune {
+                name: "chorus".into(),
+                detail: detail(),
+            },
+            ZonkError::BadMorse { found: "S".into() },
             ZonkError::DividedByZero,
         ]
     }

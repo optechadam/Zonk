@@ -22,6 +22,8 @@ pub struct Project {
     pub tops: Vec<usize>,
     /// The variables the project has.
     pub variables: Vec<Variable>,
+    /// The tunes the project has.
+    pub tunes: Vec<Tune>,
 }
 
 /// One block.
@@ -63,21 +65,37 @@ pub struct Variable {
     pub name: String,
 }
 
+/// A tune, written as notes such as `E4:1 R:0.5`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Tune {
+    /// The ID that blocks use.
+    pub id: String,
+    /// The name the kid chose.
+    pub name: String,
+    /// The notes, with their beats.
+    pub notes: String,
+}
+
 impl Project {
     /// Reads the JSON that Blockly saved. `ProjectUnreadable` if it is damaged, or `ProjectTooBig`
     /// or `StackTooLong` if it is over a limit.
     pub fn read(text: &str) -> Result<Self, ZonkError> {
         check_size(text)?;
-        thread::scope(|scope| {
-            thread::Builder::new()
-                .name("project-reader".into())
-                .stack_size(READER_STACK_BYTES)
-                .spawn_scoped(scope, || read_blocks(text))
-                .map_err(|error| unreadable(&error))?
-                .join()
-                .unwrap_or_else(|_panic| Err(unreadable(&"the reader stopped")))
-        })
+        with_room(|| read_blocks(text))?
     }
+}
+
+/// Does some work on a thread with enough memory for deeply nested blocks.
+pub(crate) fn with_room<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, ZonkError> {
+    thread::scope(|scope| {
+        thread::Builder::new()
+            .name("project-reader".into())
+            .stack_size(READER_STACK_BYTES)
+            .spawn_scoped(scope, work)
+            .map_err(|error| unreadable(&error))?
+            .join()
+            .map_err(|_panic| unreadable(&"the reader stopped"))
+    })
 }
 
 #[derive(Deserialize, Default)]
@@ -85,6 +103,8 @@ impl Project {
 struct SavedWorkspace {
     blocks: SavedBlocks,
     variables: Vec<Variable>,
+    #[serde(rename = "zonk_tunes")]
+    tunes: Vec<Tune>,
 }
 
 #[derive(Deserialize, Default)]
@@ -160,6 +180,7 @@ fn read_blocks(text: &str) -> Result<Project, ZonkError> {
     json.end().map_err(|error| unreadable(&error))?;
     let mut project = Project {
         variables: saved.variables,
+        tunes: saved.tunes,
         ..Project::default()
     };
     let mut real_blocks = 0;

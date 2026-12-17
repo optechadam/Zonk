@@ -1,0 +1,186 @@
+//! What a project becomes before it runs: a flat list of steps.
+
+use zonk_errors::ZonkError;
+
+use crate::{
+    music::{MorseStep, TuneNote},
+    value::Value,
+};
+
+/// A device's place in [`Program::devices`].
+pub type DeviceId = usize;
+
+/// A project that is ready to run.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Program {
+    /// Every script's steps, one after another.
+    pub(crate) steps: Vec<Step>,
+    /// The stacks that can run.
+    pub(crate) scripts: Vec<Script>,
+    /// Everything plugged in that the project uses.
+    pub devices: Vec<Device>,
+    /// How many variables there are.
+    pub(crate) variables: usize,
+    pub(crate) tunes: Vec<Vec<TuneNote>>,
+    pub(crate) morse: Vec<Vec<MorseStep>>,
+}
+
+/// One part of a module, on one socket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Device {
+    /// The module's ID, such as `led_button`.
+    pub module: String,
+    /// The part of the module, such as `light`.
+    pub signal: String,
+    /// The name printed on the board.
+    pub socket: String,
+}
+
+/// Something that went wrong, and the block it happened on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    /// What went wrong.
+    pub error: ZonkError,
+    /// Blockly's ID for the block, if one is to blame.
+    pub block: Option<String>,
+}
+
+impl From<ZonkError> for Problem {
+    fn from(error: ZonkError) -> Self {
+        Self { error, block: None }
+    }
+}
+
+/// One stack.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Script {
+    pub(crate) event: Event,
+    pub(crate) first_step: usize,
+    /// The event block's ID.
+    pub(crate) block: String,
+}
+
+/// What starts a script.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Event {
+    Started,
+    Message(usize),
+    TurnedOn(DeviceId),
+    CloserThan(DeviceId, f64),
+}
+
+/// One step, and the block it came from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Step {
+    pub(crate) does: Does,
+    pub(crate) block: String,
+}
+
+/// What a step does. "Takes" means it uses up the newest values that earlier steps left.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Does {
+    /// Leaves a value.
+    Give(Value),
+    /// Leaves a variable's value.
+    Variable(usize),
+    /// Leaves the seconds since the start or the last reset.
+    Timer,
+    /// Leaves the distance, in this unit.
+    Distance(DeviceId, Unit),
+    /// Leaves whether something is on or pressed.
+    IsOn(DeviceId),
+    /// Takes two values and leaves the answer.
+    Math(Math),
+    /// Takes a value and leaves the nearest whole number.
+    Round,
+    /// Takes two values and leaves whether it is true.
+    Compare(Comparison),
+    /// Takes two values and leaves whether both are true.
+    And,
+    /// Takes two values and leaves whether either is true.
+    Or,
+    /// Takes a value and leaves the opposite.
+    Not,
+    /// Takes a value.
+    SetVariable(usize),
+    /// Takes a number to add.
+    ChangeVariable(usize),
+    /// Takes what to write.
+    Log,
+    ResetTimer,
+    /// Takes beats per minute.
+    SetTempo,
+    /// Takes seconds.
+    SetMorseDot,
+    /// Takes seconds.
+    Wait,
+    /// Goes to another step.
+    Jump(usize),
+    /// Takes a value, and goes to another step if it is false.
+    JumpIfFalse(usize),
+    /// Ends a loop's pass: goes back, and lets other scripts have a turn.
+    NextPass(usize),
+    /// Goes back to look again at the next tick.
+    LookAgain(usize),
+    /// Takes how many times, and goes to this step if that is none.
+    Repeat(usize),
+    /// Counts one pass, and goes back to this step if there are more.
+    RepeatAgain(usize),
+    Broadcast {
+        message: usize,
+        wait: bool,
+    },
+    Stop(Stop),
+    SetLight(DeviceId, bool),
+    /// Takes seconds, and plays this tone for that long.
+    PlayNote(DeviceId, f64),
+    /// Takes a tone.
+    StartTone(DeviceId),
+    StopTone(DeviceId),
+    PlayTune(DeviceId, usize),
+    PlayMorse(DeviceId, usize),
+    FlashMorse(DeviceId, usize),
+    /// The stack is finished.
+    End,
+}
+
+/// A unit of distance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unit {
+    Centimeters,
+    Inches,
+}
+
+impl Unit {
+    /// How many centimeters are in one.
+    pub(crate) const fn centimeters(self) -> f64 {
+        match self {
+            Self::Centimeters => 1.0,
+            Self::Inches => 2.54,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Math {
+    Plus,
+    Minus,
+    Times,
+    Divide,
+    Remainder,
+    Random,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    Less,
+    Equal,
+    More,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stop {
+    This,
+    Others,
+    All,
+}
