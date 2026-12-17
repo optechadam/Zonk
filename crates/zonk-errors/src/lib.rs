@@ -1,0 +1,164 @@
+//! The one error type used by every part of Zonk.
+//!
+//! [`ZonkError::message`] is for the kid. The `Display` text is for the log.
+
+use thiserror::Error;
+
+/// Everything that can go wrong in Zonk.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ZonkError {
+    /// The computer's pins can't be opened.
+    #[error("gpio_unavailable detail={detail:?}")]
+    GpioUnavailable {
+        /// What the system reported.
+        detail: String,
+    },
+    /// No socket has this name.
+    #[error("unknown_socket name={name:?}")]
+    UnknownSocket {
+        /// The name that was asked for.
+        name: String,
+    },
+    /// Another program is using the socket.
+    #[error("socket_busy socket={socket}")]
+    SocketBusy {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// Reading or changing a socket's pin failed.
+    #[error("pin_failed socket={socket} detail={detail:?}")]
+    PinFailed {
+        /// The name printed on the board.
+        socket: String,
+        /// What the system reported.
+        detail: String,
+    },
+    /// An output didn't confirm that it is off.
+    #[error("output_not_safe socket={socket}")]
+    OutputNotSafe {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// A distance sensor didn't answer several times in a row.
+    #[error("sensor_no_echo socket={socket} misses={misses}")]
+    SensorNoEcho {
+        /// The name printed on the board.
+        socket: String,
+        /// Failed readings in a row.
+        misses: u32,
+    },
+    /// The analog and I2C sockets can't be reached.
+    #[error("bus_unavailable detail={detail:?}")]
+    BusUnavailable {
+        /// What the system reported.
+        detail: String,
+    },
+    /// A typed command wasn't understood.
+    #[error("bad_command detail={detail:?}")]
+    BadCommand {
+        /// What was wrong with it.
+        detail: String,
+    },
+    /// Text couldn't be shown.
+    #[error("print_failed detail={detail:?}")]
+    PrintFailed {
+        /// What the system reported.
+        detail: String,
+    },
+}
+
+impl ZonkError {
+    /// What happened and what to try, in words a 10 year old can read.
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::GpioUnavailable { .. } => {
+                "I can't reach the sockets. Is the green board pushed all the way onto the Pi?"
+                    .into()
+            }
+            Self::UnknownSocket { name } => {
+                format!("I don't have a socket called {name}. Check the name printed on the board.")
+            }
+            Self::SocketBusy { socket } => {
+                format!("Something else is using {socket}. Stop it first, then try again.")
+            }
+            Self::PinFailed { socket, .. } => {
+                format!("I lost touch with {socket}. Unplug it, plug it back in and try again.")
+            }
+            Self::OutputNotSafe { socket } => {
+                format!("I couldn't turn off {socket}. Unplug it, then turn the Pi off and on.")
+            }
+            Self::SensorNoEcho { socket, .. } => {
+                format!("I can't hear the distance sensor on {socket}. Is it plugged in?")
+            }
+            Self::BusUnavailable { .. } => {
+                "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
+                    .into()
+            }
+            Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
+            Self::PrintFailed { .. } => "I couldn't show the answer. Try again.".into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TECHNICAL: [&str; 8] = [
+        "gpio",
+        "error",
+        "errno",
+        "failed",
+        "invalid",
+        "null",
+        "timeout",
+        "exception",
+    ];
+
+    fn every_error() -> Vec<ZonkError> {
+        let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
+        vec![
+            ZonkError::GpioUnavailable { detail: detail() },
+            ZonkError::UnknownSocket { name: "D7".into() },
+            ZonkError::SocketBusy { socket: socket() },
+            ZonkError::PinFailed {
+                socket: socket(),
+                detail: detail(),
+            },
+            ZonkError::OutputNotSafe { socket: socket() },
+            ZonkError::SensorNoEcho {
+                socket: socket(),
+                misses: 3,
+            },
+            ZonkError::BusUnavailable { detail: detail() },
+            ZonkError::BadCommand {
+                detail: "Try: zonk test sockets".into(),
+            },
+            ZonkError::PrintFailed { detail: detail() },
+        ]
+    }
+
+    #[test]
+    fn messages_are_short_and_plain() {
+        for error in every_error() {
+            let message = error.message();
+            assert!(message.len() <= 120, "too long: {message}");
+            for word in TECHNICAL {
+                assert!(
+                    !message.to_lowercase().contains(word),
+                    "{word} in: {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn log_text_keeps_the_detail() {
+        let error = ZonkError::SensorNoEcho {
+            socket: "D22".into(),
+            misses: 3,
+        };
+        assert_eq!(error.to_string(), "sensor_no_echo socket=D22 misses=3");
+    }
+}

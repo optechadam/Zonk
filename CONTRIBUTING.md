@@ -16,6 +16,7 @@ cargo install --locked just cargo-nextest cargo-deny cargo-shear
 just fmt
 just lint
 just test
+just test-doc
 just deny
 ```
 

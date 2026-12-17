@@ -11,6 +11,13 @@ lint:
 test:
     cargo nextest run --workspace --no-tests=pass
 
+test-doc:
+    cargo test --workspace --doc
+
+# Build the program for the Raspberry Pi
+build-pi:
+    cargo build --release --locked --target aarch64-unknown-linux-gnu -p zonk
+
 deny:
     cargo deny --locked check
 

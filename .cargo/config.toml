@@ -1,2 +1,6 @@
 [registry]
 global-min-publish-age = "7 days"
+
+# The Raspberry Pi. Needs the gcc-aarch64-linux-gnu package.
+[target.aarch64-unknown-linux-gnu]
+linker = "aarch64-linux-gnu-gcc"

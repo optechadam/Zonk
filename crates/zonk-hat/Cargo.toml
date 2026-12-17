@@ -1,0 +1,16 @@
+[package]
+name = "zonk-hat"
+description = "Drivers for the Seeed Grove Base HAT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpiocdev.workspace = true
+i2cdev.workspace = true
+zonk-errors.workspace = true
