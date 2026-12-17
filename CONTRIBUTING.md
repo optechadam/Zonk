@@ -30,6 +30,7 @@ just fmt
 just lint
 just test
 just test-doc
+just coverage
 just deny
 ```
 
@@ -40,7 +41,7 @@ just deny
 - Test the normal case, the edges and the failures.
 - Tests must pass without a Raspberry Pi. Keep logic apart from the code that touches the pins.
 - If you changed a driver, try it on a real Pi with `zonk test` and say what you saw. If you couldn't, say so.
-- We're working toward tests that run 90% of the lines. `just coverage` shows what's missing. Don't add empty tests to raise the number.
+- Tests must run at least 90% of the lines. `just coverage` checks that and shows what's missing. It leaves out the two files that only work on a real Pi. Don't add empty tests to raise the number.
 - Don't delete, skip or loosen a test to make the checks pass.
 
 ## Code

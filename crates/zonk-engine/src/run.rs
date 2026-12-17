@@ -748,7 +748,7 @@ mod tests {
         let timer = log_value(&block("zonk_timer", "t", "", ""));
         let reset = block("zonk_reset_timer", "r", "", "");
         assert_eq!(
-            written(&[wait(1.5), timer.clone(), reset, wait(0.25), timer]),
+            written(&[wait(1.5), timer.clone(), reset, wait(0.2512), timer]),
             ["1.5", "0.25"]
         );
     }
@@ -950,9 +950,9 @@ mod tests {
         ])]);
         bench.until(100);
         assert!(bench.lines().is_empty());
-        bench.set("D22", Ok(Reading::Distance(25.4)));
+        bench.set("D22", Ok(Reading::Distance(204.127_224)));
         assert_eq!(bench.until(200), Next::Finished);
-        assert_eq!(bench.lines(), ["25.4", "10"]);
+        assert_eq!(bench.lines(), ["204.1", "80.4"]);
     }
 
     #[test]

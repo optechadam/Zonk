@@ -164,7 +164,7 @@ impl ScriptRun {
             }
             Does::Timer => {
                 let time = world.now.saturating_sub(world.timer_start);
-                self.give_number(time.as_secs_f64());
+                self.give_number(to_places(time.as_secs_f64(), 100.0));
             }
             Does::Math(math) => {
                 let (left, right) = self.take_two();
@@ -379,7 +379,7 @@ impl ScriptRun {
                     Does::Distance(_, unit) => unit.centimeters(),
                     _ => 1.0,
                 };
-                self.give_number(centimeters / unit);
+                self.give_number(to_places(centimeters / unit, 10.0));
             }
             Err(error) => return Some(TurnEnd::SensorLost(device, error)),
         }
@@ -412,6 +412,11 @@ impl ScriptRun {
     fn take_number(&mut self, least: f64, most: f64) -> f64 {
         self.take().as_number().clamp(least, most)
     }
+}
+
+/// Rounds to tenths or hundredths, as closer than that is only noise to a kid.
+fn to_places(number: f64, parts: f64) -> f64 {
+    (number * parts).round() / parts
 }
 
 /// The silence at the end of a note, so repeated notes sound separate.
