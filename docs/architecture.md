@@ -489,7 +489,21 @@ Stock Blockly doesn't meet the brand book in these places, so the editor overrid
 | Fields are 36 px high | Start at a zoom where they are at least 44 px |
 | The toolbox uses a system font | Rubik |
 
-**Long stacks are slow.** Blockly's drawing time climbs steeply with the length of one stack. Measured in Firefox on a desktop: 50 blocks took 0.1 s, 100 took 0.5 s and 200 took 6.7 s, while ten stacks of 50 took 0.6 s. The editor suggests splitting a stack at 75 blocks, and the limit is 150. Songs should use several stacks joined by "broadcast and wait". **[test: milestone 4, in Chrome on a school laptop]**
+**Long stacks.** Left alone, Blockly takes 6.8 seconds to open a stack of 200 blocks. Each time it measures a field's words it asks the browser for their font, which makes the browser rework the styles of the whole half-built stack. The editor avoids this without changing Blockly's files:
+
+1. Hide the block area while a project loads, and show it when drawing is done. Blockly measures words on a separate canvas, so hidden blocks still get the right size.
+2. While loading, remember each kind of text's font instead of asking again.
+
+Time to open and show one stack, in Firefox on a desktop, with two dropdowns in each block:
+
+| Blocks in one stack | Before | After | Adding a block at the end, after |
+|---|---|---|---|
+| 100 | 0.6 s | 0.05 s | 0.04 s |
+| 200 | 6.8 s | 0.2 s | 0.1 s |
+| 400 | not measured | 0.9 s | 0.7 s |
+| 1,000 | not measured | 11 s | 11 s |
+
+Block positions, sizes and outlines were identical with and without the fix at 100 and 200 blocks. Beyond about 400 the remaining time is the browser drawing blocks nested hundreds deep, which this doesn't fix. So the editor suggests splitting a stack at 200 blocks, and the limit is 500. **[test: milestone 4, in Chrome on a school laptop, and with block comments, which are measured differently]**
 
 ### Safety
 
@@ -507,8 +521,8 @@ The threat is a curious student on the classroom network, not a determined attac
 |---|---|
 | Project size | 1 MB |
 | Blocks in one project | 1,000 |
-| Blocks in one stack | 150 |
-| JSON nesting | 400 levels |
+| Blocks in one stack | 500. The editor suggests splitting at 200 |
+| JSON nesting | 2,000 levels |
 | Scripts running in one project | 200, then a clear error |
 | Text value length | 10,000 characters |
 | Saved projects | 200 |
@@ -536,4 +550,4 @@ The in-memory board only records actions and replays readings. It doesn't imitat
 
 1. **LED ring.** The usual library needs root, which the service shouldn't have. Use a small separate helper, or another way to drive the ring?
 2. **Finding the Pi.** If a school blocks `.local` names, how does a student learn the IP address with no screen attached?
-3. **Long stacks and songs.** Should long stacks get a warning instead of a limit of 150, and songs a "play tune" block that holds many notes?
+3. **Songs.** Would a "play tune" block that holds many notes be easier than one block for each note?
