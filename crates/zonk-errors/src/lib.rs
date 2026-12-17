@@ -141,6 +141,110 @@ pub enum ZonkError {
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
+    /// No project has this ID.
+    #[error("project_missing")]
+    ProjectMissing,
+    /// That checkpoint isn't kept any more.
+    #[error("checkpoint_missing")]
+    CheckpointMissing,
+    /// Another project has this name.
+    #[error("name_taken name={name:?}")]
+    NameTaken {
+        /// The name.
+        name: String,
+    },
+    /// A name is empty or too long.
+    #[error("bad_name most={most}")]
+    BadName {
+        /// The most letters a name can have.
+        most: usize,
+    },
+    /// The Pi keeps no more projects than this.
+    #[error("too_many_projects most={most}")]
+    TooManyProjects {
+        /// The most projects.
+        most: usize,
+    },
+    /// A file couldn't be read or written.
+    #[error("storage_failed detail={detail:?}")]
+    StorageFailed {
+        /// What the system reported.
+        detail: String,
+    },
+    /// The SD card is full.
+    #[error("storage_full detail={detail:?}")]
+    StorageFull {
+        /// What the system reported.
+        detail: String,
+    },
+    /// Someone else changed the project since this page opened it.
+    #[error("project_changed")]
+    ProjectChanged,
+    /// Another page is editing the project.
+    #[error("open_elsewhere")]
+    OpenElsewhere,
+    /// A newer Zonk made the project.
+    #[error("project_newer format={format}")]
+    ProjectNewer {
+        /// The format it is saved in.
+        format: u32,
+    },
+    /// Another project has a lease on the socket.
+    #[error("socket_leased socket={socket} module={module:?} project={project:?}")]
+    SocketLeased {
+        /// The project that has it.
+        project: String,
+        /// What is plugged in there.
+        module: String,
+        /// The socket.
+        socket: String,
+    },
+    /// As many projects as possible are running.
+    #[error("too_many_running most={most}")]
+    TooManyRunning {
+        /// The most projects at once.
+        most: usize,
+    },
+    /// A running project stopped because of a bug in Zonk.
+    #[error("run_broke")]
+    RunBroke,
+    /// The Pi has no class code yet.
+    #[error("no_class_code")]
+    NoClassCode,
+    /// The class code was wrong.
+    #[error("wrong_code")]
+    WrongCode,
+    /// Too many wrong class codes in a row.
+    #[error("too_many_guesses seconds={seconds}")]
+    TooManyGuesses {
+        /// How long to wait.
+        seconds: u64,
+    },
+    /// The page needs the class code first.
+    #[error("not_logged_in")]
+    NotLoggedIn,
+    /// A web request that the editor would never send.
+    #[error("bad_request detail={detail:?}")]
+    BadRequest {
+        /// What was wrong with it.
+        detail: String,
+    },
+    /// The web page can't be served.
+    #[error("web_unavailable port={port} detail={detail:?}")]
+    WebUnavailable {
+        /// The port it should be on.
+        port: u16,
+        /// What the system reported.
+        detail: String,
+    },
+    /// A settings file has a mistake in it.
+    #[error("bad_settings file={file:?} detail={detail:?}")]
+    BadSettings {
+        /// The file.
+        file: String,
+        /// What to fix.
+        detail: String,
+    },
     /// A typed command wasn't understood.
     #[error("bad_command detail={detail:?}")]
     BadCommand {
@@ -156,6 +260,13 @@ pub enum ZonkError {
 }
 
 impl ZonkError {
+    /// The short name for this kind of error, such as `sensor_no_echo`.
+    #[must_use]
+    pub fn code(&self) -> String {
+        let text = self.to_string();
+        text.split(' ').next().unwrap_or_default().to_owned()
+    }
+
     /// What happened and what to try, in words a 10 year old can read.
     #[must_use]
     pub fn message(&self) -> String {
@@ -224,6 +335,64 @@ impl ZonkError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
+            Self::ProjectMissing => "I can't find this project. It may have been deleted.".into(),
+            Self::CheckpointMissing => {
+                "That checkpoint is gone, because newer ones took its place. Pick another one."
+                    .into()
+            }
+            Self::NameTaken { name } => {
+                format!("You already have a project called {name}. Try another name.")
+            }
+            Self::BadName { most } => format!("Give it a name with 1 to {most} letters."),
+            Self::TooManyProjects { most } => {
+                format!("You have {most} projects, and I can't keep more. Delete one first.")
+            }
+            Self::StorageFailed { .. } => {
+                "I couldn't use the SD card. Keep this page open and tell your teacher.".into()
+            }
+            Self::StorageFull { .. } => {
+                "The SD card is full. Keep this page open and delete a project you don't need."
+                    .into()
+            }
+            Self::ProjectChanged => {
+                "This project was changed on another page. I kept your blocks as a checkpoint."
+                    .into()
+            }
+            Self::OpenElsewhere => {
+                "This project is open somewhere else. You can look, or take over.".into()
+            }
+            Self::ProjectNewer { .. } => {
+                "This project was made with a newer Zonk. You can look, but not change it.".into()
+            }
+            Self::SocketLeased {
+                project,
+                module,
+                socket,
+            } => format!(
+                "{project} is using the {module} on {socket}. Stop it first, or use another socket."
+            ),
+            Self::TooManyRunning { most } => {
+                format!("{most} projects are running already. Stop one first.")
+            }
+            Self::RunBroke => {
+                "Something inside me broke, so I stopped this project. Press ZONK! to try again."
+                    .into()
+            }
+            Self::NoClassCode => {
+                "This Pi doesn't have a class code yet. Ask your teacher to set one.".into()
+            }
+            Self::WrongCode => "That isn't the class code. Check it and try again.".into(),
+            Self::TooManyGuesses { seconds } => {
+                format!("That's a lot of tries. Wait {seconds} seconds, then try again.")
+            }
+            Self::NotLoggedIn => "Type the class code first.".into(),
+            Self::BadRequest { .. } => "I didn't understand this page. Refresh it.".into(),
+            Self::WebUnavailable { port, .. } => {
+                format!("I can't put the editor on port {port}. Something else may be using it.")
+            }
+            Self::BadSettings { file, .. } => {
+                format!("I can't read the settings in {file}. Ask your teacher to check them.")
+            }
             Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
             Self::PrintFailed { .. } => "I couldn't show the answer. Try again.".into(),
         }
@@ -297,6 +466,38 @@ mod tests {
             },
             ZonkError::BadMorse { found: "S".into() },
             ZonkError::DividedByZero,
+            ZonkError::ProjectMissing,
+            ZonkError::CheckpointMissing,
+            ZonkError::NameTaken {
+                name: "Motion alarm".into(),
+            },
+            ZonkError::BadName { most: 40 },
+            ZonkError::TooManyProjects { most: 200 },
+            ZonkError::StorageFailed { detail: detail() },
+            ZonkError::StorageFull { detail: detail() },
+            ZonkError::ProjectChanged,
+            ZonkError::OpenElsewhere,
+            ZonkError::ProjectNewer { format: 2 },
+            ZonkError::SocketLeased {
+                project: "Motion alarm".into(),
+                module: "distance sensor".into(),
+                socket: socket(),
+            },
+            ZonkError::TooManyRunning { most: 8 },
+            ZonkError::RunBroke,
+            ZonkError::NoClassCode,
+            ZonkError::WrongCode,
+            ZonkError::TooManyGuesses { seconds: 30 },
+            ZonkError::NotLoggedIn,
+            ZonkError::BadRequest { detail: detail() },
+            ZonkError::WebUnavailable {
+                port: 80,
+                detail: detail(),
+            },
+            ZonkError::BadSettings {
+                file: "settings.toml".into(),
+                detail: detail(),
+            },
         ]
     }
 
@@ -321,5 +522,6 @@ mod tests {
             misses: 3,
         };
         assert_eq!(error.to_string(), "sensor_no_echo socket=D22 misses=3");
+        assert_eq!(error.code(), "sensor_no_echo");
     }
 }
