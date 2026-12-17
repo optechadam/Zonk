@@ -502,7 +502,10 @@ Stock Blockly doesn't meet the brand book in these places, so the editor overrid
 | Menus are small, in the block's color with white words | Our own colors, with each choice at least 44 px high |
 | Menus In Title Case | Sentence case |
 | Running blocks are embossed and selected blocks glow | A flat outline |
-| Fields are 36 px high | Start at a zoom where they are at least 44 px |
+| Fields are 36 px high | On a touchscreen, start at a zoom where they are at least 44 px. With a mouse, blocks open at their normal size |
+| Every page opens at the same zoom | The browser remembers the last size used |
+| Zooming changes the size of the blocks in the drawer too | The drawer keeps one size |
+| The drawer closes after each block, and covers the blocks behind it | A "Keep open" switch. The block area then moves over to make room |
 | The toolbox uses a system font | Rubik |
 
 **Long stacks.** Left alone, Blockly takes 6.8 seconds to open a stack of 200 blocks. Each time it measures a field's words it asks the browser for their font, which makes the browser rework the styles of the whole half-built stack. The editor avoids this without changing Blockly's files:

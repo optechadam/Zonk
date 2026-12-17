@@ -7,8 +7,11 @@ import { askFor, confirmWith, dialog, button, make } from "./page.js";
 
 const Blockly = globalThis.Blockly;
 const CLIPBOARD = "zonk:clipboard";
-/** Fields are 36 pixels high. At this size they are big enough to tap. */
-const START_SCALE = 1.25;
+const SIZE = "zonk:size";
+const KEEP_OPEN = "zonk:keep-open";
+const [SMALLEST, LARGEST] = [0.5, 2.5];
+/** Fields are 36 pixels high. With a finger they have to be bigger to hit. */
+const START_SCALE = matchMedia("(pointer: coarse)").matches ? 1.25 : 1;
 const SUGGEST_SPLIT_AT = 200;
 const dark = matchMedia("(prefers-color-scheme: dark)");
 
@@ -118,8 +121,10 @@ export class Blocks {
       collapse: false,
       comments: true,
       move: { scrollbars: true, drag: true, wheel: true },
-      zoom: { controls: true, pinch: true, startScale: START_SCALE, maxScale: 2.5, minScale: 0.5 },
+      zoom: { controls: true, pinch: true, startScale: START_SCALE, maxScale: LARGEST, minScale: SMALLEST },
     });
+    this.#setUpDrawer();
+    this.#rememberSize();
     for (const [place, item] of this.#workspace.getToolbox().getToolboxItems().entries()) {
       const blocksStyle = toolbox.contents[place].categorystyle.replace("_category", "_blocks");
       item.getDiv().classList.toggle("is-bright", zonkBlockTextCss.includes(`.${blocksStyle} `));
@@ -141,6 +146,46 @@ export class Blocks {
       });
     });
     this.#useOwnClipboard();
+  }
+
+  /** Keeps the drawer's blocks at one size, and lets it stay open. */
+  #setUpDrawer() {
+    const toolbox = this.#workspace.getToolbox();
+    const drawer = toolbox.getFlyout();
+    drawer.getFlyoutScale = () => START_SCALE;
+    // A drawer that stays open has its own room, which would be left empty without one.
+    const close = toolbox.clearSelection;
+    toolbox.clearSelection = () => {
+      if (!this.keepsOpen) close.call(toolbox);
+    };
+    this.keepOpen(localStorage.getItem(KEEP_OPEN) === "yes");
+  }
+
+  get keepsOpen() {
+    return !this.#workspace.getToolbox().getFlyout().autoClose;
+  }
+
+  /** Whether the drawer stays open after a block is dragged out. */
+  keepOpen(on) {
+    localStorage.setItem(KEEP_OPEN, on ? "yes" : "no");
+    const toolbox = this.#workspace.getToolbox();
+    toolbox.getFlyout().setAutoClose(!on);
+    if (!on) toolbox.clearSelection();
+    else if (!toolbox.getSelectedItem()) {
+      toolbox.setSelectedItem(toolbox.getPreviouslySelectedItem() ?? toolbox.getToolboxItems()[0]);
+    }
+    this.resize();
+  }
+
+  /** Opens with the size that was last chosen in this browser. */
+  #rememberSize() {
+    const size = Number(localStorage.getItem(SIZE));
+    if (size >= SMALLEST && size <= LARGEST) this.#workspace.setScale(size);
+    this.#workspace.addChangeListener((event) => {
+      if (event.type === Blockly.Events.VIEWPORT_CHANGE && event.scale !== event.oldScale) {
+        localStorage.setItem(SIZE, event.scale);
+      }
+    });
   }
 
   /** Reports a change at once. Blockly only reports it a moment later. */

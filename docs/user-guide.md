@@ -125,6 +125,11 @@ Every variable goes back to 0 each time your project starts. If you want to star
 
 The **log** is your project's diary. Look there to see what your project did, even when you weren't watching.
 
+## Set up your building space
+
+- **Keep the drawer open:** turn on **Keep open**, below the list of block drawers. The drawer then stays there while you build. Turn it off to get more room.
+- **Make blocks bigger or smaller:** press **+** or **−** at the bottom right. Zonk remembers the size you pick.
+
 ## Your work is saved for you
 
 Zonk saves while you work. It also keeps earlier copies, called checkpoints, and makes one each time you press ZONK!.

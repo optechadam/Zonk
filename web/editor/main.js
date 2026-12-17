@@ -370,6 +370,13 @@ async function start() {
     openTune: (field, id) => openTune(field, id),
   });
   blocks.setReadOnly(true);
+  const keepOpen = at("keep-open");
+  keepOpen.hidden = false;
+  keepOpen.setAttribute("aria-checked", blocks.keepsOpen);
+  keepOpen.addEventListener("click", () => {
+    blocks.keepOpen(!blocks.keepsOpen);
+    keepOpen.setAttribute("aria-checked", blocks.keepsOpen);
+  });
   live = new Live(show, () => {
     notice("offline", "I can't reach the Pi. I'll keep trying, and your blocks are safe here. Projects on the Pi keep running.");
   });

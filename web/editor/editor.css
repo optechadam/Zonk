@@ -26,7 +26,8 @@ a.z-btn{text-decoration:none}
 #readings{display:flex;flex-wrap:wrap}
 
 .middle{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
-#blocks{flex:1;min-height:0;position:relative}
+.building{flex:1;min-height:0;position:relative}
+#blocks{height:100%;position:relative}
 #blocks.is-loading .blocklyBlockCanvas{display:none}
 #notices{display:grid;gap:var(--space-2);max-height:45vh;overflow:auto}
 #notices:not(:empty){padding:var(--space-2) var(--space-3)}
@@ -70,6 +71,12 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox,.blocklyToolboxCategoryLabel,.blocklyFlyoutLabelText,.blocklyFlyoutButton text{font-family:var(--font-display)!important}
 .blocklyToolboxCategoryLabel{font-weight:600;font-size:16px!important}
 .blocklyToolboxCategory{min-height:44px!important;display:flex;align-items:center}
+/* The switch lies over the end of the list of drawers. */
+.blocklyToolbox{min-width:140px;padding-bottom:60px!important}
+#keep-open{position:absolute;left:0;bottom:0;z-index:71;display:flex;align-items:center;gap:var(--space-2);width:140px;height:52px;padding:0 var(--space-2);border:0;border-top:2px solid var(--line);background:var(--surface-tint);color:var(--ink);font:600 16px/1.2 var(--font-display);cursor:pointer}
+#keep-open:focus-visible{outline-offset:-3px}
+#keep-open svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2}
+#keep-open[aria-checked=false] path{display:none}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}

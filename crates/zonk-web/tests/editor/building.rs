@@ -194,3 +194,72 @@ fn morse_code_has_buttons_and_shows_what_it_spells() {
     });
     browser.wait_for(&format!("{text} === '... --- .../-. = SOS N'"));
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_drawer_can_be_kept_open() {
+    const OPEN: &str = "return Blockly.getMainWorkspace().getFlyout().isVisible()";
+    const COVERED: &str = "
+        const drawer = document.querySelector('.blocklyToolboxFlyout').getBoundingClientRect();
+        const top = Blockly.getMainWorkspace().getTopBlocks()[0].getSvgRoot().getBoundingClientRect();
+        return top.left < drawer.right;";
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Drawer", &started(&[wait("wait", 1.0)]));
+    // By itself, the drawer closes after each block.
+    browser.open_drawer("Lights");
+    browser.drag_out("mod:led_button:set_light", (900, 500));
+    browser.wait_for("return !Blockly.getMainWorkspace().getFlyout().isVisible()");
+
+    browser.press("Keep open");
+    browser.wait_for(OPEN);
+    assert_eq!(browser.run(COVERED), false);
+    browser.take_picture("kept-open");
+    browser.open_drawer("Sound");
+    browser.drag_out("mod:buzzer:play_note", (900, 350));
+    browser.wait_for("return Blockly.getMainWorkspace().getTopBlocks().length === 3");
+    assert_eq!(browser.run(OPEN), true);
+    // Neither an empty spot nor the open drawer's own name closes it.
+    browser.drag((1100, 650), (1100, 650));
+    browser.click("[data-drawer]");
+    assert_eq!(browser.run(OPEN), true);
+
+    browser.until("the blocks are saved", || {
+        browser.saved(&id)["blocks"]["blocks"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 3
+    });
+    browser.reopen(&id);
+    assert_eq!(browser.run(OPEN), true);
+    browser.press("Keep open");
+    browser.wait_for("return !Blockly.getMainWorkspace().getFlyout().isVisible()");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_size_is_remembered_and_the_drawer_keeps_its_own() {
+    const SIZES: &str = "
+        const workspace = Blockly.getMainWorkspace();
+        return [workspace.getScale(), workspace.getFlyout().getWorkspace().getScale()]";
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Size", &started(&[wait("wait", 1.0)]));
+    browser.open_drawer("Lights");
+    assert_eq!(browser.run(SIZES), json!([1, 1]));
+    browser.run("Blockly.getMainWorkspace().setScale(1.5)");
+    browser.wait_for("return localStorage.getItem('zonk:size') === '1.5'");
+    browser.open_drawer("Lights");
+    assert_eq!(browser.run(SIZES), json!([1.5, 1]));
+    // A block goes where it is dropped, though it changes size on the way.
+    browser.drag_out("mod:led_button:set_light", (900, 500));
+    browser.wait_for("return Blockly.getMainWorkspace().getTopBlocks().length === 2");
+    let light = browser.run(
+        "const block = Blockly.getMainWorkspace().getTopBlocks().find((top) => top.type.startsWith('mod:'));
+         const box = block.pathObject.svgPath.getBoundingClientRect();
+         return box.left < 910 && box.right > 890 && box.top < 510 && box.bottom > 490;",
+    );
+    assert_eq!(light, true);
+    browser.reopen(&id);
+    browser.open_drawer("Lights");
+    assert_eq!(browser.run(SIZES), json!([1.5, 1]));
+}
