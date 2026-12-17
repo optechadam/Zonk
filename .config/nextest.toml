@@ -3,3 +3,11 @@ fail-fast = false
 
 [profile.ci.junit]
 path = "junit.xml"
+
+# Each of these starts a whole browser.
+[test-groups]
+browsers = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = "binary(editor)"
+test-group = "browsers"

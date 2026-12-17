@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zonk</title>
+<link rel="icon" href="/brand/favicon.svg">
+<link rel="stylesheet" href="/brand/tokens.css">
+<link rel="stylesheet" href="/brand/zonk.css">
+<link rel="stylesheet" href="/editor/editor.css">
+<script type="importmap">{"imports":{"blockly/core":"/editor/blockly-core.js"}}</script>
+<script src="/blockly/blockly_compressed.js"></script>
+<script src="/blockly/en.js"></script>
+<script type="module" src="/editor/main.js"></script>
+</head>
+<body>
+<header class="top">
+  <img class="logo" src="/brand/zonk-logo.svg" alt="Zonk" width="130" height="45">
+  <button type="button" class="z-btn z-plain" id="projects" disabled>
+    <span id="name">My projects</span>
+  </button>
+  <span id="saved" role="status"></span>
+  <span class="gap"></span>
+  <button type="button" class="z-btn z-plain needs-project" id="undo" disabled>Undo</button>
+  <button type="button" class="z-btn z-plain needs-project" id="redo" disabled>Redo</button>
+  <button type="button" class="z-btn z-plain needs-project" id="checkpoints" disabled>Checkpoints</button>
+  <button type="button" class="z-btn z-plain needs-project" id="log" disabled>Log</button>
+  <button type="button" class="z-btn z-stop" id="stop" disabled>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14"/></svg>Stop
+  </button>
+  <button type="button" class="z-btn z-run needs-project" id="run" disabled>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 1l13 8-13 8z"/></svg>ZONK!
+  </button>
+</header>
+<main class="middle">
+  <div id="notices" role="alert"></div>
+  <div id="blocks" aria-label="Blocks"></div>
+</main>
+<footer class="bottom">
+  <div id="readings" aria-label="What your sensors say"></div>
+  <span class="gap"></span>
+  <span id="state" role="status"></span>
+  <a class="z-btn z-plain" href="/status">Status</a>
+</footer>
+</body>
+</html>

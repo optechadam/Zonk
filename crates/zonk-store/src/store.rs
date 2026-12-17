@@ -76,6 +76,12 @@ impl Store {
         all
     }
 
+    /// One project without its blocks. `None` if there is no such project.
+    #[must_use]
+    pub fn summary(&self, id: &str) -> Option<Summary> {
+        self.known().projects.get(id).cloned()
+    }
+
     /// One project with its blocks.
     pub fn get(&self, id: &str) -> Result<Project, ZonkError> {
         let known = self.known();
@@ -144,6 +150,21 @@ impl Store {
         Ok(project.revision)
     }
 
+    /// Keeps blocks from a page that may no longer change the project, as a checkpoint.
+    pub fn keep_aside(&self, id: &str, workspace: &str) -> Result<(), ZonkError> {
+        let workspace = read_workspace(workspace)?;
+        let mut known = self.known();
+        let project = self.read_to_change(&known, id)?;
+        if project.workspace.get() != workspace.get() {
+            let other = Project {
+                workspace,
+                ..project
+            };
+            self.copy(&mut known, &other, Kind::OtherPage, None)?;
+        }
+        Ok(())
+    }
+
     /// Gives a project another name.
     pub fn rename(&self, id: &str, name: &str) -> Result<(), ZonkError> {
         let name = read_name(name)?;
@@ -179,11 +200,11 @@ impl Store {
         self.copy(&mut known, &project, kind, name)
     }
 
-    /// Keeps a copy because the project is being run. The Pi will start with this one.
-    pub fn mark_run(&self, id: &str) -> Result<u64, ZonkError> {
+    /// Keeps a copy of the version that was just run. The Pi will start with this one.
+    pub fn mark_run(&self, ran: &Project) -> Result<u64, ZonkError> {
         let mut known = self.known();
-        let mut project = self.read_to_change(&known, id)?;
-        let number = self.copy(&mut known, &project, Kind::Run, None)?;
+        let mut project = self.read_to_change(&known, &ran.id)?;
+        let number = self.copy(&mut known, ran, Kind::Run, None)?;
         if project.last_run != Some(number) {
             project.last_run = Some(number);
             self.write(&mut known, &project)?;
@@ -515,6 +536,17 @@ mod tests {
     }
 
     #[test]
+    fn blocks_from_a_page_that_lost_its_turn_are_kept_aside_once() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.keep_aside(&id, r#"{"v":1}"#).unwrap();
+        assert!(store.checkpoints(&id).unwrap().is_empty());
+        store.keep_aside(&id, r#"{"v":2}"#).unwrap();
+        assert_eq!(store.checkpoints(&id).unwrap()[0].kind, Kind::OtherPage);
+        assert_eq!(store.get(&id).unwrap().revision, 1);
+    }
+
+    #[test]
     fn going_back_can_be_undone() {
         let (_folder, store) = store();
         let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
@@ -554,12 +586,20 @@ mod tests {
     #[test]
     fn running_remembers_the_version_that_ran() {
         let (_folder, store) = store();
-        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
-        let ran = store.mark_run(&id).unwrap();
-        assert_eq!(store.mark_run(&id), Ok(ran));
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
         store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        let ran = store.mark_run(&project).unwrap();
+        assert_eq!(store.mark_run(&project), Ok(ran));
+        assert_eq!(store.checkpoints(&id).unwrap().len(), 1);
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":2}"#);
         assert_eq!(store.get(&id).unwrap().last_run, Some(ran));
-        assert_eq!(store.list()[0].last_run, Some(ran));
+        assert_eq!(store.summary(&id).unwrap().last_run, Some(ran));
+        assert_eq!(
+            store.go_back(&id, ran).unwrap().workspace.get(),
+            r#"{"v":1}"#
+        );
+        assert!(store.summary("x").is_none());
     }
 
     #[test]
@@ -666,8 +706,9 @@ mod tests {
     #[test]
     fn room_is_made_by_removing_old_checkpoints() {
         let (_folder, store) = store();
-        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
-        store.mark_run(&id).unwrap();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        store.mark_run(&project).unwrap();
         store.save(&id, 1, r#"{"v":2}"#).unwrap();
         store.checkpoint(&id, Kind::Time, None).unwrap();
         let known = store.known();

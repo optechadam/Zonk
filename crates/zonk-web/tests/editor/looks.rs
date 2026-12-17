@@ -1,0 +1,167 @@
+//! Whether the page can be read and used by everyone.
+
+use serde_json::json;
+
+use crate::{browser::Browser, light, number, started};
+
+const DRAWERS: [&str; 7] = [
+    "Events",
+    "Control",
+    "Lights",
+    "Sound",
+    "Sensors",
+    "Math",
+    "Variables",
+];
+
+/// Works out how well one color shows on another. 3 is the least for big, heavy letters.
+const CONTRAST: &str = r#"
+    const shine = (color) => {
+        const parts = color.match(/[\d.]+/g).slice(0, 3).map((part) => {
+            const share = part / 255;
+            return share <= 0.03928 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2];
+    };
+    const contrast = (one, other) => {
+        const [low, high] = [shine(one), shine(other)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+    };"#;
+
+/// Gives every word in the open drawer that is hard to read on what is behind it.
+const IN_THE_DRAWER: &str = r#"
+    const bad = [];
+    const check = (words, color, behind) => {
+        if (!words.trim() || contrast(color, behind) < 3) bad.push(`"${words}" ${color} on ${behind}`);
+    };
+    const chosen = document.querySelector('.blocklyToolboxSelected');
+    check(chosen.textContent, getComputedStyle(chosen.querySelector('.blocklyToolboxCategoryLabel')).color,
+        getComputedStyle(chosen).backgroundColor);
+    const drawer = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+    for (const block of drawer.getAllBlocks()) {
+        for (const field of block.getFields()) {
+            const text = field.getSvgRoot()?.querySelector('text');
+            if (!text) continue;
+            const box = field.getSvgRoot().querySelector('rect');
+            const own = box && getComputedStyle(box).fill;
+            const clear = !own || own === 'none' || own === 'rgba(0, 0, 0, 0)';
+            const behind = clear ? block.pathObject.svgPath : box;
+            check(text.textContent, getComputedStyle(text).fill, getComputedStyle(behind).fill);
+        }
+    }
+    return bad;"#;
+
+/// The same, for the open menu.
+const IN_THE_MENU: &str = r#"
+    const menu = [...document.querySelectorAll('.blocklyMenu')].find((menu) => menu.checkVisibility());
+    const solid = (element) => {
+        const color = getComputedStyle(element).backgroundColor;
+        return color === 'rgba(0, 0, 0, 0)' ? solid(element.parentElement) : color;
+    };
+    return [...menu.querySelectorAll('.blocklyMenuItem')]
+        .filter((item) => !item.classList.contains('blocklyMenuItemDisabled'))
+        .map((item) => [item.textContent, getComputedStyle(item.querySelector('.blocklyMenuItemContent')).color, solid(item)])
+        .filter(([, color, behind]) => contrast(color, behind) < 4.5)
+        .map((bad) => bad.join(' '))
+        .concat([...menu.querySelectorAll('.blocklyMenuItem')]
+            .filter((item) => item.getBoundingClientRect().height < 43.5)
+            .map((item) => `${item.textContent} is too small`));"#;
+
+fn words_can_be_read(dark: bool) {
+    let browser = Browser::logged_in_with(dark);
+    let note = json!({
+        "type": "mod:buzzer:play_note", "id": "note", "fields": { "NOTE": "C4", "SOCKET": "D5" },
+        "inputs": { "SECONDS": number("seconds", 0.5) },
+    });
+    let send = json!({
+        "type": "zonk_broadcast", "id": "send", "fields": { "MESSAGE": { "id": "m" } },
+    });
+    let mut made = started(&[light("light", "on"), note, send]);
+    made["variables"] = json!([{ "name": "go", "id": "m", "type": "message" }]);
+    browser.open_project("Looks", &made);
+    for drawer in DRAWERS {
+        browser.open_drawer(drawer);
+        browser.take_picture(&format!("{drawer}-{}", if dark { "dark" } else { "light" }));
+        let bad = browser.run(&format!("{CONTRAST}{IN_THE_DRAWER}"));
+        assert_eq!(bad, json!([]), "{drawer}");
+    }
+    let menu = |name: &str, open: &str| {
+        browser.run(open);
+        browser.wait_for("return !!document.querySelector('.blocklyMenu')?.checkVisibility()");
+        // Menus fade in.
+        browser.run("await new Promise((done) => setTimeout(done, 400))");
+        browser.take_picture(&format!(
+            "menu-{name}-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        let bad = browser.run(&format!("{CONTRAST}{IN_THE_MENU}"));
+        assert_eq!(bad, json!([]), "{name}");
+        // Sentence case: no word after the first starts with a capital, except names of keys.
+        let shouting = browser.run(
+            "return [...document.querySelectorAll('.blocklyMenuItemContent')]
+                .filter((item) => item.checkVisibility())
+                .map((item) => {
+                    const copy = item.cloneNode(true);
+                    copy.querySelector('.blocklyShortcut')?.remove();
+                    return copy.textContent.trim();
+                })
+                .filter((words) => / [A-Z]/.test(words));",
+        );
+        assert_eq!(shouting, json!([]), "{name}");
+        browser.run("Blockly.hideChaff()");
+    };
+    let field = |block: &str, field: &str| {
+        format!(
+            "Blockly.getMainWorkspace().getBlockById('{block}').getField('{field}').showEditor()"
+        )
+    };
+    menu("socket", &field("light", "SOCKET"));
+    menu("state", &field("light", "STATE"));
+    menu("note", &field("note", "NOTE"));
+    menu("message", &field("send", "MESSAGE"));
+    menu(
+        "block",
+        "
+        const block = Blockly.getMainWorkspace().getBlockById('light');
+        const box = block.pathObject.svgPath.getBoundingClientRect();
+        block.showContextMenu(new PointerEvent('contextmenu',
+            { bubbles: true, clientX: box.left + 10, clientY: box.top + 20, button: 2 }));",
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn words_can_be_read_in_every_drawer() {
+    words_can_be_read(false);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn words_can_be_read_in_dark_mode() {
+    words_can_be_read(true);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn everything_is_big_enough_to_tap() {
+    const TOO_SMALL: &str = "
+        return [...document.querySelectorAll('button, a.z-btn, input, summary, .blocklyToolboxCategory')]
+            .filter((part) => part.checkVisibility())
+            .map((part) => [part.textContent.trim() || part.id, part.getBoundingClientRect()])
+            .filter(([, box]) => box.height < 43.5 || box.width < 43.5)
+            .map(([words, box]) => `${words}: ${box.width} by ${box.height}`);";
+    let browser = Browser::logged_in();
+    browser.open_project("Looks", &started(&[light("light", "on")]));
+    assert_eq!(browser.run(TOO_SMALL), json!([]));
+    for button in ["Looks", "Checkpoints", "Log"] {
+        browser.press(button);
+        browser.wait_for("return !!document.querySelector('dialog')");
+        browser.take_picture(&format!("dialog-{button}"));
+        assert_eq!(browser.run(TOO_SMALL), json!([]), "{button}");
+        browser.run("document.querySelector('dialog').close()");
+    }
+    browser.go("/status");
+    browser.wait_for_words("Nothing is running.");
+    browser.take_picture("status");
+    assert_eq!(browser.run(TOO_SMALL), json!([]));
+}

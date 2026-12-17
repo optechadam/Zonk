@@ -1,0 +1,114 @@
+/* The editor and status pages. Needs tokens.css and zonk.css. */
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--surface);color:var(--ink);font:400 17px/1.5 var(--font-body)}
+body.is-plain{display:block}
+h1,h2{font:900 italic 28px/1.2 var(--font-display);margin:0 0 var(--space-3)}
+h2{font-size:22px}
+a{color:inherit}
+a.z-btn{text-decoration:none}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+[hidden]{display:none!important}
+
+.top,.bottom,.row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--space-2)}
+.gap{flex:1}
+.top{padding:var(--space-2) var(--space-3);background:var(--yellow);color:var(--night)}
+/* Keyboard focus has to show on yellow, where the dark theme's focus color wouldn't. */
+.top :focus-visible{outline-color:var(--night)}
+.logo{display:block}
+#name{max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#saved{min-width:4em}
+.bottom{padding:var(--space-1) var(--space-3);border-top:2px solid var(--line);min-height:56px}
+.z-btn:disabled{opacity:.5;cursor:default;transform:none}
+/* Dimmed dark fill would still look like something to press. */
+.z-stop:disabled{background:transparent;color:inherit;border-color:currentColor}
+.reading{margin-right:var(--space-3)}
+#readings{display:flex;flex-wrap:wrap}
+
+.middle{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
+#blocks{flex:1;min-height:0;position:relative}
+#blocks.is-loading .blocklyBlockCanvas{display:none}
+#notices{display:grid;gap:var(--space-2);max-height:45vh;overflow:auto}
+#notices:not(:empty){padding:var(--space-2) var(--space-3)}
+/* With no project open there are no blocks to see, so this covers the block area. */
+#notices:has(.welcome){position:absolute;inset:0;z-index:80;max-height:none;align-content:start;background:var(--surface)}
+#notices .z-msg{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-2) var(--space-3);border:2px solid var(--line)}
+#notices .z-msg p{margin:0;font-weight:600}
+#notices .is-error{border-color:var(--error)}
+.problem{color:var(--error);font-weight:600}
+.problem:empty{display:none}
+.top .problem{color:var(--night)}
+.welcome{justify-self:center;margin:var(--space-5) auto;padding:var(--space-4);max-width:34em;display:grid;gap:var(--space-3);justify-items:center;text-align:center}
+main.welcome .logo{background:var(--yellow);padding:var(--space-3);border-radius:var(--radius-card)}
+
+input,textarea{font:400 17px/1.4 var(--font-body);min-height:44px;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block);background:var(--surface);color:var(--ink)}
+textarea,#answer{width:100%}
+#tune-tempo{width:6em}
+textarea,code{font-family:var(--font-code)}
+form{display:grid;gap:var(--space-2)}
+label{font-weight:600}
+summary{min-height:44px;padding:var(--space-2) 0;cursor:pointer;font-weight:600}
+
+.box{width:min(36em,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:var(--space-4);border:3px solid var(--ink);border-radius:var(--radius-card);background:var(--surface);color:var(--ink)}
+.box.is-wide{width:min(70em,calc(100vw - 32px))}
+.box::backdrop{background:var(--night);opacity:.6}
+.list,.log{list-style:none;margin:var(--space-3) 0;padding:0;display:grid;gap:var(--space-2)}
+.list li{display:flex;align-items:center;gap:var(--space-2)}
+.item{flex:1;display:grid;min-height:48px;align-content:center;text-align:left;padding:var(--space-2) var(--space-3);border:2px solid transparent;border-radius:var(--radius-block);background:var(--surface-tint);color:var(--ink);font:inherit;overflow-wrap:anywhere}
+button.item{cursor:pointer;border-color:var(--line)}
+.item code{font-size:14px}
+small{font-size:15px;color:var(--ink-muted)}
+.log{max-height:50vh;overflow:auto;border:2px solid var(--line);border-radius:var(--radius-block);padding:var(--space-2)}
+.log li{display:flex;align-items:center;gap:var(--space-3);overflow-wrap:anywhere}
+.log span{flex:1}
+.log time{min-width:5.5em;text-align:right;font-family:var(--font-code)}
+.log .is-problem span,.log .is-not_safe span{color:var(--error);font-weight:600}
+.status h2{margin-top:var(--space-4)}
+.status{max-width:50em;margin:0 auto;padding:var(--space-4) var(--space-3)}
+
+/* Blockly, where it doesn't match the brand book */
+.blocklyToolbox,.blocklyToolboxCategoryLabel,.blocklyFlyoutLabelText,.blocklyFlyoutButton text{font-family:var(--font-display)!important}
+.blocklyToolboxCategoryLabel{font-weight:600;font-size:16px!important}
+.blocklyToolboxCategory{min-height:44px!important;display:flex;align-items:center}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
+#blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
+.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}
+.is-bright .blocklyToolboxSelected .blocklyToolboxCategoryLabel,.is-bright.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-bright)!important}
+.blocklyFlyoutButton .blocklyFlyoutButtonBackground{fill:var(--ink)!important;rx:12px;ry:12px}
+.blocklyFlyoutButton .blocklyText{fill:var(--surface)!important}
+.blocklyFlyoutButtonShadow{display:none}
+.zonk-busy > .blocklyPath{stroke:var(--ink);stroke-width:4px}
+.zonk-problem > .blocklyPath{stroke:var(--error);stroke-width:4px;stroke-dasharray:8 5}
+.blocklySelected > .blocklyPath{stroke:var(--focus);stroke-width:3px;filter:none!important}
+/* Blockly's menus are in the block's color with white words, and too small to tap. */
+.blocklyDropDownDiv,.blocklyWidgetDiv .blocklyMenu{background-color:var(--surface)!important;border:2px solid var(--line)!important;border-radius:var(--radius-block)!important;box-shadow:none!important}
+.blocklyDropDownDiv .blocklyArrow{background-color:var(--surface)!important;border-color:var(--line)!important}
+.blocklyDropDownDiv .blocklyDropDownContent{max-height:240px}
+.blocklyMenu .blocklyShortcut{color:var(--ink-muted)!important}
+.blocklyMenu .blocklyMenuItem{display:flex;align-items:center;min-height:44px;min-width:44px;padding:0 var(--space-3);border:0;color:var(--ink)!important;font:400 17px/1.3 var(--font-body)}
+.blocklyMenu .blocklyMenuItemContent{color:inherit!important;font:inherit}
+.blocklyMenu .blocklyMenuItemDisabled{opacity:.5}
+.blocklyMenu .blocklyMenuItemHighlight{background-color:var(--surface-tint)!important;outline:3px solid var(--focus);outline-offset:-3px}
+.blocklyMenu .blocklyMenuItemSelected .blocklyMenuItemContent{font-weight:700}
+.blocklyMenu .blocklyMenuItemSelected .blocklyMenuItemContent::after{content:" ✓"}
+.blocklyMenu .blocklyMenuItemCheckbox{display:none}
+.morse-keys{display:flex;flex-wrap:wrap;gap:var(--space-2);max-width:300px;padding:var(--space-2);color:var(--ink);font:400 17px/1.4 var(--font-body)}
+.morse-spells{flex-basis:100%;font-weight:600}
+
+.grid-scroller{display:grid;grid-template-columns:64px max-content;max-height:45vh;overflow:auto;border:2px solid var(--line);border-radius:var(--radius-block);margin:var(--space-3) 0;scroll-behavior:smooth}
+.grid-corner,.grid-beats{position:sticky;top:0;z-index:2;background:var(--surface-tint);height:32px;font-size:15px}
+.grid-corner{left:0;z-index:3;padding-left:var(--space-2)}
+.grid-beats{display:flex}
+.grid-beats div{width:88px;padding-left:var(--space-1);border-left:2px solid var(--line)}
+.grid-names{position:sticky;left:0;z-index:1;background:var(--surface)}
+.grid-names div{height:44px;padding:10px var(--space-2);font-weight:600}
+.grid-names .is-sharp,.grid-row.is-sharp{background:var(--surface-tint)}
+.grid-surface{position:relative;width:5632px;cursor:pointer;touch-action:pan-y;outline-offset:-3px;user-select:none}
+.grid-row{height:44px;border-bottom:1px solid var(--line);background-image:repeating-linear-gradient(90deg,var(--line) 0 2px,transparent 2px 88px)}
+.grid-bars,.grid-note,.grid-cursor{position:absolute}
+.grid-bars{inset:0;pointer-events:none}
+.grid-note{height:44px;padding:8px;overflow:hidden;border:2px solid var(--surface);border-radius:var(--radius-block);background:var(--cat-sound);color:var(--on-deep);font:600 16px/1.4 var(--font-display)}
+.grid-cursor{width:44px;height:44px;border:3px solid var(--focus);pointer-events:none;display:none}
+.grid-surface:focus-visible .grid-cursor{display:block}
+@media (prefers-reduced-motion:reduce){.grid-scroller{scroll-behavior:auto}}

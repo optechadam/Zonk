@@ -1,0 +1,34 @@
+[package]
+name = "zonk-web"
+description = "Serves the block editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+getrandom.workspace = true
+hmac.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+zonk-engine.workspace = true
+zonk-errors.workspace = true
+zonk-modules.workspace = true
+zonk-runner.workspace = true
+zonk-store.workspace = true
+
+[dev-dependencies]
+futures-util.workspace = true
+tempfile.workspace = true
+tokio-tungstenite.workspace = true
+tower.workspace = true
+ureq.workspace = true
+zonk-board = { workspace = true, features = ["memory"] }
