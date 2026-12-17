@@ -570,6 +570,9 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | 100 waits of 0.05 seconds | 5.0001 seconds in all, so songs stay in time |
 | Ten tight `forever` loops in one project | About 3% of one core |
 | Waiting for a button and a distance | About 1% of one core |
+| 20 minutes of lights, distance and messages | 12,000 loops in exactly 1,200 seconds. Memory didn't grow |
+| `forever` with a wait of 0 | About 3% of one core |
+| Stop while a loop sets the light as fast as it can | Off, and the program ended, after 4 ms |
 | Ctrl+C or a request to end, with the light on | The pin went low |
 | Killed with `kill -9` while a tone plays | The pin can stay high. `zonk all-off` then turns it off |
 
