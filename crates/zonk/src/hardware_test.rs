@@ -117,11 +117,11 @@ fn song(socket: Socket) -> Result<(), ZonkError> {
 fn distance(socket: Socket) -> Result<(), ZonkError> {
     let mut ranger = Ranger::new(&Gpio::open()?, socket)?;
     let mut filter = DistanceFilter::new(socket);
-    let (mut no_answer, mut missed_start) = (0_u32, 0_u32);
+    let (mut no_answer, mut late) = (0_u32, 0_u32);
     for count in 0..PINGS {
         let echo = ranger.ping()?;
         no_answer = no_answer.saturating_add(u32::from(echo == Echo::NoAnswer));
-        missed_start = missed_start.saturating_add(u32::from(echo == Echo::MissedStart));
+        late = late.saturating_add(u32::from(echo == Echo::Late));
         let reading = filter.add(echo);
         if count % PINGS_PER_LINE == 0 {
             say(&match reading {
@@ -133,7 +133,7 @@ fn distance(socket: Socket) -> Result<(), ZonkError> {
         thread::sleep(BETWEEN_PINGS);
     }
     say(&format!(
-        "{PINGS} pings: {no_answer} without an answer, {missed_start} with a missed start."
+        "{PINGS} pings: {no_answer} without an answer, {late} too late to time."
     ))
 }
 
