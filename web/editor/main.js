@@ -232,7 +232,7 @@ function show(now) {
   const others = now.running.filter((other) => other.project !== open?.id).length;
   let state = others === 0 ? "" : `${others} other ${others === 1 ? "project is" : "projects are"} running`;
   if (!open || current?.id !== open.id) {
-    if (open && !current && before?.project?.id === open.id) leave("This project was deleted.");
+    if (open && !current && now.asked === open.id) leave("This project was deleted.");
     at("stop").disabled = true;
     at("state").textContent = state;
     at("readings").replaceChildren();

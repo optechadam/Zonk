@@ -3,13 +3,15 @@
 use std::{
     env, fs,
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{Arc, mpsc::channel},
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
 use serde_json::{Value as Json, json};
+use tokio::sync::oneshot;
 use zonk_board::{Board, MemoryBoard};
 use zonk_modules::Modules;
 use zonk_runner::Runner;
@@ -22,8 +24,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 pub struct Browser {
     pub board: MemoryBoard,
     pub store: Arc<Store>,
-    pub app: Arc<App>,
-    address: SocketAddr,
+    server: Server,
+    class_code: Option<String>,
     driver: Child,
     session: String,
     pub folder: tempfile::TempDir,
@@ -48,7 +50,7 @@ impl Browser {
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
-        let (address, app) = start(&board, &store, folder.path(), class_code);
+        let server = Server::start(&board, &store, folder.path(), class_code, 0);
         let port = free_port();
         let program = env::var("GECKODRIVER").unwrap_or_else(|_| "geckodriver".into());
         let driver = Command::new(program)
@@ -60,8 +62,8 @@ impl Browser {
         let mut browser = Self {
             board,
             store,
-            app,
-            address,
+            server,
+            class_code: class_code.map(String::from),
             driver,
             session: format!("http://127.0.0.1:{port}/session"),
             folder,
@@ -110,7 +112,7 @@ impl Browser {
     }
 
     pub fn go(&self, path: &str) {
-        let url = format!("http://{}{path}", self.address);
+        let url = format!("http://{}{path}", self.server.address);
         self.post("/url", &json!({ "url": url }));
     }
 
@@ -277,6 +279,14 @@ impl Browser {
         self.post("/window", &json!({ "handle": name }));
     }
 
+    /// Ends Zonk and starts it again, as if the Pi had been turned off and on.
+    pub fn restart_zonk(&mut self) {
+        let port = self.server.address.port();
+        self.server.stop();
+        let (folder, code) = (self.folder.path(), self.class_code.as_deref());
+        self.server = Server::start(&self.board, &self.store, folder, code, port);
+    }
+
     /// Makes the page think that the Pi can't be reached, until it is loaded again.
     pub fn cut_off(&self) {
         self.run("window.fetch = () => Promise.reject(new Error('cut off'));");
@@ -348,7 +358,7 @@ impl Drop for Browser {
         drop(ureq::delete(&self.session).call());
         drop(self.driver.kill());
         drop(self.driver.wait());
-        drop(self.app.shut_down());
+        self.server.stop();
     }
 }
 
@@ -370,36 +380,62 @@ fn free_port() -> u16 {
     port.local_addr().unwrap().port()
 }
 
-fn start(
-    board: &MemoryBoard,
-    store: &Arc<Store>,
-    folder: &std::path::Path,
-    class_code: Option<&str>,
-) -> (SocketAddr, Arc<App>) {
-    let sockets = board.digital_sockets();
-    let (sender, events) = channel();
-    drop(record(events, Arc::clone(store), || {}).unwrap());
-    let modules = Modules::read(&[], &sockets);
-    let setup = Setup {
-        name: "zonk-07".into(),
-        class_code: class_code.map(String::from),
-        runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
-        sockets,
-        store: Arc::clone(store),
-        problems: Vec::new(),
-    };
-    let app = Arc::new(App::new(setup, folder).unwrap());
-    let (ready, address) = channel();
-    let served = Arc::clone(&app);
-    thread::spawn(move || {
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        runtime.block_on(serve(
-            served,
-            IpAddr::V4(Ipv4Addr::LOCALHOST),
-            0,
-            |address| ready.send(address).unwrap(),
-            std::future::pending(),
-        ))
-    });
-    (address.recv().unwrap(), app)
+/// A running Zonk, without its pins.
+struct Server {
+    address: SocketAddr,
+    app: Arc<App>,
+    stop: Option<oneshot::Sender<()>>,
+    ended: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn start(
+        board: &MemoryBoard,
+        store: &Arc<Store>,
+        folder: &Path,
+        class_code: Option<&str>,
+        port: u16,
+    ) -> Self {
+        let sockets = board.digital_sockets();
+        let (sender, events) = channel();
+        drop(record(events, Arc::clone(store), || {}).unwrap());
+        let modules = Modules::read(&[], &sockets);
+        let setup = Setup {
+            name: "zonk-07".into(),
+            class_code: class_code.map(String::from),
+            runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
+            sockets,
+            store: Arc::clone(store),
+            problems: Vec::new(),
+        };
+        let app = Arc::new(App::new(setup, folder).unwrap());
+        let (ready, address) = channel();
+        let (stop, stopped) = oneshot::channel();
+        let served = Arc::clone(&app);
+        let ended = thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let done = runtime.block_on(serve(
+                served,
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port,
+                |address| ready.send(address).unwrap(),
+                async { stopped.await.unwrap_or_default() },
+            ));
+            done.unwrap();
+        });
+        Self {
+            address: address.recv().unwrap(),
+            app,
+            stop: Some(stop),
+            ended: Some(ended),
+        }
+    }
+
+    fn stop(&mut self) {
+        if let (Some(stop), Some(ended)) = (self.stop.take(), self.ended.take()) {
+            stop.send(()).unwrap_or_default();
+            ended.join().unwrap();
+            self.app.shut_down().unwrap();
+        }
+    }
 }

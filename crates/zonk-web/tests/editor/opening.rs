@@ -152,7 +152,11 @@ fn a_project_from_a_newer_zonk_can_only_be_looked_at() {
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_very_long_stack_opens_and_saves() {
     let browser = Browser::logged_in();
-    let blocks: Vec<Json> = (0..400).map(|at| wait(&format!("wait{at}"), 0.1)).collect();
+    let mut blocks: Vec<Json> = (0..400).map(|at| wait(&format!("wait{at}"), 0.1)).collect();
+    // Blockly measures the words in comments in another way.
+    for block in blocks.iter_mut().step_by(10) {
+        block["icons"] = json!({ "comment": { "text": "Why I did this", "pinned": false } });
+    }
     let made = started(&blocks);
     let began = Instant::now();
     let id = browser.open_project("Long", &made);
@@ -165,6 +169,8 @@ fn a_very_long_stack_opens_and_saves() {
     browser.until("it is saved", || {
         browser.saved_text(&id).contains("\"NUM\":5")
     });
+    let comments = browser.saved_text(&id).matches("Why I did this").count();
+    assert_eq!(comments, 40);
 }
 
 #[test]

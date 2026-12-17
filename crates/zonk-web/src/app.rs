@@ -74,6 +74,8 @@ pub(crate) enum Editor {
 #[derive(Debug, Serialize)]
 pub(crate) struct Seen {
     running: Vec<Running>,
+    /// The project that the page said it has open. With no `project`, it has been deleted.
+    asked: Option<String>,
     project: Option<SeenProject>,
 }
 
@@ -258,6 +260,7 @@ impl App {
 
     /// What one page should see now.
     pub(crate) fn seen(&self, page: &str, project: Option<&str>) -> Seen {
+        let asked = project.map(String::from);
         let project = project.and_then(|id| {
             let summary = self.store.summary(id)?;
             Some(SeenProject {
@@ -272,6 +275,7 @@ impl App {
         });
         Seen {
             running: self.runner.running(),
+            asked,
             project,
         }
     }

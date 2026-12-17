@@ -37,6 +37,39 @@ fn zonk_runs_the_newest_blocks_and_stop_stops_them() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_open_project_stays_open_when_zonk_restarts() {
+    let mut browser = Browser::logged_in();
+    let id = browser.open_project("Restart", &started(&[light("light", "on")]));
+    browser.click("#run");
+    browser.wait_for_words("Keeping things on");
+    browser.restart_zonk();
+    browser.wait_for_words("I can't reach the Pi");
+    browser.wait_for("return !document.querySelector('[data-key=offline]')");
+    browser.run("await new Promise((done) => setTimeout(done, 500))");
+    let name = "return document.querySelector('#name').textContent";
+    assert_eq!(browser.run(name), "Restart");
+    assert_eq!(
+        browser.run("return document.querySelector('#notices').textContent"),
+        ""
+    );
+    // Nothing runs by itself, and the page can still change and run the project.
+    browser.wait_for("return document.querySelector('#stop').disabled");
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
+    browser.until("the change is saved", || {
+        browser.saved_text(&id).contains("off")
+    });
+    browser.click("#run");
+    browser.until("it runs", || {
+        browser
+            .board
+            .told()
+            .last()
+            .is_some_and(|last| last == "D16 off")
+    });
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_change_made_just_before_zonk_runs_too() {
     let browser = Browser::logged_in();
     browser.open_project("Quick", &started(&[light("light", "on")]));

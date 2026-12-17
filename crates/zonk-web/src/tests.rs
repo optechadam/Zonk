@@ -639,8 +639,14 @@ async fn a_live_page_sees_the_project_run() {
         }
     };
     let first = wait_for(None, &|_| true).await;
-    assert_eq!(first, json!({ "running": [], "project": null }));
+    assert_eq!(
+        first,
+        json!({ "running": [], "asked": null, "project": null })
+    );
+    let gone = wait_for(Some("gone"), &|seen| seen["asked"] == "gone").await;
+    assert_eq!(gone["project"], Json::Null);
     let before = wait_for(Some(&id), &|seen| !seen["project"].is_null()).await;
+    assert_eq!(before["asked"], json!(id));
     assert_eq!(before["project"]["editor"], "you");
     assert!(before["project"]["live"].is_null());
     bench
