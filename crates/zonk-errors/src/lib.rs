@@ -47,6 +47,12 @@ pub enum ZonkError {
         /// Failed readings in a row.
         misses: u32,
     },
+    /// The Pi was too busy to time a distance sensor's echoes.
+    #[error("sensor_too_late socket={socket}")]
+    SensorTooLate {
+        /// The name printed on the board.
+        socket: String,
+    },
     /// The analog and I2C sockets can't be reached.
     #[error("bus_unavailable detail={detail:?}")]
     BusUnavailable {
@@ -173,6 +179,9 @@ impl ZonkError {
             Self::SensorNoEcho { socket, .. } => {
                 format!("I can't hear the distance sensor on {socket}. Is it plugged in?")
             }
+            Self::SensorTooLate { socket } => format!(
+                "The Pi is too busy to measure distance on {socket}. Try stopping another project."
+            ),
             Self::BusUnavailable { .. } => {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
@@ -251,6 +260,7 @@ mod tests {
                 socket: socket(),
                 misses: 3,
             },
+            ZonkError::SensorTooLate { socket: socket() },
             ZonkError::BusUnavailable { detail: detail() },
             ZonkError::BadCommand {
                 detail: "Try: zonk test sockets".into(),

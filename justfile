@@ -21,5 +21,6 @@ build-pi:
 deny:
     cargo deny --locked check
 
+# Leaves out the code that only works with a real Pi: the pin and I2C calls, and `zonk test`
 coverage:
-    cargo llvm-cov nextest --profile ci --workspace --no-tests=pass
+    cargo llvm-cov nextest --profile ci --workspace --no-tests=pass --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk/src/hardware_test\.rs'

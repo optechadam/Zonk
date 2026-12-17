@@ -6,8 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zonk_board::{Board, Output, Place, Pull, Tone, Wire};
 use zonk_errors::ZonkError;
-use zonk_hat::{Bus, Buzzer, DistanceFilter, Echo, Gpio, Light, Ranger, Socket};
+use zonk_hat::{Bus, DistanceFilter, Echo, Hat};
 
 use crate::say;
 
@@ -35,11 +36,11 @@ const SONG: [(f64, f64); 11] = [
 /// Runs one check.
 pub fn run(words: &[&str]) -> Result<(), ZonkError> {
     match words {
-        ["light", socket] => light(socket.parse()?),
-        ["button", socket] => button(socket.parse()?),
-        ["tone", socket, hz] => tone(socket.parse()?, number(hz)?),
-        ["song", socket] => song(socket.parse()?),
-        ["distance", socket] => distance(socket.parse()?),
+        ["light", socket] => light(socket),
+        ["button", socket] => button(socket),
+        ["tone", socket, hz] => tone(socket, number(hz)?),
+        ["song", socket] => song(socket),
+        ["distance", socket] => distance(socket),
         ["analog", socket] => analog(socket),
         ["bus"] => bus(),
         _ => Err(ZonkError::BadCommand {
@@ -54,16 +55,23 @@ fn number(text: &str) -> Result<f64, ZonkError> {
     })
 }
 
-fn light(socket: Socket) -> Result<(), ZonkError> {
-    let mut light = Gpio::open()?.light(socket)?;
+fn place(socket: &str, wire: Wire) -> Place {
+    Place {
+        socket: socket.to_owned(),
+        wire,
+    }
+}
+
+fn light(socket: &str) -> Result<(), ZonkError> {
+    let mut light = Hat::open()?.output(&place(socket, Wire::First))?;
     say(&format!("The light on {socket} blinks 5 times."))?;
     for _ in 0..5 {
-        blink(&mut light)?;
+        blink(light.as_mut())?;
     }
     say("Done. The light should be off.")
 }
 
-fn blink(light: &mut Light) -> Result<(), ZonkError> {
+fn blink(light: &mut dyn Output) -> Result<(), ZonkError> {
     for on in [true, false] {
         light.set(on)?;
         thread::sleep(Duration::from_millis(400));
@@ -71,23 +79,33 @@ fn blink(light: &mut Light) -> Result<(), ZonkError> {
     Ok(())
 }
 
-fn button(socket: Socket) -> Result<(), ZonkError> {
-    let button = Gpio::open()?.button(socket)?;
+fn button(socket: &str) -> Result<(), ZonkError> {
+    let place = place(socket, Wire::Second);
+    let mut button = Hat::open()?.input(&place, Pull::Up, true)?;
+    let mut pressed = button.is_on()?;
     say(&format!(
-        "Pressed now: {}. Press the button on {socket}; you have 20 seconds.",
-        button.is_pressed()?
+        "Pressed now: {pressed}. Press the button on {socket}; you have 20 seconds."
     ))?;
     let end = Instant::now() + Duration::from_secs(20);
     let mut presses = 0_u32;
-    while let Some(pressed) = button.wait_change(end.saturating_duration_since(Instant::now()))? {
-        presses = presses.saturating_add(u32::from(pressed));
-        say(if pressed { "  pressed" } else { "  let go" })?;
+    while Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+        let now = button.is_on()?;
+        if now != pressed {
+            pressed = now;
+            presses = presses.saturating_add(u32::from(pressed));
+            say(if pressed { "  pressed" } else { "  let go" })?;
+        }
     }
     say(&format!("Done. I counted {presses} presses."))
 }
 
-fn tone(socket: Socket, hz: f64) -> Result<(), ZonkError> {
-    let buzzer = Buzzer::new(&Gpio::open()?, socket)?;
+fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {
+    Hat::open()?.tone(&place(socket, Wire::First))
+}
+
+fn tone(socket: &str, hz: f64) -> Result<(), ZonkError> {
+    let mut buzzer = buzzer(socket)?;
     buzzer.start(hz)?;
     thread::sleep(Duration::from_secs(1));
     let asked = Instant::now();
@@ -98,8 +116,8 @@ fn tone(socket: Socket, hz: f64) -> Result<(), ZonkError> {
     ))
 }
 
-fn song(socket: Socket) -> Result<(), ZonkError> {
-    let buzzer = Buzzer::new(&Gpio::open()?, socket)?;
+fn song(socket: &str) -> Result<(), ZonkError> {
+    let mut buzzer = buzzer(socket)?;
     let mut due = Instant::now();
     for (hz, seconds) in SONG {
         buzzer.start(hz)?;
@@ -114,9 +132,9 @@ fn song(socket: Socket) -> Result<(), ZonkError> {
     say("Done. That was Jingle Bells.")
 }
 
-fn distance(socket: Socket) -> Result<(), ZonkError> {
-    let mut ranger = Ranger::new(&Gpio::open()?, socket)?;
-    let mut filter = DistanceFilter::new(socket);
+fn distance(socket: &str) -> Result<(), ZonkError> {
+    let mut ranger = Hat::open()?.ranger(socket)?;
+    let mut filter = DistanceFilter::new(ranger.socket());
     let (mut no_answer, mut late) = (0_u32, 0_u32);
     for count in 0..PINGS {
         let echo = ranger.ping()?;
@@ -139,15 +157,16 @@ fn distance(socket: Socket) -> Result<(), ZonkError> {
 
 fn analog(socket: &str) -> Result<(), ZonkError> {
     let socket = socket.parse()?;
+    let mut bus = Bus::default();
     for _ in 0..20 {
-        say(&format!("  {:.1}%", Bus.level(socket)?))?;
+        say(&format!("  {:.1}%", bus.level(socket)?))?;
         thread::sleep(Duration::from_millis(250));
     }
     Ok(())
 }
 
 fn bus() -> Result<(), ZonkError> {
-    let found: Vec<String> = Bus
+    let found: Vec<String> = Bus::default()
         .scan()?
         .iter()
         .map(|address| format!("{address:#04x}"))

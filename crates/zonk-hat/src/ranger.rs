@@ -6,14 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpiocdev::{
-    line::{EdgeDetection, EdgeEvent, EdgeKind, Value},
-    request::Config,
-};
 use zonk_errors::ZonkError;
 
 use crate::{
-    gpio::{Gpio, Line, pin_error},
+    gpio::{Setup, Wired},
     socket::Socket,
 };
 
@@ -29,6 +25,8 @@ const WIDEST_GAP: Duration = Duration::from_micros(120);
 const WATCHED_PINGS: u32 = 50;
 const KEPT_READINGS: usize = 3;
 const MISSES_ALLOWED: u32 = 3;
+/// About three seconds of pings that were too late to time.
+const LATE_ALLOWED: u32 = 50;
 
 /// What came back from one ping.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,20 +39,26 @@ pub enum Echo {
     Late,
 }
 
-/// An ultrasonic ranger on a socket's first wire.
+/// An ultrasonic ranger.
 #[derive(Debug)]
 pub struct Ranger {
-    line: Line,
+    wired: Wired,
     watched_pings: u32,
 }
 
 impl Ranger {
-    /// Takes the socket. Leave at least 60 ms between pings.
-    pub fn new(gpio: &Gpio, socket: Socket) -> Result<Self, ZonkError> {
-        Ok(Self {
-            line: gpio.output(socket)?,
+    /// Leave at least 60 ms between pings.
+    pub(crate) const fn new(wired: Wired) -> Self {
+        Self {
+            wired,
             watched_pings: 0,
-        })
+        }
+    }
+
+    /// The socket it is plugged into.
+    #[must_use]
+    pub const fn socket(&self) -> Socket {
+        self.wired.socket
     }
 
     /// Sends one ping and waits for its echo, for up to 60 ms.
@@ -75,105 +79,36 @@ impl Ranger {
     }
 
     fn hear(&self) -> Result<Echo, ZonkError> {
-        self.listen(Some(EdgeDetection::BothEdges))?;
-        let Some(first) = self.next_edge(START_LIMIT)? else {
+        self.wired.change(Setup::Listen { edges: true })?;
+        let Some(first) = self.wired.next_edge(START_LIMIT)? else {
             return Ok(Echo::NoAnswer);
         };
-        if first.kind == EdgeKind::Falling {
+        if !first.rising {
             return Ok(Echo::Late);
         }
-        let end = self.next_edge(END_LIMIT)?;
-        Ok(echo_between(
-            first.timestamp_ns,
-            end.map(|edge| edge.timestamp_ns),
-        ))
+        let end = self.wired.next_edge(END_LIMIT)?;
+        Ok(echo_between(first.at_ns, end.map(|edge| edge.at_ns)))
     }
 
     fn watch(&self) -> Result<Echo, ZonkError> {
-        self.listen(None)?;
-        let Some(start) = self.wait_level(Value::Active, START_LIMIT)? else {
+        self.wired.change(Setup::Listen { edges: false })?;
+        let look = || self.wired.reads_on();
+        let Some(start) = watch_for(true, START_LIMIT, look, Instant::now)? else {
             return Ok(Echo::NoAnswer);
         };
-        let end = self.wait_level(Value::Inactive, END_LIMIT)?;
+        let end = watch_for(false, END_LIMIT, look, Instant::now)?;
         Ok(echo_watched(start, end))
     }
 
-    fn wait_level(&self, wanted: Value, limit: Duration) -> Result<Option<Seen>, ZonkError> {
-        let look = || {
-            self.line
-                .request
-                .lone_value()
-                .map_err(|error| self.failed(&error))
-        };
-        watch_for(wanted, limit, look, Instant::now)
-    }
-
     fn talk(&self) -> Result<(), ZonkError> {
-        let mut output = Config::default();
-        output
-            .with_line(self.line.socket.first_pin())
-            .as_output(Value::Inactive);
-        self.change(&output)?;
-        while self
-            .line
-            .request
-            .has_edge_event()
-            .map_err(|error| self.failed(&error))?
-        {
-            self.line
-                .request
-                .read_edge_event()
-                .map_err(|error| self.failed(&error))?;
-        }
-        self.level(Value::Active)?;
+        self.wired.change(Setup::Output)?;
+        while self.wired.next_edge(Duration::ZERO)?.is_some() {}
+        self.wired.turn(true)?;
         let end = Instant::now() + PING;
         while Instant::now() < end {
             spin_loop();
         }
-        self.level(Value::Inactive)
-    }
-
-    fn listen(&self, edges: Option<EdgeDetection>) -> Result<(), ZonkError> {
-        let mut input = Config::default();
-        input
-            .with_line(self.line.socket.first_pin())
-            .as_input()
-            .with_edge_detection(edges);
-        self.change(&input)
-    }
-
-    fn next_edge(&self, limit: Duration) -> Result<Option<EdgeEvent>, ZonkError> {
-        if !self
-            .line
-            .request
-            .wait_edge_event(limit)
-            .map_err(|error| self.failed(&error))?
-        {
-            return Ok(None);
-        }
-        self.line
-            .request
-            .read_edge_event()
-            .map(Some)
-            .map_err(|error| self.failed(&error))
-    }
-
-    fn change(&self, config: &Config) -> Result<(), ZonkError> {
-        self.line
-            .request
-            .reconfigure(config)
-            .map_err(|error| self.failed(&error))
-    }
-
-    fn level(&self, value: Value) -> Result<(), ZonkError> {
-        self.line
-            .request
-            .set_lone_value(value)
-            .map_err(|error| self.failed(&error))
-    }
-
-    fn failed(&self, error: &gpiocdev::Error) -> ZonkError {
-        pin_error(self.line.socket, error)
+        self.wired.turn(false)
     }
 }
 
@@ -194,9 +129,9 @@ impl Seen {
 
 /// Looks at the pin over and over until it reads `wanted`, or until `limit` has passed.
 fn watch_for(
-    wanted: Value,
+    wanted: bool,
     limit: Duration,
-    mut look: impl FnMut() -> Result<Value, ZonkError>,
+    mut look: impl FnMut() -> Result<bool, ZonkError>,
     mut now: impl FnMut() -> Instant,
 ) -> Result<Option<Seen>, ZonkError> {
     let begin = now();
@@ -250,6 +185,7 @@ pub struct DistanceFilter {
     socket: Socket,
     recent: VecDeque<f64>,
     misses: u32,
+    late: u32,
 }
 
 impl DistanceFilter {
@@ -260,27 +196,36 @@ impl DistanceFilter {
             socket,
             recent: VecDeque::new(),
             misses: 0,
+            late: 0,
         }
     }
 
-    /// Adds one echo. `None` until there is a reading, `SensorNoEcho` after three misses in a row.
+    /// Adds one echo. `None` until there is a reading. `SensorNoEcho` after three misses in a row,
+    /// or `SensorTooLate` after three seconds without one that could be timed.
     pub fn add(&mut self, echo: Echo) -> Result<Option<f64>, ZonkError> {
         match echo {
             Echo::Distance(cm) => {
                 self.misses = 0;
+                self.late = 0;
                 self.recent.push_back(cm);
                 if self.recent.len() > KEPT_READINGS {
                     self.recent.pop_front();
                 }
             }
             Echo::NoAnswer => self.misses = self.misses.saturating_add(1),
-            Echo::Late => {}
+            Echo::Late => self.late = self.late.saturating_add(1),
         }
         if self.misses >= MISSES_ALLOWED {
             self.recent.clear();
             return Err(ZonkError::SensorNoEcho {
                 socket: self.socket.to_string(),
                 misses: self.misses,
+            });
+        }
+        if self.late >= LATE_ALLOWED {
+            self.recent.clear();
+            return Err(ZonkError::SensorTooLate {
+                socket: self.socket.to_string(),
             });
         }
         Ok(self.median())
@@ -297,10 +242,59 @@ impl DistanceFilter {
 mod tests {
     use std::cell::Cell;
 
+    use zonk_board::Wire;
+
     use super::*;
+    use crate::{
+        gpio::Gpio,
+        testing::{FakePins, place},
+    };
 
     fn micros(length: u64) -> Echo {
         echo_between(1_000, Some(1_000 + length * 1_000))
+    }
+
+    fn ranger(pins: &FakePins) -> Ranger {
+        let gpio = Gpio::new(pins.clone());
+        Ranger::new(
+            gpio.open(&place("D22", Wire::First), Setup::Output)
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn a_ping_talks_then_listens_on_the_same_wire() {
+        let pins = FakePins::default();
+        pins.give_edges(&[Some((true, 100)), Some((false, 680))]);
+        assert_eq!(ranger(&pins).ping(), Ok(Echo::Distance(10.0)));
+        assert_eq!(
+            pins.log(),
+            ["22 Output", "22 Output", "22 Listen { edges: true }"]
+        );
+        assert!(!pins.level(22), "the ping was ended");
+    }
+
+    #[test]
+    fn a_ping_without_an_echo_is_no_answer_and_an_endless_echo_is_far() {
+        let pins = FakePins::default();
+        pins.give_edges(&[None, Some((true, 100)), None]);
+        let mut ranger = ranger(&pins);
+        assert_eq!(ranger.ping(), Ok(Echo::NoAnswer));
+        assert_eq!(ranger.ping(), Ok(Echo::Distance(350.0)));
+    }
+
+    #[test]
+    fn after_a_late_ping_the_pin_is_watched_for_a_while() {
+        let pins = FakePins::default();
+        pins.give_edges(&[Some((false, 680))]);
+        let mut ranger = ranger(&pins);
+        ranger.watched_pings = 0;
+        assert_eq!(ranger.ping(), Ok(Echo::Late));
+        assert_eq!(ranger.ping(), Ok(Echo::NoAnswer));
+        assert_eq!(pins.log().last().unwrap(), "22 Listen { edges: false }");
+        ranger.watched_pings = 0;
+        assert_eq!(ranger.ping(), Ok(Echo::NoAnswer));
+        assert_eq!(pins.log().last().unwrap(), "22 Listen { edges: true }");
     }
 
     #[test]
@@ -317,7 +311,7 @@ mod tests {
     }
 
     /// Runs `watch_for` on scripted looks: the pin's level, and the pause after reading it.
-    fn watch_script(looks: &[(Value, u64)], limit: Duration) -> Option<Seen> {
+    fn watch_script(looks: &[(bool, u64)], limit: Duration) -> Option<Seen> {
         let begin = Instant::now();
         let clock = Cell::new(0);
         let mut script = looks.iter();
@@ -327,43 +321,35 @@ mod tests {
             Ok(value)
         };
         let now = || begin + Duration::from_micros(clock.get());
-        watch_for(Value::Inactive, limit, look, now).unwrap()
+        watch_for(false, limit, look, now).unwrap()
     }
 
     #[test]
     fn a_change_seen_at_once_is_sharp() {
-        let looks = [(Value::Active, 3), (Value::Active, 3), (Value::Inactive, 3)];
+        let looks = [(true, 3), (true, 3), (false, 3)];
         assert!(watch_script(&looks, END_LIMIT).unwrap().sharp());
     }
 
     #[test]
     fn a_pause_right_after_a_look_is_not_sharp() {
-        let looks = [
-            (Value::Active, 3),
-            (Value::Active, 4_000),
-            (Value::Inactive, 3),
-        ];
+        let looks = [(true, 3), (true, 4_000), (false, 3)];
         assert!(!watch_script(&looks, END_LIMIT).unwrap().sharp());
     }
 
     #[test]
     fn a_pause_during_the_last_look_is_not_sharp() {
-        let looks = [(Value::Active, 3), (Value::Inactive, 4_000)];
+        let looks = [(true, 3), (false, 4_000)];
         assert!(!watch_script(&looks, END_LIMIT).unwrap().sharp());
     }
 
     #[test]
     fn a_change_before_the_first_look_is_not_sharp() {
-        assert!(
-            !watch_script(&[(Value::Inactive, 3)], END_LIMIT)
-                .unwrap()
-                .sharp()
-        );
+        assert!(!watch_script(&[(false, 3)], END_LIMIT).unwrap().sharp());
     }
 
     #[test]
     fn watching_gives_up_at_the_limit() {
-        let looks = [(Value::Active, 15_000); 3];
+        let looks = [(true, 15_000); 3];
         assert!(watch_script(&looks, END_LIMIT).is_none());
     }
 
@@ -421,8 +407,15 @@ mod tests {
     #[test]
     fn a_late_reading_is_not_a_miss() {
         let mut filter = DistanceFilter::new(Socket::D22);
-        for _ in 0..10 {
+        for _ in 1..LATE_ALLOWED {
             assert_eq!(filter.add(Echo::Late), Ok(None));
         }
+        let socket = "D22".into();
+        assert_eq!(
+            filter.add(Echo::Late),
+            Err(ZonkError::SensorTooLate { socket })
+        );
+        assert_eq!(filter.add(Echo::Distance(20.0)), Ok(Some(20.0)));
+        assert_eq!(filter.add(Echo::Late), Ok(Some(20.0)));
     }
 }
