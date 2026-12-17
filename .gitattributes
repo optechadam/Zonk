@@ -1,0 +1,2 @@
+# Unmodified upstream files: kept out of diffs and language statistics.
+web/vendor/** linguist-vendored -diff -text
