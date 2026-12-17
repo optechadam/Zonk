@@ -101,6 +101,9 @@ async function openProject(id, takeOver = false) {
   document.title = `${about.name} - Zonk`;
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
   at("undo").disabled = at("redo").disabled = !canChange;
+  // It is saved in the project, which an older Zonk can't change.
+  at("start-with-pi").disabled = about.read_only;
+  at("start-with-pi").setAttribute("aria-checked", about.start_with_pi);
   at("saved").textContent = canChange ? "" : "Only looking";
   if (about.read_only) {
     notice("read-only", "This project was made with a newer Zonk. You can look, but not change it.");
@@ -162,6 +165,7 @@ function leave(words) {
   at("name").textContent = "My projects";
   at("saved").textContent = "";
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = true;
+  at("start-with-pi").setAttribute("aria-checked", false);
   live.watch(null);
   blocks.load({}).then(() => blocks.setReadOnly(true));
   choose();
@@ -222,6 +226,17 @@ async function until(ready) {
   }
 }
 
+/** Switches whether the open project starts with the Pi, and says what that means. */
+async function switchStart() {
+  const on = at("start-with-pi").getAttribute("aria-checked") !== "true";
+  hide("start");
+  const { warning } = await post(project(open.id, "/start-with-pi"), { on });
+  at("start-with-pi").setAttribute("aria-checked", on);
+  if (!on) return;
+  notice("start", warning
+    ?? `${open.name} will start when the Pi turns on. I'll use the version you last ran with ZONK!, so press it again after you change your blocks.`);
+}
+
 const isActive = (now) => ["running", "keeping_on"].includes(now?.phase);
 
 function show(now) {
@@ -257,6 +272,7 @@ function show(now) {
     open.name = current.name;
     at("name").textContent = current.name;
   }
+  if (!busy) at("start-with-pi").setAttribute("aria-checked", current.start_with_pi);
   noticeOthers(current);
 }
 
@@ -386,6 +402,7 @@ async function start() {
   at("redo").addEventListener("click", () => blocks.redo());
   at("run").addEventListener("click", once(run));
   at("stop").addEventListener("click", once(() => post(`/api/runs/${seen.project.live.run}/stop`)));
+  at("start-with-pi").addEventListener("click", once(switchStart));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();

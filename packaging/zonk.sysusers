@@ -1,0 +1,4 @@
+# The user that Zonk runs as. The groups are the ones that may use the pins and I2C.
+u zonk - "Zonk" /var/lib/zonk
+m zonk gpio
+m zonk i2c

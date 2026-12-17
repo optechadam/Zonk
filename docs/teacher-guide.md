@@ -23,24 +23,36 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
 
 ## Before the first lesson
 
-Installing Zonk is done in a terminal for now. The steps will be added here with the first release.
+1. **Install Zonk.** This is done in a terminal for now. The Pi needs the 64-bit Raspberry Pi OS based on Debian 13. Copy the Zonk package to the Pi, and in the same folder run:
 
-1. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Students then open `http://zonk-07.local`.
-2. **Let students' computers in.** At first, only the Pi itself can open the editor, with no password. To open it from other computers, put this line in `/etc/zonk/zonk.toml` and restart Zonk:
+   ```sh
+   sudo apt install ./zonk_0.1.0_arm64.deb
+   ```
+
+   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. There is no package to download yet. It will come with the first release.
+2. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Turn the Pi off, put its SD card in any computer, and open `zonk/settings.toml`. Take away the `#` in front of the name and change it:
+
+   ```toml
+   name = "zonk-07"
+   ```
+
+   Once the Pi is on again, students open `http://zonk-07.local`.
+3. **Let students' computers in.** At first, only the Pi itself can open the editor, with no password. To open it from other computers, take away the `#` in front of this line in `/etc/zonk/zonk.toml` on the Pi:
 
    ```toml
    address = "0.0.0.0"
    ```
 
-3. **Decide on a class code.** Without one, anyone on your network can open, change and delete the projects on that Pi. To ask for a code, add a line like this to `zonk/settings.toml` on the SD card:
+   Then run `sudo systemctl restart zonk`.
+4. **Decide on a class code.** Without one, anyone on your network can open, change and delete the projects on that Pi. To ask for a code, use this line in `zonk/settings.toml` on the SD card:
 
    ```toml
    class_code = "rocket"
    ```
 
    It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password. To stop asking, take the line out.
-4. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
-5. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
+5. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
+6. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
 
 The Pi's name and class code are in a file on the SD card, `zonk/settings.toml`. If you forget a code, put the card in any computer and change it there. Whoever looks after the Pis can change other settings, such as the port, in `/etc/zonk/zonk.toml`.
 
@@ -96,7 +108,11 @@ Some things that can surprise students:
 
 Zonk saves as students work and keeps earlier copies, so closing the page or losing the network shouldn't cost them their project. Deleted projects can be brought back: Zonk keeps the last 20. Projects are stored on the Pi's SD card, so a lost or broken card loses them.
 
-Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. Check for these before passing a Pi to another student.
+Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. **My projects** shows which ones do. Check for these before passing a Pi to another student.
+
+If Zonk ends by surprise twice within a minute, it starts without those projects, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
+
+Removing Zonk with `sudo apt remove zonk` leaves the projects on the card, in `/var/lib/zonk`.
 
 ## Privacy
 

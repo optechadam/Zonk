@@ -12,7 +12,7 @@ Install [Rust](https://rustup.rs). The right version is picked up from `rust-too
 cargo install --locked just cargo-nextest cargo-deny cargo-shear cargo-llvm-cov
 ```
 
-You don't need a Raspberry Pi to build Zonk or run its tests. To build the program for one, install the `gcc-aarch64-linux-gnu` package and run `just build-pi`.
+You don't need a Raspberry Pi to build Zonk or run its tests. To build the program for one, install the `gcc-aarch64-linux-gnu` package and run `just build-pi`. On Debian or Ubuntu, `just package` puts it in a package that installs it on a Pi, in `target/package`. If you change anything in `packaging/`, run `just test-package` and try the package on a real Pi.
 
 To open the editor on your own computer, make a folder with this file in it:
 

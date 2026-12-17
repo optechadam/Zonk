@@ -22,6 +22,14 @@ test-doc:
 build-pi:
     cargo build --release --locked --target aarch64-unknown-linux-gnu -p zonk
 
+# Make the package that installs Zonk on a Pi, in target/package
+package: build-pi
+    packaging/build.sh target/aarch64-unknown-linux-gnu/release/zonk "$(cargo pkgid -p zonk | sed 's/.*[#@]//')" arm64 target/package
+
+# Checks the package and the service without installing them. Needs Debian or Ubuntu
+test-package:
+    packaging/test.sh
+
 deny:
     cargo deny --locked check
 

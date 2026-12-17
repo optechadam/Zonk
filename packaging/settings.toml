@@ -1,0 +1,8 @@
+# Zonk settings for teachers. To use one, take away the # in front of it and change the words
+# between the quotes. Then put the SD card back and turn the Pi on.
+
+# This Pi's name, with letters, numbers and dashes. Students then open http://zonk-07.local
+#name = "zonk-07"
+
+# What students type to open the editor. Without it, they don't have to type anything.
+#class_code = "rocket"

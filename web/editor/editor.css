@@ -22,6 +22,10 @@ a.z-btn{text-decoration:none}
 .z-btn:disabled{opacity:.5;cursor:default;transform:none}
 /* Dimmed dark fill would still look like something to press. */
 .z-stop:disabled{background:transparent;color:inherit;border-color:currentColor}
+.switch{display:flex;align-items:center;gap:var(--space-2);min-height:44px;padding:0 var(--space-2);border:0;background:transparent;color:var(--ink);font:600 16px/1.2 var(--font-display);cursor:pointer}
+.switch:disabled{opacity:.5;cursor:default}
+.switch svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2}
+.switch[aria-checked=false] path{display:none}
 .reading{margin-right:var(--space-3)}
 #readings{display:flex;flex-wrap:wrap}
 
@@ -73,10 +77,8 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolboxCategory{min-height:44px!important;display:flex;align-items:center}
 /* The switch lies over the end of the list of drawers. */
 .blocklyToolbox{min-width:140px;padding-bottom:60px!important}
-#keep-open{position:absolute;left:0;bottom:0;z-index:71;display:flex;align-items:center;gap:var(--space-2);width:140px;height:52px;padding:0 var(--space-2);border:0;border-top:2px solid var(--line);background:var(--surface-tint);color:var(--ink);font:600 16px/1.2 var(--font-display);cursor:pointer}
+#keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:52px;border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
-#keep-open svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:2}
-#keep-open[aria-checked=false] path{display:none}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}

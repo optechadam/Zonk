@@ -11,8 +11,10 @@ use std::{
 use serde::Serialize;
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
-use zonk_runner::{Live, Request, RunId, Runner, Running, StartedBy, StoppedBy};
-use zonk_store::{Kind, Project, Store};
+use zonk_runner::{
+    EventKind, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
+};
+use zonk_store::{Entry, Kind, Project, Stamp, Store};
 
 use crate::{
     answer::Failure,
@@ -52,7 +54,7 @@ pub struct App {
     pub(crate) runner: Runner,
     /// The answer to `/api/blocks`, which never changes while Zonk runs.
     pub(crate) blocks: String,
-    problems: Vec<ZonkError>,
+    problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
 }
 
@@ -108,17 +110,121 @@ impl App {
             blocks: editor_blocks(modules, &setup.sockets).to_string(),
             store: setup.store,
             runner: setup.runner,
-            problems,
+            problems: Mutex::new(problems),
             pages: Mutex::default(),
         })
     }
 
     /// What went wrong while starting, with the detail, because whoever reads it has to fix it.
     pub(crate) fn problems(&self) -> Vec<(String, String)> {
-        let problems = self.problems.iter();
+        let problems = lock(&self.problems);
         problems
+            .iter()
             .map(|problem| (problem.message(), problem.to_string()))
             .collect()
+    }
+
+    /// Starts every project that is set to run when the Pi turns on. The status page and the
+    /// project's log say why one doesn't.
+    pub fn start_projects(&self) {
+        for project in self.store.starting_with_pi() {
+            if let Err(reason) = self.start_last_run(&project.id) {
+                self.note_not_started(
+                    &project.id,
+                    ZonkError::NotStarted {
+                        project: project.name,
+                        reason: Box::new(reason),
+                    },
+                );
+            }
+        }
+    }
+
+    /// Says which projects would have started, because one of them may be what ended Zonk.
+    pub fn skip_projects(&self) {
+        let projects = self.store.starting_with_pi();
+        let names: Vec<&str> = projects.iter().map(|found| found.name.as_str()).collect();
+        let names = match &names[..] {
+            [] => return,
+            [first] => (*first).to_owned(),
+            [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        };
+        let skipped = ZonkError::StartsSkipped { projects: names };
+        tracing::warn!(error = %skipped, "starting without projects");
+        for project in &projects {
+            self.write_in_log(&project.id, &skipped);
+        }
+        lock(&self.problems).push(skipped);
+    }
+
+    fn note_not_started(&self, id: &str, error: ZonkError) {
+        tracing::warn!(%error, "a project didn't start with the Pi");
+        self.write_in_log(id, &error);
+        lock(&self.problems).push(error);
+    }
+
+    fn write_in_log(&self, id: &str, error: &ZonkError) {
+        let entry = Entry {
+            seconds: 0.0,
+            when: Stamp::now(),
+            kind: EventKind::Problem.name().into(),
+            text: error.message(),
+            detail: Some(error.to_string()),
+            block: None,
+        };
+        let written = self.store.log(id).and_then(|log| log.add(&[entry]));
+        if let Err(error) = written {
+            tracing::error!(%error, id, "a log couldn't be written");
+        }
+    }
+
+    fn start_last_run(&self, id: &str) -> Result<(), ZonkError> {
+        let ran = self.store.last_run(id)?;
+        self.start(id, &ran.name, ran.workspace.get(), StartedBy::Pi)
+            .map_err(|refused| refused.problem.error)?;
+        // Pages say so if the blocks have changed since.
+        if self.store.get(id)?.workspace.get() == ran.workspace.get() {
+            self.pages().ran.insert(id.to_owned(), ran.revision);
+        }
+        Ok(())
+    }
+
+    /// Switches "Run when the Pi turns on". Returns what may keep the project from starting.
+    pub(crate) fn set_start_with_pi(
+        &self,
+        id: &str,
+        on: bool,
+    ) -> Result<Option<ZonkError>, ZonkError> {
+        self.store.set_start_with_pi(id, on)?;
+        if !on {
+            return Ok(None);
+        }
+        let workspace = match self.store.last_run(id) {
+            Ok(ran) => ran.workspace,
+            Err(error) => return Ok(Some(error)),
+        };
+        let uses = |workspace: &RawValue| self.runner.uses(workspace.get()).unwrap_or_default();
+        let wanted = uses(&workspace);
+        for other in self.store.starting_with_pi() {
+            if other.id == id {
+                // Those after this one have to wait for it, not the other way around.
+                break;
+            }
+            let Ok(ran) = self.store.last_run(&other.id) else {
+                continue;
+            };
+            let taken = uses(&ran.workspace).into_iter();
+            let mut taken =
+                taken.filter(|lease| wanted.iter().any(|want| want.socket == lease.socket));
+            if let Some(lease) = taken.next() {
+                return Ok(Some(ZonkError::StartClash {
+                    project: other.name,
+                    module: lease.module,
+                    socket: lease.socket,
+                }));
+            }
+        }
+        Ok(None)
     }
 
     /// Opens a project in a page. Returns it, and whether the page may change it.
@@ -198,7 +304,8 @@ impl App {
     /// Runs the version that is on disk.
     pub(crate) fn run(&self, id: &str) -> Result<RunId, Failure> {
         let project = self.store.get(id)?;
-        let run = self.start(id, &project.name, project.workspace.get())?;
+        let workspace = project.workspace.get();
+        let run = self.start(id, &project.name, workspace, StartedBy::Zonk)?;
         self.pages().ran.insert(id.to_owned(), project.revision);
         // Its blocks run whether or not the copy can be kept, for example in a newer Zonk's file.
         if let Err(error) = self.store.mark_run(&project) {
@@ -231,7 +338,8 @@ impl App {
             "zonk_tunes": [{ "id": "tune", "name": "this tune", "notes": notes }],
         });
         let project = format!("{TUNE_PROJECT}{page}");
-        self.start(&project, "A tune", &workspace.to_string())
+        let workspace = workspace.to_string();
+        Ok(self.start(&project, "A tune", &workspace, StartedBy::Zonk)?)
     }
 
     /// Stops the tune that this page is trying out.
@@ -240,19 +348,28 @@ impl App {
         self.runner.stop_project(&project, StoppedBy::Stop)
     }
 
-    fn start(&self, project: &str, name: &str, workspace: &str) -> Result<RunId, Failure> {
+    fn start(
+        &self,
+        project: &str,
+        name: &str,
+        workspace: &str,
+        by: StartedBy,
+    ) -> Result<RunId, Refused> {
         let mut seed = [0; 8];
         getrandom::fill(&mut seed).map_err(|error| {
             tracing::error!(%error, "no random numbers");
-            ZonkError::RunBroke
+            Refused {
+                problem: ZonkError::RunBroke.into(),
+                holder: None,
+            }
         })?;
-        Ok(self.runner.start(Request {
+        self.runner.start(Request {
             project,
             name,
             workspace,
-            by: StartedBy::Zonk,
+            by,
             seed: u64::from_be_bytes(seed),
-        })?)
+        })
     }
 
     /// Stops a project if it is running, then moves it to the trash.
@@ -282,6 +399,12 @@ impl App {
             asked,
             project,
         }
+    }
+
+    /// Whether every running project is getting its turns.
+    #[must_use]
+    pub fn is_well(&self) -> bool {
+        self.runner.is_well()
     }
 
     /// Stops everything that runs, for when Zonk ends.
@@ -315,7 +438,7 @@ impl App {
     }
 
     fn pages(&self) -> MutexGuard<'_, Pages> {
-        self.pages.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.pages)
     }
 
     /// Pretends that a page went silent a while ago.
@@ -326,4 +449,8 @@ impl App {
             *heard = long_ago.unwrap_or(*heard);
         }
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

@@ -25,6 +25,9 @@ pub struct Project {
     /// Whether it runs when the Pi turns on.
     #[serde(default)]
     pub start_with_pi: bool,
+    /// Its place in the order that projects start in. The first one switched on comes first.
+    #[serde(default)]
+    pub start_place: u64,
     /// The checkpoint made when it was last run with ZONK!.
     #[serde(default)]
     pub last_run: Option<u64>,
@@ -46,6 +49,9 @@ pub struct Summary {
     pub revision: u64,
     /// Whether it runs when the Pi turns on.
     pub start_with_pi: bool,
+    /// Its place in the order that projects start in.
+    #[serde(skip)]
+    pub start_place: u64,
     /// The checkpoint made when it was last run with ZONK!.
     pub last_run: Option<u64>,
     /// When its blocks last changed.
@@ -63,6 +69,7 @@ impl Project {
             name: self.name.clone(),
             revision: self.revision,
             start_with_pi: self.start_with_pi,
+            start_place: self.start_place,
             last_run: self.last_run,
             changed: self.changed,
             read_only: self.format > FORMAT,

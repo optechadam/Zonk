@@ -30,14 +30,15 @@ export function chooseProject(current) {
     const list = make("ul", { class: "list" });
     const fill = async () => {
       const [projects, deleted] = await Promise.all([get("/api/projects"), get("/api/trash")]);
-      list.replaceChildren(...projects.map(({ id, name, changed }) =>
+      list.replaceChildren(...projects.map(({ id, name, changed, start_with_pi: starts }) =>
         make("li", {},
           make("button", {
             type: "button",
             class: "item",
             "aria-current": id === current ? "true" : null,
             onclick: () => close(id),
-          }, make("strong", {}, name), make("small", {}, id === current ? "Open now" : `Changed ${when(changed)}`)),
+          }, make("strong", {}, name), make("small", {}, id === current ? "Open now" : `Changed ${when(changed)}`),
+            starts ? make("small", {}, "Runs when the Pi turns on") : null),
           button("Rename", trying(problem, async () => {
             const words = await askFor(`Rename ${name}`, { value: name, done: "Rename it" });
             if (!words) return;

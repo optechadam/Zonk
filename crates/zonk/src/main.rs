@@ -1,9 +1,12 @@
 //! Zonk: block coding for real buttons, buzzers, lights and sensors.
 
 mod hardware_test;
+mod name;
 mod play;
 mod serve;
 mod settings;
+mod starts;
+mod systemd;
 
 use std::{
     env,
@@ -33,6 +36,7 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
         [] => say(&about()),
         ["all-off"] => Hat::open()?.all_off(),
         ["serve"] => serve::run(None),
+        ["set-name"] => name::run(),
         ["serve", settings] => serve::run(Some(settings)),
         ["run", file] => play::run(file),
         ["test", rest @ ..] => hardware_test::run(rest),

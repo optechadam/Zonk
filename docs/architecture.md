@@ -2,7 +2,7 @@
 
 How Zonk is built and why. Block choices and behavior are in [blocks.md](blocks.md).
 
-Status: second draft, revised after an adversarial review. The engine, module files, drivers for the first three modules and the web editor are built. Starting with the Pi and installing aren't. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
+Status: second draft, revised after an adversarial review. The engine, module files, drivers for the first three modules, the web editor, starting with the Pi and the package are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
 
 ## Goals and limits
 
@@ -195,7 +195,8 @@ Zonk always starts with the Pi. It then starts each project whose "Run when the 
 
 - It starts **the version last run with ZONK!**, not a half-finished edit. The editor says so beside the switch.
 - Projects take their leases in the order their switches were turned on. One that can't get its leases is skipped, and the status page and its log say why.
-- Turning the switch on warns if another switched-on project uses the same things.
+- Turning the switch on warns if a project that starts sooner uses the same things, or if this one was never run.
+- The projects start once the editor can be opened, so there is always a way to stop them.
 
 ## Never losing work
 
@@ -449,7 +450,7 @@ If the bus is stuck, digital sockets keep working and the message says "I can't 
 | A project's thread fails | The supervisor makes that project's outputs safe and reports it. Others continue |
 | A board thread fails | The process exits, so `zonk all-off` runs |
 | The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |
-| The program hangs | systemd's watchdog. Zonk answers it only if every thread has checked in |
+| The program hangs | systemd's watchdog. Zonk answers it only if every running project and the log writer have checked in. After 20 seconds without an answer it is ended and started again |
 
 On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run. This was seen on the Pi.
 
@@ -458,7 +459,8 @@ On Raspberry Pi's kernel a pin keeps its level after a program exits, so a kille
 A bad project or setting must never need a terminal to fix.
 
 - systemd always restarts Zonk.
-- After two failures within a minute, Zonk starts without any startup projects. The status page says so and which ones were running.
+- After two failures within a minute, Zonk starts without any startup projects. The status page says so and names them.
+- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
 - With a missing or broken settings file, Zonk uses the last good settings and shows what is wrong.
 
 ## Web
@@ -566,7 +568,10 @@ Who can open the editor is two separate choices:
 - Only the Pi itself can open the editor until `address` is changed. Students on other computers need `address = "0.0.0.0"`.
 - The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
-- A small setup step with root access applies the name and turns on I2C at boot. The main service has no root access.
+- A small setup step with root access, `zonk set-name`, applies the name before the network starts. The main service has no root access.
+- A name that a network can't use is left out, and the status page says so.
+- The package is built by `just package` from `packaging/`. It adds the program, both services, the `zonk` user and the two settings files, and turns on I2C the first time. Updating or removing it never touches projects or the teacher's settings.
+- On Raspberry Pi OS set up with cloud-init, `/etc/hosts` gets the old name back at each start. Only the Pi itself looks there, and all it does is make `sudo` print a warning.
 
 ## Testing
 
@@ -577,6 +582,7 @@ Who can open the editor is two separate choices:
 | Project store | Interrupted saves, full disk, two pages, going back |
 | Supervisor and web | Real server with the in-memory board: lease clashes, leases released after a failure, closing and reopening a page |
 | Editor | `just test-editor` drives a real Firefox against a real server with the in-memory board. It covers building, saving, losing the connection, missing modules, long stacks, two pages, running, tunes, and whether words can be read and buttons can be tapped in both themes |
+| Package and services | `just test-package` looks inside the package and has systemd check both services. Installing, updating, crashing, hanging and removing were tried by hand in a Debian 13 container |
 | Drivers | On the Pi, with `zonk test` and a person pressing, looking and listening |
 
 Only two files can't be tested without a Pi: `hardware.rs`, which makes the pin and I2C calls and decides nothing, and the `zonk test` commands. Coverage leaves them out.

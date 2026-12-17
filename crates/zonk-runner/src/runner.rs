@@ -7,7 +7,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zonk_board::Board;
@@ -24,6 +24,8 @@ use crate::{
 const MOST_RUNNING: usize = 8;
 /// Outputs confirm within half a second each. After this the thread itself must be stuck.
 const STOP_LIMIT: Duration = Duration::from_secs(5);
+/// A project shows what it does 10 times a second. After this long without it, it is stuck.
+const SILENT_LIMIT: Duration = Duration::from_secs(10);
 
 /// Runs projects on one board.
 pub struct Runner {
@@ -80,6 +82,8 @@ struct Active {
     uses: Vec<Lease>,
     stop: Sender<StoppedBy>,
     live: Live,
+    /// When its thread last showed something.
+    heard: Instant,
 }
 
 impl Runner {
@@ -121,15 +125,7 @@ impl Runner {
             .iter()
             .map(|device| self.name_of(&device.module))
             .collect();
-        let mut uses: Vec<Lease> = Vec::new();
-        for (device, name) in program.devices.iter().zip(&names) {
-            if !uses.iter().any(|lease| lease.socket == device.socket) {
-                uses.push(Lease {
-                    socket: device.socket.clone(),
-                    module: name.clone(),
-                });
-            }
-        }
+        let uses = self.leases(&program);
         let before = self.check_leases(request.project, &uses)?;
         if let Some(before) = before {
             self.stop(before, StoppedBy::Restart);
@@ -151,6 +147,7 @@ impl Runner {
                     uses,
                     stop,
                     live: Live::new(id),
+                    heard: Instant::now(),
                 },
             );
             id
@@ -190,6 +187,11 @@ impl Runner {
         Ok(id)
     }
 
+    /// What a project would use if it ran, without running it.
+    pub fn uses(&self, workspace: &str) -> Result<Vec<Lease>, Problem> {
+        Ok(self.leases(&Program::read(workspace, &self.catalog)?))
+    }
+
     /// Asks one run to stop. Does nothing if it has ended.
     pub fn stop(&self, run: RunId, by: StoppedBy) {
         if let Some(active) = self.shared.state().runs.get(&run) {
@@ -219,6 +221,19 @@ impl Runner {
         let _nothing_starts = lock(&self.starting);
         self.stop_everything(StoppedBy::Shutdown);
         self.wait_for_end(None)
+    }
+
+    /// Whether every running project was heard from lately. One that is stuck can't turn its
+    /// outputs off, so only ending the whole program helps.
+    #[must_use]
+    pub fn is_well(&self) -> bool {
+        self.is_well_at(Instant::now())
+    }
+
+    fn is_well_at(&self, now: Instant) -> bool {
+        let state = self.shared.state();
+        let mut runs = state.runs.values();
+        runs.all(|active| now.saturating_duration_since(active.heard) < SILENT_LIMIT)
     }
 
     /// Every project that is running, the first one started first.
@@ -255,6 +270,19 @@ impl Runner {
     /// Why nothing can run, if the board can't be reached.
     pub fn board_problem(&self) -> Option<&ZonkError> {
         self.board.as_ref().err()
+    }
+
+    fn leases(&self, program: &Program) -> Vec<Lease> {
+        let mut uses: Vec<Lease> = Vec::new();
+        for device in &program.devices {
+            if !uses.iter().any(|lease| lease.socket == device.socket) {
+                uses.push(Lease {
+                    socket: device.socket.clone(),
+                    module: self.name_of(&device.module),
+                });
+            }
+        }
+        uses
     }
 
     fn name_of(&self, module: &str) -> String {
@@ -350,6 +378,7 @@ impl Audience for ToPages<'_> {
     fn show(&self, change: &mut dyn FnMut(&mut Live)) {
         if let Some(active) = self.shared.state().runs.get_mut(&self.id) {
             change(&mut active.live);
+            active.heard = Instant::now();
         }
     }
 

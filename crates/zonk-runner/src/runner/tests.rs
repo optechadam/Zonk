@@ -253,3 +253,54 @@ fn without_a_board_starting_says_why() {
     assert_eq!(runner.board_problem(), Some(&missing));
     assert!(runner.stop_project("a", StoppedBy::Deleted).is_ok());
 }
+
+#[test]
+fn what_a_project_uses_is_known_without_running_it() {
+    let bench = bench();
+    let uses = bench.runner.uses(&started(&light("D16"))).unwrap();
+    assert_eq!(uses.len(), 1);
+    assert_eq!(
+        (uses[0].socket.as_str(), uses[0].module.as_str()),
+        ("D16", "LED button")
+    );
+    assert!(bench.runner.uses("{").is_err());
+    assert!(bench.runner.running().is_empty() && bench.board.taken().is_empty());
+}
+
+#[test]
+fn a_project_that_goes_silent_is_noticed() {
+    let bench = bench();
+    let later = || Instant::now() + SILENT_LIMIT;
+    assert!(bench.runner.is_well_at(later()));
+    bench.start("a", &started(FOREVER)).unwrap();
+    assert!(bench.runner.is_well());
+    assert!(!bench.runner.is_well_at(later()));
+    let first = bench
+        .runner
+        .shared
+        .state()
+        .runs
+        .values()
+        .next()
+        .unwrap()
+        .heard;
+    let began = Instant::now();
+    while bench
+        .runner
+        .shared
+        .state()
+        .runs
+        .values()
+        .next()
+        .unwrap()
+        .heard
+        == first
+    {
+        assert!(
+            began.elapsed() < Duration::from_secs(5),
+            "never heard again"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    bench.runner.shut_down().unwrap();
+}

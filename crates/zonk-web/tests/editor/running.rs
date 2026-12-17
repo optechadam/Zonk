@@ -192,3 +192,45 @@ fn the_status_page_stops_everything() {
     browser.wait_for_words("Nothing is running.");
     assert!(browser.board.taken().is_empty());
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_can_be_set_to_start_with_the_pi() {
+    const ON: &str =
+        "return document.querySelector('#start-with-pi').getAttribute('aria-checked') === 'true'";
+    let mut browser = Browser::logged_in();
+    browser.wait_for("return document.querySelector('#start-with-pi').disabled");
+    let blocks = started(&[light("light", "on"), wait("wait", 600.0)]);
+    let id = browser.open_project("Night light", &blocks);
+    browser.click("#start-with-pi");
+    browser.wait_for_words("Press ZONK! on this project once");
+    browser.wait_for(ON);
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    browser.click("#start-with-pi");
+    browser.until("it is off", || {
+        !browser.store.summary(&id).unwrap().start_with_pi
+    });
+    browser.click("#start-with-pi");
+    browser.wait_for_words("Night light will start when the Pi turns on.");
+    browser.take_picture("start-with-pi");
+    browser.click("#projects");
+    browser.wait_for_words("Runs when the Pi turns on");
+    browser.take_picture("start-with-pi-list");
+    browser.run("document.querySelector('dialog').close()");
+    // The page shows it running after the Pi was turned off and on.
+    browser.restart_zonk();
+    browser.wait_for(RUNNING);
+    browser.wait_for(ON);
+    // Another project that needs the same light finds out before the Pi is turned off.
+    browser.click("#stop");
+    browser.open_project("Doorbell", &blocks);
+    browser.wait_for(
+        "return document.querySelector('#start-with-pi').getAttribute('aria-checked') === 'false'",
+    );
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    browser.click("#start-with-pi");
+    browser.wait_for_words("Night light starts first and uses the LED button on D16.");
+    browser.take_picture("start-clash");
+}
