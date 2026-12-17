@@ -12,6 +12,10 @@ if (!hello.logged_in) location.replace("/");
 
 at("pi").textContent = hello.name;
 const status = await get("/api/status");
+at("reach").textContent = [
+  status.on_network ? "Anyone on the network can open Zonk" : "Only this computer can open Zonk",
+  status.class_code ? " with the class code." : ".",
+].join("");
 at("version").textContent = status.version;
 at("license").textContent = status.license;
 at("source").href = status.source;

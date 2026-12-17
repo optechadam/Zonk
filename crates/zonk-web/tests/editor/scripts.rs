@@ -1,12 +1,13 @@
 //! The page's scripts on their own, inside the browser.
 
 use serde_json::json;
+use zonk_web::Access;
 
 use crate::browser::Browser;
 
 fn page() -> Browser {
-    let browser = Browser::open(None, false);
-    browser.wait_for_words("class_code");
+    let browser = Browser::open(Access::Open, false);
+    browser.wait_for_words("Pick a project");
     browser
 }
 

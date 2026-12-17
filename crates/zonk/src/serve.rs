@@ -1,7 +1,7 @@
 //! `zonk serve`: puts the editor on the network and runs projects until it is told to stop.
 
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     path::Path,
     process,
     sync::{Arc, mpsc},
@@ -14,7 +14,7 @@ use zonk_hat::{Hat, Socket};
 use zonk_modules::Modules;
 use zonk_runner::Runner;
 use zonk_store::Store;
-use zonk_web::{App, Recorder, Setup, record};
+use zonk_web::{Access, App, Recorder, Setup, record};
 
 use crate::{
     say,
@@ -46,10 +46,20 @@ pub fn run(settings: Option<&str>) -> Result<(), ZonkError> {
         // The system's log has it too, so it doesn't matter if this can't be shown.
         tracing::info!(%address, "the editor is ready");
         drop(say(&format!(
-            "The editor is ready on port {}. Press Ctrl+C to stop.",
-            address.port()
+            "The editor is ready on port {}. Press Ctrl+C to stop.\n{}",
+            address.port(),
+            who_can_reach(address.ip()),
         )));
     })
+}
+
+/// Says who can open the editor, because by default other computers can't.
+const fn who_can_reach(address: IpAddr) -> &'static str {
+    if address.is_loopback() {
+        "Only this computer can open it. To let others in, set address = \"0.0.0.0\" in zonk.toml."
+    } else {
+        "Other computers on the network can open it."
+    }
 }
 
 /// Serves the editor for one board until `stopped`.
@@ -91,9 +101,13 @@ fn app(
     sockets: Vec<String>,
     store: Arc<Store>,
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
-    let (teacher, settings_problem) = Teacher::read(machine);
+    let (teacher, access, settings_problem) = Teacher::read(machine);
     let (files, mut problems) = module_files(machine);
     problems.extend(settings_problem);
+    let on_network = !machine.address.is_loopback();
+    if on_network && access == Access::Open {
+        tracing::warn!("anyone on the network can use the editor, because there is no class code");
+    }
     for problem in &problems {
         tracing::warn!(%problem, "found while starting");
     }
@@ -104,7 +118,8 @@ fn app(
     })?;
     let setup = Setup {
         name: teacher.name(),
-        class_code: teacher.class_code,
+        access,
+        on_network,
         runner: Runner::new(board, Modules::read(&files, &sockets), &sockets, events),
         sockets,
         store,
@@ -116,7 +131,7 @@ fn app(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, net::IpAddr, thread};
+    use std::{fs, thread};
 
     use zonk_board::MemoryBoard;
 
@@ -149,10 +164,18 @@ mod tests {
             .call()
             .unwrap();
         let hello = hello.into_body().read_to_string().unwrap();
-        assert!(hello.contains("\"class_code_set\":true"), "{hello}");
+        assert!(hello.contains("\"logged_in\":false"), "{hello}");
         stop.send(()).unwrap();
         assert_eq!(server.join().unwrap(), Ok(()));
         assert!(folder.path().join("data/projects").is_dir());
+    }
+
+    #[test]
+    fn it_says_who_can_open_the_editor() {
+        let only_here = who_can_reach(IpAddr::from([127, 0, 0, 1]));
+        assert!(only_here.starts_with("Only this computer"));
+        let network = who_can_reach(IpAddr::from([0, 0, 0, 0]));
+        assert!(network.starts_with("Other computers"));
     }
 
     #[test]

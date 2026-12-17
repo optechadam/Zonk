@@ -18,7 +18,7 @@ Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You 
 
 2. **Turn on the Pi.**
 3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
-4. **Type the class code** your teacher gives you.
+4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
 5. **Press Pick a project**, then **New project**, and give it a name.
 
 You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.

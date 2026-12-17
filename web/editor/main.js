@@ -327,7 +327,7 @@ async function openTune(field, id) {
 // Starting the page
 
 /** Asks for the class code until it is right. */
-function logIn({ name, class_code_set: isSet }) {
+function logIn({ name, locked }) {
   const problem = make("p", { class: "problem", role: "alert" });
   const input = make("input", { id: "code", autocomplete: "off", autocapitalize: "none", autofocus: true });
   const form = make("form", {
@@ -344,12 +344,12 @@ function logIn({ name, class_code_set: isSet }) {
   }, make("label", { for: "code" }, "Class code"), input, problem,
     make("button", { class: "z-btn z-stop" }, "Go"));
   const explain = make("div", {},
-    make("p", {}, "This Pi doesn't have a class code yet, so nobody can use it."),
-    make("p", {}, "Teachers: turn the Pi off, put its SD card in a computer, and open the file zonk/settings.toml. Add a line like this one, then put the card back:"),
+    make("p", {}, "I can't read this Pi's settings, so I'm locked."),
+    make("p", {}, "Teachers: turn the Pi off, put its SD card in a computer, and open the file zonk/settings.toml. Look for a mistake in it, then put the card back. The class code should look like this:"),
     make("code", {}, 'class_code = "pick your own"'));
   document.body.replaceChildren(make("main", { class: "welcome z-card" },
     make("img", { src: "/brand/zonk-logo.svg", alt: "Zonk", class: "logo", width: 200 }),
-    make("h1", {}, name), isSet ? form : explain));
+    make("h1", {}, name), locked ? explain : form));
   input.focus();
 }
 

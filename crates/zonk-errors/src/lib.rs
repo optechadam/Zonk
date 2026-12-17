@@ -208,9 +208,9 @@ pub enum ZonkError {
     /// A running project stopped because of a bug in Zonk.
     #[error("run_broke")]
     RunBroke,
-    /// The Pi has no class code yet.
-    #[error("no_class_code")]
-    NoClassCode,
+    /// The settings can't be read, so nobody knows whether there is a class code.
+    #[error("class_code_unknown")]
+    ClassCodeUnknown,
     /// The class code was wrong.
     #[error("wrong_code")]
     WrongCode,
@@ -378,8 +378,9 @@ impl ZonkError {
                 "Something inside me broke, so I stopped this project. Press ZONK! to try again."
                     .into()
             }
-            Self::NoClassCode => {
-                "This Pi doesn't have a class code yet. Ask your teacher to set one.".into()
+            Self::ClassCodeUnknown => {
+                "I can't read this Pi's settings, so I'm locked. Ask your teacher to fix them."
+                    .into()
             }
             Self::WrongCode => "That isn't the class code. Check it and try again.".into(),
             Self::TooManyGuesses { seconds } => {
@@ -485,7 +486,7 @@ mod tests {
             },
             ZonkError::TooManyRunning { most: 8 },
             ZonkError::RunBroke,
-            ZonkError::NoClassCode,
+            ZonkError::ClassCodeUnknown,
             ZonkError::WrongCode,
             ZonkError::TooManyGuesses { seconds: 30 },
             ZonkError::NotLoggedIn,

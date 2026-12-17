@@ -20,10 +20,20 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 /// More addresses than a classroom has, but not enough to fill the memory.
 const MOST_GUESSERS: usize = 1_000;
 
+/// Who may use the editor, out of everyone who can reach it.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Access {
+    /// Everyone. There is no class code.
+    Open,
+    /// Only people who type this class code.
+    Code(String),
+    /// Nobody, because the settings that say it can't be read.
+    Locked,
+}
+
 /// Checks class codes and the cookies that a right one earns.
 pub struct ClassCode {
-    /// `None` until a teacher sets one.
-    code: Option<String>,
+    access: Access,
     secret: [u8; 64],
     guesses: Mutex<BTreeMap<IpAddr, Guesses>>,
 }
@@ -41,25 +51,37 @@ impl fmt::Debug for ClassCode {
 }
 
 impl ClassCode {
-    /// Uses this code. An empty one counts as none.
+    /// An empty code counts as none.
     #[must_use]
-    pub fn new(code: Option<String>, secret: [u8; 64]) -> Self {
-        let code = code.map(|code| tidy(&code)).filter(|code| !code.is_empty());
+    pub fn new(access: Access, secret: [u8; 64]) -> Self {
+        let access = match access {
+            Access::Code(code) if tidy(&code).is_empty() => Access::Open,
+            Access::Code(code) => Access::Code(tidy(&code)),
+            other => other,
+        };
         Self {
-            code,
+            access,
             secret,
             guesses: Mutex::default(),
         }
     }
 
-    /// Whether a code has been set.
-    pub(crate) const fn is_set(&self) -> bool {
-        self.code.is_some()
+    pub(crate) const fn access(&self) -> &Access {
+        &self.access
     }
 
     /// The cookie for someone who typed the right code.
     pub(crate) fn log_in(&self, from: IpAddr, guess: &str) -> Result<String, ZonkError> {
-        let code = self.code.as_deref().ok_or(ZonkError::NoClassCode)?;
+        let code = match &self.access {
+            Access::Code(code) => code,
+            Access::Locked => return Err(ZonkError::ClassCodeUnknown),
+            // Only a page from before the code was taken away asks. Refreshing it helps.
+            Access::Open => {
+                return Err(ZonkError::BadRequest {
+                    detail: "there is no class code".into(),
+                });
+            }
+        };
         let now = Instant::now();
         let mut guesses = self.guesses.lock().unwrap_or_else(PoisonError::into_inner);
         let before = guesses.get(&from).copied();
@@ -97,10 +119,12 @@ impl ClassCode {
         Err(ZonkError::WrongCode)
     }
 
-    /// Whether a `Cookie` header has the right cookie in it. Changing the code ends old ones.
+    /// Whether someone with this `Cookie` header may come in. Changing the code ends old cookies.
     pub(crate) fn allows(&self, cookies: &str) -> bool {
-        let Some(code) = &self.code else {
-            return false;
+        let code = match &self.access {
+            Access::Open => return true,
+            Access::Locked => return false,
+            Access::Code(code) => code,
         };
         let mut pairs = cookies
             .split(';')
@@ -176,7 +200,7 @@ mod tests {
     const THERE: IpAddr = IpAddr::V4(Ipv4Addr::UNSPECIFIED);
 
     fn code(code: &str) -> ClassCode {
-        ClassCode::new(Some(code.into()), [7; 64])
+        ClassCode::new(Access::Code(code.into()), [7; 64])
     }
 
     fn cookie(set: &str) -> &str {
@@ -191,7 +215,7 @@ mod tests {
         let cookies = format!("other=1; {}", cookie(&set));
         assert!(code("blue rocket").allows(&cookies));
         assert!(!code("red rocket").allows(&cookies));
-        let other_pi = ClassCode::new(Some("blue rocket".into()), [8; 64]);
+        let other_pi = ClassCode::new(Access::Code("blue rocket".into()), [8; 64]);
         assert!(!other_pi.allows(&cookies));
     }
 
@@ -247,12 +271,21 @@ mod tests {
     }
 
     #[test]
-    fn without_a_code_nobody_gets_in() {
-        for class in [ClassCode::new(None, [7; 64]), code("  ")] {
-            assert!(!class.is_set());
-            assert_eq!(class.log_in(HERE, ""), Err(ZonkError::NoClassCode));
-            assert!(!class.allows("zonk="));
+    fn without_a_code_everyone_gets_in() {
+        for class in [ClassCode::new(Access::Open, [7; 64]), code("  ")] {
+            assert!(class.allows("") && class.allows("zonk=12"));
+            let asked = class.log_in(HERE, "rocket");
+            assert!(matches!(asked, Err(ZonkError::BadRequest { .. })));
         }
+    }
+
+    #[test]
+    fn nobody_gets_in_when_the_settings_cannot_be_read() {
+        let class = ClassCode::new(Access::Locked, [7; 64]);
+        assert_eq!(class.log_in(HERE, ""), Err(ZonkError::ClassCodeUnknown));
+        assert!(!class.allows("") && !class.allows("zonk="));
+        let right = code("rocket").log_in(HERE, "rocket").unwrap();
+        assert!(!class.allows(cookie(&right)));
         assert_eq!(format!("{:?}", code("rocket")), "ClassCode(hidden)");
     }
 

@@ -10,7 +10,7 @@ use axum::{
 };
 use zonk_errors::ZonkError;
 
-use crate::{answer::Failure, app::App, files};
+use crate::{answer::Failure, app::App, class_code::Access, files};
 
 /// What a page can ask for without the class code.
 const OPEN_TO_ALL: [&str; 2] = ["/api/hello", "/api/login"];
@@ -76,17 +76,21 @@ fn check_code(app: &App, path: &str, headers: &HeaderMap) -> Result<(), ZonkErro
     if !path.starts_with("/api/") || OPEN_TO_ALL.contains(&path) {
         return Ok(());
     }
-    if !app.class_code.is_set() {
-        return Err(ZonkError::NoClassCode);
-    }
-    let mut cookies = headers.get_all(header::COOKIE).iter();
-    let allowed = cookies.any(|cookie| {
-        let cookie = cookie.to_str().ok();
-        cookie.is_some_and(|cookie| app.class_code.allows(cookie))
-    });
-    if allowed {
+    if is_allowed(app, headers) {
         Ok(())
+    } else if *app.class_code.access() == Access::Locked {
+        Err(ZonkError::ClassCodeUnknown)
     } else {
         Err(ZonkError::NotLoggedIn)
     }
+}
+
+/// Whether a request comes from someone who may use the editor.
+pub(crate) fn is_allowed(app: &App, headers: &HeaderMap) -> bool {
+    let cookies: Vec<&str> = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|cookies| cookies.to_str().ok())
+        .collect();
+    app.class_code.allows(&cookies.join("; "))
 }

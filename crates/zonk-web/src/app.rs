@@ -17,7 +17,7 @@ use zonk_store::{Kind, Project, Store};
 use crate::{
     answer::Failure,
     blocks::editor_blocks,
-    class_code::{ClassCode, read_secret},
+    class_code::{Access, ClassCode, read_secret},
 };
 
 /// A page that hasn't been heard from for this long no longer holds its project.
@@ -29,8 +29,10 @@ const TUNE_PROJECT: &str = "tune:";
 pub struct Setup {
     /// This Pi's name on the network.
     pub name: String,
-    /// The class code, if the teacher set one.
-    pub class_code: Option<String>,
+    /// Who may use the editor.
+    pub access: Access,
+    /// Whether other computers can reach it, for the status page.
+    pub on_network: bool,
     /// The sockets on the board.
     pub sockets: Vec<String>,
     /// Where projects are kept.
@@ -45,6 +47,7 @@ pub struct Setup {
 pub struct App {
     pub(crate) name: String,
     pub(crate) class_code: ClassCode,
+    pub(crate) on_network: bool,
     pub(crate) store: Arc<Store>,
     pub(crate) runner: Runner,
     /// The answer to `/api/blocks`, which never changes while Zonk runs.
@@ -100,7 +103,8 @@ impl App {
         problems.extend(setup.store.problems());
         Ok(Self {
             name: setup.name,
-            class_code: ClassCode::new(setup.class_code, read_secret(folder)?),
+            class_code: ClassCode::new(setup.access, read_secret(folder)?),
+            on_network: setup.on_network,
             blocks: editor_blocks(modules, &setup.sockets).to_string(),
             store: setup.store,
             runner: setup.runner,

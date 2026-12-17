@@ -18,6 +18,8 @@ use zonk_store::{Entry, Kind};
 use crate::{
     answer::{Answer, Body, Failure, answer},
     app::App,
+    class_code::Access,
+    guard::is_allowed,
     live,
 };
 
@@ -72,13 +74,10 @@ async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
 }
 
 async fn hello(State(app): Shared, headers: HeaderMap) -> Answer {
-    let cookies = headers
-        .get(header::COOKIE)
-        .and_then(|value| value.to_str().ok());
     answer(&json!({
         "name": app.name,
-        "class_code_set": app.class_code.is_set(),
-        "logged_in": cookies.is_some_and(|cookies| app.class_code.allows(cookies)),
+        "locked": *app.class_code.access() == Access::Locked,
+        "logged_in": is_allowed(&app, &headers),
     }))
 }
 
@@ -111,6 +110,8 @@ async fn status(State(app): Shared) -> Answer {
         "version": env!("CARGO_PKG_VERSION"),
         "source": env!("CARGO_PKG_REPOSITORY"),
         "license": env!("CARGO_PKG_LICENSE"),
+        "on_network": app.on_network,
+        "class_code": matches!(app.class_code.access(), Access::Code(_)),
         "problems": problems,
     }))
 }

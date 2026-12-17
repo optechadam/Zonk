@@ -14,7 +14,7 @@ In the military, when a leader yells "Zonk!" during physical training, everyone 
 
 ## How it will work
 
-1. The Pi serves the editor as a web page. Open it from any computer on the classroom network.
+1. The Pi serves the editor as a web page. Open it on the Pi, or let other computers on your network in, with or without a class code.
 2. Snap blocks together and press ZONK!. Your project runs on the Pi, not in the browser.
 3. Turn on "Run when the Pi turns on" and a saved project starts by itself, with no screen or browser.
 

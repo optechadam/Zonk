@@ -525,13 +525,25 @@ Block positions, sizes and outlines were identical with and without the fix at 1
 
 The threat is a curious student on the classroom network, not a determined attacker.
 
-- Each Pi has its own class code. Wrong guesses are slowed down. Until a code is set, the page only explains how to set one.
+Who can open the editor is two separate choices:
+
+| `address` in `zonk.toml` | `class_code` in `settings.toml` | Who gets in |
+|---|---|---|
+| Left out | Left out | Only someone at the Pi. This is the default |
+| `"0.0.0.0"` | Left out | Anyone on the network |
+| `"0.0.0.0"` | Set | Anyone on the network who knows the code |
+
+- Opening a Pi to the network is always a choice someone made. The status page and Zonk's first lines say who can reach it.
+- Wrong guesses at the class code are slowed down.
+- If the teacher's settings can't be read, the last good ones are used. If there never were good ones, the Pi is locked and the page says what to fix, because the unreadable file may ask for a class code.
+- `Host` and `Origin` are checked with or without a class code, so another website open in the same browser can't reach Zonk.
 - The cookie is `HttpOnly` and `SameSite=Strict`.
 - `Host` must be an IP address, the Pi's name, or that name with a number the network added. `Origin` must match `Host`, for WebSockets too. The referrer policy is `same-origin`: `no-referrer` would also hide the origin of a closing page's goodbye, which would then be refused.
 - Content security policy: everything from this Pi only; scripts limited to our files plus a hash for the import map; inline styles allowed, because Blockly needs them.
 - Names, messages and log text are always inserted as text, never as HTML.
 - The service runs as its own user with access to GPIO, I2C and its data folder only.
 - **Accepted risk:** traffic isn't encrypted, so someone capturing it could read the class code.
+- **Accepted risk:** on the network without a class code, anyone there can change, run and delete projects.
 
 | Limit | Value |
 |---|---|
@@ -546,8 +558,9 @@ The threat is a curious student on the classroom network, not a determined attac
 ## Setup and settings
 
 - Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`, or the Pi's IP address if the school blocks such names.
-- `zonk/settings.toml` on the boot partition holds the Pi's name and class code, so a teacher can set or recover them by putting the SD card in any computer.
+- `zonk/settings.toml` on the boot partition holds the Pi's name and, if wanted, a class code, so a teacher can set or recover them by putting the SD card in any computer.
 - `/etc/zonk/zonk.toml` holds everything else: port, network address, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
+- Only the Pi itself can open the editor until `address` is changed. Students on other computers need `address = "0.0.0.0"`.
 - The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access applies the name and turns on I2C at boot. The main service has no root access.

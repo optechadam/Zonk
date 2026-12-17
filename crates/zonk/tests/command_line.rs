@@ -81,6 +81,30 @@ fn serve_opens_the_editor_until_it_is_stopped() {
 }
 
 #[test]
+fn serve_says_that_only_this_computer_can_open_the_editor() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = folder.path().join("zonk.toml");
+    let text = format!(
+        "port = 0\ndata_folder = {0:?}\nteacher_folder = {0:?}\n",
+        folder.path()
+    );
+    fs::write(&settings, text).unwrap();
+    let mut program = Command::new(env!("CARGO_BIN_EXE_zonk"))
+        .arg("serve")
+        .arg(&settings)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let lines = BufReader::new(program.stdout.take().unwrap()).lines();
+    let found = lines
+        .map_while(Result::ok)
+        .find(|line| line.contains("can open it"));
+    program.kill().unwrap();
+    program.wait().unwrap();
+    assert!(found.unwrap().starts_with("Only this computer"));
+}
+
+#[test]
 fn serve_explains_settings_it_cannot_read() {
     let output = zonk(&["serve", "no-such-settings.toml"]).unwrap();
     assert_eq!(output.status.code(), Some(1));

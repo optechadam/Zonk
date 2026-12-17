@@ -16,7 +16,7 @@ use zonk_board::{Board, MemoryBoard};
 use zonk_modules::Modules;
 use zonk_runner::Runner;
 use zonk_store::Store;
-use zonk_web::{App, Setup, record, serve};
+use zonk_web::{Access, App, Setup, record, serve};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -25,7 +25,7 @@ pub struct Browser {
     pub board: MemoryBoard,
     pub store: Arc<Store>,
     server: Server,
-    class_code: Option<String>,
+    access: Access,
     driver: Child,
     session: String,
     pub folder: tempfile::TempDir,
@@ -39,18 +39,18 @@ impl Browser {
 
     /// The same, for someone who uses dark mode.
     pub fn logged_in_with(dark: bool) -> Self {
-        let browser = Self::open(Some("rocket"), dark);
+        let browser = Self::open(Access::Code("rocket".into()), dark);
         browser.wait_for("return !!document.querySelector('#code')");
         browser.type_in("#code", "rocket\u{e007}");
         browser.wait_for("return document.querySelector('#projects')?.disabled === false");
         browser
     }
 
-    pub fn open(class_code: Option<&str>, dark: bool) -> Self {
+    pub fn open(access: Access, dark: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
-        let server = Server::start(&board, &store, folder.path(), class_code, 0);
+        let server = Server::start(&board, &store, folder.path(), access.clone(), 0);
         let port = free_port();
         let program = env::var("GECKODRIVER").unwrap_or_else(|_| "geckodriver".into());
         let driver = Command::new(program)
@@ -63,7 +63,7 @@ impl Browser {
             board,
             store,
             server,
-            class_code: class_code.map(String::from),
+            access,
             driver,
             session: format!("http://127.0.0.1:{port}/session"),
             folder,
@@ -283,8 +283,8 @@ impl Browser {
     pub fn restart_zonk(&mut self) {
         let port = self.server.address.port();
         self.server.stop();
-        let (folder, code) = (self.folder.path(), self.class_code.as_deref());
-        self.server = Server::start(&self.board, &self.store, folder, code, port);
+        let (folder, access) = (self.folder.path(), self.access.clone());
+        self.server = Server::start(&self.board, &self.store, folder, access, port);
     }
 
     /// Makes the page think that the Pi can't be reached, until it is loaded again.
@@ -393,7 +393,7 @@ impl Server {
         board: &MemoryBoard,
         store: &Arc<Store>,
         folder: &Path,
-        class_code: Option<&str>,
+        access: Access,
         port: u16,
     ) -> Self {
         let sockets = board.digital_sockets();
@@ -402,7 +402,8 @@ impl Server {
         let modules = Modules::read(&[], &sockets);
         let setup = Setup {
             name: "zonk-07".into(),
-            class_code: class_code.map(String::from),
+            access,
+            on_network: false,
             runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
             sockets,
             store: Arc::clone(store),

@@ -12,7 +12,7 @@ mod recorder;
 mod server;
 
 pub use app::{App, Setup};
-pub use class_code::write_private;
+pub use class_code::{Access, write_private};
 pub use recorder::{Recorder, record};
 pub use server::{router, serve};
 

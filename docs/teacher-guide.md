@@ -26,9 +26,21 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
 Installing Zonk is done in a terminal for now. The steps will be added here with the first release.
 
 1. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Students then open `http://zonk-07.local`.
-2. **Set a class code.** Students type it to open the editor. Until there is one, the page only shows how to set it. It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password.
-3. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
-4. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
+2. **Let students' computers in.** At first, only the Pi itself can open the editor, with no password. To open it from other computers, put this line in `/etc/zonk/zonk.toml` and restart Zonk:
+
+   ```toml
+   address = "0.0.0.0"
+   ```
+
+3. **Decide on a class code.** Without one, anyone on your network can open, change and delete the projects on that Pi. To ask for a code, add a line like this to `zonk/settings.toml` on the SD card:
+
+   ```toml
+   class_code = "rocket"
+   ```
+
+   It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password. To stop asking, take the line out.
+4. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
+5. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
 
 The Pi's name and class code are in a file on the SD card, `zonk/settings.toml`. If you forget a code, put the card in any computer and change it there. Whoever looks after the Pis can change other settings, such as the port, in `/etc/zonk/zonk.toml`.
 

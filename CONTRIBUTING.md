@@ -14,19 +14,12 @@ cargo install --locked just cargo-nextest cargo-deny cargo-shear cargo-llvm-cov
 
 You don't need a Raspberry Pi to build Zonk or run its tests. To build the program for one, install the `gcc-aarch64-linux-gnu` package and run `just build-pi`.
 
-To open the editor on your own computer, make a folder with these two files:
+To open the editor on your own computer, make a folder with this file in it:
 
 ```toml
 # zonk.toml
 port = 8080
-address = "127.0.0.1"
 data_folder = "data"
-teacher_folder = "."
-```
-
-```toml
-# settings.toml
-class_code = "rocket"
 ```
 
 In that folder, run `cargo run --manifest-path <path to Zonk>/Cargo.toml -p zonk -- serve zonk.toml`, then open `http://127.0.0.1:8080`. You can build and save projects. Running them needs a Pi, and the page will say so.

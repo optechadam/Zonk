@@ -20,7 +20,7 @@ use zonk_modules::Modules;
 use zonk_runner::Runner;
 use zonk_store::Store;
 
-use crate::{App, Recorder, Setup, record, router, serve};
+use crate::{Access, App, Recorder, Setup, record, router, serve};
 
 const HOST: &str = "zonk-07.local";
 
@@ -52,7 +52,7 @@ impl Reply {
     }
 }
 
-fn app(class_code: Option<&str>) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
+fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
     let folder = tempfile::tempdir().unwrap();
     let board = MemoryBoard::new();
     let sockets = board.digital_sockets();
@@ -63,7 +63,8 @@ fn app(class_code: Option<&str>) -> (tempfile::TempDir, MemoryBoard, Arc<App>, R
     let modules = Modules::read(&[bad], &sockets);
     let setup = Setup {
         name: "zonk-07".into(),
-        class_code: class_code.map(String::from),
+        access,
+        on_network: false,
         runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
         sockets,
         store,
@@ -74,7 +75,7 @@ fn app(class_code: Option<&str>) -> (tempfile::TempDir, MemoryBoard, Arc<App>, R
 }
 
 async fn bench() -> Bench {
-    let (folder, board, app, recorder) = app(Some("rocket"));
+    let (folder, board, app, recorder) = app(Access::Code("rocket".into()));
     let mut bench = Bench {
         _folder: folder,
         board,
@@ -193,14 +194,39 @@ async fn only_someone_with_the_class_code_gets_in() {
 }
 
 #[tokio::test]
-async fn without_a_class_code_the_page_only_explains() {
-    let (_folder, _board, app, _recorder) = app(None);
+async fn a_locked_pi_only_explains() {
+    let (_folder, _board, app, _recorder) = app(Access::Locked);
     let router = router(app);
     for (path, status) in [("/", 200), ("/api/hello", 200), ("/api/projects", 403)] {
         let asked = request(Method::GET, path, String::new());
         let reply = router.clone().oneshot(asked).await.unwrap();
         assert_eq!(reply.status().as_u16(), status, "{path}");
     }
+}
+
+#[tokio::test]
+async fn without_a_class_code_only_this_pis_own_pages_get_in() {
+    let (folder, board, app, recorder) = app(Access::Open);
+    let bench = Bench {
+        _folder: folder,
+        board,
+        router: router(Arc::clone(&app)),
+        app,
+        cookie: String::new(),
+        _recorder: recorder,
+    };
+    assert_eq!(bench.get("/api/hello").await.json()["logged_in"], true);
+    assert_eq!(bench.get("/api/projects").await.code(), "ok");
+    let status = bench.get("/api/status").await.json();
+    assert_eq!(
+        (&status["on_network"], &status["class_code"]),
+        (&json!(false), &json!(false))
+    );
+    // A page from another website, open in the same browser, still can't do anything.
+    let mut asked = request(Method::POST, "/api/stop-everything", "{}".into());
+    let evil = "http://evil.example".parse().unwrap();
+    asked.headers_mut().insert("origin", evil);
+    assert_eq!(bench.send(asked).await.status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
@@ -674,7 +700,7 @@ async fn a_live_page_sees_the_project_run() {
 
 #[tokio::test]
 async fn a_port_in_use_is_explained() {
-    let (_folder, _board, app, _recorder) = app(None);
+    let (_folder, _board, app, _recorder) = app(Access::Open);
     let here = IpAddr::V4(Ipv4Addr::LOCALHOST);
     let taken = std::net::TcpListener::bind((here, 0)).unwrap();
     let port = taken.local_addr().unwrap().port();

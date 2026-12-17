@@ -10,6 +10,7 @@ use std::{
 
 use serde::Deserialize;
 use zonk_errors::ZonkError;
+use zonk_web::Access;
 
 const MACHINE_FILE: &str = "/etc/zonk/zonk.toml";
 const HOSTNAME_FILE: &str = "/etc/hostname";
@@ -22,7 +23,8 @@ const COPY: &str = "last-settings.toml";
 pub struct Machine {
     /// The port the editor is on.
     pub port: u16,
-    /// The network address it listens on.
+    /// The network address it listens on. Only this Pi can open the editor unless this is changed,
+    /// to `0.0.0.0` for every network it is on.
     pub address: IpAddr,
     /// Where projects are kept.
     pub data_folder: PathBuf,
@@ -34,7 +36,7 @@ impl Default for Machine {
     fn default() -> Self {
         Self {
             port: 80,
-            address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            address: IpAddr::V4(Ipv4Addr::LOCALHOST),
             data_folder: "/var/lib/zonk".into(),
             teacher_folder: "/boot/firmware/zonk".into(),
         }
@@ -47,7 +49,7 @@ impl Default for Machine {
 pub struct Teacher {
     /// The Pi's name on the network. Without one, the system's own name is used.
     pub name: Option<String>,
-    /// What students type to open the editor.
+    /// What students type to open the editor. Without one, nobody has to type anything.
     pub class_code: Option<String>,
 }
 
@@ -67,27 +69,47 @@ impl Machine {
 }
 
 impl Teacher {
-    /// Reads the teacher's settings. If they can't be used, the last ones that could are, along
-    /// with what is wrong.
-    pub fn read(machine: &Machine) -> (Self, Option<ZonkError>) {
+    /// Reads the teacher's settings, and who they let in. If they can't be used, the last ones
+    /// that could are, along with what is wrong.
+    ///
+    /// A Pi that never had settings is open to everyone who can reach it. With settings that were
+    /// never readable it stays locked, because they may ask for a class code.
+    pub fn read(machine: &Machine) -> (Self, Access, Option<ZonkError>) {
         let file = machine.teacher_folder.join("settings.toml");
         let copy = machine.data_folder.join(COPY);
-        let text = fs::read_to_string(&file).map_err(|error| bad(&file, &error));
+        let text = fs::read_to_string(&file);
+        let is_missing = matches!(&text, Err(error) if error.kind() == ErrorKind::NotFound);
+        let text = text.map_err(|error| bad(&file, &error));
         let read = text.and_then(|text| {
-            let teacher = toml::from_str(&text).map_err(|error| bad(&file, &error))?;
+            let teacher: Self = toml::from_str(&text).map_err(|error| bad(&file, &error))?;
             Ok((text, teacher))
         });
         match read {
             Ok((text, teacher)) => {
                 let kept = zonk_web::write_private(&copy, text.as_bytes());
-                (teacher, kept.err().map(|error| bad(&copy, &error)))
+                let access = teacher.access();
+                (teacher, access, kept.err().map(|error| bad(&copy, &error)))
             }
             Err(error) => {
-                let last = fs::read_to_string(&copy).ok();
-                let last = last.and_then(|text| toml::from_str(&text).ok());
-                (last.unwrap_or_default(), Some(error))
+                let last = fs::read_to_string(&copy);
+                let is_new = matches!(&last, Err(error) if error.kind() == ErrorKind::NotFound);
+                let last = last
+                    .ok()
+                    .and_then(|text| toml::from_str::<Self>(&text).ok());
+                match last {
+                    Some(last) => {
+                        let access = last.access();
+                        (last, access, Some(error))
+                    }
+                    None if is_missing && is_new => (Self::default(), Access::Open, None),
+                    None => (Self::default(), Access::Locked, Some(error)),
+                }
             }
         }
+    }
+
+    fn access(&self) -> Access {
+        self.class_code.clone().map_or(Access::Open, Access::Code)
     }
 
     /// The Pi's name on the network.
@@ -150,11 +172,11 @@ mod tests {
     fn machine_settings_have_defaults_for_what_is_left_out() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("zonk.toml");
-        fs::write(&file, "port = 8080\naddress = \"127.0.0.1\"\n").unwrap();
+        fs::write(&file, "port = 8080\naddress = \"0.0.0.0\"\n").unwrap();
         let machine = Machine::read(file.to_str()).unwrap();
         assert_eq!(
             (machine.port, machine.address.to_string().as_str()),
-            (8080, "127.0.0.1")
+            (8080, "0.0.0.0")
         );
         assert_eq!(machine.data_folder, Path::new("/var/lib/zonk"));
         for mistake in ["prot = 80", "port = 99999", "port ="] {
@@ -172,15 +194,50 @@ mod tests {
     fn broken_teacher_settings_leave_the_last_good_ones_in_use() {
         let (_folder, machine) = machine();
         let file = machine.teacher_folder.join("settings.toml");
-        let (none, problem) = Teacher::read(&machine);
-        assert!(none.class_code.is_none() && problem.is_some());
         fs::write(&file, "name = \"zonk-07\"\nclass_code = \"rocket\"\n").unwrap();
-        let (good, problem) = Teacher::read(&machine);
+        let rocket = Access::Code("rocket".into());
+        let (good, access, problem) = Teacher::read(&machine);
         assert_eq!((good.name().as_str(), problem), ("zonk-07", None));
+        assert!(access == rocket);
         fs::write(&file, "class_code = rocket").unwrap();
-        let (last, problem) = Teacher::read(&machine);
-        assert_eq!(last.class_code.as_deref(), Some("rocket"));
+        let (last, access, problem) = Teacher::read(&machine);
+        assert_eq!(last.name(), "zonk-07");
+        assert!(access == rocket);
         assert!(matches!(problem, Some(ZonkError::BadSettings { .. })));
+        // A card that can't be read for once doesn't take the class code away either.
+        fs::remove_file(&file).unwrap();
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == rocket && problem.is_some());
+        // Taking the line out does.
+        fs::write(&file, "name = \"zonk-07\"").unwrap();
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == Access::Open && problem.is_none());
+    }
+
+    #[test]
+    fn without_settings_there_is_no_class_code() {
+        let (_folder, machine) = machine();
+        let (teacher, access, problem) = Teacher::read(&machine);
+        assert!(teacher == Teacher::default() && access == Access::Open);
+        assert_eq!(problem, None);
+    }
+
+    #[test]
+    fn settings_that_were_never_readable_keep_zonk_locked() {
+        let (_folder, machine) = machine();
+        let file = machine.teacher_folder.join("settings.toml");
+        fs::write(&file, "class_code = rocket").unwrap();
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == Access::Locked && problem.is_some());
+        fs::remove_file(&file).unwrap();
+        fs::write(machine.data_folder.join(COPY), "not = [toml").unwrap();
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == Access::Locked && problem.is_some());
+    }
+
+    #[test]
+    fn only_this_pi_can_open_the_editor_unless_settings_say_so() {
+        assert!(Machine::default().address.is_loopback());
     }
 
     #[test]

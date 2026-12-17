@@ -3,13 +3,14 @@
 use std::{fs, time::Instant};
 
 use serde_json::{Value as Json, json};
+use zonk_web::Access;
 
 use crate::{browser::Browser, light, started, wait};
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_class_code_opens_the_editor() {
-    let browser = Browser::open(Some("rocket"), false);
+    let browser = Browser::open(Access::Code("rocket".into()), false);
     browser.wait_for_words("zonk-07");
     browser.type_in("#code", "banana\u{e007}");
     browser.wait_for_words("isn't the class code");
@@ -20,10 +21,22 @@ fn the_class_code_opens_the_editor() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn without_a_class_code_the_page_says_how_to_set_one() {
-    let browser = Browser::open(None, false);
-    browser.wait_for_words("class_code = \"pick your own\"");
-    browser.take_picture("no-code");
+fn without_a_class_code_the_editor_just_opens() {
+    let browser = Browser::open(Access::Open, false);
+    browser.wait_for_words("Pick a project");
+    browser.open_project("Open", &started(&[light("light", "on")]));
+    browser.click("#run");
+    browser.until("the light is told", || !browser.board.told().is_empty());
+    browser.go("/status");
+    browser.wait_for_words("Only this computer can open Zonk.");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_locked_pi_says_what_to_fix() {
+    let browser = Browser::open(Access::Locked, false);
+    browser.wait_for_words("zonk/settings.toml");
+    browser.take_picture("locked");
     assert_eq!(
         browser.run("return document.querySelectorAll('input').length"),
         0

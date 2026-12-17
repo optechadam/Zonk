@@ -59,7 +59,7 @@ impl IntoResponse for Failure {
 fn status(error: &ZonkError) -> StatusCode {
     match error {
         ZonkError::NotLoggedIn | ZonkError::WrongCode => StatusCode::UNAUTHORIZED,
-        ZonkError::NoClassCode => StatusCode::FORBIDDEN,
+        ZonkError::ClassCodeUnknown => StatusCode::FORBIDDEN,
         ZonkError::TooManyGuesses { .. } => StatusCode::TOO_MANY_REQUESTS,
         ZonkError::ProjectMissing | ZonkError::CheckpointMissing => StatusCode::NOT_FOUND,
         ZonkError::ProjectChanged
