@@ -53,6 +53,14 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
+    /// A module file has a mistake in it.
+    #[error("bad_module file={file:?} detail={detail:?}")]
+    BadModule {
+        /// The file's name.
+        file: String,
+        /// What to fix.
+        detail: String,
+    },
     /// A saved project is damaged.
     #[error("project_unreadable detail={detail:?}")]
     ProjectUnreadable {
@@ -169,6 +177,9 @@ impl ZonkError {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
             }
+            Self::BadModule { file, .. } => {
+                format!("I can't read the module file {file}. Ask your teacher to check it.")
+            }
             Self::ProjectUnreadable { .. } => {
                 "I can't read this project. Try going back to an earlier copy.".into()
             }
@@ -246,6 +257,10 @@ mod tests {
             },
             ZonkError::PrintFailed { detail: detail() },
             ZonkError::ProjectUnreadable { detail: detail() },
+            ZonkError::BadModule {
+                file: "lamp.toml".into(),
+                detail: detail(),
+            },
             ZonkError::ProjectTooBig { detail: detail() },
             ZonkError::StackTooLong { most: 500 },
             ZonkError::NothingToStart,

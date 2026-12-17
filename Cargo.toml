@@ -10,6 +10,8 @@ repository = "https://github.com/optechadam/Zonk"
 publish = false
 
 [workspace.dependencies]
+zonk-board = { path = "crates/zonk-board" }
+zonk-engine = { path = "crates/zonk-engine" }
 zonk-errors = { path = "crates/zonk-errors" }
 zonk-hat = { path = "crates/zonk-hat" }
 
@@ -18,6 +20,7 @@ i2cdev = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 thiserror = "2"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

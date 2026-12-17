@@ -1,0 +1,18 @@
+[package]
+name = "zonk-board"
+description = "What a board with sockets can do, whichever board it is"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# A board in memory, for other crates' tests.
+memory = []
+
+[dependencies]
+zonk-errors.workspace = true

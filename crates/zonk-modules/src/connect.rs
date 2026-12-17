@@ -1,0 +1,198 @@
+//! Connects the parts a project uses to a board, so the engine can use them by number.
+
+use zonk_board::{Board, Distance, Input, Output, Place, Tone};
+use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
+use zonk_errors::ZonkError;
+
+use crate::file::{Modules, Signal};
+
+/// A project's devices, ready to use. Dropping it turns them off and frees their sockets.
+pub struct Connected(Vec<Part>);
+
+struct Part {
+    socket: String,
+    kind: Kind,
+}
+
+enum Kind {
+    Output(Box<dyn Output>),
+    Input(Box<dyn Input>),
+    Tone(Box<dyn Tone>),
+    Distance(Box<dyn Distance>),
+}
+
+impl Connected {
+    /// Takes everything the project uses. If one thing can't be taken, none are kept.
+    pub fn new(
+        devices: &[Device],
+        modules: &Modules,
+        board: &dyn Board,
+    ) -> Result<Self, ZonkError> {
+        let parts = devices.iter().map(|device| {
+            let signal = modules
+                .signal(&device.module, &device.signal)
+                .ok_or_else(|| wrong_part(&device.socket))?;
+            let place = |wire| Place {
+                socket: device.socket.clone(),
+                wire,
+            };
+            Ok(Part {
+                socket: device.socket.clone(),
+                kind: match signal {
+                    Signal::Output(wire) => Kind::Output(board.output(&place(wire))?),
+                    Signal::Input { wire, pull, invert } => {
+                        Kind::Input(board.input(&place(wire), pull, invert)?)
+                    }
+                    Signal::Tone(wire) => Kind::Tone(board.tone(&place(wire))?),
+                    Signal::PulseEcho(wire) => Kind::Distance(board.distance(&place(wire))?),
+                },
+            })
+        });
+        parts.collect::<Result<_, _>>().map(Self)
+    }
+
+    fn part(&mut self, device: DeviceId) -> Result<&mut Part, ZonkError> {
+        self.0.get_mut(device).ok_or_else(|| wrong_part("?"))
+    }
+}
+
+impl Devices for Connected {
+    fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError> {
+        let part = self.part(device)?;
+        match (&mut part.kind, act) {
+            (Kind::Output(output), Act::Light(on)) => output.set(on),
+            (Kind::Tone(tone), Act::Tone(hz)) => tone.start(hz),
+            (Kind::Tone(tone), Act::Silence) => tone.quiet(),
+            _ => Err(wrong_part(&part.socket)),
+        }
+    }
+
+    fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError> {
+        let part = self.part(device)?;
+        match &mut part.kind {
+            Kind::Input(input) => input.is_on().map(Reading::On),
+            Kind::Distance(distance) => Ok(distance
+                .latest()?
+                .map_or(Reading::NotReady, Reading::Distance)),
+            Kind::Output(_) | Kind::Tone(_) => Err(wrong_part(&part.socket)),
+        }
+    }
+
+    fn all_safe(&mut self) -> Result<(), ZonkError> {
+        let mut result = Ok(());
+        for part in &mut self.0 {
+            let done = match &mut part.kind {
+                Kind::Output(output) => output.set(false),
+                Kind::Tone(tone) => tone.stop(),
+                Kind::Input(_) | Kind::Distance(_) => Ok(()),
+            };
+            let socket = &part.socket;
+            result = result.and(done.map_err(|_cause| ZonkError::OutputNotSafe {
+                socket: socket.clone(),
+            }));
+        }
+        result
+    }
+}
+
+/// The engine and the module files disagree, which only a bug in Zonk can cause.
+fn wrong_part(socket: &str) -> ZonkError {
+    ZonkError::PinFailed {
+        socket: socket.to_owned(),
+        detail: "no such part, or it can't do that".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_board::MemoryBoard;
+
+    use super::*;
+
+    const LIGHT: DeviceId = 0;
+    const BUTTON: DeviceId = 1;
+    const BUZZER: DeviceId = 2;
+    const RANGER: DeviceId = 3;
+
+    fn devices() -> Vec<Device> {
+        [
+            ("led_button", "light", "D16"),
+            ("led_button", "button", "D16"),
+            ("buzzer", "sound", "D5"),
+            ("distance", "echo", "D22"),
+        ]
+        .map(|(module, signal, socket)| Device {
+            module: module.into(),
+            signal: signal.into(),
+            socket: socket.into(),
+        })
+        .to_vec()
+    }
+
+    fn connect(board: &MemoryBoard) -> Result<Connected, ZonkError> {
+        let modules = Modules::read(&[], &board.digital_sockets());
+        Connected::new(&devices(), &modules, board)
+    }
+
+    #[test]
+    fn each_part_does_its_own_job() {
+        let board = MemoryBoard::new();
+        let mut connected = connect(&board).unwrap();
+        connected.act(LIGHT, Act::Light(true)).unwrap();
+        connected.act(BUZZER, Act::Tone(440.0)).unwrap();
+        connected.act(BUZZER, Act::Silence).unwrap();
+        assert_eq!(board.told(), ["D16 on", "D5 440", "D5 quiet"]);
+        assert_eq!(connected.read(BUTTON), Ok(Reading::On(false)));
+        assert_eq!(connected.read(RANGER), Ok(Reading::NotReady));
+        board.press("D16", true);
+        board.set_distance("D22", Ok(Some(42.0)));
+        assert_eq!(connected.read(BUTTON), Ok(Reading::On(true)));
+        assert_eq!(connected.read(RANGER), Ok(Reading::Distance(42.0)));
+    }
+
+    #[test]
+    fn a_part_refuses_what_it_cannot_do() {
+        let mut connected = connect(&MemoryBoard::new()).unwrap();
+        assert!(connected.act(LIGHT, Act::Tone(440.0)).is_err());
+        assert!(connected.act(RANGER, Act::Light(true)).is_err());
+        assert!(connected.read(BUZZER).is_err());
+        assert!(connected.read(9).is_err());
+        let unknown = Device {
+            module: "car".into(),
+            signal: "horn".into(),
+            socket: "D5".into(),
+        };
+        assert!(Connected::new(&[unknown], &Modules::default(), &MemoryBoard::new()).is_err());
+    }
+
+    #[test]
+    fn it_is_all_or_nothing_and_frees_its_sockets() {
+        let board = MemoryBoard::new();
+        let first = connect(&board).unwrap();
+        assert_eq!(board.taken().len(), 4);
+        assert!(matches!(connect(&board), Err(ZonkError::SocketBusy { .. })));
+        assert_eq!(board.taken().len(), 4);
+        drop(first);
+        board.break_socket("D22");
+        assert!(connect(&board).is_err());
+        assert!(
+            board.taken().is_empty(),
+            "the ones before D22 were given back"
+        );
+    }
+
+    #[test]
+    fn making_safe_tries_everything_and_names_what_failed() {
+        let board = MemoryBoard::new();
+        let mut connected = connect(&board).unwrap();
+        connected.all_safe().unwrap();
+        assert_eq!(board.told(), ["D16 off", "D5 stopped"]);
+        board.break_socket("D16");
+        let failed = ZonkError::OutputNotSafe {
+            socket: "D16".into(),
+        };
+        assert_eq!(connected.all_safe(), Err(failed));
+        assert_eq!(board.told().last().unwrap(), "D5 stopped");
+        assert_eq!(board.told().len(), 3);
+    }
+}
