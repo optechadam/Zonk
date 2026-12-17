@@ -1,0 +1,213 @@
+//! What all scripts of one project share, and the devices they act on.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use zonk_errors::ZonkError;
+
+use crate::{
+    program::{DeviceId, Problem},
+    random::Random,
+    value::Value,
+};
+
+/// Time is divided into ticks. Sensors are looked at, and the step limit starts again, each tick.
+pub(crate) const TICK: Duration = Duration::from_millis(10);
+const STEPS_PER_TICK: u32 = 2_000;
+const LONGEST_LINE: usize = 200;
+const LINES_PER_SECOND: u32 = 10;
+
+/// What an output should do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Act {
+    /// Turns on or off.
+    Light(bool),
+    /// Makes a tone, in hertz, until told otherwise.
+    Tone(f64),
+    /// Makes no sound.
+    Silence,
+}
+
+/// What a sensor says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Reading {
+    /// It hasn't answered for the first time yet.
+    NotReady,
+    /// On or pressed.
+    On(bool),
+    /// A distance in centimeters.
+    Distance(f64),
+}
+
+/// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).
+pub trait Devices {
+    /// Changes an output. Must not wait.
+    fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError>;
+    /// The newest reading. Must not wait. A sensor that never gets ready must end in an error.
+    fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
+    /// Turns every output off, and waits until that is certain.
+    fn all_safe(&mut self) -> Result<(), ZonkError>;
+}
+
+/// Something to tell the kid or write in the log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Report {
+    /// A "write in the log" block.
+    Wrote(String),
+    /// Lines were left out, because there were too many in one second.
+    LinesSkipped,
+    /// A script stopped, or a sensor event stopped working.
+    Problem(Problem),
+    /// A lost sensor answers again.
+    SensorBack(DeviceId),
+}
+
+/// An output that is on, and how to turn it off.
+#[derive(Debug, Clone, Copy)]
+struct Output {
+    use_number: u64,
+    off: Act,
+}
+
+/// A light or sound that a script turned on for a while.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Use {
+    device: DeviceId,
+    number: u64,
+}
+
+#[derive(Debug)]
+pub(crate) struct World {
+    pub(crate) now: Duration,
+    pub(crate) tick: u128,
+    pub(crate) steps_left: u32,
+    pub(crate) variables: Vec<Value>,
+    pub(crate) timer_start: Duration,
+    pub(crate) beats_per_minute: f64,
+    pub(crate) morse_dot: f64,
+    pub(crate) random: Random,
+    pub(crate) reports: Vec<Report>,
+    on: BTreeMap<DeviceId, Output>,
+    uses: u64,
+    lines_second: u64,
+    lines: u32,
+}
+
+impl World {
+    pub(crate) fn new(variables: usize, seed: u64) -> Self {
+        Self {
+            now: Duration::ZERO,
+            tick: 0,
+            steps_left: STEPS_PER_TICK,
+            variables: vec![Value::Number(0.0); variables],
+            timer_start: Duration::ZERO,
+            beats_per_minute: 120.0,
+            morse_dot: 0.15,
+            random: Random::new(seed),
+            reports: Vec::new(),
+            on: BTreeMap::new(),
+            uses: 0,
+            lines_second: 0,
+            lines: 0,
+        }
+    }
+
+    /// Moves the clock. Returns whether a new tick began.
+    pub(crate) fn set_time(&mut self, now: Duration) -> bool {
+        self.now = self.now.max(now);
+        let tick = self.now.as_nanos() / TICK.as_nanos();
+        let new = tick != self.tick;
+        if new {
+            self.tick = tick;
+            self.steps_left = STEPS_PER_TICK;
+        }
+        new
+    }
+
+    /// When the next tick begins.
+    pub(crate) fn next_tick(&self) -> Duration {
+        let into = self.now.as_nanos() % TICK.as_nanos();
+        let into = Duration::from_nanos(u64::try_from(into).unwrap_or(0));
+        self.now.saturating_sub(into).saturating_add(TICK)
+    }
+
+    pub(crate) const fn spend(&mut self, steps: u32) {
+        self.steps_left = self.steps_left.saturating_sub(steps);
+    }
+
+    /// Turns something on. It stays on until it is turned off, replaced or ended.
+    pub(crate) fn turn_on(
+        &mut self,
+        devices: &mut dyn Devices,
+        device: DeviceId,
+        act: Act,
+    ) -> Result<Use, ZonkError> {
+        let off = match act {
+            Act::Light(_) => Act::Light(false),
+            Act::Tone(_) | Act::Silence => Act::Silence,
+        };
+        self.uses = self.uses.saturating_add(1);
+        let number = self.uses;
+        self.on.insert(
+            device,
+            Output {
+                use_number: number,
+                off,
+            },
+        );
+        devices.act(device, act)?;
+        Ok(Use { device, number })
+    }
+
+    pub(crate) fn turn_off(
+        &mut self,
+        devices: &mut dyn Devices,
+        device: DeviceId,
+        off: Act,
+    ) -> Result<(), ZonkError> {
+        devices.act(device, off)?;
+        self.on.remove(&device);
+        Ok(())
+    }
+
+    /// Ends one use of an output, unless something newer is using it.
+    pub(crate) fn end(&mut self, devices: &mut dyn Devices, used: Use) -> Result<(), ZonkError> {
+        match self.on.get(&used.device) {
+            Some(output) if output.use_number == used.number => {
+                let off = output.off;
+                self.turn_off(devices, used.device, off)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn anything_on(&self) -> bool {
+        !self.on.is_empty()
+    }
+
+    pub(crate) fn all_off(&mut self) {
+        self.on.clear();
+    }
+
+    /// Says once that a sensor answers again, even if several scripts use it.
+    pub(crate) fn sensor_back(&mut self, device: DeviceId) {
+        let report = Report::SensorBack(device);
+        if !self.reports.contains(&report) {
+            self.reports.push(report);
+        }
+    }
+
+    /// Keeps a line for the log, up to a few each second.
+    pub(crate) fn write(&mut self, text: &str) {
+        if self.lines_second != self.now.as_secs() {
+            self.lines_second = self.now.as_secs();
+            self.lines = 0;
+        }
+        self.lines = self.lines.saturating_add(1);
+        if self.lines <= LINES_PER_SECOND {
+            let line = text.chars().take(LONGEST_LINE).collect();
+            self.reports.push(Report::Wrote(line));
+        } else if self.lines == LINES_PER_SECOND + 1 {
+            self.reports.push(Report::LinesSkipped);
+        }
+    }
+}
