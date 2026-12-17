@@ -535,6 +535,9 @@ The threat is a curious student on the classroom network, not a determined attac
 
 - Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`, or the Pi's IP address if the school blocks such names.
 - `zonk/settings.toml` on the boot partition holds the Pi's name and class code, so a teacher can set or recover them by putting the SD card in any computer.
+- `/etc/zonk/zonk.toml` holds everything else: port, network address, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
+- The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
+- Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access applies the name and turns on I2C at boot. The main service has no root access.
 
 ## Testing
