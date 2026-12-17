@@ -20,6 +20,8 @@ just test-doc
 just deny
 ```
 
+Start your branch from `dev` and open your pull request into `dev`. GitHub runs the same checks on it, builds the program for the Raspberry Pi, and makes sure every commit is signed off.
+
 - Add tests for new behavior and for bugs you fix.
 - Keep user-facing words short and kind. [brand/README.md](brand/README.md) explains how Zonk talks.
 - Use dependencies from crates.io only.
