@@ -53,6 +53,27 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
+    /// A saved project is damaged.
+    #[error("project_unreadable detail={detail:?}")]
+    ProjectUnreadable {
+        /// What was wrong with it.
+        detail: String,
+    },
+    /// A project is over a size limit.
+    #[error("project_too_big detail={detail:?}")]
+    ProjectTooBig {
+        /// The limit it passed.
+        detail: String,
+    },
+    /// One stack has too many blocks.
+    #[error("stack_too_long most={most}")]
+    StackTooLong {
+        /// The most blocks a stack can have.
+        most: usize,
+    },
+    /// A block divided by zero.
+    #[error("divided_by_zero")]
+    DividedByZero,
     /// A typed command wasn't understood.
     #[error("bad_command detail={detail:?}")]
     BadCommand {
@@ -95,6 +116,16 @@ impl ZonkError {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
             }
+            Self::ProjectUnreadable { .. } => {
+                "I can't read this project. Try going back to an earlier copy.".into()
+            }
+            Self::ProjectTooBig { .. } => {
+                "This project is too big for me. Try splitting it into two projects.".into()
+            }
+            Self::StackTooLong { most } => format!(
+                "One stack has more than {most} blocks. Split it, and use a message to join the parts."
+            ),
+            Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
             Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
             Self::PrintFailed { .. } => "I couldn't show the answer. Try again.".into(),
         }
@@ -136,6 +167,10 @@ mod tests {
                 detail: "Try: zonk test sockets".into(),
             },
             ZonkError::PrintFailed { detail: detail() },
+            ZonkError::ProjectUnreadable { detail: detail() },
+            ZonkError::ProjectTooBig { detail: detail() },
+            ZonkError::StackTooLong { most: 500 },
+            ZonkError::DividedByZero,
         ]
     }
 
