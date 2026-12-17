@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/optechadam/Zonk"
+publish = false
+
+[workspace.dependencies]
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_macro_rules = "warn"
+unused_lifetimes = "warn"
+
+# `just lint` turns every warning into an error.
+[workspace.lints.clippy]
+# Panics
+string_slice = "warn"
+indexing_slicing = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+get_unwrap = "warn"
+panic = "warn"
+todo = "warn"
+unimplemented = "warn"
+# Silent failures
+let_underscore_future = "warn"
+let_underscore_must_use = "warn"
+unused_result_ok = "warn"
+map_err_ignore = "warn"
+# Async
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+# Memory and unsafe
+mem_forget = "warn"
+undocumented_unsafe_blocks = "warn"
+unnecessary_safety_doc = "warn"
+unnecessary_safety_comment = "warn"
+# Numbers
+float_cmp = "warn"
+lossy_float_literal = "warn"
+invalid_upcast_comparisons = "warn"
+# Easy mistakes
+rc_mutex = "warn"
+debug_assert_with_mut_call = "warn"
+iter_not_returning_iterator = "warn"
+expl_impl_clone_on_copy = "warn"
+infallible_try_from = "warn"
+dbg_macro = "warn"
+# Suppressions
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"

@@ -1,0 +1,20 @@
+# Brand files
+
+- `tokens.json` is the source of truth for colors, type, spacing and radius. After editing it, run `node brand/build-tokens.mjs` to rebuild `tokens.css` and `blockly-theme.js`.
+- `zonk.css` holds the component classes (`z-btn`, `z-card`, `z-msg`, `z-block`, `z-socket`). Load `tokens.css` first.
+- `README.md` is the brand book: voice, color, blocks, logo, motion.
+
+## Using the Blockly theme
+
+```js
+import { zonkLight, zonkDark, injectZonkBlockText } from "./brand/blockly-theme.js";
+injectZonkBlockText();                       // night words on bright blocks
+Blockly.inject(div, { theme: zonkLight, toolbox });
+```
+
+Custom blocks use `style: "<category>_blocks"` (events, control, math, variables, lights, sound, sensors, motion, hood). Toolbox categories use `categorystyle: "<category>_category"`.
+
+## Licenses
+
+- Fonts in `fonts/` are under the SIL Open Font License 1.1. Their license files sit beside them and must stay with the fonts.
+- The Zonk name, logos, burst icon and mascot are the project's brand. They are not covered by the code license. All rights reserved. You may use the name and logo to refer to Zonk, as long as you don't suggest that the project made or endorses your work.

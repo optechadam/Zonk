@@ -1,0 +1,23 @@
+/* Zonk component styles. Plain classes, no JavaScript. Needs the tokens. */
+.z-btn{display:inline-flex;align-items:center;gap:var(--space-2);min-height:48px;padding:0 var(--space-4);border:3px solid transparent;border-radius:var(--radius-pill);font:700 18px/1.2 var(--font-display);cursor:pointer;transition:transform .1s}
+.z-btn:active{transform:translateY(2px)}
+.z-btn:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.z-btn svg{width:18px;height:18px;fill:currentColor;flex:none}
+.z-run{background:var(--blaze);color:var(--on-bright);font-weight:900;font-style:italic;font-size:22px}
+.z-stop{background:var(--ink);color:var(--surface)}
+.z-plain{background:var(--surface);color:var(--ink);border-color:var(--line)}
+.z-card{box-sizing:border-box;background:var(--surface-tint);color:var(--ink);border-radius:var(--radius-card);padding:var(--space-3);font:400 17px/1.5 var(--font-body)}
+.z-reading{display:grid;gap:var(--space-1);min-width:180px}
+.z-reading b{font:900 italic 40px/1 var(--font-display)}
+.z-reading small{font-size:15px;color:var(--ink-muted)}
+.z-tag{justify-self:start;padding:3px 12px;border-radius:var(--radius-pill);font:600 15px/1.4 var(--font-display)}
+.z-msg strong{display:block;font:800 italic 20px/1.3 var(--font-display)}
+.z-msg.is-error strong{color:var(--error)}
+.z-msg p{margin:var(--space-1) 0 0}
+.z-block{position:relative;display:inline-flex;align-items:center;gap:var(--space-2);min-height:44px;box-sizing:border-box;padding:6px 14px;border-radius:var(--radius-block);font:600 16px/1.25 var(--font-display);color:var(--on-bright)}
+.z-block::before{content:"";position:absolute;top:0;left:16px;width:20px;height:6px;border-radius:0 0 4px 4px;background:var(--surface)}
+.z-block::after{content:"";position:absolute;bottom:-6px;left:16px;width:20px;height:6px;border-radius:0 0 4px 4px;background:inherit}
+.z-block.is-deep{color:var(--on-deep)}
+.z-val{background:#fff;color:var(--night);border-radius:var(--radius-pill);padding:1px 10px;font-weight:600}
+.z-socket{background:var(--socket);color:var(--night);border:1px solid var(--night);border-radius:var(--radius-pill);padding:0 8px;font:500 13px/1.6 var(--font-code)}
+@media (prefers-reduced-motion:reduce){.z-btn{transition:none}.z-btn:active{transform:none}}

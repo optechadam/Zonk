@@ -1,0 +1,90 @@
+/* Zonk — generated from tokens.json by build-tokens.mjs. Do not edit by hand. */
+@font-face{font-family:"Rubik";src:url("./fonts/Rubik.woff2") format("woff2");font-weight:300 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Rubik";src:url("./fonts/Rubik-Italic.woff2") format("woff2");font-weight:300 900;font-style:italic;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("./fonts/AtkinsonHyperlegibleNext.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible Mono";src:url("./fonts/AtkinsonHyperlegibleMono.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
+:root {
+  --yellow: #ffcc00;
+  --night: #14161f;
+  --blaze: #ff4d1a;
+  --surface: #fff6db;
+  --surface-tint: #ffe9a3;
+  --ink: #14161f;
+  --ink-muted: #5c5646;
+  --line: #8a7f63;
+  --focus: #1d4ed8;
+  --error: #b3261e;
+  --on-bright: #14161f;
+  --on-deep: #ffffff;
+  --cat-events: #ffcc00;
+  --cat-control: #ff8f1f;
+  --cat-lights: #ff4d1a;
+  --cat-sensors: #2ec4b6;
+  --cat-sound: #1d4ed8;
+  --cat-motion: #0f766e;
+  --cat-math: #1f4d14;
+  --cat-variables: #b54a1a;
+  --cat-hood: #3d4451;
+  --socket: #ffffff;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 40px;
+  --radius-block: 6px;
+  --radius-card: 16px;
+  --radius-pill: 999px;
+  --font-display: "Rubik", "Arial Black", sans-serif;
+  --font-body: "Atkinson Hyperlegible Next", Verdana, sans-serif;
+  --font-code: "Atkinson Hyperlegible Mono", monospace;
+}
+[data-theme="dark"] {
+  --yellow: #ffcc00;
+  --night: #14161f;
+  --blaze: #ff4d1a;
+  --surface: #14161f;
+  --surface-tint: #22252f;
+  --ink: #fff6db;
+  --ink-muted: #c4bca6;
+  --line: #7d7a70;
+  --focus: #ffcc00;
+  --error: #ff9a85;
+  --on-bright: #14161f;
+  --on-deep: #ffffff;
+  --cat-events: #ffcc00;
+  --cat-control: #ff8f1f;
+  --cat-lights: #ff4d1a;
+  --cat-sensors: #2ec4b6;
+  --cat-sound: #1d4ed8;
+  --cat-motion: #0f766e;
+  --cat-math: #1f4d14;
+  --cat-variables: #b54a1a;
+  --cat-hood: #3d4451;
+  --socket: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --yellow: #ffcc00;
+    --night: #14161f;
+    --blaze: #ff4d1a;
+    --surface: #14161f;
+    --surface-tint: #22252f;
+    --ink: #fff6db;
+    --ink-muted: #c4bca6;
+    --line: #7d7a70;
+    --focus: #ffcc00;
+    --error: #ff9a85;
+    --on-bright: #14161f;
+    --on-deep: #ffffff;
+    --cat-events: #ffcc00;
+    --cat-control: #ff8f1f;
+    --cat-lights: #ff4d1a;
+    --cat-sensors: #2ec4b6;
+    --cat-sound: #1d4ed8;
+    --cat-motion: #0f766e;
+    --cat-math: #1f4d14;
+    --cat-variables: #b54a1a;
+    --cat-hood: #3d4451;
+    --socket: #ffffff;
+  }
+}
