@@ -409,7 +409,7 @@ Distance rules:
 
 - cm = echo time in microseconds ÷ 58, capped at 350. An echo of 30 ms or more means nothing is in range: 350.
 - **No echo at all:** three in a row is an error.
-- **The end of an echo without its start:** that reading is thrown away and counted separately, because it means the Pi was late, not that the sensor failed.
+- **The end of an echo without its start:** that reading is thrown away and isn't counted as a miss, because it means the Pi was late, not that the sensor failed. The next 50 pings are then timed by watching the pin instead of by the kernel, which uses more processor time. On a Pi 4 with all four cores busy, that only helps if Zonk has a higher priority than the other programs: 19 of 100 pings were then too late, compared with more than 90 without the priority or without the watching. So the service file sets `Nice=-10`. With three cores busy or fewer, at most 1 of 100 was late.
 - Blocks see the median of the last three readings. The first single reading is enough to begin, and the limit for it grows with the number of rangers.
 
 ### Voltage
