@@ -22,7 +22,9 @@ port = 8080
 data_folder = "data"
 ```
 
-In that folder, run `cargo run --manifest-path <path to Zonk>/Cargo.toml -p zonk -- serve zonk.toml`, then open `http://127.0.0.1:8080`. You can build and save projects. Running them needs a Pi, and the page will say so.
+In that folder, run `cargo run --manifest-path <path to Zonk>/Cargo.toml -p zonk -- serve --config zonk.toml`, then open `http://127.0.0.1:8080`. You can build and save projects. Running them needs a Pi, and the page will say so.
+
+To try it from another computer, add `--listen 0.0.0.0:8080`, and `--password` if it should ask people for one. `zonk help` lists everything the program can do.
 
 ## Make a change
 

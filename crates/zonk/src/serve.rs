@@ -17,6 +17,7 @@ use zonk_store::Store;
 use zonk_web::{Access, App, Recorder, Setup, record};
 
 use crate::{
+    options::{Options, ask_password},
     say,
     settings::{Machine, Teacher, module_files},
     starts::{Moment, Start},
@@ -24,12 +25,18 @@ use crate::{
 };
 
 /// Serves the editor. Ctrl+C or systemd stops it.
-pub fn run(settings: Option<&str>) -> Result<(), ZonkError> {
+pub fn run(options: Options) -> Result<(), ZonkError> {
     tracing_subscriber::fmt()
         .without_time()
         .with_ansi(false)
         .init();
-    let machine = Machine::read(settings)?;
+    let mut machine = Machine::read(options.config.as_deref())?;
+    machine.address = options.address.unwrap_or(machine.address);
+    machine.port = options.port.unwrap_or(machine.port);
+    let password = options
+        .password
+        .then(|| ask_password(|question| rpassword::prompt_password(question)))
+        .transpose()?;
     let (stop, stopped) = oneshot::channel();
     let mut stop = Some(stop);
     ctrlc::set_handler(move || {
@@ -45,30 +52,40 @@ pub fn run(settings: Option<&str>) -> Result<(), ZonkError> {
     let board = Hat::open().map(|hat| Arc::new(hat) as Arc<dyn Board>);
     let sockets = Socket::ALL.iter().map(ToString::to_string).collect();
     let systemd = Systemd::find();
-    serve(&machine, board, sockets, &systemd, stopped, |address| {
-        // The system's log has it too, so it doesn't matter if this can't be shown.
-        tracing::info!(%address, "the editor is ready");
-        drop(say(&format!(
-            "The editor is ready on port {}. Press Ctrl+C to stop.\n{}",
-            address.port(),
-            who_can_reach(address.ip()),
-        )));
-    })
+    serve(
+        &machine,
+        password,
+        board,
+        sockets,
+        &systemd,
+        stopped,
+        |address| {
+            // The system's log has it too, so it doesn't matter if this can't be shown.
+            tracing::info!(%address, "the editor is ready");
+            drop(say(&format!(
+                "The editor is ready on port {}. Press Ctrl+C to stop.\n{}",
+                address.port(),
+                who_can_reach(address.ip()),
+            )));
+        },
+    )
 }
 
 /// Says who can open the editor, because by default other computers can't.
 const fn who_can_reach(address: IpAddr) -> &'static str {
     if address.is_loopback() {
-        "Only this computer can open it. To let others in, set address = \"0.0.0.0\" in zonk.toml."
+        "Only this computer can open it. To let others in, add --listen 0.0.0.0, or set address in \
+         zonk.toml."
     } else {
         "Other computers on the network can open it."
     }
 }
 
 /// Serves the editor for one board until `stopped`, and starts the projects that start with the
-/// Pi.
+/// Pi. A password takes the place of the class code in the teacher's settings.
 fn serve(
     machine: &Machine,
+    password: Option<String>,
     board: Result<Arc<dyn Board>, ZonkError>,
     sockets: Vec<String>,
     systemd: &Systemd,
@@ -76,7 +93,7 @@ fn serve(
     ready: impl FnOnce(SocketAddr),
 ) -> Result<(), ZonkError> {
     let store = Arc::new(Store::open(&machine.data_folder)?);
-    let (app, recorder) = app(machine, board, sockets, store)?;
+    let (app, recorder) = app(machine, password, board, sockets, store)?;
     let start = Start::begin(&machine.data_folder, &Moment::now());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -120,11 +137,13 @@ fn serve(
 
 fn app(
     machine: &Machine,
+    password: Option<String>,
     board: Result<Arc<dyn Board>, ZonkError>,
     sockets: Vec<String>,
     store: Arc<Store>,
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
     let (teacher, access, settings_problem) = Teacher::read(machine);
+    let access = password.map_or(access, Access::Code);
     let (files, mut problems) = module_files(machine);
     problems.extend(settings_problem);
     let on_network = !machine.address.is_loopback();
@@ -160,8 +179,8 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn the_editor_opens_and_stops_when_told() {
+    /// Opens the editor with a class code in the settings, and tries two codes.
+    fn try_codes(password: Option<&str>, right: &str, wrong: &str) {
         let folder = tempfile::tempdir().unwrap();
         let card = folder.path().join("card");
         fs::create_dir(&card).unwrap();
@@ -176,13 +195,16 @@ mod tests {
         let sockets = board.digital_sockets();
         let (stop, stopped) = oneshot::channel();
         let (ready, address) = mpsc::channel();
+        let password = password.map(String::from);
         let server = thread::spawn(move || {
             let board = Ok(Arc::new(board) as Arc<dyn Board>);
+            let systemd = Systemd::default();
             serve(
                 &machine,
+                password,
                 board,
                 sockets,
-                &Systemd::default(),
+                &systemd,
                 stopped,
                 |address| {
                     ready.send(address).unwrap();
@@ -195,9 +217,26 @@ mod tests {
             .unwrap();
         let hello = hello.into_body().read_to_string().unwrap();
         assert!(hello.contains("\"logged_in\":false"), "{hello}");
+        let log_in = |code: &str| {
+            ureq::post(format!("http://{address}/api/login"))
+                .header("origin", format!("http://{address}"))
+                .send(format!("{{\"code\":\"{code}\"}}"))
+                .is_ok()
+        };
+        assert!(!log_in(wrong) && log_in(right));
         stop.send(()).unwrap();
         assert_eq!(server.join().unwrap(), Ok(()));
         assert!(folder.path().join("data/projects").is_dir());
+    }
+
+    #[test]
+    fn the_editor_opens_and_stops_when_told() {
+        try_codes(None, "rocket", "comet");
+    }
+
+    #[test]
+    fn a_typed_password_takes_the_place_of_the_class_code() {
+        try_codes(Some("comet"), "comet", "rocket");
     }
 
     /// Starts Zonk with one project that starts with the Pi, gives what it ran, and ends it.
@@ -216,7 +255,7 @@ mod tests {
             let server = scope.spawn(|| {
                 let board = Ok(Arc::new(board) as Arc<dyn Board>);
                 let to = Systemd::at(Some(path.into()), Some("1000000".into()));
-                serve(machine, board, sockets, &to, stopped, |_| {})
+                serve(machine, None, board, sockets, &to, stopped, |_| {})
             });
             // By the time systemd hears that Zonk is ready, every project has started.
             let mut words = [0; 64];
@@ -281,6 +320,7 @@ mod tests {
         let systemd = Systemd::default();
         let served = serve(
             &machine,
+            None,
             Err(missing),
             Vec::new(),
             &systemd,

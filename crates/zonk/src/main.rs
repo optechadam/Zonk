@@ -2,6 +2,7 @@
 
 mod hardware_test;
 mod name;
+mod options;
 mod play;
 mod serve;
 mod settings;
@@ -17,7 +18,20 @@ use std::{
 use zonk_errors::ZonkError;
 use zonk_hat::Hat;
 
-const USAGE: &str = "Try: zonk, zonk serve, zonk run project.json, zonk all-off or zonk test";
+use crate::options::Options;
+
+const HELP: &str = "\
+zonk                          Show the version and license
+zonk serve                    Open the editor for web browsers, until Ctrl+C
+  -c, --config <file>         Use this settings file, not /etc/zonk/zonk.toml
+  -l, --listen <address>      Who can reach it and where: 0.0.0.0:8080, 0.0.0.0 or :8080
+  -p, --password              Pick a password that opens the editor. Zonk asks you for it
+zonk run <project file>       Run one saved project
+zonk test                     Try the parts that are plugged in
+zonk all-off                  Turn off everything that is plugged in
+zonk help                     Show this
+
+Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.";
 
 fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
@@ -35,13 +49,13 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
     match words {
         [] => say(&about()),
         ["all-off"] => Hat::open()?.all_off(),
-        ["serve"] => serve::run(None),
+        ["help" | "-h" | "--help"] | ["serve", "-h" | "--help"] => say(HELP),
+        ["serve", options @ ..] => serve::run(Options::read(options)?),
         ["set-name"] => name::run(),
-        ["serve", settings] => serve::run(Some(settings)),
         ["run", file] => play::run(file),
         ["test", rest @ ..] => hardware_test::run(rest),
         _ => Err(ZonkError::BadCommand {
-            detail: USAGE.into(),
+            detail: "Try: zonk help".into(),
         }),
     }
 }
@@ -85,8 +99,29 @@ mod tests {
         assert_eq!(
             run(&["dance"]),
             Err(ZonkError::BadCommand {
-                detail: USAGE.into()
+                detail: "Try: zonk help".into()
             })
         );
+        assert!(matches!(
+            run(&["serve", "--port", "80"]),
+            Err(ZonkError::BadCommand { .. })
+        ));
+    }
+
+    #[test]
+    fn help_is_there_however_it_is_asked_for() {
+        for words in [&["help"][..], &["-h"], &["--help"], &["serve", "--help"]] {
+            assert_eq!(run(words), Ok(()), "{words:?}");
+        }
+        for option in [
+            "-c, --config",
+            "-l, --listen",
+            "-p, --password",
+            "zonk run",
+            "all-off",
+        ] {
+            assert!(HELP.contains(option), "{option}");
+        }
+        assert!(HELP.lines().all(|line| line.len() <= 90));
     }
 }
