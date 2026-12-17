@@ -483,6 +483,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "zonk-runner"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "zonk-board",
+ "zonk-engine",
+ "zonk-errors",
+ "zonk-modules",
+]
+
+[[package]]
 name = "zonk-store"
 version = "0.1.0"
 dependencies = [

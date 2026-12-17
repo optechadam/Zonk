@@ -47,6 +47,8 @@ pub trait Devices {
     fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError>;
     /// The newest reading. Must not wait. A sensor that never gets ready must end in an error.
     fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
+    /// Whether this is something to read, not to change.
+    fn is_sensor(&self, device: DeviceId) -> bool;
     /// Turns every output off, and waits until that is certain.
     fn all_safe(&mut self) -> Result<(), ZonkError>;
 }
@@ -89,6 +91,8 @@ pub(crate) struct World {
     pub(crate) morse_dot: f64,
     pub(crate) random: Random,
     pub(crate) reports: Vec<Report>,
+    /// Which steps were taken since someone last asked.
+    pub(crate) taken: Vec<bool>,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines_second: u64,
@@ -99,7 +103,7 @@ pub(crate) struct World {
 }
 
 impl World {
-    pub(crate) fn new(variables: usize, seed: u64) -> Self {
+    pub(crate) fn new(variables: usize, steps: usize, seed: u64) -> Self {
         Self {
             now: Duration::ZERO,
             tick: 0,
@@ -110,6 +114,7 @@ impl World {
             morse_dot: 0.15,
             random: Random::new(seed),
             reports: Vec::new(),
+            taken: vec![false; steps],
             on: BTreeMap::new(),
             uses: 0,
             lines_second: 0,

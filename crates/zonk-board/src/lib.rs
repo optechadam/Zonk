@@ -37,8 +37,8 @@ pub enum Pull {
 }
 
 /// A board with sockets. Taking a wire that is in use is a `SocketBusy` error. Dropping what a
-/// method returns turns it off and gives the wire back.
-pub trait Board {
+/// method returns turns it off and gives the wire back. Every project's thread uses the same one.
+pub trait Board: Send + Sync {
     /// The names of the sockets for digital modules.
     fn digital_sockets(&self) -> Vec<String>;
     /// Something to turn on and off. Starts off.
