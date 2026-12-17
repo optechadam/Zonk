@@ -26,7 +26,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
 Installing Zonk is done in a terminal for now. The steps will be added here with the first release.
 
 1. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Students then open `http://zonk-07.local`.
-2. **Set a class code.** Students type it to open the editor. It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password.
+2. **Set a class code.** Students type it to open the editor. Until there is one, the page only shows how to set it. It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password.
 3. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
 4. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
 
@@ -67,8 +67,10 @@ Each one builds on the last. Times are up to you and your group.
 
 1. Ask them to read Zonk's message aloud. It says what happened and what to try.
 2. Compare the socket name on the block with the one the part is plugged into. This is a good first thing to check.
-3. Look at the log together. It shows when the project started and stopped, and any problems.
+3. Look at the log together. It shows when the project started and stopped, and any problems. **Keep a copy** saves it as a file.
 4. Ask them to test one small piece by itself.
+
+The **Status** button opens a page that shows every project running on that Pi and the sockets each one uses. You can stop them there. It also lists anything you need to fix, such as a mistake in a settings file.
 
 Some things that can surprise students:
 
@@ -80,7 +82,7 @@ Some things that can surprise students:
 
 ## Saved work
 
-Zonk saves as students work and keeps earlier copies, so closing the page or losing the network shouldn't cost them their project. Projects are stored on the Pi's SD card, so a lost or broken card loses them.
+Zonk saves as students work and keeps earlier copies, so closing the page or losing the network shouldn't cost them their project. Deleted projects can be brought back: Zonk keeps the last 20. Projects are stored on the Pi's SD card, so a lost or broken card loses them.
 
 Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. Check for these before passing a Pi to another student.
 

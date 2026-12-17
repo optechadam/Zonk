@@ -6,7 +6,7 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's for 10 to 12 year olds and their teachers. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
-> **Early development, not ready for classrooms.** The editor and the hardware support are still being built.
+> **Early development, not ready for classrooms.** The editor, the engine and the first three parts work. Installing it and starting projects with the Pi are still being built.
 
 ## Why "Zonk"?
 
@@ -34,7 +34,7 @@ when button [D16] pressed
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
 - **Music and Morse code:** draw a tune on a grid, or work out the dots and dashes while Zonk handles the timing.
 - **Distance in cm or inches.**
-- **No lost work:** projects save themselves, and earlier copies are kept.
+- **No lost work:** projects save themselves, even if the network drops out, and earlier copies are kept.
 - **Plain messages:** when something goes wrong, Zonk says what happened and what to try. The rest of the project keeps going.
 - **No internet or accounts needed** once it's installed.
 

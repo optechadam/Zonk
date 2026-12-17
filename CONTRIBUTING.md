@@ -14,6 +14,23 @@ cargo install --locked just cargo-nextest cargo-deny cargo-shear cargo-llvm-cov
 
 You don't need a Raspberry Pi to build Zonk or run its tests. To build the program for one, install the `gcc-aarch64-linux-gnu` package and run `just build-pi`.
 
+To open the editor on your own computer, make a folder with these two files:
+
+```toml
+# zonk.toml
+port = 8080
+address = "127.0.0.1"
+data_folder = "data"
+teacher_folder = "."
+```
+
+```toml
+# settings.toml
+class_code = "rocket"
+```
+
+In that folder, run `cargo run --manifest-path <path to Zonk>/Cargo.toml -p zonk -- serve zonk.toml`, then open `http://127.0.0.1:8080`. You can build and save projects. Running them needs a Pi, and the page will say so.
+
 ## Make a change
 
 1. Start a branch from `dev`.
@@ -30,6 +47,7 @@ just fmt
 just lint
 just test
 just test-doc
+just test-editor
 just coverage
 just deny
 ```
@@ -40,6 +58,7 @@ just deny
 - For a bug, write a test that fails first, then fix it.
 - Test the normal case, the edges and the failures.
 - Tests must pass without a Raspberry Pi. Keep logic apart from the code that touches the pins.
+- `just test-editor` tries the editor in a real browser. It needs Firefox and [geckodriver](https://github.com/mozilla/geckodriver/releases). To look at the pages it opens, set `ZONK_PICTURES` to a folder. The pictures are saved there as base64 text, so decode them with `base64 -d`.
 - If you changed a driver, try it on a real Pi with `zonk test` and say what you saw. If you couldn't, say so.
 - Tests must run at least 90% of the lines. `just coverage` checks that and shows what's missing. It leaves out the two files that only work on a real Pi. Don't add empty tests to raise the number.
 - Don't delete, skip or loosen a test to make the checks pass.
