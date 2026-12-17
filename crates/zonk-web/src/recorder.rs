@@ -23,6 +23,12 @@ const WRITE_EVERY: Duration = Duration::from_secs(5);
 pub struct Recorder(thread::JoinHandle<()>);
 
 impl Recorder {
+    /// Whether it is still there to notice an output that stays on.
+    #[must_use]
+    pub fn is_well(&self) -> bool {
+        !self.0.is_finished()
+    }
+
     /// Waits until everything is written. Only ends once nothing can send events any more.
     pub fn finish(self) {
         if self.0.join().is_err() {
@@ -144,8 +150,10 @@ mod tests {
         let log = store.log(&id).unwrap();
         assert_eq!(log.newest(10).unwrap().len(), 2);
         sender.send(event(&id, EventKind::Wrote)).unwrap();
+        let recorder = recorder.unwrap();
+        assert!(recorder.is_well());
         drop(sender);
-        recorder.unwrap().finish();
+        recorder.finish();
         let kinds: Vec<String> = log
             .newest(10)
             .unwrap()

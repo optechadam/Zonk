@@ -4,6 +4,8 @@ mod hardware_test;
 mod play;
 mod serve;
 mod settings;
+mod starts;
+mod systemd;
 
 use std::{
     env,

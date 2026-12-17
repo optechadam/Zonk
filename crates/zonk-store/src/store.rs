@@ -105,6 +105,7 @@ impl Store {
             name: free_name(&known, &name)?,
             revision: 1,
             start_with_pi: false,
+            start_place: 0,
             last_run: None,
             changed: Stamp::now(),
             workspace,
@@ -177,12 +178,40 @@ impl Store {
         self.write(&mut known, &project)
     }
 
-    /// Switches "Run when the Pi turns on".
+    /// Switches "Run when the Pi turns on". The last one switched on starts last.
     pub fn set_start_with_pi(&self, id: &str, on: bool) -> Result<(), ZonkError> {
         let mut known = self.known();
         let mut project = self.read_to_change(&known, id)?;
+        if project.start_with_pi == on {
+            return Ok(());
+        }
+        let places = known.projects.values().map(|other| other.start_place);
+        project.start_place = places.max().unwrap_or_default().saturating_add(1);
         project.start_with_pi = on;
         self.write(&mut known, &project)
+    }
+
+    /// The projects that run when the Pi turns on, in the order they start in.
+    #[must_use]
+    pub fn starting_with_pi(&self) -> Vec<Summary> {
+        let known = self.known();
+        let on = known.projects.values().filter(|found| found.start_with_pi);
+        let mut on: Vec<Summary> = on.cloned().collect();
+        on.sort_by_key(|project| project.start_place);
+        on
+    }
+
+    /// A project as it was when ZONK! was last pressed. `NeverRun` if it never was.
+    pub fn last_run(&self, id: &str) -> Result<Project, ZonkError> {
+        let known = self.known();
+        check_known(&known, id)?;
+        let project = self.read(id)?;
+        let number = project.last_run.ok_or(ZonkError::NeverRun)?;
+        let workspace = self.checkpoints_of(id).get(number)?.workspace;
+        Ok(Project {
+            workspace,
+            ..project
+        })
     }
 
     /// A project's checkpoints, newest first.
@@ -393,6 +422,7 @@ impl Store {
             name: saved.project,
             revision: number,
             start_with_pi: false,
+            start_place: 0,
             last_run: None,
             changed: saved.made,
             workspace: saved.workspace,
@@ -600,6 +630,43 @@ mod tests {
             r#"{"v":1}"#
         );
         assert!(store.summary("x").is_none());
+    }
+
+    #[test]
+    fn projects_start_in_the_order_they_were_switched_on() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
+        assert!(store.starting_with_pi().is_empty());
+        for id in [&ids[2], &ids[0], &ids[1]] {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        // Switching on what is on already changes nothing.
+        store.set_start_with_pi(&ids[2], true).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["C", "A", "B"]);
+        store.set_start_with_pi(&ids[2], false).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B"]);
+        store.set_start_with_pi(&ids[2], true).unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
+        let missing = store.set_start_with_pi("x", true);
+        assert_eq!(missing, Err(ZonkError::ProjectMissing));
+    }
+
+    #[test]
+    fn the_version_to_start_is_the_one_that_last_ran() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = &project.id;
+        assert_eq!(store.last_run(id).err(), Some(ZonkError::NeverRun));
+        let ran = store.mark_run(&project).unwrap();
+        store.save(id, 1, r#"{"v":2}"#).unwrap();
+        assert_eq!(store.last_run(id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert_eq!(store.last_run("x").err(), Some(ZonkError::ProjectMissing));
+        let copy = store
+            .folder_of(id)
+            .join(format!("checkpoints/{ran:08}.json"));
+        fs::write(copy, "{").unwrap();
+        assert_eq!(store.last_run(id).err(), Some(ZonkError::CheckpointMissing));
     }
 
     #[test]

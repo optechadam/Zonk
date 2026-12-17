@@ -210,8 +210,8 @@ async fn start_with_pi(
     Path(id): Path<String>,
     Body(switch): Body<Switch>,
 ) -> Answer {
-    work(app, move |app| app.store.set_start_with_pi(&id, switch.on)).await?;
-    answer(&json!({}))
+    let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
+    answer(&json!({ "warning": warning.map(|warning| warning.message()) }))
 }
 
 async fn run(State(app): Shared, Path(id): Path<String>) -> Answer {

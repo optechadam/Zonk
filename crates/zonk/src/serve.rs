@@ -19,6 +19,8 @@ use zonk_web::{Access, App, Recorder, Setup, record};
 use crate::{
     say,
     settings::{Machine, Teacher, module_files},
+    starts::{Moment, Start},
+    systemd::Systemd,
 };
 
 /// Serves the editor. Ctrl+C or systemd stops it.
@@ -42,7 +44,8 @@ pub fn run(settings: Option<&str>) -> Result<(), ZonkError> {
     // Without its board the editor still opens, so it can say what is wrong.
     let board = Hat::open().map(|hat| Arc::new(hat) as Arc<dyn Board>);
     let sockets = Socket::ALL.iter().map(ToString::to_string).collect();
-    serve(&machine, board, sockets, stopped, |address| {
+    let systemd = Systemd::find();
+    serve(&machine, board, sockets, &systemd, stopped, |address| {
         // The system's log has it too, so it doesn't matter if this can't be shown.
         tracing::info!(%address, "the editor is ready");
         drop(say(&format!(
@@ -62,16 +65,19 @@ const fn who_can_reach(address: IpAddr) -> &'static str {
     }
 }
 
-/// Serves the editor for one board until `stopped`.
+/// Serves the editor for one board until `stopped`, and starts the projects that start with the
+/// Pi.
 fn serve(
     machine: &Machine,
     board: Result<Arc<dyn Board>, ZonkError>,
     sockets: Vec<String>,
+    systemd: &Systemd,
     stopped: oneshot::Receiver<()>,
     ready: impl FnOnce(SocketAddr),
 ) -> Result<(), ZonkError> {
     let store = Arc::new(Store::open(&machine.data_folder)?);
     let (app, recorder) = app(machine, board, sockets, store)?;
+    let start = Start::begin(&machine.data_folder, &Moment::now());
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -84,10 +90,27 @@ fn serve(
         Arc::clone(&app),
         machine.address,
         machine.port,
-        ready,
-        async { stopped.await.unwrap_or_default() },
+        |address| {
+            ready(address);
+            // Not sooner, because without the editor nobody could stop them.
+            if start.may_start_projects() {
+                app.start_projects();
+            } else {
+                app.skip_projects();
+            }
+            systemd.ready();
+        },
+        async {
+            tokio::select! {
+                told = stopped => told.unwrap_or_default(),
+                () = systemd.keep_telling(|| app.is_well() && recorder.is_well()) => {}
+            }
+        },
     ));
     let safe = app.shut_down();
+    if safe.is_ok() {
+        start.ended_well();
+    }
     // The log writer ends once nothing is left that could tell it something.
     drop(runtime);
     drop(app);
@@ -131,7 +154,7 @@ fn app(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, thread};
+    use std::{fs, os::unix::net::UnixDatagram, thread, time::Duration};
 
     use zonk_board::MemoryBoard;
 
@@ -155,9 +178,16 @@ mod tests {
         let (ready, address) = mpsc::channel();
         let server = thread::spawn(move || {
             let board = Ok(Arc::new(board) as Arc<dyn Board>);
-            serve(&machine, board, sockets, stopped, |address| {
-                ready.send(address).unwrap();
-            })
+            serve(
+                &machine,
+                board,
+                sockets,
+                &Systemd::default(),
+                stopped,
+                |address| {
+                    ready.send(address).unwrap();
+                },
+            )
         });
         let address = address.recv().unwrap();
         let hello = ureq::get(format!("http://{address}/api/hello"))
@@ -168,6 +198,66 @@ mod tests {
         stop.send(()).unwrap();
         assert_eq!(server.join().unwrap(), Ok(()));
         assert!(folder.path().join("data/projects").is_dir());
+    }
+
+    /// Starts Zonk with one project that starts with the Pi, gives what it ran, and ends it.
+    fn serve_once(machine: &Machine) -> Vec<String> {
+        let board = MemoryBoard::new();
+        let (sockets, told) = (board.digital_sockets(), board.clone());
+        let (stop, stopped) = oneshot::channel();
+        let mut stop = Some(stop);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("notify");
+        let systemd = UnixDatagram::bind(&path).unwrap();
+        systemd
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let board = Ok(Arc::new(board) as Arc<dyn Board>);
+                let to = Systemd::at(Some(path.into()), Some("1000000".into()));
+                serve(machine, board, sockets, &to, stopped, |_| {})
+            });
+            // By the time systemd hears that Zonk is ready, every project has started.
+            let mut words = [0; 64];
+            let heard = [(); 2].map(|()| {
+                let length = systemd.recv(&mut words).unwrap();
+                String::from_utf8_lossy(&words[..length]).into_owned()
+            });
+            assert!(heard.contains(&"READY=1".to_owned()), "{heard:?}");
+            assert!(heard.contains(&"WATCHDOG=1".to_owned()), "{heard:?}");
+            stop.take().unwrap().send(()).unwrap();
+            assert_eq!(server.join().unwrap(), Ok(()));
+        });
+        told.told()
+    }
+
+    #[test]
+    fn projects_start_with_zonk_unless_it_keeps_ending_badly() {
+        let folder = tempfile::tempdir().unwrap();
+        let machine = Machine {
+            port: 0,
+            data_folder: folder.path().join("data"),
+            teacher_folder: folder.path().join("card"),
+            ..Machine::default()
+        };
+        let store = Store::open(&machine.data_folder).unwrap();
+        let light = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
+            {"type":"mod:led_button:set_light","id":"light",
+             "fields":{"SOCKET":"D16","STATE":"on"}}}}]}}"#;
+        let project = store.create("Night light", light).unwrap();
+        store.mark_run(&project).unwrap();
+        store.set_start_with_pi(&project.id, true).unwrap();
+        for _good_end in 0..3 {
+            assert!(!serve_once(&machine).is_empty());
+        }
+        // As if it was killed twice.
+        for _bad_end in 0..3 {
+            Start::begin(&machine.data_folder, &Moment::now());
+        }
+        assert!(serve_once(&machine).is_empty());
+        let log = store.log(&project.id).unwrap().newest(1).unwrap();
+        assert!(log[0].text.contains("Night light"), "{log:?}");
     }
 
     #[test]
@@ -188,7 +278,15 @@ mod tests {
         let missing = ZonkError::GpioUnavailable {
             detail: "none".into(),
         };
-        let served = serve(&machine, Err(missing), Vec::new(), stopped, |_| {});
+        let systemd = Systemd::default();
+        let served = serve(
+            &machine,
+            Err(missing),
+            Vec::new(),
+            &systemd,
+            stopped,
+            |_| {},
+        );
         assert!(matches!(served, Err(ZonkError::StorageFailed { .. })));
     }
 }

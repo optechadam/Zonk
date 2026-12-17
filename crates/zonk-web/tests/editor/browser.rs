@@ -413,13 +413,17 @@ impl Server {
         let (ready, address) = channel();
         let (stop, stopped) = oneshot::channel();
         let served = Arc::clone(&app);
+        let app_to_start = Arc::clone(&app);
         let ended = thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             let done = runtime.block_on(serve(
                 served,
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 port,
-                |address| ready.send(address).unwrap(),
+                |address| {
+                    app_to_start.start_projects();
+                    ready.send(address).unwrap();
+                },
                 async { stopped.await.unwrap_or_default() },
             ));
             done.unwrap();

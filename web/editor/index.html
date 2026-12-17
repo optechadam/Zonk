@@ -36,12 +36,15 @@
   <div id="notices" role="alert"></div>
   <div class="building">
     <div id="blocks" aria-label="Blocks"></div>
-    <button type="button" id="keep-open" role="switch" aria-checked="false" hidden>
+    <button type="button" id="keep-open" class="switch" role="switch" aria-checked="false" hidden>
       <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3"/><path d="M5 9l3 3 5-6"/></svg>Keep open
     </button>
   </div>
 </main>
 <footer class="bottom">
+  <button type="button" id="start-with-pi" class="switch needs-project" role="switch" aria-checked="false" disabled>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3"/><path d="M5 9l3 3 5-6"/></svg>Run when the Pi turns on
+  </button>
   <div id="readings" aria-label="What your sensors say"></div>
   <span class="gap"></span>
   <span id="state" role="status"></span>

@@ -205,6 +205,33 @@ pub enum ZonkError {
         /// The most projects at once.
         most: usize,
     },
+    /// The project starts with the Pi, but there is no version to start yet.
+    #[error("never_run")]
+    NeverRun,
+    /// A project couldn't start when the Pi turned on.
+    #[error("not_started project={project:?} reason=[{reason}]")]
+    NotStarted {
+        /// The project.
+        project: String,
+        /// Why not.
+        reason: Box<Self>,
+    },
+    /// Nothing was started with the Pi, because Zonk had just ended twice by itself.
+    #[error("starts_skipped projects={projects:?}")]
+    StartsSkipped {
+        /// The projects that would have started.
+        projects: String,
+    },
+    /// Two projects that start with the Pi need the same socket.
+    #[error("start_clash project={project:?} module={module:?} socket={socket}")]
+    StartClash {
+        /// The project that gets it.
+        project: String,
+        /// What is plugged in there.
+        module: String,
+        /// The socket.
+        socket: String,
+    },
     /// A running project stopped because of a bug in Zonk.
     #[error("run_broke")]
     RunBroke,
@@ -374,6 +401,22 @@ impl ZonkError {
             Self::TooManyRunning { most } => {
                 format!("{most} projects are running already. Stop one first.")
             }
+            Self::NeverRun => {
+                "Press ZONK! on this project once, so I know which version to start.".into()
+            }
+            Self::NotStarted { project, reason } => {
+                format!("I couldn't start {project}. {}", reason.message())
+            }
+            Self::StartsSkipped { projects } => format!(
+                "I stopped by surprise twice, so I didn't start {projects}. Try them one at a time."
+            ),
+            Self::StartClash {
+                project,
+                module,
+                socket,
+            } => format!(
+                "{project} starts first and uses the {module} on {socket}. Only one of them can have it."
+            ),
             Self::RunBroke => {
                 "Something inside me broke, so I stopped this project. Press ZONK! to try again."
                     .into()
@@ -485,6 +528,19 @@ mod tests {
                 socket: socket(),
             },
             ZonkError::TooManyRunning { most: 8 },
+            ZonkError::NeverRun,
+            ZonkError::NotStarted {
+                project: "Motion alarm".into(),
+                reason: Box::new(ZonkError::NeverRun),
+            },
+            ZonkError::StartsSkipped {
+                projects: "Motion alarm and Doorbell".into(),
+            },
+            ZonkError::StartClash {
+                project: "Motion alarm".into(),
+                module: "distance sensor".into(),
+                socket: socket(),
+            },
             ZonkError::RunBroke,
             ZonkError::ClassCodeUnknown,
             ZonkError::WrongCode,
