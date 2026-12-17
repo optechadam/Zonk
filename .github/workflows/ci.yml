@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.58.0,cargo-nextest@0.9.150,cargo-deny@0.20.2,cargo-shear@1.14.1
+      - run: cargo fmt --all --check
+      - run: just lint
+      - run: just test
+      - run: just test-doc
+      - run: just deny
+
+  build-pi:
+    name: Raspberry Pi build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+      - run: rustup toolchain install
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just@1.58.0
+      - run: just build-pi
+
+  sign-off:
+    name: Sign-off
+    if: github.event_name == 'pull_request' && github.base_ref == 'dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every commit is signed off by its author
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          missing=0
+          commits=$(git rev-list --no-merges "$BASE..$HEAD")
+          for commit in $commits; do
+            email=$(git show -s --format=%ae "$commit")
+            if ! git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$commit" | grep -qiF "<$email>"; then
+              echo "Not signed off: $(git show -s --format='%h %s' "$commit")"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "Run 'git rebase --signoff origin/dev', then push again with --force-with-lease."
+          fi
+          exit "$missing"
+
+  main-from-dev:
+    name: Main takes changes from dev only
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The pull request comes from this project's dev branch
+        env:
+          SOURCE: ${{ github.event.pull_request.head.repo.full_name }}:${{ github.head_ref }}
+          WANTED: ${{ github.repository }}:dev
+        run: |
+          if [ "$SOURCE" != "$WANTED" ]; then
+            echo "Open this pull request into dev instead. Only dev goes into main."
+            exit 1
+          fi
