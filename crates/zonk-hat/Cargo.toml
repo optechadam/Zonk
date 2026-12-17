@@ -13,4 +13,5 @@ workspace = true
 [dependencies]
 gpiocdev.workspace = true
 i2cdev.workspace = true
+zonk-board.workspace = true
 zonk-errors.workspace = true

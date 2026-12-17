@@ -3,11 +3,15 @@
 mod bus;
 mod buzzer;
 mod gpio;
+mod hardware;
+mod hat;
 mod ranger;
+mod rangers;
 mod socket;
+#[cfg(test)]
+mod testing;
 
 pub use bus::{AnalogSocket, Bus};
-pub use buzzer::Buzzer;
-pub use gpio::{Button, Gpio, Light};
+pub use hat::Hat;
 pub use ranger::{DistanceFilter, Echo, Ranger};
 pub use socket::Socket;

@@ -1,0 +1,40 @@
+schema = 1
+id = "buzzer"
+name = "buzzer"
+sockets = "digital"
+default_socket = "D5"
+works_at = ["3.3V", "5V"]
+tested = false
+
+[signals]
+sound = { type = "tone", pin = 1 }
+
+[[blocks]]
+id = "play_note"
+category = "sound"
+text = "play note {note} for {seconds} seconds on {socket}"
+use = "sound.play"
+
+[[blocks]]
+id = "start_tone"
+category = "sound"
+text = "start tone {hz} Hz on {socket}"
+use = "sound.start"
+
+[[blocks]]
+id = "stop"
+category = "sound"
+text = "stop buzzer {socket}"
+use = "sound.stop"
+
+[[blocks]]
+id = "play_tune"
+category = "sound"
+text = "play tune {tune} on {socket}"
+use = "sound.tune"
+
+[[blocks]]
+id = "play_morse"
+category = "sound"
+text = "play Morse {code} on {socket}"
+use = "sound.morse"

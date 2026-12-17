@@ -1,0 +1,235 @@
+//! A board in memory. It records what it is told and gives back the readings it is given. It
+//! doesn't imitate hardware, so passing a test with it says nothing about the drivers.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+use zonk_errors::ZonkError;
+
+use crate::{Board, Distance, Input, Output, Place, Pull, Tone, Wire};
+
+/// The board. Copies share the same sockets.
+#[derive(Debug, Clone, Default)]
+pub struct MemoryBoard(Arc<Mutex<State>>);
+
+#[derive(Debug, Default)]
+struct State {
+    told: Vec<String>,
+    taken: BTreeSet<Place>,
+    on: BTreeMap<String, bool>,
+    distances: BTreeMap<String, Result<Option<f64>, ZonkError>>,
+    broken: BTreeSet<String>,
+}
+
+impl MemoryBoard {
+    /// A board with nothing plugged in.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// What outputs were told, oldest first, such as `D5 440`.
+    #[must_use]
+    pub fn told(&self) -> Vec<String> {
+        self.state().told.clone()
+    }
+
+    /// The sockets in use.
+    #[must_use]
+    pub fn taken(&self) -> Vec<String> {
+        let state = self.state();
+        state
+            .taken
+            .iter()
+            .map(|place| place.socket.clone())
+            .collect()
+    }
+
+    /// Presses or lets go of a button.
+    pub fn press(&self, socket: &str, on: bool) {
+        self.state().on.insert(socket.into(), on);
+    }
+
+    /// Sets what a distance sensor says.
+    pub fn set_distance(&self, socket: &str, reading: Result<Option<f64>, ZonkError>) {
+        self.state().distances.insert(socket.into(), reading);
+    }
+
+    /// Makes everything on a socket fail from now on.
+    pub fn break_socket(&self, socket: &str) {
+        self.state().broken.insert(socket.into());
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn take(&self, place: &Place) -> Result<Box<Taken>, ZonkError> {
+        self.check(&place.socket)?;
+        if !self.state().taken.insert(place.clone()) {
+            let socket = place.socket.clone();
+            return Err(ZonkError::SocketBusy { socket });
+        }
+        Ok(Box::new(Taken {
+            board: self.clone(),
+            place: place.clone(),
+        }))
+    }
+
+    fn check(&self, socket: &str) -> Result<(), ZonkError> {
+        if self.state().broken.contains(socket) {
+            Err(ZonkError::PinFailed {
+                socket: socket.into(),
+                detail: "broken for a test".into(),
+            })
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Board for MemoryBoard {
+    fn digital_sockets(&self) -> Vec<String> {
+        ["D5", "D16", "D22"].map(String::from).to_vec()
+    }
+
+    fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError> {
+        Ok(self.take(place)?)
+    }
+
+    fn input(&self, place: &Place, _: Pull, _: bool) -> Result<Box<dyn Input>, ZonkError> {
+        Ok(self.take(place)?)
+    }
+
+    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, ZonkError> {
+        Ok(self.take(place)?)
+    }
+
+    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError> {
+        Ok(self.take(place)?)
+    }
+}
+
+/// One wire in use, whatever it is used for.
+struct Taken {
+    board: MemoryBoard,
+    place: Place,
+}
+
+impl Taken {
+    fn tell(&self, what: &str) -> Result<(), ZonkError> {
+        let socket = &self.place.socket;
+        self.board.check(socket)?;
+        let wire = match self.place.wire {
+            Wire::First => "",
+            Wire::Second => " second wire",
+        };
+        let line = format!("{socket}{wire} {what}");
+        self.board.state().told.push(line);
+        Ok(())
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.board.state().taken.remove(&self.place);
+    }
+}
+
+impl Output for Taken {
+    fn set(&mut self, on: bool) -> Result<(), ZonkError> {
+        self.tell(if on { "on" } else { "off" })
+    }
+}
+
+impl Input for Taken {
+    fn is_on(&mut self) -> Result<bool, ZonkError> {
+        self.board.check(&self.place.socket)?;
+        let state = self.board.state();
+        Ok(state.on.get(&self.place.socket).copied().unwrap_or(false))
+    }
+}
+
+impl Tone for Taken {
+    fn start(&mut self, hz: f64) -> Result<(), ZonkError> {
+        self.tell(&format!("{hz:.0}"))
+    }
+
+    fn quiet(&mut self) -> Result<(), ZonkError> {
+        self.tell("quiet")
+    }
+
+    fn stop(&mut self) -> Result<(), ZonkError> {
+        self.tell("stopped")
+    }
+}
+
+impl Distance for Taken {
+    fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+        let state = self.board.state();
+        let reading = state.distances.get(&self.place.socket).cloned();
+        reading.unwrap_or(Ok(None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn place(socket: &str, wire: Wire) -> Place {
+        let socket = socket.into();
+        Place { socket, wire }
+    }
+
+    #[test]
+    fn a_wire_belongs_to_one_user_until_it_is_dropped() {
+        let board = MemoryBoard::new();
+        let first = place("D16", Wire::First);
+        let mut light = board.output(&first).unwrap();
+        let busy = board.tone(&first).err();
+        assert_eq!(
+            busy,
+            Some(ZonkError::SocketBusy {
+                socket: "D16".into()
+            })
+        );
+        let button = board
+            .input(&place("D16", Wire::Second), Pull::Up, true)
+            .unwrap();
+        assert_eq!(board.taken(), ["D16", "D16"]);
+        light.set(true).unwrap();
+        drop((light, button));
+        assert!(board.taken().is_empty());
+        assert!(board.output(&first).is_ok());
+        assert_eq!(board.told(), ["D16 on"]);
+    }
+
+    #[test]
+    fn it_gives_back_the_readings_it_was_given() {
+        let board = MemoryBoard::new();
+        let mut button = board
+            .input(&place("D16", Wire::Second), Pull::Up, true)
+            .unwrap();
+        assert_eq!(button.is_on(), Ok(false));
+        board.press("D16", true);
+        assert_eq!(button.is_on(), Ok(true));
+        let mut ranger = board.distance(&place("D22", Wire::First)).unwrap();
+        assert_eq!(ranger.latest(), Ok(None));
+        board.set_distance("D22", Ok(Some(12.0)));
+        assert_eq!(ranger.latest(), Ok(Some(12.0)));
+    }
+
+    #[test]
+    fn a_broken_socket_fails() {
+        let board = MemoryBoard::new();
+        let mut buzzer = board.tone(&place("D5", Wire::Second)).unwrap();
+        buzzer.start(440.4).unwrap();
+        buzzer.quiet().unwrap();
+        board.break_socket("D5");
+        assert!(buzzer.stop().is_err());
+        assert!(board.output(&place("D5", Wire::First)).is_err());
+        assert_eq!(board.told(), ["D5 second wire 440", "D5 second wire quiet"]);
+    }
+}

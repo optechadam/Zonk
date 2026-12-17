@@ -1,0 +1,1345 @@
+//! Runs a project: gives its scripts turns, starts them on events, and stops them safely.
+
+use std::{sync::Arc, time::Duration};
+
+use zonk_errors::ZonkError;
+
+use crate::{
+    program::{DeviceId, Event, Problem, Program, Stop},
+    script::{ScriptRun, TurnEnd, Waiting},
+    world::{Devices, Reading, Report, World},
+};
+
+/// What starting a script costs, so scripts that start each other can't use up all the time.
+const START_COST: u32 = 10;
+/// Scripts whose waits are over go first, but leave this many steps for the others.
+const KEPT_FOR_OTHERS: u32 = 1_000;
+/// Something must move this much further away before it can come closer again.
+const REARM_CM: f64 = 2.0;
+const FURTHEST_CM: f64 = 350.0;
+
+/// When a project needs to run next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// At this time since it started.
+    At(Duration),
+    /// Not until Stop: its scripts are done, but a light or tone is still on.
+    KeepingOn,
+    /// Never: it is finished.
+    Finished,
+}
+
+/// A project that is running. It never waits or looks at a clock: the caller says what time it is.
+#[derive(Debug)]
+pub struct Run {
+    program: Arc<Program>,
+    scripts: Vec<ScriptRun>,
+    sensors: Vec<SensorEvent>,
+    world: World,
+    /// The script whose turn is next.
+    turn: usize,
+    began: bool,
+    ended: bool,
+}
+
+/// An event that a sensor causes.
+#[derive(Debug)]
+struct SensorEvent {
+    script: usize,
+    device: DeviceId,
+    /// The distance to come closer than, for a distance sensor.
+    limit: Option<f64>,
+    /// Whether the event can happen now. `None` until the first reading.
+    armed: Option<bool>,
+    lost: bool,
+}
+
+impl Run {
+    /// Gets a project ready. The seed decides its random numbers.
+    #[must_use]
+    pub fn new(program: Program, seed: u64) -> Self {
+        let sensors = program.scripts.iter().enumerate();
+        let sensors = sensors
+            .filter_map(|(script, found)| {
+                let (device, limit) = match found.event {
+                    Event::TurnedOn(device) => (device, None),
+                    Event::CloserThan(device, limit) => (device, Some(limit)),
+                    Event::Started | Event::Message(_) => return None,
+                };
+                Some(SensorEvent {
+                    script,
+                    device,
+                    limit,
+                    armed: None,
+                    lost: false,
+                })
+            })
+            .collect();
+        Self {
+            scripts: program
+                .scripts
+                .iter()
+                .map(|_| ScriptRun::default())
+                .collect(),
+            sensors,
+            world: World::new(program.variables, seed),
+            program: Arc::new(program),
+            turn: 0,
+            began: false,
+            ended: false,
+        }
+    }
+
+    /// Runs everything that is due at this time since the start. Returns when to call it again.
+    pub fn advance(&mut self, now: Duration, devices: &mut dyn Devices) -> Next {
+        let new_tick = self.world.set_time(now);
+        if !self.began {
+            self.began = true;
+            self.ask_to_start(
+                |event| event == Event::Started,
+                Some(self.world.now),
+                devices,
+            );
+            self.look_at_sensors(devices);
+        } else if new_tick && !self.ended {
+            self.look_at_sensors(devices);
+        }
+        let all_had_turns = self.give_turns(devices);
+        self.next(all_had_turns)
+    }
+
+    /// Stops every script and turns every output off. `OutputNotSafe` if one may still be on.
+    pub fn stop(&mut self, devices: &mut dyn Devices) -> Result<(), ZonkError> {
+        self.ended = true;
+        for script in &mut self.scripts {
+            script.halt();
+        }
+        self.world.all_off();
+        devices.all_safe()
+    }
+
+    /// What happened since the last call, oldest first.
+    pub fn reports(&mut self) -> Vec<Report> {
+        std::mem::take(&mut self.world.reports)
+    }
+
+    /// Gives scripts turns until none can go on. Returns false if the tick's steps ran out first.
+    fn give_turns(&mut self, devices: &mut dyn Devices) -> bool {
+        let now = self.world.now;
+        let due: Vec<usize> = self
+            .scripts
+            .iter()
+            .enumerate()
+            .filter(|(_, script)| match script.waiting {
+                Waiting::Until(due) | Waiting::Sound { due, .. } => due <= now,
+                _ => false,
+            })
+            .map(|(place, _)| place)
+            .collect();
+        for place in due {
+            if self.world.steps_left <= KEPT_FOR_OTHERS {
+                break;
+            }
+            self.give_turn(place, devices);
+        }
+        loop {
+            let mut moved = false;
+            for _ in 0..self.scripts.len() {
+                if self.ended {
+                    return true;
+                }
+                if self.world.steps_left == 0 {
+                    return false;
+                }
+                let place = self.turn;
+                self.turn = self.turn.saturating_add(1);
+                if self.turn >= self.scripts.len() {
+                    self.turn = 0;
+                }
+                moved |= self.give_turn(place, devices);
+            }
+            if !moved {
+                self.turn = 0;
+                return true;
+            }
+        }
+    }
+
+    /// Gives one script a turn, if it isn't waiting. Returns whether it had one.
+    fn give_turn(&mut self, place: usize, devices: &mut dyn Devices) -> bool {
+        let program = Arc::clone(&self.program);
+        if self.ended {
+            return false;
+        }
+        let running = |run: &Self| run.scripts.get(place).is_some_and(|script| script.running);
+        let was_running = running(self);
+        if !self.is_ready(place, &program, devices) {
+            // A script that had to be stopped counts, because others may be waiting for it.
+            return was_running && !running(self);
+        }
+        let Some(script) = self.scripts.get_mut(place) else {
+            return false;
+        };
+        match script.turn(&program, &mut self.world, devices) {
+            TurnEnd::Paused => {}
+            TurnEnd::Finished => {
+                script.halt();
+            }
+            TurnEnd::Broadcast { message, wait } => self.broadcast(place, message, wait, devices),
+            TurnEnd::Stop(Stop::This) => self.halt(place, devices),
+            TurnEnd::Stop(Stop::Others) => {
+                for other in (0..self.scripts.len()).filter(|other| *other != place) {
+                    self.halt(other, devices);
+                }
+            }
+            TurnEnd::Stop(Stop::All) => self.ended = true,
+            TurnEnd::Failed(error) => {
+                let block = script.block(&program);
+                self.halt(place, devices);
+                self.report(error, block);
+            }
+            TurnEnd::SensorLost(device, error) => {
+                let block = script.block(&program);
+                script.halt();
+                script.lost = Some(device);
+                self.report(error, block);
+            }
+        }
+        true
+    }
+
+    /// Whether a script can have a turn. Starts it, or ends its note, if it is time for that.
+    fn is_ready(&mut self, place: usize, program: &Program, devices: &mut dyn Devices) -> bool {
+        let (now, tick) = (self.world.now, self.world.tick);
+        let Some(script) = self.scripts.get(place) else {
+            return false;
+        };
+        if !script.running {
+            return false;
+        }
+        let mut ended = None;
+        let mut others_due = None;
+        if !script.start_asked {
+            match &script.waiting {
+                Waiting::No => return true,
+                Waiting::Tick(before) if tick > *before => {}
+                Waiting::Until(due) if *due <= now => {}
+                Waiting::Sound { used, quiet, .. } if *quiet <= now => ended = *used,
+                Waiting::Scripts(runs) => match self.runs_finished(runs) {
+                    Some(due) => others_due = Some(due),
+                    None => return false,
+                },
+                _ => return false,
+            }
+        } else if script.started_tick == Some(tick) {
+            return false;
+        }
+        if let Some(used) = ended
+            && let Err(error) = self.world.end(devices, used)
+        {
+            let block = script.block(program);
+            if let Some(script) = self.scripts.get_mut(place) {
+                script.halt();
+            }
+            self.report(error, block);
+            return false;
+        }
+        let Some(script) = self.scripts.get_mut(place) else {
+            return false;
+        };
+        if script.start_asked {
+            let first_step = program
+                .scripts
+                .get(place)
+                .map_or(0, |found| found.first_step);
+            script.begin(first_step, tick);
+            self.world.spend(START_COST);
+            return true;
+        }
+        if let Waiting::Sound { used, due, .. } = &mut script.waiting {
+            *used = None;
+            if *due > now {
+                return false;
+            }
+        }
+        if let Some(due) = others_due {
+            script.due = due.or(script.due);
+        }
+        script.waiting = Waiting::No;
+        true
+    }
+
+    /// If these runs have all ended, when the last of them was due. `None` if one is still going.
+    fn runs_finished(&self, runs: &[(usize, u64)]) -> Option<Option<Duration>> {
+        let mut due = None;
+        for (place, number) in runs {
+            if let Some(script) = self.scripts.get(*place)
+                && script.run_number == *number
+            {
+                if script.running {
+                    return None;
+                }
+                due = due.max(script.due);
+            }
+        }
+        Some(due)
+    }
+
+    fn broadcast(&mut self, from: usize, message: usize, wait: bool, devices: &mut dyn Devices) {
+        let due = self.scripts.get(from).and_then(|script| script.due);
+        let due = due.or(Some(self.world.now));
+        let started = self.ask_to_start(|event| event == Event::Message(message), due, devices);
+        if let Some(script) = self.scripts.get_mut(from)
+            && wait
+            && !script.start_asked
+        {
+            script.waiting = Waiting::Scripts(started);
+        }
+    }
+
+    /// Starts every script with such an event from the top. Returns the runs that will begin.
+    fn ask_to_start(
+        &mut self,
+        wanted: impl Fn(Event) -> bool,
+        due: Option<Duration>,
+        devices: &mut dyn Devices,
+    ) -> Vec<(usize, u64)> {
+        let program = Arc::clone(&self.program);
+        let mut started = Vec::new();
+        for (place, _) in program
+            .scripts
+            .iter()
+            .enumerate()
+            .filter(|(_, script)| wanted(script.event))
+        {
+            self.halt(place, devices);
+            if let Some(script) = self.scripts.get_mut(place) {
+                script.running = true;
+                script.start_asked = true;
+                script.run_number = script.run_number.saturating_add(1);
+                script.due = due;
+                started.push((place, script.run_number));
+            }
+        }
+        started
+    }
+
+    fn start(&mut self, place: usize) {
+        let now = self.world.now;
+        if let Some(script) = self.scripts.get_mut(place)
+            && !script.running
+        {
+            script.running = true;
+            script.start_asked = true;
+            script.lost = None;
+            script.run_number = script.run_number.saturating_add(1);
+            script.due = Some(now);
+        }
+    }
+
+    fn halt(&mut self, place: usize, devices: &mut dyn Devices) {
+        if let Some(script) = self.scripts.get_mut(place)
+            && let Some(used) = script.halt()
+            && let Err(error) = self.world.end(devices, used)
+        {
+            let block = script.block(&self.program);
+            self.report(error, block);
+        }
+    }
+
+    fn report(&mut self, error: ZonkError, block: Option<String>) {
+        self.world.problem(Problem { error, block });
+    }
+
+    /// Starts scripts whose sensor events happened, or whose lost sensor answers again.
+    fn look_at_sensors(&mut self, devices: &mut dyn Devices) {
+        let mut starting = Vec::new();
+        for (place, script) in self.scripts.iter().enumerate() {
+            if let Some(device) = script.lost
+                && matches!(
+                    devices.read(device),
+                    Ok(Reading::On(_) | Reading::Distance(_))
+                )
+            {
+                self.world.sensor_back(device);
+                starting.push(place);
+            }
+        }
+        for sensor in &mut self.sensors {
+            match devices.read(sensor.device) {
+                Ok(reading) => {
+                    if reading != Reading::NotReady && sensor.lost {
+                        sensor.lost = false;
+                        self.world.sensor_back(sensor.device);
+                    }
+                    if sensor.happened(reading) {
+                        starting.push(sensor.script);
+                    }
+                }
+                Err(error) => {
+                    sensor.armed = None;
+                    if !sensor.lost {
+                        sensor.lost = true;
+                        let block = self.program.scripts.get(sensor.script);
+                        let block = block.map(|script| script.block.clone());
+                        self.world.problem(Problem { error, block });
+                    }
+                }
+            }
+        }
+        for place in starting {
+            self.start(place);
+        }
+    }
+
+    fn next(&self, all_had_turns: bool) -> Next {
+        if self.ended {
+            return Next::Finished;
+        }
+        let watching = !self.sensors.is_empty()
+            || self.scripts.iter().any(|script| script.lost.is_some())
+            || !all_had_turns;
+        let mut next = watching.then(|| self.world.next_tick());
+        for script in self.scripts.iter().filter(|script| script.running) {
+            let at = match script.waiting {
+                _ if script.start_asked => self.world.next_tick(),
+                Waiting::No | Waiting::Tick(_) => self.world.next_tick(),
+                Waiting::Until(due)
+                | Waiting::Sound {
+                    used: None, due, ..
+                } => due,
+                Waiting::Sound { quiet, .. } => quiet,
+                Waiting::Scripts(_) => continue,
+            };
+            next = Some(next.map_or(at, |next| next.min(at)));
+        }
+        match next {
+            Some(at) if self.world.steps_left == 0 => Next::At(at.max(self.world.next_tick())),
+            Some(at) => Next::At(at),
+            None if self.world.anything_on() => Next::KeepingOn,
+            None => Next::Finished,
+        }
+    }
+}
+
+impl SensorEvent {
+    /// Whether this reading makes the event happen. It must first be seen not to be the case.
+    fn happened(&mut self, reading: Reading) -> bool {
+        let (is_so, can_rearm) = match (reading, self.limit) {
+            (Reading::On(on), _) => (on, !on),
+            (Reading::Distance(cm), Some(limit)) => {
+                (cm < limit, cm >= (limit + REARM_CM).min(FURTHEST_CM))
+            }
+            (Reading::Distance(_), None) | (Reading::NotReady, _) => return false,
+        };
+        let armed = self.armed.unwrap_or(!is_so);
+        self.armed = Some((armed && !is_so) || can_rearm);
+        armed && is_so
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::{Bench, block, number, project, slot, with_next};
+
+    fn when_started(blocks: &[String]) -> String {
+        with_next(&block("zonk_when_started", "started", "", ""), blocks)
+    }
+
+    fn when_received(message: &str, blocks: &[String]) -> String {
+        let fields = format!(r#""MESSAGE":{{"id":"{message}"}}"#);
+        with_next(
+            &block("zonk_when_received", "received", &fields, ""),
+            blocks,
+        )
+    }
+
+    fn when_pressed(blocks: &[String]) -> String {
+        let fields = r#""SOCKET":"D16""#;
+        with_next(
+            &block("mod:led_button:when_pressed", "pressed", fields, ""),
+            blocks,
+        )
+    }
+
+    fn when_closer(limit: f64, blocks: &[String]) -> String {
+        let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"cm""#);
+        with_next(
+            &block("mod:ranger:when_closer", "closer", &fields, ""),
+            blocks,
+        )
+    }
+
+    fn broadcast(message: &str) -> String {
+        block(
+            "zonk_broadcast",
+            "send",
+            &format!(r#""MESSAGE":{{"id":"{message}"}}"#),
+            "",
+        )
+    }
+
+    fn broadcast_wait(message: &str) -> String {
+        block(
+            "zonk_broadcast_wait",
+            "send",
+            &format!(r#""MESSAGE":{{"id":"{message}"}}"#),
+            "",
+        )
+    }
+
+    fn wait(seconds: f64) -> String {
+        block("zonk_wait", "wait", "", &number("SECONDS", seconds))
+    }
+
+    fn log(text: &str) -> String {
+        let shadow = block("zonk_text", "t", &format!(r#""TEXT":"{text}""#), "");
+        block("zonk_log", "log", "", &slot("TEXT", &shadow))
+    }
+
+    fn log_value(value: &str) -> String {
+        block("zonk_log", "log", "", &slot("TEXT", value))
+    }
+
+    fn light(state: &str) -> String {
+        let fields = format!(r#""SOCKET":"D16","STATE":"{state}""#);
+        block("mod:led_button:set_light", "light", &fields, "")
+    }
+
+    fn note(name: &str, seconds: f64) -> String {
+        let fields = format!(r#""SOCKET":"D5","NOTE":"{name}""#);
+        block(
+            "mod:buzzer:play_note",
+            "note",
+            &fields,
+            &number("SECONDS", seconds),
+        )
+    }
+
+    fn buzzer(kind: &str, fields: &str) -> String {
+        block(
+            &format!("mod:buzzer:{kind}"),
+            "buzzer",
+            &format!(r#""SOCKET":"D5"{fields}"#),
+            "",
+        )
+    }
+
+    fn stop(what: &str) -> String {
+        block("zonk_stop", "stop", &format!(r#""WHAT":"{what}""#), "")
+    }
+
+    fn around(kind: &str, blocks: &[String]) -> String {
+        let (first, rest) = blocks.split_first().unwrap();
+        block(kind, kind, "", &slot("DO", &with_next(first, rest)))
+    }
+
+    fn repeat(times: f64, blocks: &[String]) -> String {
+        let (first, rest) = blocks.split_first().unwrap();
+        let inputs = format!(
+            "{},{}",
+            number("TIMES", times),
+            slot("DO", &with_next(first, rest))
+        );
+        block("zonk_repeat", "repeat", "", &inputs)
+    }
+
+    fn two(kind: &str, op: &str, left: f64, right: f64) -> String {
+        let inputs = format!("{},{}", number("A", left), number("B", right));
+        block(kind, "two", &format!(r#""OP":"{op}""#), &inputs)
+    }
+
+    fn variable(name: &str) -> String {
+        block(
+            "variables_get",
+            "get",
+            &format!(r#""VAR":{{"id":"{name}"}}"#),
+            "",
+        )
+    }
+
+    fn change(name: &str, by: f64) -> String {
+        let fields = format!(r#""VAR":{{"id":"{name}"}}"#);
+        block("math_change", "change", &fields, &number("DELTA", by))
+    }
+
+    fn set(name: &str, value: &str) -> String {
+        let fields = format!(r#""VAR":{{"id":"{name}"}}"#);
+        block("variables_set", "set", &fields, &slot("VALUE", value))
+    }
+
+    fn distance(unit: &str) -> String {
+        let fields = format!(r#""SOCKET":"D22","UNIT":"{unit}""#);
+        block("mod:ranger:distance", "distance", &fields, "")
+    }
+
+    fn no_echo() -> ZonkError {
+        let socket = "D22".into();
+        ZonkError::SensorNoEcho { socket, misses: 3 }
+    }
+
+    /// Runs a started stack for a minute and returns what it wrote.
+    fn written(blocks: &[String]) -> Vec<String> {
+        let mut bench = Bench::new(&[when_started(blocks)]);
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.problems(), Vec::<String>::new());
+        bench.lines().into_iter().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_light_stays_on_until_stop() {
+        let mut bench = Bench::new(&[when_started(&[light("on")])]);
+        assert_eq!(bench.until(1_000), Next::KeepingOn);
+        bench.run.stop(&mut bench.devices).unwrap();
+        assert_eq!(bench.devices.told, ["0 D16 on", "0 all safe"]);
+        assert_eq!(
+            bench
+                .run
+                .advance(Duration::from_secs(2), &mut bench.devices),
+            Next::Finished
+        );
+    }
+
+    #[test]
+    fn a_project_with_everything_off_is_finished() {
+        let mut bench = Bench::new(&[when_started(&[light("on"), wait(0.5), light("off")])]);
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.devices.told, ["0 D16 on", "500 D16 off"]);
+    }
+
+    #[test]
+    fn waits_follow_each_other_exactly_even_when_the_pi_is_late() {
+        let mut bench = Bench::new(&[when_started(&[repeat(3.0, &[light("on"), wait(0.1)])])]);
+        for now in [0, 130, 245, 300] {
+            bench.devices.now = Duration::from_millis(now);
+            bench.run.advance(bench.devices.now, &mut bench.devices);
+        }
+        // Due at 100 and 200. The second was 45 ms late, so the last is still due at 300.
+        assert_eq!(bench.devices.told, ["0 D16 on", "130 D16 on", "245 D16 on"]);
+        assert_eq!(
+            bench
+                .run
+                .advance(Duration::from_millis(300), &mut bench.devices),
+            Next::KeepingOn
+        );
+    }
+
+    #[test]
+    fn a_script_that_is_very_late_counts_from_now() {
+        let mut bench = Bench::new(&[when_started(&[wait(0.1), wait(0.1), light("on")])]);
+        let mut at = |now| {
+            bench
+                .run
+                .advance(Duration::from_millis(now), &mut bench.devices)
+        };
+        assert_eq!(at(0), Next::At(Duration::from_millis(100)));
+        assert_eq!(at(151), Next::At(Duration::from_millis(251)));
+    }
+
+    #[test]
+    fn a_negative_wait_is_no_wait() {
+        let mut bench = Bench::new(&[when_started(&[wait(-5.0), light("on")])]);
+        bench.until(0);
+        assert_eq!(bench.devices.told, ["0 D16 on"]);
+    }
+
+    #[test]
+    fn scripts_take_turns_and_share_variables() {
+        let count = |name: &str| {
+            repeat(
+                3.0,
+                &[change("n", 1.0), log_value(&variable("n")), log(name)],
+            )
+        };
+        let mut bench = Bench::new(&[when_started(&[count("a")]), when_started(&[count("b")])]);
+        bench.until(0);
+        assert_eq!(
+            bench.lines(),
+            ["1", "a", "2", "b", "3", "a", "4", "b", "5", "a"]
+        );
+    }
+
+    #[test]
+    fn repeat_rounds_and_nests() {
+        assert_eq!(written(&[repeat(2.5, &[log("x")])]).len(), 3);
+        assert_eq!(written(&[repeat(0.4, &[log("x")])]).len(), 0);
+        assert_eq!(written(&[repeat(-3.0, &[log("x")])]).len(), 0);
+        assert_eq!(
+            written(&[repeat(3.0, &[repeat(2.0, &[log("x")])])]).len(),
+            6
+        );
+    }
+
+    #[test]
+    fn if_else_picks_one_side() {
+        let choose = |op: &str| {
+            let inputs = [
+                slot("CONDITION", &two("zonk_compare", op, 1.0, 2.0)),
+                slot("DO", &log("yes")),
+                slot("ELSE", &log("no")),
+            ];
+            block("zonk_if_else", "if", "", &inputs.join(","))
+        };
+        assert_eq!(
+            written(&[choose("less"), choose("more"), choose("equal")]),
+            ["yes", "no", "no"]
+        );
+    }
+
+    #[test]
+    fn sums_give_the_right_answers() {
+        for (op, answer) in [
+            ("plus", "9"),
+            ("minus", "5"),
+            ("times", "14"),
+            ("divide", "3.5"),
+        ] {
+            assert_eq!(
+                written(&[log_value(&two("zonk_math", op, 7.0, 2.0))]),
+                [answer]
+            );
+        }
+        assert_eq!(
+            written(&[log_value(&two("zonk_remainder", "", -7.0, 3.0))]),
+            ["2"]
+        );
+        let round = block("zonk_round", "r", "", &number("NUMBER", 2.5));
+        assert_eq!(written(&[log_value(&round)]), ["3"]);
+        let inputs = format!("{},{}", number("FROM", 4.0), number("TO", 4.0));
+        assert_eq!(
+            written(&[log_value(&block("zonk_random", "r", "", &inputs))]),
+            ["4"]
+        );
+    }
+
+    #[test]
+    fn and_or_and_not_work() {
+        let yes = two("zonk_compare", "equal", 1.0, 1.0);
+        let both = |kind: &str| block(kind, "b", "", &slot("A", &yes));
+        assert_eq!(
+            written(&[
+                log_value(&both("zonk_and")),
+                log_value(&both("zonk_or")),
+                log_value(&both("zonk_not")),
+                log_value(&block("zonk_not", "n", "", "")),
+            ]),
+            ["false", "true", "false", "true"]
+        );
+    }
+
+    #[test]
+    fn variables_start_at_zero_and_keep_their_value_when_a_script_restarts() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast("go"), wait(0.1), broadcast("go")]),
+            when_received("go", &[change("n", 1.0), log_value(&variable("n"))]),
+        ]);
+        bench.until(1_000);
+        assert_eq!(bench.lines(), ["1", "2"]);
+    }
+
+    #[test]
+    fn a_variable_holds_anything_and_adding_treats_words_as_zero() {
+        let word = block("zonk_text", "t", r#""TEXT":"cat""#, "");
+        let value = || log_value(&variable("n"));
+        assert_eq!(
+            written(&[set("n", &word), value(), change("n", 2.0), value()]),
+            ["cat", "2"]
+        );
+    }
+
+    #[test]
+    fn the_timer_counts_seconds_and_resets() {
+        let timer = log_value(&block("zonk_timer", "t", "", ""));
+        let reset = block("zonk_reset_timer", "r", "", "");
+        assert_eq!(
+            written(&[wait(1.5), timer.clone(), reset, wait(0.2512), timer]),
+            ["1.5", "0.25"]
+        );
+    }
+
+    #[test]
+    fn dividing_by_zero_stops_only_that_script() {
+        let divide = log_value(&two("zonk_math", "divide", 1.0, 0.0));
+        let mut bench = Bench::new(&[
+            when_started(&[divide, log("never")]),
+            when_started(&[wait(0.1), log("still going")]),
+        ]);
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.problems(), ["0 two divided_by_zero"]);
+        assert_eq!(bench.lines(), ["still going"]);
+    }
+
+    #[test]
+    fn a_message_restarts_a_script_that_is_running() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast("go"), wait(0.2), broadcast("go")]),
+            when_received("go", &[log("top"), wait(0.3), log("end")]),
+        ]);
+        bench.until(2_000);
+        assert_eq!(bench.lines(), ["top", "top", "end"]);
+        assert_eq!(bench.reports.last().unwrap().0, 500);
+    }
+
+    #[test]
+    fn broadcast_and_wait_waits_for_every_script() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast_wait("go"), log("done")]),
+            when_received("go", &[wait(0.1)]),
+            when_received("go", &[wait(0.3)]),
+        ]);
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.reports, [(300, Report::Wrote("done".into()))]);
+    }
+
+    #[test]
+    fn broadcast_and_wait_ends_if_the_script_is_restarted_or_missing() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast_wait("go"), log("let go")]),
+            when_started(&[wait(0.1), broadcast("go")]),
+            when_received("go", &[wait(5.0)]),
+            when_started(&[broadcast_wait("nobody"), log("no one")]),
+        ]);
+        bench.until(1_000);
+        assert_eq!(bench.lines(), ["no one", "let go"]);
+        assert_eq!(bench.reports[1].0, 100);
+    }
+
+    #[test]
+    fn songs_stay_in_time_across_broadcast_and_wait() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast_wait("verse"), note("C5", 0.5)]),
+            when_received("verse", &[note("A4", 0.5)]),
+        ]);
+        for now in [0, 475, 520, 1_000] {
+            bench.devices.now = Duration::from_millis(now);
+            bench.run.advance(bench.devices.now, &mut bench.devices);
+        }
+        // The second note began 20 ms late but still ends on the beat, after its short silence.
+        assert_eq!(
+            bench.devices.told,
+            ["0 D5 440", "475 D5 quiet", "520 D5 523", "1000 D5 quiet"]
+        );
+    }
+
+    #[test]
+    fn a_script_that_messages_itself_starts_once_each_tick() {
+        for send in [broadcast("go"), broadcast_wait("go")] {
+            let mut bench = Bench::new(&[
+                when_started(&[broadcast("go")]),
+                when_received("go", &[change("n", 1.0), send, log("never")]),
+                when_started(&[wait(1.0), log_value(&variable("n"))]),
+            ]);
+            bench.until(1_000);
+            assert_eq!(bench.lines(), ["100"]);
+        }
+    }
+
+    #[test]
+    fn stop_this_others_and_all() {
+        let mut bench = Bench::new(&[when_started(&[log("a"), stop("this"), log("never")])]);
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.lines(), ["a"]);
+
+        let mut bench = Bench::new(&[
+            when_started(&[wait(0.1), stop("others"), log("me")]),
+            when_started(&[note("A4", 5.0), log("never")]),
+        ]);
+        assert_eq!(bench.until(10_000), Next::Finished);
+        assert_eq!(bench.devices.told, ["0 D5 440", "100 D5 quiet"]);
+        assert_eq!(bench.lines(), ["me"]);
+
+        let mut bench = Bench::new(&[
+            when_started(&[light("on"), wait(0.1), stop("all"), log("never")]),
+            when_started(&[around("zonk_forever", &[wait(1.0)])]),
+        ]);
+        assert_eq!(bench.until(10_000), Next::Finished);
+        assert_eq!(bench.lines(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_press_starts_a_script_once() {
+        let mut bench = Bench::new(&[when_pressed(&[log("pressed")])]);
+        bench.set("D16", Ok(Reading::On(false)));
+        bench.until(50);
+        bench.set("D16", Ok(Reading::On(true)));
+        bench.until(500);
+        assert_eq!(bench.lines(), ["pressed"]);
+        bench.set("D16", Ok(Reading::On(false)));
+        bench.until(600);
+        bench.set("D16", Ok(Reading::On(true)));
+        assert!(
+            matches!(bench.until(700), Next::At(_)),
+            "it waits for more presses"
+        );
+        assert_eq!(bench.lines(), ["pressed", "pressed"]);
+    }
+
+    #[test]
+    fn a_button_held_at_the_start_must_be_let_go_first() {
+        let mut bench = Bench::new(&[when_pressed(&[log("pressed")])]);
+        bench.set("D16", Ok(Reading::On(true)));
+        bench.until(100);
+        assert_eq!(bench.lines(), Vec::<&str>::new());
+        bench.set("D16", Ok(Reading::On(false)));
+        bench.until(200);
+        bench.set("D16", Ok(Reading::On(true)));
+        bench.until(300);
+        assert_eq!(bench.lines(), ["pressed"]);
+    }
+
+    #[test]
+    fn a_press_while_its_script_runs_is_ignored() {
+        let mut bench = Bench::new(&[when_pressed(&[log("top"), wait(0.5), log("end")])]);
+        for (now, on) in [
+            (50, false),
+            (100, true),
+            (200, false),
+            (300, true),
+            (2_000, false),
+        ] {
+            bench.set("D16", Ok(Reading::On(on)));
+            bench.until(now);
+        }
+        assert_eq!(bench.lines(), ["top", "end"]);
+    }
+
+    #[test]
+    fn coming_closer_happens_once_until_it_moves_away_again() {
+        let mut bench = Bench::new(&[when_closer(
+            20.0,
+            &[change("n", 1.0), log_value(&variable("n"))],
+        )]);
+        let mut now = 0;
+        for (cm, count) in [
+            (30.0, 0),
+            (20.0, 0),
+            (19.9, 1),
+            (21.9, 1),
+            (19.0, 1),
+            (22.0, 1),
+            (19.0, 2),
+        ] {
+            bench.set("D22", Ok(Reading::Distance(cm)));
+            now += 100;
+            bench.until(now);
+            assert_eq!(bench.lines().len(), count, "at {cm} cm");
+        }
+    }
+
+    #[test]
+    fn something_already_close_at_the_start_must_move_away_first() {
+        let mut bench = Bench::new(&[when_closer(20.0, &[log("close")])]);
+        for (now, cm, count) in [(100, 10.0, 0), (200, 25.0, 0), (300, 10.0, 1)] {
+            bench.set("D22", Ok(Reading::Distance(cm)));
+            bench.until(now);
+            assert_eq!(bench.lines().len(), count);
+        }
+    }
+
+    #[test]
+    fn the_furthest_limit_can_happen_again() {
+        let mut bench = Bench::new(&[when_closer(350.0, &[log("close")])]);
+        for (now, cm) in [(100, 350.0), (200, 340.0), (300, 350.0), (400, 340.0)] {
+            bench.set("D22", Ok(Reading::Distance(cm)));
+            bench.until(now);
+        }
+        assert_eq!(bench.lines(), ["close", "close"]);
+    }
+
+    #[test]
+    fn distance_reads_in_either_unit_and_waits_for_the_first_reading() {
+        let mut bench = Bench::new(&[when_started(&[
+            log_value(&distance("cm")),
+            log_value(&distance("in")),
+        ])]);
+        bench.until(100);
+        assert!(bench.lines().is_empty());
+        bench.set("D22", Ok(Reading::Distance(204.127_224)));
+        assert_eq!(bench.until(200), Next::Finished);
+        assert_eq!(bench.lines(), ["204.1", "80.4"]);
+    }
+
+    #[test]
+    fn a_lost_sensor_stops_its_script_and_brings_it_back() {
+        let mut bench = Bench::new(&[
+            when_started(&[log("top"), log_value(&distance("cm")), log("end")]),
+            when_started(&[wait(0.2), log("other")]),
+        ]);
+        bench.set("D22", Err(no_echo()));
+        assert!(matches!(bench.until(500), Next::At(_)));
+        assert_eq!(bench.problems(), ["0 distance sensor_no_echo"]);
+        assert_eq!(bench.lines(), ["top", "other"]);
+        bench.set("D22", Ok(Reading::Distance(5.0)));
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.lines(), ["top", "other", "top", "5", "end"]);
+        assert!(bench.reports.contains(&(510, Report::SensorBack(0))));
+    }
+
+    #[test]
+    fn a_lost_sensor_event_is_reported_once_and_works_again() {
+        let mut bench = Bench::new(&[when_closer(20.0, &[log("close")])]);
+        for (now, reading) in [
+            (100, Ok(Reading::Distance(30.0))),
+            (200, Err(no_echo())),
+            (300, Ok(Reading::NotReady)),
+            (400, Ok(Reading::Distance(10.0))),
+            (500, Ok(Reading::Distance(30.0))),
+            (600, Ok(Reading::Distance(10.0))),
+        ] {
+            bench.set("D22", reading);
+            bench.until(now);
+        }
+        assert_eq!(bench.problems(), ["110 closer sensor_no_echo"]);
+        assert_eq!(
+            bench.lines(),
+            ["close"],
+            "not for being close when it came back"
+        );
+        let back = bench
+            .reports
+            .iter()
+            .filter(|(_, report)| *report == Report::SensorBack(0));
+        assert_eq!(back.count(), 1);
+    }
+
+    #[test]
+    fn wait_until_looks_again_each_tick() {
+        let pressed = block("mod:led_button:is_pressed", "is", r#""SOCKET":"D16""#, "");
+        let until = block("zonk_wait_until", "until", "", &slot("CONDITION", &pressed));
+        let mut bench = Bench::new(&[when_started(&[until, log("go")])]);
+        bench.set("D16", Ok(Reading::On(false)));
+        bench.until(1_000);
+        assert!((100..=102).contains(&bench.turns), "{} turns", bench.turns);
+        bench.set("D16", Ok(Reading::On(true)));
+        assert_eq!(bench.until(1_100), Next::Finished);
+        assert_eq!(bench.reports[0].0, 1_010);
+    }
+
+    #[test]
+    fn repeat_until_stops_when_it_is_true() {
+        let inputs = format!("{},{}", slot("A", &variable("n")), number("B", 3.0));
+        let enough = block("zonk_compare", "c", r#""OP":"equal""#, &inputs);
+        let inputs = format!(
+            "{},{}",
+            slot("CONDITION", &enough),
+            slot("DO", &change("n", 1.0))
+        );
+        let until = block("zonk_repeat_until", "u", "", &inputs);
+        assert_eq!(written(&[until, log_value(&variable("n"))]), ["3"]);
+    }
+
+    #[test]
+    fn notes_have_a_short_silence_and_the_newest_sound_wins() {
+        let mut bench = Bench::new(&[when_started(&[
+            note("A4", 0.5),
+            note("A4", 0.1),
+            note("A4", 0.0),
+        ])]);
+        assert_eq!(bench.until(5_000), Next::Finished);
+        assert_eq!(
+            bench.devices.told,
+            ["0 D5 440", "475 D5 quiet", "500 D5 440", "580 D5 quiet"]
+        );
+
+        let mut bench = Bench::new(&[
+            when_started(&[note("A4", 0.5)]),
+            when_started(&[wait(0.2), note("A5", 0.5)]),
+        ]);
+        bench.until(5_000);
+        assert_eq!(
+            bench.devices.told,
+            ["0 D5 440", "200 D5 880", "675 D5 quiet"]
+        );
+    }
+
+    #[test]
+    fn a_note_does_not_end_a_tone_that_replaced_it() {
+        let start = block(
+            "mod:buzzer:start",
+            "start",
+            r#""SOCKET":"D5""#,
+            &number("HZ", 9_999.0),
+        );
+        let mut bench = Bench::new(&[
+            when_started(&[note("A4", 0.5)]),
+            when_started(&[wait(0.1), start, wait(1.0), buzzer("stop", "")]),
+        ]);
+        assert_eq!(bench.until(5_000), Next::Finished);
+        assert_eq!(
+            bench.devices.told,
+            ["0 D5 440", "100 D5 5000", "1100 D5 quiet"]
+        );
+    }
+
+    #[test]
+    fn a_restarted_script_ends_its_own_note() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast("go"), wait(0.1), broadcast("go")]),
+            when_received("go", &[wait(0.05), note("A4", 1.0)]),
+        ]);
+        bench.until(120);
+        assert_eq!(bench.devices.told, ["50 D5 440", "100 D5 quiet"]);
+    }
+
+    #[test]
+    fn tunes_follow_the_tempo_and_join_without_a_gap() {
+        let tempo = |beats| block("zonk_set_tempo", "tempo", "", &number("TEMPO", beats));
+        let play = buzzer("play_tune", r#","TUNE":"t""#);
+        let text = project(&[when_started(&[
+            play.clone(),
+            tempo(240.0),
+            play,
+            log("end"),
+        ])]);
+        let tunes = r#"{"zonk_tunes":[{"id":"t","name":"verse","notes":"A4:1 R:1 A5:0.5"}],"#;
+        let mut bench = Bench::from_text(&text.replacen('{', tunes, 1));
+        assert_eq!(bench.until(5_000), Next::Finished);
+        assert_eq!(
+            bench.devices.told,
+            [
+                "0 D5 440",
+                "475 D5 quiet",
+                "1000 D5 880",
+                "1225 D5 quiet",
+                "1250 D5 440",
+                "1475 D5 quiet",
+                "1750 D5 880",
+                "1850 D5 quiet"
+            ]
+        );
+        assert_eq!(bench.reports[0].0, 1_875);
+    }
+
+    #[test]
+    fn morse_code_flashes_and_sounds_in_time() {
+        let dot = block("zonk_set_morse_dot", "dot", "", &number("SECONDS", 0.1));
+        let flash = block(
+            "mod:led_button:flash_morse",
+            "f",
+            r#""SOCKET":"D16","CODE":".-""#,
+            "",
+        );
+        let mut bench = Bench::new(&[when_started(&[dot, flash, log("end")])]);
+        assert_eq!(bench.until(5_000), Next::Finished);
+        assert_eq!(
+            bench.devices.told,
+            ["0 D16 on", "100 D16 off", "200 D16 on", "500 D16 off"]
+        );
+        assert_eq!(bench.reports[0].0, 1_200);
+
+        let mut bench = Bench::new(&[when_started(&[buzzer("play_morse", r#","CODE":".""#)])]);
+        bench.until(5_000);
+        assert_eq!(bench.devices.told, ["0 D5 600", "150 D5 quiet"]);
+    }
+
+    #[test]
+    fn values_out_of_range_are_moved_to_the_nearest_allowed_one() {
+        // Each block with a huge and a tiny number, and when the light after it comes on.
+        let flash = block(
+            "mod:led_button:flash_morse",
+            "f",
+            r#""SOCKET":"D16","CODE":".""#,
+            "",
+        );
+        let tune = buzzer("play_tune", r#","TUNE":"t""#);
+        let tempo = |beats| block("zonk_set_tempo", "tempo", "", &number("TEMPO", beats));
+        let dot = |seconds| block("zonk_set_morse_dot", "dot", "", &number("SECONDS", seconds));
+        for (blocks, done) in [
+            (vec![note("A4", 1e300)], 60_000),
+            (vec![note("A4", -1.0)], 0),
+            (vec![wait(1e300)], 86_400_000),
+            (vec![tempo(1e9), tune.clone()], 120),
+            (vec![tempo(0.0), tune], 3_000),
+            (vec![dot(99.0), flash.clone()], 8_000),
+            (vec![dot(0.0), flash], 400),
+        ] {
+            let mut stack = blocks;
+            stack.push(log("done"));
+            let text = project(&[when_started(&stack)]);
+            let tunes = r#"{"zonk_tunes":[{"id":"t","name":"one beat","notes":"A4:1"}],"#;
+            let mut bench = Bench::from_text(&text.replacen('{', tunes, 1));
+            assert_eq!(bench.until(90_000_000), Next::Finished);
+            assert_eq!(
+                bench.reports,
+                [(done, Report::Wrote("done".into()))],
+                "{text}"
+            );
+        }
+        for (hz, told) in [(1e300, "0 D5 5000"), (-3.0, "0 D5 20")] {
+            let start = block(
+                "mod:buzzer:start",
+                "start",
+                r#""SOCKET":"D5""#,
+                &number("HZ", hz),
+            );
+            let mut bench = Bench::new(&[when_started(&[start])]);
+            assert_eq!(bench.until(1_000), Next::KeepingOn);
+            assert_eq!(bench.devices.told, [told]);
+        }
+    }
+
+    #[test]
+    fn loops_with_no_waiting_in_them_still_rest_until_the_next_tick() {
+        for busy in [wait(0.0), wait(-1.0), note("A4", 0.0)] {
+            let mut bench = Bench::new(&[
+                when_started(&[around("zonk_forever", &[busy])]),
+                when_started(&[around("zonk_forever", &[wait(0.003)])]),
+                when_started(&[around("zonk_forever", &[change("n", 1.0)])]),
+            ]);
+            bench.until(1_000);
+            assert!(bench.turns <= 101, "{} turns", bench.turns);
+        }
+    }
+
+    #[test]
+    fn broadcast_and_wait_ends_when_the_other_script_has_a_problem() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast_wait("go"), log("after")]),
+            when_received("go", &[note("A4", 0.5)]),
+        ]);
+        bench.until(100);
+        bench.devices.broken = true;
+        bench.until(1_000);
+        assert_eq!(bench.problems(), ["475 note pin_failed"]);
+        assert_eq!(bench.lines(), ["after"]);
+    }
+
+    #[test]
+    fn the_same_problem_is_reported_once_a_second() {
+        let divide = log_value(&two("zonk_math", "divide", 1.0, 0.0));
+        let mut bench = Bench::new(&[
+            when_started(&[around("zonk_forever", &[broadcast("go")])]),
+            when_received("go", &[divide]),
+        ]);
+        bench.until(2_500);
+        let name = "two divided_by_zero";
+        assert_eq!(
+            bench.problems(),
+            [
+                format!("0 {name}"),
+                format!("1000 {name}"),
+                format!("2000 {name}")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_nobody_receives_keeps_the_beat() {
+        let mut bench = Bench::new(&[when_started(&[repeat(
+            3.0,
+            &[note("A4", 0.25), broadcast_wait("nobody")],
+        )])]);
+        let (mut now, mut due) = (Duration::ZERO, Vec::new());
+        while let Next::At(next) = bench.run.advance(now, &mut bench.devices) {
+            due.push(next.as_millis());
+            now = next + Duration::from_millis(3);
+        }
+        assert_eq!(due, [225, 250, 475, 500, 725, 750]);
+    }
+
+    #[test]
+    fn stop_works_in_the_middle_of_a_tune() {
+        let play = buzzer("play_morse", r#","CODE":"---""#);
+        let mut bench = Bench::new(&[when_started(&[around("zonk_forever", &[play])])]);
+        bench.until(200);
+        bench.run.stop(&mut bench.devices).unwrap();
+        assert_eq!(bench.devices.told.last().unwrap(), "0 all safe");
+        assert_eq!(
+            bench
+                .run
+                .advance(Duration::from_secs(1), &mut bench.devices),
+            Next::Finished
+        );
+    }
+
+    #[test]
+    fn a_broken_output_stops_the_script_that_used_it() {
+        let mut bench = Bench::new(&[
+            when_started(&[light("on"), log("never")]),
+            when_started(&[log("fine")]),
+        ]);
+        bench.devices.broken = true;
+        assert_eq!(
+            bench.until(1_000),
+            Next::Finished,
+            "nothing is on, so it doesn't wait for Stop"
+        );
+        assert_eq!(bench.problems(), ["0 light pin_failed"]);
+        assert_eq!(bench.lines(), ["fine"]);
+    }
+
+    #[test]
+    fn a_sound_that_cannot_be_ended_is_reported() {
+        let mut bench = Bench::new(&[when_started(&[note("A4", 0.5), log("never")])]);
+        bench.until(100);
+        bench.devices.broken = true;
+        bench.until(1_000);
+        assert_eq!(bench.problems(), ["475 note pin_failed"]);
+        assert!(bench.lines().is_empty());
+        let mut bench = Bench::new(&[
+            when_started(&[note("A4", 0.5)]),
+            when_started(&[wait(0.1), stop("others")]),
+        ]);
+        bench.until(50);
+        bench.devices.broken = true;
+        bench.until(1_000);
+        assert_eq!(bench.problems(), ["100 note pin_failed"]);
+    }
+
+    #[test]
+    fn tight_loops_share_each_tick_fairly() {
+        let names: Vec<String> = (0..10).map(|place| format!("v{place}")).collect();
+        let mut stacks: Vec<String> = names
+            .iter()
+            .map(|name| when_started(&[around("zonk_forever", &[change(name, 1.0)])]))
+            .collect();
+        let report = names
+            .iter()
+            .map(|name| log_value(&variable(name)))
+            .collect::<Vec<_>>();
+        stacks.push(with_next(&when_started(&[wait(1.0)]), &[]));
+        let mut last = vec![wait(1.0)];
+        last.extend(report);
+        stacks.push(when_started(&last));
+        let mut bench = Bench::new(&stacks);
+        bench.until(1_000);
+        assert!(bench.turns <= 102, "once each tick, not {}", bench.turns);
+        let counts: Vec<f64> = bench
+            .lines()
+            .iter()
+            .map(|line| line.parse().unwrap())
+            .collect();
+        assert_eq!(counts.len(), 10);
+        let (least, most) = counts.iter().fold((f64::MAX, 0.0), |(least, most), count| {
+            (count.min(least), count.max(most))
+        });
+        assert!(least > 5_000.0 && most - least <= 100.0, "{counts:?}");
+    }
+
+    #[test]
+    fn a_wait_ends_on_time_beside_many_busy_loops() {
+        let mut stacks = vec![when_started(&[around("zonk_forever", &[change("n", 1.0)])]); 199];
+        stacks.push(when_started(&[wait(0.5), log("on time")]));
+        let mut bench = Bench::new(&stacks);
+        bench.until(600);
+        assert_eq!(bench.reports[0], (500, Report::Wrote("on time".into())));
+    }
+
+    #[test]
+    fn too_many_lines_in_a_second_are_left_out() {
+        let mut bench = Bench::new(&[when_started(&[around(
+            "zonk_forever",
+            &[log("x"), wait(0.05)],
+        )])]);
+        bench.until(1_990);
+        assert_eq!(bench.lines().len(), 20);
+        let skipped = bench
+            .reports
+            .iter()
+            .filter(|(_, report)| *report == Report::LinesSkipped);
+        assert_eq!(skipped.count(), 2);
+        let long = written(&[log(&"é".repeat(300))]);
+        assert_eq!(long[0].chars().count(), 200);
+    }
+}

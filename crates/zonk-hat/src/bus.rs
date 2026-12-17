@@ -1,18 +1,14 @@
 //! The I2C bus, and the analog sockets that are read over it.
 
-use std::{fmt, path::Path, str::FromStr};
+use std::{fmt, str::FromStr};
 
-use i2cdev::{
-    core::I2CDevice,
-    linux::{LinuxI2CDevice, LinuxI2CError},
-};
 use zonk_errors::ZonkError;
 
-const BUS: &str = "/dev/i2c-1";
+use crate::hardware::I2cBus;
+
 const ANALOG_CHIPS: [u16; 2] = [0x04, 0x08];
 const FIRST_RAW_REGISTER: u8 = 0x10;
 const FULL_SCALE: f64 = 4_095.0;
-const TIMED_OUT: i32 = 110;
 /// A healthy bus answers "nobody here" at once. This many timeouts mean it is stuck.
 const TIMEOUTS_ALLOWED: u32 = 2;
 
@@ -61,20 +57,43 @@ impl FromStr for AnalogSocket {
     }
 }
 
+/// What came back when something on the bus was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    Value(u16),
+    Nobody,
+    TimedOut,
+}
+
+/// A way to ask. `BusUnavailable` if the bus is off.
+pub(crate) trait I2c: fmt::Debug {
+    fn read_byte(&mut self, address: u16) -> Result<Answer, ZonkError>;
+    fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError>;
+}
+
 /// The Pi's I2C bus.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct Bus;
+#[derive(Debug)]
+pub struct Bus(Box<dyn I2c>);
+
+impl Default for Bus {
+    fn default() -> Self {
+        Self(Box::new(I2cBus))
+    }
+}
 
 impl Bus {
     /// Addresses that answer. `BusUnavailable` if the bus is off or stuck.
-    pub fn scan(self) -> Result<Vec<u16>, ZonkError> {
+    pub fn scan(&mut self) -> Result<Vec<u16>, ZonkError> {
         let mut found = Vec::new();
         let mut timeouts = 0_u32;
         for address in 0x03..=0x77 {
-            match device(address)?.smbus_read_byte() {
-                Ok(_) => found.push(address),
-                Err(LinuxI2CError::Errno(TIMED_OUT)) => timeouts = timeouts.saturating_add(1),
-                Err(_nobody) => timeouts = 0,
+            match self.0.read_byte(address)? {
+                Answer::Value(_) => {
+                    found.push(address);
+                    timeouts = 0;
+                }
+                Answer::TimedOut => timeouts = timeouts.saturating_add(1),
+                Answer::Nobody => timeouts = 0,
             }
             if timeouts > TIMEOUTS_ALLOWED {
                 return Err(ZonkError::BusUnavailable {
@@ -86,25 +105,17 @@ impl Bus {
     }
 
     /// A socket's level from 0 to 100.
-    pub fn level(self, socket: AnalogSocket) -> Result<f64, ZonkError> {
+    pub fn level(&mut self, socket: AnalogSocket) -> Result<f64, ZonkError> {
         let register = FIRST_RAW_REGISTER | socket.channel();
-        let mut last = String::new();
         for address in ANALOG_CHIPS {
-            match device(address)?.smbus_read_word_data(register) {
-                Ok(raw) => return Ok(percent(raw)),
-                Err(error) => last = error.to_string(),
+            if let Answer::Value(raw) = self.0.read_word(address, register)? {
+                return Ok(percent(raw));
             }
         }
         Err(ZonkError::BusUnavailable {
-            detail: format!("analog chip: {last}"),
+            detail: "the analog chip doesn't answer".into(),
         })
     }
-}
-
-fn device(address: u16) -> Result<LinuxI2CDevice, ZonkError> {
-    LinuxI2CDevice::new(Path::new(BUS), address).map_err(|error| ZonkError::BusUnavailable {
-        detail: error.to_string(),
-    })
 }
 
 fn percent(raw: u16) -> f64 {
@@ -121,6 +132,67 @@ mod tests {
             assert_eq!(socket.to_string().parse(), Ok(socket));
         }
         assert!("A1".parse::<AnalogSocket>().is_err());
+    }
+
+    /// A bus where only these addresses answer, with this value.
+    #[derive(Debug)]
+    struct Fake {
+        answering: Vec<u16>,
+        others: Answer,
+        asked: u32,
+    }
+
+    impl I2c for Fake {
+        fn read_byte(&mut self, address: u16) -> Result<Answer, ZonkError> {
+            self.asked += 1;
+            assert!(self.asked < 200);
+            Ok(if self.answering.contains(&address) {
+                Answer::Value(2_047)
+            } else {
+                self.others
+            })
+        }
+
+        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
+            assert_eq!(register, 0x14, "channel 4");
+            self.read_byte(address)
+        }
+    }
+
+    fn bus(answering: &[u16], others: Answer) -> Bus {
+        let answering = answering.to_vec();
+        Bus(Box::new(Fake {
+            answering,
+            others,
+            asked: 0,
+        }))
+    }
+
+    #[test]
+    fn a_scan_finds_what_answers() {
+        assert_eq!(
+            bus(&[0x08, 0x3E], Answer::Nobody).scan(),
+            Ok(vec![0x08, 0x3E])
+        );
+        assert_eq!(bus(&[], Answer::Nobody).scan(), Ok(vec![]));
+    }
+
+    #[test]
+    fn a_stuck_bus_is_an_error() {
+        let stuck = bus(&[], Answer::TimedOut).scan();
+        assert!(matches!(stuck, Err(ZonkError::BusUnavailable { .. })));
+    }
+
+    #[test]
+    fn the_analog_chip_can_have_either_address() {
+        for address in ANALOG_CHIPS {
+            let level = bus(&[address], Answer::Nobody)
+                .level(AnalogSocket::A4)
+                .unwrap();
+            assert!((level - 49.99).abs() < 0.01);
+        }
+        let missing = bus(&[0x3E], Answer::Nobody).level(AnalogSocket::A4);
+        assert!(matches!(missing, Err(ZonkError::BusUnavailable { .. })));
     }
 
     #[test]

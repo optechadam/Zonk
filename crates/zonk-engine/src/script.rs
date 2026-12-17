@@ -1,0 +1,425 @@
+//! One script while it runs: where it is, and what it is waiting for.
+
+use std::{cmp::Ordering, time::Duration};
+
+use zonk_errors::ZonkError;
+
+use crate::{
+    program::{Comparison, DeviceId, Does, Math, Program, Stop},
+    value::Value,
+    world::{Act, Devices, Reading, Use, World},
+};
+
+/// The most steps in one turn, so other scripts get theirs.
+const TURN: u32 = 200;
+/// A script later than this counts from now instead of catching up.
+const LATEST: Duration = Duration::from_millis(50);
+const NOTE_GAP: f64 = 0.025;
+const LONGEST_NOTE: f64 = 60.0;
+const LONGEST_WAIT: f64 = 86_400.0;
+const MORSE_HZ: f64 = 600.0;
+
+/// How a turn ended.
+#[derive(Debug, PartialEq)]
+pub(crate) enum TurnEnd {
+    /// It waits, or it is someone else's turn.
+    Paused,
+    /// The stack ran to its end.
+    Finished,
+    Broadcast {
+        message: usize,
+        wait: bool,
+    },
+    Stop(Stop),
+    Failed(ZonkError),
+    /// A sensor it needs doesn't answer.
+    SensorLost(DeviceId, ZonkError),
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) enum Waiting {
+    /// For nothing: it can have a turn now.
+    #[default]
+    No,
+    /// For a later tick than this one.
+    Tick(u128),
+    Until(Duration),
+    /// For a note or flash to end. It goes quiet a little before the next one is due.
+    Sound {
+        used: Option<Use>,
+        quiet: Duration,
+        due: Duration,
+    },
+    /// For these runs of other scripts to finish.
+    Scripts(Vec<(usize, u64)>),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Playing {
+    Tune(DeviceId, usize),
+    SoundMorse(DeviceId, usize),
+    LightMorse(DeviceId, usize),
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct ScriptRun {
+    pub(crate) running: bool,
+    /// It was asked to start, and hasn't yet.
+    pub(crate) start_asked: bool,
+    pub(crate) started_tick: Option<u128>,
+    /// Counts starts, so a wait for an old run ends when a new one replaces it.
+    pub(crate) run_number: u64,
+    pub(crate) waiting: Waiting,
+    /// When the last wait or note was due. The next one counts from here.
+    pub(crate) due: Option<Duration>,
+    /// The sensor that stopped it. It starts again when that answers.
+    pub(crate) lost: Option<DeviceId>,
+    step: usize,
+    values: Vec<Value>,
+    repeats: Vec<f64>,
+    playing: Option<(Playing, usize)>,
+}
+
+impl ScriptRun {
+    /// Goes to the top, as a new run.
+    pub(crate) fn begin(&mut self, first_step: usize, tick: u128) {
+        *self = Self {
+            running: true,
+            started_tick: Some(tick),
+            run_number: self.run_number,
+            due: self.due,
+            step: first_step,
+            ..Self::default()
+        };
+    }
+
+    /// Stops, and gives back the sound or light it had on for a while.
+    pub(crate) fn halt(&mut self) -> Option<Use> {
+        self.running = false;
+        self.start_asked = false;
+        self.lost = None;
+        self.playing = None;
+        match std::mem::take(&mut self.waiting) {
+            Waiting::Sound { used, .. } => used,
+            _ => None,
+        }
+    }
+
+    /// The block it is on.
+    pub(crate) fn block(&self, program: &Program) -> Option<String> {
+        let step = self.step.saturating_sub(1);
+        program.steps.get(step).map(|step| step.block.clone())
+    }
+
+    /// Runs steps until something ends the turn.
+    pub(crate) fn turn(
+        &mut self,
+        program: &Program,
+        world: &mut World,
+        devices: &mut dyn Devices,
+    ) -> TurnEnd {
+        for _ in 0..TURN {
+            world.spend(1);
+            let end = match self.playing {
+                Some((playing, place)) => self
+                    .play(program, playing, place, world, devices)
+                    .map(|()| None),
+                None => self.take_step(program, world, devices),
+            };
+            match end {
+                Ok(Some(end)) => return end,
+                Ok(None) if self.waiting != Waiting::No => return TurnEnd::Paused,
+                Ok(None) => {}
+                Err(error) => return TurnEnd::Failed(error),
+            }
+        }
+        TurnEnd::Paused
+    }
+
+    /// Does one step. Returns what ends the turn, if anything other than waiting does.
+    fn take_step(
+        &mut self,
+        program: &Program,
+        world: &mut World,
+        devices: &mut dyn Devices,
+    ) -> Result<Option<TurnEnd>, ZonkError> {
+        let Some(step) = program.steps.get(self.step) else {
+            return Ok(Some(TurnEnd::Finished));
+        };
+        self.step = self.step.saturating_add(1);
+        match step.does {
+            Does::End => return Ok(Some(TurnEnd::Finished)),
+            Does::Stop(what) => return Ok(Some(TurnEnd::Stop(what))),
+            Does::Broadcast { message, wait } => {
+                return Ok(Some(TurnEnd::Broadcast { message, wait }));
+            }
+            Does::Distance(device, _) | Does::IsOn(device) => {
+                return Ok(self.read_sensor(&step.does, device, world, devices));
+            }
+
+            Does::Give(ref value) => self.values.push(value.clone()),
+            Does::Variable(place) => {
+                let value = world.variables.get(place).cloned();
+                self.values.push(value.unwrap_or(Value::Number(0.0)));
+            }
+            Does::Timer => {
+                let time = world.now.saturating_sub(world.timer_start);
+                self.give_number(to_places(time.as_secs_f64(), 100.0));
+            }
+            Does::Math(math) => {
+                let (left, right) = self.take_two();
+                let answer = match math {
+                    Math::Plus => left.plus(&right),
+                    Math::Minus => left.minus(&right),
+                    Math::Times => left.times(&right),
+                    Math::Divide => left.divided_by(&right)?,
+                    Math::Remainder => left.remainder_of(&right)?,
+                    Math::Random => {
+                        Value::number(world.random.between(left.as_number(), right.as_number()))
+                    }
+                };
+                self.values.push(answer);
+            }
+            Does::Round => {
+                let rounded = self.take().rounded();
+                self.values.push(rounded);
+            }
+            Does::Compare(comparison) => {
+                let (left, right) = self.take_two();
+                let wanted = match comparison {
+                    Comparison::Less => Ordering::Less,
+                    Comparison::Equal => Ordering::Equal,
+                    Comparison::More => Ordering::Greater,
+                };
+                self.give_truth(left.compare(&right) == wanted);
+            }
+            Does::And => {
+                let (left, right) = self.take_two();
+                self.give_truth(left.as_truth() && right.as_truth());
+            }
+            Does::Or => {
+                let (left, right) = self.take_two();
+                self.give_truth(left.as_truth() || right.as_truth());
+            }
+            Does::Not => {
+                let opposite = !self.take().as_truth();
+                self.give_truth(opposite);
+            }
+
+            Does::SetVariable(place) => {
+                let value = self.take();
+                if let Some(variable) = world.variables.get_mut(place) {
+                    *variable = value;
+                }
+            }
+            Does::ChangeVariable(place) => {
+                let change = self.take();
+                if let Some(variable) = world.variables.get_mut(place) {
+                    *variable = variable.plus(&change);
+                }
+            }
+            Does::Log => {
+                let line = self.take().to_string();
+                world.write(&line);
+            }
+            Does::ResetTimer => world.timer_start = world.now,
+            Does::SetTempo => world.beats_per_minute = self.take_number(20.0, 500.0),
+            Does::SetMorseDot => world.morse_dot = self.take_number(0.05, 1.0),
+
+            Does::Wait => {
+                let seconds = self.take_number(0.0, LONGEST_WAIT);
+                self.waiting = Waiting::Until(self.next_due(seconds, world));
+            }
+            Does::Jump(place) => self.step = place,
+            Does::JumpIfFalse(place) => {
+                if !self.take().as_truth() {
+                    self.step = place;
+                }
+            }
+            Does::NextPass(place) => {
+                self.step = place;
+                return Ok(Some(TurnEnd::Paused));
+            }
+            Does::LookAgain(place) => {
+                self.step = place;
+                self.wait_for_tick(world);
+            }
+            Does::Repeat(end) => {
+                let times = self.take().rounded().as_number();
+                if times < 1.0 {
+                    self.step = end;
+                } else {
+                    self.repeats.push(times);
+                }
+            }
+            Does::RepeatAgain(body) => {
+                let left = self.repeats.pop().unwrap_or(0.0) - 1.0;
+                if left >= 1.0 {
+                    self.repeats.push(left);
+                    self.step = body;
+                }
+                return Ok(Some(TurnEnd::Paused));
+            }
+
+            Does::SetLight(device, true) => {
+                world.turn_on(devices, device, Act::Light(true))?;
+            }
+            Does::SetLight(device, false) => {
+                world.turn_off(devices, device, Act::Light(false))?;
+            }
+            Does::StartTone(device) => {
+                let hz = self.take_number(20.0, 5_000.0);
+                world.turn_on(devices, device, Act::Tone(hz))?;
+            }
+            Does::StopTone(device) => world.turn_off(devices, device, Act::Silence)?,
+            Does::PlayNote(device, hz) => {
+                let seconds = self.take_number(0.0, LONGEST_NOTE);
+                let note = Some((device, Act::Tone(hz)));
+                self.sound(note, seconds, gap(seconds), world, devices)?;
+            }
+            Does::PlayTune(device, tune) => self.playing = Some((Playing::Tune(device, tune), 0)),
+            Does::PlayMorse(device, code) => {
+                self.playing = Some((Playing::SoundMorse(device, code), 0));
+            }
+            Does::FlashMorse(device, code) => {
+                self.playing = Some((Playing::LightMorse(device, code), 0));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Plays the next note of a tune, or the next part of some Morse code.
+    fn play(
+        &mut self,
+        program: &Program,
+        playing: Playing,
+        place: usize,
+        world: &mut World,
+        devices: &mut dyn Devices,
+    ) -> Result<(), ZonkError> {
+        let next = match playing {
+            Playing::Tune(device, tune) => {
+                let note = program.tunes.get(tune).and_then(|notes| notes.get(place));
+                note.map(|note| {
+                    let seconds = note.beats * 60.0 / world.beats_per_minute;
+                    let sound = note.hz.map(|hz| (device, Act::Tone(hz)));
+                    (sound, seconds, gap(seconds))
+                })
+            }
+            Playing::SoundMorse(device, code) | Playing::LightMorse(device, code) => {
+                let act = match playing {
+                    Playing::LightMorse(..) => Act::Light(true),
+                    _ => Act::Tone(MORSE_HZ),
+                };
+                let step = program.morse.get(code).and_then(|steps| steps.get(place));
+                step.map(|step| {
+                    let seconds = f64::from(step.units) * world.morse_dot;
+                    (step.on.then_some((device, act)), seconds, 0.0)
+                })
+            }
+        };
+        if let Some((sound, seconds, gap)) = next {
+            self.playing = Some((playing, place.saturating_add(1)));
+            self.sound(sound, seconds, gap, world, devices)
+        } else {
+            self.playing = None;
+            Ok(())
+        }
+    }
+
+    /// Turns something on for a while, or rests if there is nothing to turn on.
+    fn sound(
+        &mut self,
+        what: Option<(DeviceId, Act)>,
+        seconds: f64,
+        gap: f64,
+        world: &mut World,
+        devices: &mut dyn Devices,
+    ) -> Result<(), ZonkError> {
+        let due = self.next_due(seconds, world);
+        let used = match what {
+            Some((device, act)) if seconds > 0.0 => Some(world.turn_on(devices, device, act)?),
+            _ => None,
+        };
+        self.waiting = Waiting::Sound {
+            used,
+            quiet: due.saturating_sub(Duration::from_secs_f64(gap)),
+            due,
+        };
+        Ok(())
+    }
+
+    /// When something this long ends. Counts from when the last wait or note was due, so small
+    /// delays don't add up, or from now if that was too long ago.
+    fn next_due(&mut self, seconds: f64, world: &World) -> Duration {
+        let from = self
+            .due
+            .filter(|due| world.now.saturating_sub(*due) <= LATEST)
+            .unwrap_or(world.now);
+        let due = from.saturating_add(Duration::from_secs_f64(seconds));
+        self.due = Some(due);
+        due
+    }
+
+    fn read_sensor(
+        &mut self,
+        does: &Does,
+        device: DeviceId,
+        world: &World,
+        devices: &mut dyn Devices,
+    ) -> Option<TurnEnd> {
+        match devices.read(device) {
+            Ok(Reading::NotReady) => {
+                self.step = self.step.saturating_sub(1);
+                self.wait_for_tick(world);
+            }
+            Ok(Reading::On(on)) => self.give_truth(on),
+            Ok(Reading::Distance(centimeters)) => {
+                let unit = match does {
+                    Does::Distance(_, unit) => unit.centimeters(),
+                    _ => 1.0,
+                };
+                self.give_number(to_places(centimeters / unit, 10.0));
+            }
+            Err(error) => return Some(TurnEnd::SensorLost(device, error)),
+        }
+        None
+    }
+
+    fn wait_for_tick(&mut self, world: &World) {
+        self.due = None;
+        self.waiting = Waiting::Tick(world.tick);
+    }
+
+    fn give_number(&mut self, number: f64) {
+        self.values.push(Value::number(number));
+    }
+
+    fn give_truth(&mut self, truth: bool) {
+        self.values.push(Value::Truth(truth));
+    }
+
+    fn take(&mut self) -> Value {
+        self.values.pop().unwrap_or(Value::Number(0.0))
+    }
+
+    /// The two newest values, oldest first.
+    fn take_two(&mut self) -> (Value, Value) {
+        let right = self.take();
+        (self.take(), right)
+    }
+
+    fn take_number(&mut self, least: f64, most: f64) -> f64 {
+        self.take().as_number().clamp(least, most)
+    }
+}
+
+/// Rounds to tenths or hundredths, as closer than that is only noise to a kid.
+fn to_places(number: f64, parts: f64) -> f64 {
+    (number * parts).round() / parts
+}
+
+/// The silence at the end of a note, so repeated notes sound separate.
+fn gap(seconds: f64) -> f64 {
+    NOTE_GAP.min(seconds / 5.0)
+}

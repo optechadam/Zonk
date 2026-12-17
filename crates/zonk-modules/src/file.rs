@@ -1,0 +1,516 @@
+//! Reads and checks module files.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+use zonk_board::{Pull, Wire};
+use zonk_engine::{Action, Catalog, ModuleBlock};
+use zonk_errors::ZonkError;
+
+const BUILT_IN: [(&str, &str); 3] = [
+    (
+        "led_button.toml",
+        include_str!("../../../modules/led_button.toml"),
+    ),
+    ("buzzer.toml", include_str!("../../../modules/buzzer.toml")),
+    (
+        "distance.toml",
+        include_str!("../../../modules/distance.toml"),
+    ),
+];
+const SCHEMA: u32 = 1;
+const CATEGORIES: [&str; 5] = ["events", "lights", "sound", "sensors", "motion"];
+/// What every socket on the board supplies.
+const BOARD_VOLTAGE: &str = "3.3V";
+
+/// The modules that can be used.
+#[derive(Debug, Clone, Default)]
+pub struct Modules {
+    /// The ones that were read, in order.
+    pub modules: Vec<Module>,
+    /// A `BadModule` for each file that was skipped.
+    pub problems: Vec<ZonkError>,
+}
+
+/// One thing to plug in.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Module {
+    /// The ID used in saved projects. Never changes.
+    pub id: String,
+    /// The name people see.
+    pub name: String,
+    /// The socket its blocks start with.
+    pub default_socket: String,
+    /// Whether someone has tried it on a real board.
+    pub tested: bool,
+    /// Its parts.
+    pub signals: BTreeMap<String, Signal>,
+    /// Its blocks.
+    pub blocks: Vec<BlockText>,
+}
+
+/// What kind of part it is, and how it is wired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Signal {
+    /// On or off, such as a light.
+    Output(Wire),
+    /// Reads on or off, such as a button.
+    Input {
+        /// The wire it uses.
+        wire: Wire,
+        /// What it reads when nothing drives it.
+        pull: Pull,
+        /// Whether low means on.
+        invert: bool,
+    },
+    /// A buzzer.
+    Tone(Wire),
+    /// An ultrasonic distance sensor.
+    PulseEcho(Wire),
+}
+
+/// How a block looks in the editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockText {
+    /// The block's type in saved projects, such as `mod:buzzer:stop`.
+    pub kind: String,
+    /// The drawer it is in.
+    pub category: String,
+    /// Its words, with slots such as `{socket}`.
+    pub text: String,
+    /// The part it uses.
+    pub signal: String,
+    /// What it does with that part.
+    pub action: Action,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModuleFile {
+    schema: u32,
+    id: String,
+    name: String,
+    sockets: SocketKind,
+    default_socket: String,
+    works_at: Vec<String>,
+    #[serde(default)]
+    tested: bool,
+    signals: BTreeMap<String, SignalFile>,
+    blocks: Vec<BlockFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SocketKind {
+    Digital,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum SignalFile {
+    DigitalOut {
+        pin: u8,
+    },
+    DigitalIn {
+        pin: u8,
+        #[serde(default)]
+        pull: PullFile,
+        #[serde(default)]
+        invert: bool,
+    },
+    Tone {
+        pin: u8,
+    },
+    PulseEcho {
+        pin: u8,
+    },
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+enum PullFile {
+    Up,
+    Down,
+    #[default]
+    None,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BlockFile {
+    id: String,
+    category: String,
+    text: String,
+    #[serde(rename = "use")]
+    uses: String,
+}
+
+impl Modules {
+    /// The modules that come with Zonk, then these extra files, given as name and contents.
+    #[must_use]
+    pub fn read(extra: &[(String, String)], sockets: &[String]) -> Self {
+        let extra = extra
+            .iter()
+            .map(|(file, text)| (file.as_str(), text.as_str()));
+        let mut found = Self::default();
+        for (file, text) in BUILT_IN.into_iter().chain(extra) {
+            let module = read_module(text, sockets).and_then(|module| {
+                if found.modules.iter().any(|other| other.id == module.id) {
+                    Err(format!("another module already has the id {}", module.id))
+                } else {
+                    Ok(module)
+                }
+            });
+            match module {
+                Ok(module) => found.modules.push(module),
+                Err(detail) => found.problems.push(ZonkError::BadModule {
+                    file: file.to_owned(),
+                    detail,
+                }),
+            }
+        }
+        found
+    }
+
+    /// Every module's blocks, for reading projects.
+    #[must_use]
+    pub fn catalog(&self, sockets: &[String]) -> Catalog {
+        let modules = self.modules.iter();
+        modules
+            .flat_map(|module| module.blocks.iter().map(move |block| (module, block)))
+            .map(|(module, block)| {
+                let found = ModuleBlock {
+                    module: module.id.clone(),
+                    name: module.name.clone(),
+                    signal: block.signal.clone(),
+                    action: block.action,
+                    sockets: sockets.to_vec(),
+                };
+                (block.kind.clone(), found)
+            })
+            .collect()
+    }
+
+    /// One part of a module.
+    pub(crate) fn signal(&self, module: &str, signal: &str) -> Option<Signal> {
+        let module = self.modules.iter().find(|found| found.id == module)?;
+        module.signals.get(signal).copied()
+    }
+}
+
+/// Reads one file. The error says what to fix, for whoever wrote the file.
+fn read_module(text: &str, sockets: &[String]) -> Result<Module, String> {
+    let file: ModuleFile = toml::from_str(text).map_err(|error| error.to_string())?;
+    if file.schema != SCHEMA {
+        return Err(format!("schema must be {SCHEMA}, not {}", file.schema));
+    }
+    check_id(&file.id)?;
+    if file.name.trim().is_empty() {
+        return Err("name is empty".into());
+    }
+    if !file.works_at.iter().any(|voltage| voltage == BOARD_VOLTAGE) {
+        return Err(format!(
+            "works_at must include \"{BOARD_VOLTAGE}\", which is what the sockets supply"
+        ));
+    }
+    let SocketKind::Digital = file.sockets;
+    if !sockets.contains(&file.default_socket) {
+        return Err(format!(
+            "default_socket {} isn't a digital socket",
+            file.default_socket
+        ));
+    }
+    let mut signals = BTreeMap::new();
+    for (name, signal) in file.signals {
+        check_id(&name)?;
+        let signal = read_signal(&signal).map_err(|error| format!("signal {name}: {error}"))?;
+        signals.insert(name, signal);
+    }
+    let mut wires: Vec<Wire> = signals.values().map(|signal| signal.wire()).collect();
+    wires.sort_unstable();
+    wires.dedup();
+    if wires.len() < signals.len() {
+        return Err("two signals use the same pin".into());
+    }
+    let mut blocks: Vec<BlockText> = Vec::new();
+    for block in file.blocks {
+        check_id(&block.id)?;
+        let block = read_block(&file.id, &block, &signals)
+            .map_err(|error| format!("block {}: {error}", block.id))?;
+        if blocks.iter().any(|other| other.kind == block.kind) {
+            return Err(format!("two blocks are called {}", block.kind));
+        }
+        blocks.push(block);
+    }
+    Ok(Module {
+        id: file.id,
+        name: file.name,
+        default_socket: file.default_socket,
+        tested: file.tested,
+        signals,
+        blocks,
+    })
+}
+
+fn check_id(id: &str) -> Result<(), String> {
+    let allowed = |letter: char| matches!(letter, 'a'..='z' | '0'..='9' | '_');
+    if !id.is_empty() && id.chars().all(allowed) {
+        Ok(())
+    } else {
+        Err(format!(
+            "\"{id}\" must use only small letters, digits and _"
+        ))
+    }
+}
+
+fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
+    let wire = |pin: u8| match pin {
+        1 => Ok(Wire::First),
+        2 => Ok(Wire::Second),
+        _ => Err(format!("pin must be 1 or 2, not {pin}")),
+    };
+    Ok(match signal {
+        SignalFile::DigitalOut { pin } => Signal::Output(wire(*pin)?),
+        SignalFile::DigitalIn { pin, pull, invert } => Signal::Input {
+            wire: wire(*pin)?,
+            pull: match pull {
+                PullFile::Up => Pull::Up,
+                PullFile::Down => Pull::Down,
+                PullFile::None => Pull::None,
+            },
+            invert: *invert,
+        },
+        SignalFile::Tone { pin } => Signal::Tone(wire(*pin)?),
+        SignalFile::PulseEcho { pin } => Signal::PulseEcho(wire(*pin)?),
+    })
+}
+
+impl Signal {
+    const fn wire(self) -> Wire {
+        match self {
+            Self::Output(wire)
+            | Self::Input { wire, .. }
+            | Self::Tone(wire)
+            | Self::PulseEcho(wire) => wire,
+        }
+    }
+
+    /// What a block can do with this part, and the slots its words must have.
+    fn action(self, name: &str) -> Option<(Action, &'static [&'static str])> {
+        Some(match (self, name) {
+            (Self::Output(_), "set") => (Action::Set, &["socket", "on_off"]),
+            (Self::Output(_), "morse") => (Action::FlashMorse, &["code", "socket"]),
+            (Self::Input { .. }, "is_on") => (Action::IsOn, &["socket"]),
+            (Self::Input { .. }, "turned_on") => (Action::TurnedOn, &["socket"]),
+            (Self::Tone(_), "play") => (Action::PlayNote, &["note", "seconds", "socket"]),
+            (Self::Tone(_), "start") => (Action::StartTone, &["hz", "socket"]),
+            (Self::Tone(_), "stop") => (Action::StopTone, &["socket"]),
+            (Self::Tone(_), "tune") => (Action::PlayTune, &["tune", "socket"]),
+            (Self::Tone(_), "morse") => (Action::PlayMorse, &["code", "socket"]),
+            (Self::PulseEcho(_), "distance") => (Action::Distance, &["socket", "unit"]),
+            (Self::PulseEcho(_), "closer_than") => {
+                (Action::CloserThan, &["socket", "limit", "unit"])
+            }
+            _ => return None,
+        })
+    }
+}
+
+fn read_block(
+    module: &str,
+    block: &BlockFile,
+    signals: &BTreeMap<String, Signal>,
+) -> Result<BlockText, String> {
+    let uses = &block.uses;
+    let (signal, action) = uses
+        .split_once('.')
+        .ok_or_else(|| format!("use must look like \"signal.action\", not \"{uses}\""))?;
+    let found = signals
+        .get(signal)
+        .ok_or_else(|| format!("there is no signal called {signal}"))?;
+    let (action, slots) = found
+        .action(action)
+        .ok_or_else(|| format!("{signal} can't do \"{action}\""))?;
+    if !CATEGORIES.contains(&block.category.as_str()) {
+        return Err(format!("category must be one of {}", CATEGORIES.join(", ")));
+    }
+    let mut missing: Vec<&str> = slots.to_vec();
+    for slot in slots_in(&block.text)? {
+        let place = missing.iter().position(|wanted| *wanted == slot);
+        let place =
+            place.ok_or_else(|| format!("the slot {{{slot}}} isn't needed, or is there twice"))?;
+        missing.remove(place);
+    }
+    if let Some(slot) = missing.first() {
+        return Err(format!("the text needs the slot {{{slot}}}"));
+    }
+    Ok(BlockText {
+        kind: format!("mod:{module}:{}", block.id),
+        category: block.category.clone(),
+        text: block.text.clone(),
+        signal: signal.to_owned(),
+        action,
+    })
+}
+
+/// The names between braces.
+fn slots_in(text: &str) -> Result<Vec<&str>, String> {
+    let mut slots = Vec::new();
+    let mut parts = text.split('{');
+    if parts.next().is_some_and(|before| before.contains('}')) {
+        return Err("the text has a } without a {".into());
+    }
+    for part in parts {
+        match part.split_once('}') {
+            Some((slot, after)) if !after.contains('}') => slots.push(slot),
+            _ => return Err("each { in the text needs one }".into()),
+        }
+    }
+    Ok(slots)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GOOD: &str = r#"
+schema = 1
+id = "lamp"
+name = "Lamp"
+sockets = "digital"
+default_socket = "D5"
+works_at = ["3.3V"]
+
+[signals]
+bulb = { type = "digital_out", pin = 1 }
+switch = { type = "digital_in", pin = 2 }
+
+[[blocks]]
+id = "set"
+category = "lights"
+text = "turn lamp {socket} {on_off}"
+use = "bulb.set"
+"#;
+
+    fn sockets() -> Vec<String> {
+        ["D5", "D16", "D22"].map(String::from).to_vec()
+    }
+
+    fn read(text: &str) -> Modules {
+        Modules::read(&[("lamp.toml".into(), text.into())], &sockets())
+    }
+
+    #[test]
+    fn the_built_in_modules_are_good() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(found.problems, []);
+        let ids: Vec<_> = found
+            .modules
+            .iter()
+            .map(|module| module.id.as_str())
+            .collect();
+        assert_eq!(ids, ["led_button", "buzzer", "distance"]);
+        let catalog = found.catalog(&sockets());
+        assert_eq!(catalog.len(), 11);
+        let light = &catalog["mod:led_button:set_light"];
+        assert_eq!(
+            (light.signal.as_str(), light.action),
+            ("light", Action::Set)
+        );
+        assert_eq!(
+            found.signal("led_button", "button"),
+            Some(Signal::Input {
+                wire: Wire::Second,
+                pull: Pull::Up,
+                invert: true
+            })
+        );
+        assert_eq!(found.signal("led_button", "horn"), None);
+        assert_eq!(found.signal("car", "horn"), None);
+    }
+
+    #[test]
+    fn an_extra_module_is_added() {
+        let found = read(GOOD);
+        assert_eq!(found.problems, []);
+        let lamp = found.modules.last().unwrap();
+        assert_eq!((lamp.name.as_str(), lamp.tested), ("Lamp", false));
+        assert_eq!(
+            lamp.signals["switch"],
+            Signal::Input {
+                wire: Wire::Second,
+                pull: Pull::None,
+                invert: false
+            }
+        );
+        assert_eq!(lamp.blocks[0].kind, "mod:lamp:set");
+    }
+
+    #[test]
+    fn a_bad_file_is_skipped_and_says_what_to_fix() {
+        for (from, to, hint) in [
+            ("schema = 1", "schema = 2", "schema must be 1"),
+            ("schema = 1", "", "missing field `schema`"),
+            ("\"lamp\"", "\"Lamp 1\"", "small letters"),
+            ("\"lamp\"", "\"\"", "small letters"),
+            ("\"lamp\"", "\"buzzer\"", "already has the id buzzer"),
+            ("\"Lamp\"", "\" \"", "name is empty"),
+            ("\"digital\"", "\"round\"", "unknown variant `round`"),
+            ("\"D5\"", "\"D7\"", "default_socket D7"),
+            ("[\"3.3V\"]", "[\"5V\"]", "must include \"3.3V\""),
+            ("works_at", "color = 1\nworks_at", "unknown field `color`"),
+            ("pin = 1", "pin = 3", "signal bulb: pin must be 1 or 2"),
+            ("pin = 2", "pin = 1", "two signals use the same pin"),
+            ("digital_out", "laser", "unknown variant `laser`"),
+            ("bulb =", "Bulb =", "small letters"),
+            ("\"set\"", "\"Set\"", "small letters"),
+            (
+                "\"lights\"",
+                "\"magic\"",
+                "block set: category must be one of",
+            ),
+            ("bulb.set", "bulb", "must look like"),
+            ("bulb.set", "horn.set", "no signal called horn"),
+            ("bulb.set", "bulb.sing", "bulb can't do \"sing\""),
+            ("bulb.set", "switch.set", "switch can't do \"set\""),
+            (" {on_off}", "", "needs the slot {on_off}"),
+            ("{on_off}", "{on_off} {note}", "{note} isn't needed"),
+            (
+                "{on_off}",
+                "{socket}",
+                "{socket} isn't needed, or is there twice",
+            ),
+            ("{on_off}", "{on_off", "needs one }"),
+            ("{on_off}", "{on_off}}", "needs one }"),
+            ("turn", "tu}rn", "a } without a {"),
+        ] {
+            assert!(GOOD.contains(from), "{from}");
+            let found = read(&GOOD.replacen(from, to, 1));
+            assert_eq!(found.modules.len(), 3, "{to}");
+            match found.problems.as_slice() {
+                [ZonkError::BadModule { file, detail }] => {
+                    assert_eq!(file, "lamp.toml");
+                    assert!(detail.contains(hint), "{detail}");
+                }
+                other => panic!("{to}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn two_blocks_cannot_share_an_id() {
+        let (_, block) = GOOD.split_once("[[blocks]]").unwrap();
+        let found = read(&format!("{GOOD}[[blocks]]{block}"));
+        assert!(
+            found.problems[0]
+                .to_string()
+                .contains("two blocks are called mod:lamp:set")
+        );
+    }
+
+    #[test]
+    fn a_typing_mistake_names_the_line() {
+        let found = read(&GOOD.replacen("name = ", "name ", 1));
+        assert!(found.problems[0].to_string().contains("line 4"));
+    }
+}

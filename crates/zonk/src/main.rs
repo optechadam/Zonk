@@ -1,6 +1,7 @@
 //! Zonk: block coding for real buttons, buzzers, lights and sensors.
 
 mod hardware_test;
+mod play;
 
 use std::{
     env,
@@ -9,9 +10,9 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_hat::Gpio;
+use zonk_hat::Hat;
 
-const USAGE: &str = "Try: zonk, zonk all-off or zonk test";
+const USAGE: &str = "Try: zonk, zonk run project.json, zonk all-off or zonk test";
 
 fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
@@ -28,7 +29,8 @@ fn main() -> ExitCode {
 fn run(words: &[&str]) -> Result<(), ZonkError> {
     match words {
         [] => say(&about()),
-        ["all-off"] => Gpio::open()?.all_off(),
+        ["all-off"] => Hat::open()?.all_off(),
+        ["run", file] => play::run(file),
         ["test", rest @ ..] => hardware_test::run(rest),
         _ => Err(ZonkError::BadCommand {
             detail: USAGE.into(),
@@ -62,6 +64,12 @@ mod tests {
         let text = about();
         assert!(text.contains("AGPL-3.0-or-later"));
         assert!(text.contains("https://github.com/optechadam/Zonk"));
+    }
+
+    #[test]
+    fn a_missing_project_file_is_unreadable() {
+        let result = run(&["run", "no-such-project.json"]);
+        assert!(matches!(result, Err(ZonkError::ProjectUnreadable { .. })));
     }
 
     #[test]

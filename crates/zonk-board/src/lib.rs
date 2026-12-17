@@ -1,0 +1,80 @@
+//! What a board with sockets can do, whichever board it is.
+
+#[cfg(any(test, feature = "memory"))]
+mod memory;
+
+#[cfg(any(test, feature = "memory"))]
+pub use memory::MemoryBoard;
+use zonk_errors::ZonkError;
+
+/// One of the two signal wires in a socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wire {
+    /// The first, or yellow, wire.
+    First,
+    /// The second, or white, wire.
+    Second,
+}
+
+/// Where something is plugged in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    /// The name printed on the board.
+    pub socket: String,
+    /// The wire in that socket.
+    pub wire: Wire,
+}
+
+/// What an input reads when nothing drives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pull {
+    /// High.
+    Up,
+    /// Low.
+    Down,
+    /// Whatever the module's own parts make it.
+    None,
+}
+
+/// A board with sockets. Taking a wire that is in use is a `SocketBusy` error. Dropping what a
+/// method returns turns it off and gives the wire back.
+pub trait Board {
+    /// The names of the sockets for digital modules.
+    fn digital_sockets(&self) -> Vec<String>;
+    /// Something to turn on and off. Starts off.
+    fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError>;
+    /// Something that is on or off. `invert` is for modules that are low when on.
+    fn input(&self, place: &Place, pull: Pull, invert: bool) -> Result<Box<dyn Input>, ZonkError>;
+    /// A buzzer. Starts silent.
+    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, ZonkError>;
+    /// An ultrasonic distance sensor.
+    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError>;
+}
+
+/// A light or relay.
+pub trait Output: Send {
+    /// Turns it on or off. It has happened when this returns.
+    fn set(&mut self, on: bool) -> Result<(), ZonkError>;
+}
+
+/// A button or other switch.
+pub trait Input: Send {
+    /// Whether it is on now.
+    fn is_on(&mut self) -> Result<bool, ZonkError>;
+}
+
+/// A buzzer.
+pub trait Tone: Send {
+    /// Starts a tone, replacing the last one. Doesn't wait.
+    fn start(&mut self, hz: f64) -> Result<(), ZonkError>;
+    /// Asks for silence. Doesn't wait.
+    fn quiet(&mut self) -> Result<(), ZonkError>;
+    /// Stops, and waits until it is certainly silent.
+    fn stop(&mut self) -> Result<(), ZonkError>;
+}
+
+/// A distance sensor that measures by itself in the background.
+pub trait Distance: Send {
+    /// The newest distance in centimeters. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
+}

@@ -2,7 +2,7 @@
 
 How Zonk is built and why. Block choices and behavior are in [blocks.md](blocks.md).
 
-Status: second draft, revised after an adversarial review. Nothing here has been tested on a Pi. Claims marked **[test]** must be proven at the milestone named.
+Status: second draft, revised after an adversarial review. The engine, module files and drivers for the first three modules are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
 
 ## Goals and limits
 
@@ -40,7 +40,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 |---|---|
 | Computer | Raspberry Pi 4 |
 | System | Raspberry Pi OS based on Debian 13 "Trixie", 64-bit |
-| Build target | `aarch64-unknown-linux-gnu`, linked with `gcc-aarch64-linux-gnu`. The build machine's C library must not be newer than Trixie's 2.41 **[test: milestone 2]** |
+| Build target | `aarch64-unknown-linux-gnu`, linked with `gcc-aarch64-linux-gnu`. The build machine's C library must not be newer than Trixie's 2.41 |
 | GPIO | `gpiocdev`, finding the chip by its label rather than its number |
 | Package | A `.deb`. Installed from a terminal now; a double-click installer later reuses it |
 
@@ -102,7 +102,7 @@ Each running project has its own thread. Inside a project, scripts take turns on
 - Starting a script costs 10 instructions, and any one script starts at most once per tick. This keeps broadcast loops inside the budget.
 - When the budget is spent, the project sleeps until the next tick, even if something is due sooner. Otherwise it sleeps until the next deadline, command or device event.
 - At each tick, scripts whose waits are due go first.
-- Target: ten tight `forever` loops in one project use under 25% of one core **[test: milestone 3]**.
+- Target: ten tight `forever` loops in one project use under 25% of one core. Measured: about 3%.
 
 Counting instructions instead of time makes tests repeatable.
 
@@ -118,18 +118,18 @@ The engine sees named actions, never pins:
 
 ```rust
 pub trait Devices {
-    /// Starts an action. Never blocks.
-    fn act(&mut self, device: DeviceId, action: Action) -> Result<ActionId, ZonkError>;
-    /// Ends one timed action, such as a note. Does nothing if a newer one replaced it.
-    fn end(&mut self, action: ActionId) -> Result<(), ZonkError>;
-    /// Latest background reading. Never blocks.
-    fn read(&self, device: DeviceId) -> Result<Reading, ZonkError>;
-    /// Makes this project's outputs safe and waits, up to a deadline, for confirmation.
+    /// Changes an output: a light on or off, a tone, or silence. Never waits.
+    fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError>;
+    /// The newest reading. Never waits.
+    fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
+    /// Turns this project's outputs off and waits, up to a limit, until that is certain.
     fn all_safe(&mut self) -> Result<(), ZonkError>;
 }
 ```
 
-The clock is passed in the same way, and so is the network (see [Network messages](#network-messages-later-revision)). A stage for sprites would be another set of actions.
+The engine itself remembers which note or flash is the newest on each output, so an old one's end can't cut off a newer one.
+
+The caller also says what time it is, and so is the network (see [Network messages](#network-messages-later-revision)). A stage for sprites would be another set of actions.
 
 `Reading` includes "not ready yet". A script that reads a sensor before its first reading waits for it, up to a limit set by the sensor type.
 
@@ -320,6 +320,7 @@ id = "led_button"
 name = "LED button"
 sockets = "digital"
 default_socket = "D16"
+works_at = ["3.3V", "5V"]
 tested = true
 
 [signals]
@@ -353,6 +354,7 @@ use = "button.turned_on"
 | `text_screen` | `show`, `clear`, `color` | Grove LCD RGB Backlight |
 | `led_chain` | `set_one`, `set_all`, `clear` | LED ring. Later |
 
+- `works_at` lists the module's supply voltages. A module without `3.3V` is refused, because that is what the sockets supply.
 - `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
 - IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
 - A bad file is skipped. The status page shows the file, the line and what to fix.
@@ -367,6 +369,7 @@ id = "light_sensor"
 name = "Light sensor"
 sockets = "analog"
 default_socket = "A0"
+works_at = ["3.3V"]
 
 [signals]
 light = { type = "analog", pin = 1, range = [0, 100] }
@@ -408,7 +411,8 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 Distance rules:
 
 - cm = echo time in microseconds ÷ 58, capped at 350. An echo of 30 ms or more means nothing is in range: 350.
-- **No echo at all:** three in a row is an error.
+- **No echo at all:** three in a row is an error. So is three seconds of pings that were all too late to time.
+- Blocks see distances to a tenth of a centimeter or inch.
 - **The end of an echo without its start:** that reading is thrown away and isn't counted as a miss, because it means the Pi was late, not that the sensor failed. The next 50 pings are then timed by watching the pin instead of by the kernel, which uses more processor time. On a Pi 4 with all four cores busy, that only helps if Zonk has a higher priority than the other programs: 19 of 100 pings were then too late, compared with more than 90 without the priority or without the watching. So the service file sets `Nice=-10`. With three cores busy or fewer, at most 1 of 100 was late.
 - Blocks see the median of the last three readings. The first single reading is enough to begin, and the limit for it grows with the number of rangers.
 
@@ -444,7 +448,7 @@ If the bus is stuck, digital sockets keep working and the message says "I can't 
 | The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |
 | The program hangs | systemd's watchdog. Zonk answers it only if every thread has checked in |
 
-On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run **[test: milestone 2]**.
+On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run. This was seen on the Pi.
 
 ### Staying reachable
 
@@ -528,13 +532,16 @@ The threat is a curious student on the classroom network, not a determined attac
 | Blocks in one stack | 500. The editor suggests splitting at 200 |
 | JSON nesting | 2,000 levels |
 | Scripts running in one project | 200, then a clear error |
-| Text value length | 10,000 characters |
+| Text value length | 200 characters |
 | Saved projects | 200 |
 
 ## Setup and settings
 
 - Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`, or the Pi's IP address if the school blocks such names.
 - `zonk/settings.toml` on the boot partition holds the Pi's name and class code, so a teacher can set or recover them by putting the SD card in any computer.
+- `/etc/zonk/zonk.toml` holds everything else: port, network address, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
+- The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
+- Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access applies the name and turns on I2C at boot. The main service has no root access.
 
 ## Testing
@@ -548,7 +555,28 @@ The threat is a curious student on the classroom network, not a determined attac
 | Opening projects | In a browser: missing modules, unknown sockets, long stacks |
 | Drivers | On the Pi, with `zonk test` and a person pressing, looking and listening |
 
+Only two files can't be tested without a Pi: `hardware.rs`, which makes the pin and I2C calls and decides nothing, and the `zonk test` commands. Coverage leaves them out.
+
 The in-memory board only records actions and replays readings. It doesn't imitate hardware, and passing against it says nothing about the drivers.
+
+### Tried on a Pi
+
+On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
+
+| What | Result |
+|---|---|
+| Distance sensor on D22 | 100 pings, all answered, steady to 0.1 cm |
+| Distance sensor with three cores busy | At most 1 of 100 pings lost |
+| 100 waits of 0.05 seconds | 5.0001 seconds in all, so songs stay in time |
+| Ten tight `forever` loops in one project | About 3% of one core |
+| Waiting for a button and a distance | About 1% of one core |
+| 20 minutes of lights, distance and messages | 12,000 loops in exactly 1,200 seconds. Memory didn't grow |
+| `forever` with a wait of 0 | About 3% of one core |
+| Stop while a loop sets the light as fast as it can | Off, and the program ended, after 4 ms |
+| Ctrl+C or a request to end, with the light on | The pin went low |
+| Killed with `kill -9` while a tone plays | The pin can stay high. `zonk all-off` then turns it off |
+
+Not tried yet, because someone has to press, look or listen: button presses, the light as seen, and all sound. The I2C bus and analog sockets haven't been tried either.
 
 ## Open questions
 

@@ -11,5 +11,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ctrlc.workspace = true
+zonk-board.workspace = true
+zonk-engine.workspace = true
 zonk-errors.workspace = true
+zonk-modules.workspace = true
 zonk-hat.workspace = true
+
+[dev-dependencies]
+zonk-board = { workspace = true, features = ["memory"] }

@@ -1,0 +1,35 @@
+schema = 1
+id = "led_button"
+name = "LED button"
+sockets = "digital"
+default_socket = "D16"
+works_at = ["3.3V", "5V"]
+tested = false
+
+[signals]
+light = { type = "digital_out", pin = 1 }
+button = { type = "digital_in", pin = 2, pull = "up", invert = true }
+
+[[blocks]]
+id = "when_pressed"
+category = "events"
+text = "when button {socket} pressed"
+use = "button.turned_on"
+
+[[blocks]]
+id = "is_pressed"
+category = "sensors"
+text = "button {socket} pressed?"
+use = "button.is_on"
+
+[[blocks]]
+id = "set_light"
+category = "lights"
+text = "turn button light {socket} {on_off}"
+use = "light.set"
+
+[[blocks]]
+id = "flash_morse"
+category = "lights"
+text = "flash Morse {code} on {socket}"
+use = "light.morse"
