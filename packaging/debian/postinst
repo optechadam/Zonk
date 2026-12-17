@@ -1,0 +1,28 @@
+#!/bin/sh
+set -e
+
+[ "$1" = configure ] || exit 0
+
+systemd-sysusers zonk.conf
+
+# The analog sockets and I2C modules need this. Only the first time, so it can be turned off again.
+if [ -z "$2" ] && command -v raspi-config >/dev/null; then
+    raspi-config nonint do_i2c 0 || echo "I2C couldn't be turned on. Analog and I2C sockets won't work."
+fi
+
+# The teacher's settings, where any computer can open them. Never changes ones that are there.
+if [ -d /boot/firmware ]; then
+    mkdir -p /boot/firmware/zonk/modules
+    [ -e /boot/firmware/zonk/settings.toml ] ||
+        cp /usr/share/zonk/settings.toml /boot/firmware/zonk/settings.toml
+fi
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    systemctl enable --quiet zonk-name.service zonk.service
+    if systemctl restart zonk.service; then
+        echo "Zonk is running. On this Pi, open http://localhost in a web browser."
+    else
+        echo "Zonk didn't start. To see why, run: sudo journalctl -u zonk"
+    fi
+fi

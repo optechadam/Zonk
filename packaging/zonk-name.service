@@ -1,0 +1,21 @@
+[Unit]
+Description=Give this Pi the name from its Zonk settings
+Documentation=https://github.com/optechadam/Zonk
+ConditionPathExists=/boot/firmware/zonk/settings.toml
+RequiresMountsFor=/boot/firmware
+# The network and the .local name use whatever the Pi is called when they start.
+Wants=network-pre.target
+Before=network-pre.target avahi-daemon.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/zonk set-name
+ProtectSystem=strict
+ReadWritePaths=/etc
+ProtectHome=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

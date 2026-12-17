@@ -272,6 +272,12 @@ pub enum ZonkError {
         /// What to fix.
         detail: String,
     },
+    /// The Pi's name in the settings can't be used on a network.
+    #[error("bad_pi_name name={name:?}")]
+    BadPiName {
+        /// The name.
+        name: String,
+    },
     /// A typed command wasn't understood.
     #[error("bad_command detail={detail:?}")]
     BadCommand {
@@ -437,6 +443,9 @@ impl ZonkError {
             Self::BadSettings { file, .. } => {
                 format!("I can't read the settings in {file}. Ask your teacher to check them.")
             }
+            Self::BadPiName { name } => format!(
+                "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
+            ),
             Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
             Self::PrintFailed { .. } => "I couldn't show the answer. Try again.".into(),
         }
@@ -554,6 +563,9 @@ mod tests {
             ZonkError::BadSettings {
                 file: "settings.toml".into(),
                 detail: detail(),
+            },
+            ZonkError::BadPiName {
+                name: "Ms. Lee's Pi".into(),
             },
         ]
     }

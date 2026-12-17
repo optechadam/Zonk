@@ -14,6 +14,8 @@ use zonk_web::Access;
 
 const MACHINE_FILE: &str = "/etc/zonk/zonk.toml";
 const HOSTNAME_FILE: &str = "/etc/hostname";
+/// The most letters a name can have on a network.
+const LONGEST_PI_NAME: usize = 63;
 /// The last teacher's settings that worked, kept with the projects.
 const COPY: &str = "last-settings.toml";
 
@@ -88,7 +90,9 @@ impl Teacher {
             Ok((text, teacher)) => {
                 let kept = zonk_web::write_private(&copy, text.as_bytes());
                 let access = teacher.access();
-                (teacher, access, kept.err().map(|error| bad(&copy, &error)))
+                let kept = kept.err().map(|error| bad(&copy, &error));
+                let problem = kept.or_else(|| teacher.checked_name().err());
+                (teacher, access, problem)
             }
             Err(error) => {
                 let last = fs::read_to_string(&copy);
@@ -112,10 +116,43 @@ impl Teacher {
         self.class_code.clone().map_or(Access::Open, Access::Code)
     }
 
+    /// The name that the settings ask for, if any. Only reads, because it is for `zonk set-name`:
+    /// the copy that `read` keeps must belong to the service, not to root.
+    pub fn wanted_name(machine: &Machine) -> Result<Option<String>, ZonkError> {
+        let file = machine.teacher_folder.join("settings.toml");
+        match fs::read_to_string(&file) {
+            Ok(text) => {
+                let teacher: Self = toml::from_str(&text).map_err(|error| bad(&file, &error))?;
+                teacher.checked_name()
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(bad(&file, &error)),
+        }
+    }
+
+    /// The name in the settings, if a network can use it.
+    fn checked_name(&self) -> Result<Option<String>, ZonkError> {
+        let name = self.name.as_deref().map(str::trim);
+        let Some(name) = name.filter(|name| !name.is_empty()) else {
+            return Ok(None);
+        };
+        let fits = name.len() <= LONGEST_PI_NAME
+            && !name.starts_with('-')
+            && !name.ends_with('-')
+            && name
+                .chars()
+                .all(|letter| letter.is_ascii_alphanumeric() || letter == '-');
+        if fits {
+            Ok(Some(name.to_owned()))
+        } else {
+            Err(ZonkError::BadPiName { name: name.into() })
+        }
+    }
+
     /// The Pi's name on the network.
     pub fn name(&self) -> String {
         let system = || fs::read_to_string(HOSTNAME_FILE).unwrap_or_default();
-        let name = self.name.clone().unwrap_or_else(system);
+        let name = self.checked_name().ok().flatten().unwrap_or_else(system);
         let name = name.trim();
         if name.is_empty() { "zonk" } else { name }.to_owned()
     }
@@ -235,6 +272,31 @@ mod tests {
         assert!(access == Access::Locked && problem.is_some());
     }
 
+    /// The files that the package installs, as they are and with every example switched on.
+    #[test]
+    fn the_settings_files_in_the_package_work() {
+        let examples = |text: &str| {
+            let lines = text.lines().map(|line| match line.strip_prefix('#') {
+                Some(setting) if setting.contains(" = ") && !setting.starts_with(' ') => setting,
+                _ => line,
+            });
+            lines.collect::<Vec<_>>().join("\n")
+        };
+        let text = include_str!("../../../packaging/zonk.toml");
+        assert_eq!(toml::from_str::<Machine>(text).unwrap(), Machine::default());
+        let on_network = Machine {
+            address: IpAddr::from([0, 0, 0, 0]),
+            ..Machine::default()
+        };
+        let machine: Machine = toml::from_str(&examples(text)).unwrap();
+        assert_eq!(machine, on_network);
+        let text = include_str!("../../../packaging/settings.toml");
+        assert!(toml::from_str::<Teacher>(text).unwrap() == Teacher::default());
+        let teacher: Teacher = toml::from_str(&examples(text)).unwrap();
+        assert_eq!(teacher.checked_name(), Ok(Some("zonk-07".into())));
+        assert!(teacher.access() == Access::Code("rocket".into()));
+    }
+
     #[test]
     fn only_this_pi_can_open_the_editor_unless_settings_say_so() {
         assert!(Machine::default().address.is_loopback());
@@ -248,7 +310,29 @@ mod tests {
             class_code: None,
         };
         assert_eq!(named(" zonk-07\n").name(), "zonk-07");
-        assert_eq!(named("  ").name(), "zonk");
+        assert_eq!(named("  ").name(), Teacher::default().name());
+    }
+
+    #[test]
+    fn a_name_that_no_network_can_use_is_explained() {
+        let (_folder, machine) = machine();
+        let file = machine.teacher_folder.join("settings.toml");
+        assert_eq!(Teacher::wanted_name(&machine), Ok(None));
+        let long = "x".repeat(64);
+        for bad in ["Ms. Lee", "zonk_07", "-zonk", "zonk-", "zönk", &long] {
+            fs::write(&file, format!("name = \"{bad}\"")).unwrap();
+            let wrong = ZonkError::BadPiName { name: bad.into() };
+            assert_eq!(Teacher::wanted_name(&machine), Err(wrong.clone()));
+            let (teacher, _, problem) = Teacher::read(&machine);
+            assert_eq!(problem, Some(wrong));
+            assert_eq!(teacher.name(), Teacher::default().name());
+        }
+        fs::write(&file, "name = \" Zonk-07 \"").unwrap();
+        assert_eq!(Teacher::wanted_name(&machine), Ok(Some("Zonk-07".into())));
+        fs::write(&file, "class_code = \"x\"").unwrap();
+        assert_eq!(Teacher::wanted_name(&machine), Ok(None));
+        fs::write(&file, "name = zonk").unwrap();
+        assert!(Teacher::wanted_name(&machine).is_err());
     }
 
     #[test]

@@ -1,0 +1,16 @@
+# Settings for whoever looks after this Pi. The Pi's name and the class code are in
+# zonk/settings.toml on the SD card, which any computer can open.
+#
+# To change one, take away the # in front of it. Then run: sudo systemctl restart zonk
+
+# Who can open the editor. As it is, only this Pi can. To let in other computers on the network:
+#address = "0.0.0.0"
+
+# The port the editor is on. With another one, people have to type it after the Pi's name.
+#port = 80
+
+# Where projects are kept. The service may only write in /var/lib/zonk.
+#data_folder = "/var/lib/zonk"
+
+# The folder on the SD card with settings.toml, and extra module files in modules.
+#teacher_folder = "/boot/firmware/zonk"
