@@ -532,7 +532,7 @@ The threat is a curious student on the classroom network, not a determined attac
 | Blocks in one stack | 500. The editor suggests splitting at 200 |
 | JSON nesting | 2,000 levels |
 | Scripts running in one project | 200, then a clear error |
-| Text value length | 10,000 characters |
+| Text value length | 200 characters |
 | Saved projects | 200 |
 
 ## Setup and settings

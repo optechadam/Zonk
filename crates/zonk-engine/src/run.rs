@@ -168,8 +168,14 @@ impl Run {
     /// Gives one script a turn, if it isn't waiting. Returns whether it had one.
     fn give_turn(&mut self, place: usize, devices: &mut dyn Devices) -> bool {
         let program = Arc::clone(&self.program);
-        if self.ended || !self.is_ready(place, &program, devices) {
+        if self.ended {
             return false;
+        }
+        let running = |run: &Self| run.scripts.get(place).is_some_and(|script| script.running);
+        let was_running = running(self);
+        if !self.is_ready(place, &program, devices) {
+            // A script that had to be stopped counts, because others may be waiting for it.
+            return was_running && !running(self);
         }
         let Some(script) = self.scripts.get_mut(place) else {
             return false;
@@ -257,7 +263,7 @@ impl Run {
             }
         }
         if let Some(due) = others_due {
-            script.due = due;
+            script.due = due.or(script.due);
         }
         script.waiting = Waiting::No;
         true
@@ -342,8 +348,7 @@ impl Run {
     }
 
     fn report(&mut self, error: ZonkError, block: Option<String>) {
-        let problem = Problem { error, block };
-        self.world.reports.push(Report::Problem(problem));
+        self.world.problem(Problem { error, block });
     }
 
     /// Starts scripts whose sensor events happened, or whose lost sensor answers again.
@@ -377,8 +382,7 @@ impl Run {
                         sensor.lost = true;
                         let block = self.program.scripts.get(sensor.script);
                         let block = block.map(|script| script.block.clone());
-                        let problem = Problem { error, block };
-                        self.world.reports.push(Report::Problem(problem));
+                        self.world.problem(Problem { error, block });
                     }
                 }
             }
@@ -410,6 +414,7 @@ impl Run {
             next = Some(next.map_or(at, |next| next.min(at)));
         }
         match next {
+            Some(at) if self.world.steps_left == 0 => Next::At(at.max(self.world.next_tick())),
             Some(at) => Next::At(at),
             None if self.world.anything_on() => Next::KeepingOn,
             None => Next::Finished,
@@ -1172,6 +1177,65 @@ mod tests {
             assert_eq!(bench.until(1_000), Next::KeepingOn);
             assert_eq!(bench.devices.told, [told]);
         }
+    }
+
+    #[test]
+    fn loops_with_no_waiting_in_them_still_rest_until_the_next_tick() {
+        for busy in [wait(0.0), wait(-1.0), note("A4", 0.0)] {
+            let mut bench = Bench::new(&[
+                when_started(&[around("zonk_forever", &[busy])]),
+                when_started(&[around("zonk_forever", &[wait(0.003)])]),
+                when_started(&[around("zonk_forever", &[change("n", 1.0)])]),
+            ]);
+            bench.until(1_000);
+            assert!(bench.turns <= 101, "{} turns", bench.turns);
+        }
+    }
+
+    #[test]
+    fn broadcast_and_wait_ends_when_the_other_script_has_a_problem() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast_wait("go"), log("after")]),
+            when_received("go", &[note("A4", 0.5)]),
+        ]);
+        bench.until(100);
+        bench.devices.broken = true;
+        bench.until(1_000);
+        assert_eq!(bench.problems(), ["475 note pin_failed"]);
+        assert_eq!(bench.lines(), ["after"]);
+    }
+
+    #[test]
+    fn the_same_problem_is_reported_once_a_second() {
+        let divide = log_value(&two("zonk_math", "divide", 1.0, 0.0));
+        let mut bench = Bench::new(&[
+            when_started(&[around("zonk_forever", &[broadcast("go")])]),
+            when_received("go", &[divide]),
+        ]);
+        bench.until(2_500);
+        let name = "two divided_by_zero";
+        assert_eq!(
+            bench.problems(),
+            [
+                format!("0 {name}"),
+                format!("1000 {name}"),
+                format!("2000 {name}")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_nobody_receives_keeps_the_beat() {
+        let mut bench = Bench::new(&[when_started(&[repeat(
+            3.0,
+            &[note("A4", 0.25), broadcast_wait("nobody")],
+        )])]);
+        let (mut now, mut due) = (Duration::ZERO, Vec::new());
+        while let Next::At(next) = bench.run.advance(now, &mut bench.devices) {
+            due.push(next.as_millis());
+            now = next + Duration::from_millis(3);
+        }
+        assert_eq!(due, [225, 250, 475, 500, 725, 750]);
     }
 
     #[test]

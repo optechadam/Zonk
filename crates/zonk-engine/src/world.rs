@@ -1,6 +1,9 @@
 //! What all scripts of one project share, and the devices they act on.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 use zonk_errors::ZonkError;
 
@@ -90,6 +93,9 @@ pub(crate) struct World {
     uses: u64,
     lines_second: u64,
     lines: u32,
+    problems_second: u64,
+    /// The blocks and errors already reported in that second.
+    problems: BTreeSet<(Option<String>, String)>,
 }
 
 impl World {
@@ -108,6 +114,8 @@ impl World {
             uses: 0,
             lines_second: 0,
             lines: 0,
+            problems_second: 0,
+            problems: BTreeSet::new(),
         }
     }
 
@@ -186,6 +194,18 @@ impl World {
 
     pub(crate) fn all_off(&mut self) {
         self.on.clear();
+    }
+
+    /// Reports a problem, but the same one on the same block only once a second.
+    pub(crate) fn problem(&mut self, problem: Problem) {
+        if self.problems_second != self.now.as_secs() {
+            self.problems_second = self.now.as_secs();
+            self.problems.clear();
+        }
+        let seen = (problem.block.clone(), problem.error.to_string());
+        if self.problems.insert(seen) {
+            self.reports.push(Report::Problem(problem));
+        }
     }
 
     /// Says once that a sensor answers again, even if several scripts use it.

@@ -15,7 +15,8 @@ use crate::{
 
 const FURTHEST_CM: f64 = 350.0;
 const MOST_SCRIPTS: usize = 200;
-const LONGEST_TEXT: usize = 10_000;
+/// As long as a line in the log. Comparing much longer text would hold up other scripts.
+const LONGEST_TEXT: usize = 200;
 
 /// A block that a module file describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
