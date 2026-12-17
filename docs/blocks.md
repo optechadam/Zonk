@@ -34,11 +34,52 @@ Status: second draft, revised after an adversarial review.
 | Sensors | distance [D22] in cm | distance to |
 | Sound | play note [C4] for [0.25] seconds on [D5] | Music: play note for beats |
 | Sound | start tone [440] Hz on [D5], stop buzzer [D5] | none |
+| Sound | play tune [chorus] on [D5] | none (**added**) |
+| Sound | set tempo to [120] beats per minute | Music: set tempo (**added**) |
+| Sound | play Morse [... --- ...] on [D5] | none (**added**) |
 | Lights | turn button light [D16] [on] | none |
+| Sound | set Morse dot to [0.15] seconds | none (**added**) |
+| Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "Write in the log" lets kids see what their code was doing, even when no one was watching.
 
 Every hardware block has a dropdown for the socket it is plugged into.
+
+### Tunes
+
+A tune is a named section of a song, such as `verse` or `chorus`. Kids draw it on a grid: up is higher, right is later, and a longer bar is a longer note. Empty squares are rests. A Play button plays it on the Pi while they edit.
+
+```text
+when started
+  set tempo to [120] beats per minute
+  play tune [intro] on [D5]
+  repeat [2]
+      play tune [verse] on [D5]
+      play tune [chorus] on [D5]
+```
+
+- Changing a tune changes it everywhere it is played.
+- The block waits until the tune ends, and the next one starts exactly on the beat, so loops have no gap.
+- Each square is half a beat. A tune is up to 64 beats, from C3 to C7, and a project has up to 50 tunes.
+- A buzzer plays one note at a time, so the grid allows one note in each column. Two buzzers and two scripts can play harmony.
+- Behind the grid a tune is text, such as `E4:1 G4:1 C4:1.5 D4:0.5 E4:4`, with beats after the colon and `R` for a rest. It can be copied and pasted.
+
+### Morse code
+
+Kids work out the dots and dashes. Zonk handles the timing.
+
+| They type | It means | Length |
+|---|---|---|
+| `.` | Dot | 1 unit |
+| `-` | Dash | 3 units |
+| space | Next letter | 3 units of silence |
+| `/` | Next word | 7 units of silence |
+
+- One unit of silence between the dots and dashes of a letter is added for them.
+- One unit is 0.15 seconds to start with. "set Morse dot to [0.15] seconds" changes it.
+- The block shows what the code spells, so `... --- ...` shows "SOS". A pattern that isn't a letter or number shows "?", and still plays.
+- It ends with the gap between words, so repeating it sounds right.
+- The editor has Dot, Dash, Next letter and Next word buttons. Typing works too, and the "…" and "—" that some devices type by themselves are read as three dots and two dashes.
 
 ## Sensor and output blocks to follow
 
@@ -64,7 +105,6 @@ Every hardware block has a dropdown for the socket it is plugged into.
 | Lists | Need an editor for their contents. |
 | letter of, length, contains | Little use at first, even with a screen. |
 | abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
-| Tempo, beats, rests | Make songs easier to write. Add with the song examples if seconds prove awkward. |
 | ask and answer, key pressed, mouse | Need a browser, so they can't work in a project that starts with the Pi. |
 | Current time and date | The Pi 4 has no clock battery, so the time is wrong without internet. |
 
@@ -113,5 +153,8 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Tone | 20 to 5,000 Hz |
 | Note length | 0 to 60 seconds |
 | Wait | 0 seconds to 1 day |
+| Tempo | 20 to 500 beats per minute |
+| Morse dot | 0.05 to 1 second |
+| Morse text | 200 characters |
 | Distance to compare with | 0 to 350 cm |
 | Log text | 200 characters |

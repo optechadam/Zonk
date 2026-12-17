@@ -135,6 +135,10 @@ The clock is passed in the same way, and so is the network (see [Network message
 
 **Sound.** The newest sound on a buzzer wins. A note's end stops only that note. A script that is stopped or restarted ends its own note. Each note is silent for its last 25 ms, or a fifth of its length if shorter, so repeated notes sound separate.
 
+**Tunes and Morse code** become a list of timed steps when the project is compiled. The engine plays the list with the same chained deadlines as separate notes, so they stay in time, other scripts keep running, and Stop works in the middle. A tempo change applies from the next note. Morse code uses the same list for a buzzer and a light.
+
+Tunes belong to the project and are saved inside Blockly's `workspace`, under their own name. They are part of autosave and checkpoints, and changing one can be undone like any other edit **[test: milestone 4]**.
+
 ### When something fails while running
 
 - An error stops the script it happened in. Others continue.
@@ -339,9 +343,9 @@ use = "button.turned_on"
 
 | Signal type | Actions | Good for |
 |---|---|---|
-| `digital_out` | `set` | LED, relay |
+| `digital_out` | `set`, `morse` | LED, relay |
 | `digital_in` | `is_on`, `turned_on` | Button, touch, motion, tilt |
-| `tone` | `play`, `start`, `stop` | Buzzer |
+| `tone` | `play`, `start`, `stop`, `tune`, `morse` | Buzzer |
 | `pulse_echo` | `distance`, `closer_than` | Ultrasonic ranger |
 | `analog` | `level`, `above`, `below` | Light, sound, knob, soil moisture |
 | `i2c_value` | `value`, `above`, `below` | I2C sensors with a simple reading |
@@ -471,7 +475,7 @@ Live updates are combined and sent at most 10 times a second.
 - An import map points `blockly/core` at a small file that re-exports `Theme` and `Themes` from the prebuilt Blockly, so `brand/blockly-theme.js` is used as it is.
 - Blockly starts only after Rubik has loaded, because it measures words once.
 - Blockly's `media` option points at our copy. Its default is a Google address.
-- Block definitions come from `/api/blocks`. JavaScript adds only what Blockly can't take as data: "New message", "New variable" and placeholder blocks. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
+- Block definitions come from `/api/blocks`. JavaScript adds only what Blockly can't take as data: "New message", "New variable", placeholder blocks, the tune grid and the Morse buttons. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
 
 **Undo, copy and paste.** Tested in the pinned Blockly: undo, redo, copy, cut, paste, duplicate and delete all work from the keyboard, and undo goes back up to 1,024 steps. The editor adds:
 
@@ -550,4 +554,3 @@ The in-memory board only records actions and replays readings. It doesn't imitat
 
 1. **LED ring.** The usual library needs root, which the service shouldn't have. Use a small separate helper, or another way to drive the ring?
 2. **Finding the Pi.** If a school blocks `.local` names, how does a student learn the IP address with no screen attached?
-3. **Songs.** Would a "play tune" block that holds many notes be easier than one block for each note?
