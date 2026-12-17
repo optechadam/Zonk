@@ -1,0 +1,415 @@
+// The editor page. Brings the blocks, saving, running and the live connection together.
+
+import { ask, get, page, post, project } from "./api.js";
+import { Live } from "./live.js";
+import { button, make } from "./page.js";
+import { chooseCheckpoint, chooseProject, showLog } from "./panels.js";
+import { Saver, forget, unsent } from "./saving.js";
+import { editTune } from "./tunes.js";
+
+const at = (id) => document.getElementById(id);
+const LAST = "zonk:last";
+const SAVED_WORDS = {
+  saved: "Saved",
+  saving: "Saving",
+  offline: "Not saved yet. I can't reach the Pi, so I'll keep trying.",
+  failed: "Not saved yet. I'll keep trying.",
+};
+
+let blocks;
+let live;
+let saver = null;
+/** The open project: its ID, name, and whether this page may change it and why not. */
+let open = null;
+/** What the Pi last said about the open project. */
+let seen = null;
+let busy = false;
+
+/** Shows a message over the blocks. One with the same `key` takes the place of an older one. */
+function notice(key, words, { actions = [], error = false } = {}) {
+  hide(key);
+  const card = make("div", { class: `z-card z-msg${error ? " is-error" : ""}`, "data-key": key },
+    make("p", {}, words),
+    make("div", { class: "row" }, ...actions, button("Close", () => hide(key))));
+  at("notices").append(card);
+  blocks?.resize();
+}
+
+function hide(key) {
+  for (const card of at("notices").querySelectorAll(`[data-key="${key}"]`)) card.remove();
+  blocks?.resize();
+}
+
+function hideAll() {
+  at("notices").replaceChildren();
+}
+
+/** Shows what went wrong, and marks the block it happened on. */
+function showFailure(key, error, actions = []) {
+  if (error.block) {
+    blocks.showProblems([{ block: error.block, message: error.message }]);
+    blocks.find(error.block);
+  }
+  notice(key, error.message, { error: true, actions });
+}
+
+/** Keeps two presses of a button from doing the same thing twice. */
+const once = (action) => async () => {
+  if (busy) return;
+  busy = true;
+  try {
+    await action();
+  } catch (error) {
+    if (!error.code) console.error(error);
+    showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page."));
+  } finally {
+    busy = false;
+  }
+};
+
+// Opening projects
+
+async function openProject(id, takeOver = false) {
+  saver?.close();
+  saver = null;
+  const { project: about, editor, workspace } = await post(project(id, "/open"), { page, take_over: takeOver });
+  if (open && open.id !== id) post(project(open.id, "/close"), { page }).catch(() => {});
+  hideAll();
+  let { revision } = about;
+  let saved = workspace;
+  const mine = editor === "you";
+  const left = mine && !about.read_only ? unsent(id) : null;
+  if (left) {
+    try {
+      ({ revision } = await ask("PUT", project(id), { page, ...left }));
+      saved = left.workspace;
+      forget(id);
+    } catch (error) {
+      if (error.code !== "project_changed") throw error;
+      forget(id);
+      notice("changed", error.message);
+    }
+  }
+  const { damaged, missing, long } = await blocks.load(saved);
+  const canChange = mine && !about.read_only && !damaged;
+  open = { id, name: about.name, revision, canChange, elsewhere: !mine };
+  seen = null;
+  blocks.setReadOnly(!canChange);
+  localStorage.setItem(LAST, id);
+  history.replaceState(null, "", `#${id}`);
+  at("name").textContent = about.name;
+  document.title = `${about.name} - Zonk`;
+  for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
+  at("undo").disabled = at("redo").disabled = !canChange;
+  at("saved").textContent = canChange ? "" : "Only looking";
+  if (about.read_only) {
+    notice("read-only", "This project was made with a newer Zonk. You can look, but not change it.");
+  } else if (!mine) {
+    explainElsewhere();
+  } else if (damaged) {
+    notice("damaged",
+      "Part of this project is damaged, so I won't change it. Try going back to a checkpoint.",
+      { error: true });
+  }
+  if (missing) {
+    notice("missing",
+      "This Pi doesn't know some of these blocks, so this project can't run yet. I kept them just as they were.");
+  }
+  if (long) notice("long", "One stack is very long. Try splitting it, and join the parts with a message.");
+  if (canChange) {
+    saver = new Saver({
+      id,
+      revision,
+      send: async (from, next) =>
+        (await ask("PUT", project(id), { page, revision: from, workspace: next })).revision,
+      show: (state) => {
+        at("saved").textContent = SAVED_WORDS[state];
+        at("saved").classList.toggle("problem", state === "offline" || state === "failed");
+      },
+      lost: (error) => {
+        if (error.code === "project_missing") leave("This project was deleted on another page.");
+        else reopen(error.message);
+      },
+    });
+  }
+  live.watch(id);
+}
+
+function explainElsewhere() {
+  notice("elsewhere", "This project is open somewhere else. You can look, or take over.", {
+    actions: [button("Take over", once(() => openProject(open.id, true)), "z-stop")],
+  });
+}
+
+/** Opens the same project again, because it changed somewhere else. */
+async function reopen(words) {
+  try {
+    await openProject(open.id);
+    if (words) notice("changed", words);
+  } catch (error) {
+    showFailure("problem", error);
+  }
+}
+
+/** Closes the project and shows the list. */
+function leave(words) {
+  saver?.close();
+  saver = null;
+  open = null;
+  localStorage.removeItem(LAST);
+  hideAll();
+  if (words) notice("left", words);
+  at("name").textContent = "My projects";
+  at("saved").textContent = "";
+  for (const part of document.querySelectorAll(".needs-project")) part.disabled = true;
+  live.watch(null);
+  blocks.load({}).then(() => blocks.setReadOnly(true));
+  choose();
+}
+
+async function choose() {
+  // Once the list is open, the project that is open may be deleted from it.
+  await saveAll().catch(() => {});
+  const chosen = await chooseProject(open?.id ?? null);
+  if (chosen) await once(() => openProject(chosen))();
+  else if (chosen === "") leave();
+  else if (!open) welcome();
+}
+
+/** What an empty page shows. */
+function welcome() {
+  hide("welcome");
+  const card = make("div", { class: "z-card welcome", "data-key": "welcome" },
+    make("picture", {},
+      make("source", { srcset: "/brand/zonk-runner-on-dark.svg", media: "(prefers-color-scheme: dark)" }),
+      make("img", { src: "/brand/zonk-runner.svg", alt: "", width: 120 })),
+    make("h1", {}, "Yell Zonk and everything runs!"),
+    button("Pick a project", choose, "z-stop"));
+  at("notices").append(card);
+}
+
+// Running
+
+async function run() {
+  hide("problem");
+  hide("clash");
+  blocks.showProblems([]);
+  await saveAll();
+  try {
+    await post(project(open.id, "/run"));
+  } catch (error) {
+    if (error.holder === null) throw error;
+    showFailure("clash", error, [
+      button("Stop that project", once(async () => {
+        await post(`/api/runs/${error.holder}/stop`);
+        await until(() => !seen?.running.some((other) => other.run === error.holder));
+        await run();
+      }), "z-stop"),
+    ]);
+  }
+}
+
+/** Sends every change to the Pi, even one made a moment ago. */
+async function saveAll() {
+  blocks.noticeChange();
+  await saver?.flush();
+}
+
+/** Waits for something the Pi will show, but not forever. */
+async function until(ready) {
+  for (let tries = 0; tries < 50 && !ready(); tries += 1) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+}
+
+const isActive = (now) => ["running", "keeping_on"].includes(now?.phase);
+
+function show(now) {
+  const before = seen;
+  seen = now;
+  hide("offline");
+  const current = now.project;
+  const others = now.running.filter((other) => other.project !== open?.id).length;
+  let state = others === 0 ? "" : `${others} other ${others === 1 ? "project is" : "projects are"} running`;
+  if (!open || current?.id !== open.id) {
+    if (open && !current && now.asked === open.id) leave("This project was deleted.");
+    at("stop").disabled = true;
+    at("state").textContent = state;
+    at("readings").replaceChildren();
+    return;
+  }
+  const running = isActive(current.live);
+  at("stop").disabled = !running;
+  document.body.classList.toggle("is-running", running);
+  if (running) {
+    state = current.live.phase === "keeping_on" ? "Keeping things on" : "Running";
+  } else if (current.live) {
+    state = current.live.phase === "stopped" ? "Stopped." : "Finished.";
+  }
+  at("state").textContent = state;
+  if (running && (current.ran_revision !== current.revision || saver?.waiting)) {
+    at("state").textContent = "The Pi is running an earlier version. Press ZONK! to update it.";
+  }
+  blocks.showBusy(current.live?.blocks ?? []);
+  showReadings(current.live?.readings ?? []);
+  showProblems(before?.project?.live, current.live);
+  if (current.name !== open.name) {
+    open.name = current.name;
+    at("name").textContent = current.name;
+  }
+  noticeOthers(current);
+}
+
+function showProblems(before, now) {
+  if (!now || now.run !== before?.run) hide("live");
+  const problems = now?.problems ?? [];
+  if (JSON.stringify(problems) === JSON.stringify(before?.run === now?.run ? before?.problems ?? [] : [])) return;
+  blocks.showProblems(problems);
+  const newest = problems.at(-1);
+  if (!newest) return;
+  notice("live", newest.message, {
+    error: true,
+    actions: newest.block ? [button("Show the block", () => blocks.find(newest.block))] : [],
+  });
+}
+
+/** Notices when another page changed the project, or took it over. */
+function noticeOthers({ editor, revision }) {
+  if (busy) return;
+  if (open.canChange && editor === "someone_else") {
+    once(() => reopen())();
+  } else if (open.canChange && editor === "nobody") {
+    // Zonk was restarted, so it forgot who is editing.
+    once(async () => {
+      const { editor: now } = await post(project(open.id, "/open"), { page });
+      if (now !== "you") await reopen();
+    })();
+  } else if (!open.canChange && (revision !== open.revision || (open.elsewhere && editor === "nobody"))) {
+    once(() => reopen())();
+  }
+}
+
+const inches = (centimeters) => (centimeters / 2.54).toFixed(1);
+
+function showReadings(readings) {
+  at("readings").replaceChildren(...readings.map(({ module, socket, value }) => {
+    let words = "no answer";
+    if (value?.on !== undefined) words = value.on ? "pressed" : "not pressed";
+    if (value?.centimeters !== undefined) {
+      words = `${value.centimeters.toFixed(1)} cm, ${inches(value.centimeters)} inches`;
+    }
+    return make("span", { class: "reading" }, `${module} `, make("span", { class: "z-socket" }, socket), ` ${words}`);
+  }));
+}
+
+// Tunes
+
+async function openTune(field, id) {
+  const tune = blocks.tunes.find((found) => found.id === id) ?? null;
+  const block = field.getSourceBlock();
+  const answer = await editTune(blocks.tunes, tune, {
+    block: block.type,
+    socket: block.getFieldValue("SOCKET"),
+  });
+  if (!answer) return;
+  if (answer.remove) {
+    blocks.changeTunes(blocks.tunes.filter((found) => found !== tune));
+  } else if (tune) {
+    blocks.changeTunes(blocks.tunes.map((found) => (found === tune ? { ...tune, ...answer } : found)));
+  } else {
+    const made = { id: globalThis.Blockly.utils.idGenerator.genUid(), ...answer };
+    blocks.changeTunes([...blocks.tunes, made], () => {
+      if (!block.isDisposed()) field.setValue(made.id);
+    });
+  }
+}
+
+// Starting the page
+
+/** Asks for the class code until it is right. */
+function logIn({ name, locked }) {
+  const problem = make("p", { class: "problem", role: "alert" });
+  const input = make("input", { id: "code", autocomplete: "off", autocapitalize: "none", autofocus: true });
+  const form = make("form", {
+    async onsubmit(event) {
+      event.preventDefault();
+      try {
+        await post("/api/login", { code: input.value });
+        location.reload();
+      } catch (error) {
+        problem.textContent = error.message;
+        input.select();
+      }
+    },
+  }, make("label", { for: "code" }, "Class code"), input, problem,
+    make("button", { class: "z-btn z-stop" }, "Go"));
+  const explain = make("div", {},
+    make("p", {}, "I can't read this Pi's settings, so I'm locked."),
+    make("p", {}, "Teachers: turn the Pi off, put its SD card in a computer, and open the file zonk/settings.toml. Look for a mistake in it, then put the card back. The class code should look like this:"),
+    make("code", {}, 'class_code = "pick your own"'));
+  document.body.replaceChildren(make("main", { class: "welcome z-card" },
+    make("img", { src: "/brand/zonk-logo.svg", alt: "Zonk", class: "logo", width: 200 }),
+    make("h1", {}, name), locked ? explain : form));
+  input.focus();
+}
+
+async function start() {
+  const hello = await get("/api/hello");
+  if (!hello.logged_in) {
+    logIn(hello);
+    return;
+  }
+  // Blockly measures words once, so the fonts have to be there first.
+  const [list, { Blocks }] = await Promise.all([
+    get("/api/blocks"),
+    import("./workspace.js"),
+    document.fonts.load("600 14px Rubik"),
+  ]);
+  blocks = new Blocks(at("blocks"), list, {
+    changed: (workspace) => saver?.changed(workspace),
+    openTune: (field, id) => openTune(field, id),
+  });
+  blocks.setReadOnly(true);
+  const keepOpen = at("keep-open");
+  keepOpen.hidden = false;
+  keepOpen.setAttribute("aria-checked", blocks.keepsOpen);
+  keepOpen.addEventListener("click", () => {
+    blocks.keepOpen(!blocks.keepsOpen);
+    keepOpen.setAttribute("aria-checked", blocks.keepsOpen);
+  });
+  live = new Live(show, () => {
+    notice("offline", "I can't reach the Pi. I'll keep trying, and your blocks are safe here. Projects on the Pi keep running.");
+  });
+  at("projects").disabled = false;
+  at("projects").addEventListener("click", choose);
+  at("undo").addEventListener("click", () => blocks.undo());
+  at("redo").addEventListener("click", () => blocks.redo());
+  at("run").addEventListener("click", once(run));
+  at("stop").addEventListener("click", once(() => post(`/api/runs/${seen.project.live.run}/stop`)));
+  at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
+  at("checkpoints").addEventListener("click", once(async () => {
+    await saveAll();
+    if (await chooseCheckpoint(open.id, open.canChange)) await openProject(open.id);
+  }));
+  new ResizeObserver(() => blocks.resize()).observe(at("blocks"));
+  addEventListener("pagehide", () => {
+    if (open) navigator.sendBeacon(project(open.id, "/close"), JSON.stringify({ page }));
+  });
+  const last = location.hash.slice(1) || localStorage.getItem(LAST);
+  if (last) {
+    try {
+      await openProject(last);
+      return;
+    } catch (error) {
+      if (error.code !== "project_missing") showFailure("problem", error);
+      localStorage.removeItem(LAST);
+    }
+  }
+  welcome();
+}
+
+start().catch((error) => {
+  console.error(error);
+  document.body.prepend(make("p", { class: "problem", role: "alert" },
+    error.code ? error.message : "I couldn't open the editor. Refresh this page."));
+});

@@ -2,6 +2,8 @@
 
 mod hardware_test;
 mod play;
+mod serve;
+mod settings;
 
 use std::{
     env,
@@ -12,7 +14,7 @@ use std::{
 use zonk_errors::ZonkError;
 use zonk_hat::Hat;
 
-const USAGE: &str = "Try: zonk, zonk run project.json, zonk all-off or zonk test";
+const USAGE: &str = "Try: zonk, zonk serve, zonk run project.json, zonk all-off or zonk test";
 
 fn main() -> ExitCode {
     let words: Vec<String> = env::args().skip(1).collect();
@@ -30,6 +32,8 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
     match words {
         [] => say(&about()),
         ["all-off"] => Hat::open()?.all_off(),
+        ["serve"] => serve::run(None),
+        ["serve", settings] => serve::run(Some(settings)),
         ["run", file] => play::run(file),
         ["test", rest @ ..] => hardware_test::run(rest),
         _ => Err(ZonkError::BadCommand {

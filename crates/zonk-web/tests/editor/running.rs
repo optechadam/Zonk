@@ -1,0 +1,194 @@
+//! ZONK!, Stop, and seeing what happens.
+
+use serde_json::json;
+use zonk_errors::ZonkError;
+
+use crate::{browser::Browser, light, number, started, wait};
+
+const RUNNING: &str = "return document.querySelector('#state').textContent.startsWith('Running')";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn zonk_runs_the_newest_blocks_and_stop_stops_them() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project(
+        "Run",
+        &started(&[light("light", "on"), wait("wait", 600.0)]),
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    assert_eq!(browser.board.told(), ["D16 off"]);
+    // The block that is waiting is outlined.
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('wait').getSvgRoot().classList.contains('zonk-busy')",
+    );
+    browser.take_picture("running");
+    // Closing the page doesn't stop it, and opening it again shows it.
+    browser.reopen(&id);
+    browser.wait_for(RUNNING);
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('on', 'STATE')");
+    browser.wait_for_words("The Pi is running an earlier version");
+    browser.click("#stop");
+    browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
+    browser.wait_for("return !document.querySelector('.zonk-busy')");
+    assert!(browser.board.taken().is_empty());
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_open_project_stays_open_when_zonk_restarts() {
+    let mut browser = Browser::logged_in();
+    let id = browser.open_project("Restart", &started(&[light("light", "on")]));
+    browser.click("#run");
+    browser.wait_for_words("Keeping things on");
+    browser.restart_zonk();
+    browser.wait_for_words("I can't reach the Pi");
+    browser.wait_for("return !document.querySelector('[data-key=offline]')");
+    browser.run("await new Promise((done) => setTimeout(done, 500))");
+    let name = "return document.querySelector('#name').textContent";
+    assert_eq!(browser.run(name), "Restart");
+    assert_eq!(
+        browser.run("return document.querySelector('#notices').textContent"),
+        ""
+    );
+    // Nothing runs by itself, and the page can still change and run the project.
+    browser.wait_for("return document.querySelector('#stop').disabled");
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
+    browser.until("the change is saved", || {
+        browser.saved_text(&id).contains("off")
+    });
+    browser.click("#run");
+    browser.until("it runs", || {
+        browser
+            .board
+            .told()
+            .last()
+            .is_some_and(|last| last == "D16 off")
+    });
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_change_made_just_before_zonk_runs_too() {
+    let browser = Browser::logged_in();
+    browser.open_project("Quick", &started(&[light("light", "on")]));
+    browser.run(
+        "Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE');
+         document.querySelector('#run').click();",
+    );
+    browser.until("the light is told", || !browser.board.told().is_empty());
+    assert_eq!(browser.board.told()[0], "D16 off");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_problem_is_shown_on_its_block_and_in_the_log() {
+    let browser = Browser::logged_in();
+    let sum = json!({
+        "type": "zonk_log", "id": "write", "inputs": { "TEXT": { "block": {
+            "type": "zonk_math", "id": "sum", "fields": { "OP": "divide" },
+            "inputs": { "A": number("a", 1.0), "B": number("b", 0.0) },
+        } } },
+    });
+    browser.open_project("Divide", &started(&[sum]));
+    browser.click("#run");
+    browser.wait_for_words("I can't divide by zero.");
+    browser.wait_for("return !!document.querySelector('.zonk-problem')");
+    browser.take_picture("problem");
+    browser.press("Show the block");
+    browser.press("Log");
+    browser.wait_for("return document.querySelector('dialog .is-problem')?.textContent.includes('divide by zero')");
+    browser.take_picture("log");
+    browser.run("document.querySelector('dialog').close()");
+    // Running it again takes the mark away until it happens again.
+    browser.run("Blockly.getMainWorkspace().getBlockById('b').setFieldValue(2, 'NUM')");
+    browser.click("#run");
+    browser.wait_for("return !document.querySelector('.zonk-problem')");
+    browser.wait_for("return !document.querySelector('#notices').textContent.includes('divide')");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_clash_names_the_other_project_and_offers_to_stop_it() {
+    let browser = Browser::logged_in();
+    let blocks = started(&[light("light", "on"), wait("wait", 600.0)]);
+    browser.open_project("Alarm", &blocks);
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    browser.open_project("Doorbell", &blocks);
+    browser.wait_for_words("1 other project is running");
+    browser.click("#run");
+    browser.wait_for_words("Alarm");
+    browser.take_picture("clash");
+    browser.press("Stop that project");
+    browser.wait_for(RUNNING);
+    browser.wait_for("return !document.querySelector('#notices').textContent.includes('Alarm')");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn sensors_are_shown_while_a_project_runs() {
+    let browser = Browser::logged_in();
+    browser.board.set_distance("D22", Ok(Some(25.4)));
+    let near = json!({
+        "type": "zonk_forever", "id": "forever", "inputs": { "DO": { "block": {
+            "type": "zonk_log", "id": "write", "inputs": { "TEXT": { "block": {
+                "type": "mod:distance:distance", "id": "distance",
+                "fields": { "SOCKET": "D22", "UNIT": "cm" },
+            } } },
+            "next": { "block": wait("wait", 0.1) },
+        } } },
+    });
+    browser.open_project("Parking", &started(&[near]));
+    browser.click("#run");
+    browser.wait_for_words("25.4 cm, 10.0 inches");
+    browser.take_picture("readings");
+    browser.board.set_distance(
+        "D22",
+        Err(ZonkError::SensorNoEcho {
+            socket: "D22".into(),
+            misses: 5,
+        }),
+    );
+    browser.wait_for("return document.querySelector('#notices').textContent.includes('D22')");
+    browser.take_picture("lost-sensor");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_checkpoint_brings_old_blocks_back() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Back", &started(&[light("light", "on")]));
+    browser.press("Checkpoints");
+    browser.press("Save a checkpoint");
+    browser.type_in("#answer", "before\u{e007}");
+    browser.wait_for_words("before");
+    browser.press("Close");
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').dispose()");
+    browser.until("the light is gone", || {
+        !browser.saved(&id).to_string().contains("set_light")
+    });
+    browser.press("Checkpoints");
+    browser.take_picture("checkpoints");
+    browser.press("Go back to this");
+    browser.wait_for("return !!Blockly.getMainWorkspace().getBlockById('light')");
+    assert!(browser.saved(&id).to_string().contains("set_light"));
+    // What was there before going back can be had again too.
+    assert_eq!(browser.store.checkpoints(&id).unwrap().len(), 2);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_status_page_stops_everything() {
+    let browser = Browser::logged_in();
+    browser.open_project("Alarm", &started(&[light("light", "on")]));
+    browser.click("#run");
+    browser.wait_for_words("Keeping things on");
+    browser.go("/status");
+    browser.wait_for_words("LED button on D16");
+    browser.take_picture("status-running");
+    browser.press("Stop everything");
+    browser.wait_for_words("Nothing is running.");
+    assert!(browser.board.taken().is_empty());
+}

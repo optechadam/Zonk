@@ -18,7 +18,8 @@ Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You 
 
 2. **Turn on the Pi.**
 3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
-4. **Type the class code** your teacher gives you.
+4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
+5. **Press Pick a project**, then **New project**, and give it a name.
 
 You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.
 
@@ -51,7 +52,7 @@ Every stack needs an event block on top. It tells Zonk when to run the blocks un
 
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
 
-You can have lots of stacks, and they all run at the same time.
+You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline.
 
 ## Measure distance
 
@@ -75,7 +76,9 @@ There are two ways to play music.
 
 **Play note** plays one note for as many seconds as you say. Use it for beeps, doorbells and sound effects.
 
-**Play tune** plays a whole piece of music that you draw on a grid. Higher squares are higher notes, and longer bars are longer notes. Give each tune a name, then put them in order to build a song:
+**Play tune** plays a whole piece of music that you draw on a grid. Higher squares are higher notes, and longer bars are longer notes. To start one, open the list on the "play tune" block and pick **New tune**. Tap a square to add a note, and drag it sideways to make it longer. Tap a note to remove it. **Play** lets you hear it on your buzzer.
+
+Give each tune a name, then put them in order to build a song:
 
 ```text
 when started
@@ -106,7 +109,7 @@ when button [D16] pressed
   flash Morse [... --- ...] on [D16]
 ```
 
-The block shows what your code spells. This one says SOS.
+The block shows what your code spells. This one says SOS. Tap the code to get buttons for dots, dashes and spaces.
 
 ## Remember things
 
@@ -122,6 +125,11 @@ Every variable goes back to 0 each time your project starts. If you want to star
 
 The **log** is your project's diary. Look there to see what your project did, even when you weren't watching.
 
+## Set up your building space
+
+- **Keep the drawer open:** turn on **Keep open**, below the list of block drawers. The drawer then stays there while you build. Turn it off to get more room.
+- **Make blocks bigger or smaller:** press **+** or **−** at the bottom right. Zonk remembers the size you pick.
+
 ## Your work is saved for you
 
 Zonk saves while you work. It also keeps earlier copies, called checkpoints, and makes one each time you press ZONK!.
@@ -133,9 +141,19 @@ If you change your mind:
 
 You can also save a checkpoint yourself and give it a name, such as "works great".
 
+If the page can't reach the Pi, keep building. Your blocks are safe on your computer, and Zonk sends them when the Pi is back.
+
+## Copy, rename and delete
+
+- **Copy blocks:** click a block, then press Ctrl and C together. Everything below it comes too. Ctrl and V pastes it, even in another project. You can also right-click a block, or hold your finger on it, and pick **Duplicate**.
+- **Your projects:** press the button with your project's name at the top. You can open, rename or delete projects there.
+- **Deleted the wrong one?** Look under **Deleted projects** in the same list to get it back.
+
 ## Keep it running
 
 Your project runs on the Pi, not on the web page. If you close the page, your project keeps going. Open the page again to see it or stop it.
+
+If you change blocks while your project runs, the Pi keeps running the old ones. Press ZONK! again to use the new ones.
 
 To make a project start by itself, turn on **Run when the Pi turns on**. The Pi will run the version you last started with ZONK!. After that, you don't even need a computer.
 
@@ -143,12 +161,14 @@ Two projects can run at the same time if they use different parts. If they both 
 
 ## When something isn't right
 
-Zonk shows which block had the problem. Your other stacks keep going.
+Zonk marks the block that had the problem and tells you what happened. Press **Show the block** to find it. Your other stacks keep going.
 
 | Zonk says | Try this |
 |---|---|
 | I can't hear the distance sensor on D22. Is it plugged in? | Push the cable in at both ends, and check the socket name on your block. Your stack starts again by itself when the sensor answers. |
 | Motion alarm is using the distance sensor on D22. | Stop that project, or plug your sensor into another socket. |
+| This project is open somewhere else. | Another page has it open. You can look at it, or press **Take over** to change it here. |
+| This Pi doesn't know some of these blocks. | The project was made on a Pi with other parts. Your blocks are kept. Ask your teacher about the missing part. |
 | I can't divide by zero. | Look at the number after ÷. If it's a variable, it may still be 0. |
 | Add a "when started" block so I know where to begin. | Put an event block on top of your stack. |
 

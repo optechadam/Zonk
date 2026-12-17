@@ -146,6 +146,9 @@ impl ScriptRun {
         let Some(step) = program.steps.get(self.step) else {
             return Ok(Some(TurnEnd::Finished));
         };
+        if let Some(taken) = world.taken.get_mut(self.step) {
+            *taken = true;
+        }
         self.step = self.step.saturating_add(1);
         match step.does {
             Does::End => return Ok(Some(TurnEnd::Finished)),

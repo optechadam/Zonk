@@ -11,6 +11,10 @@ lint:
 test:
     cargo nextest run --workspace --no-tests=pass
 
+# Tries the editor in a real browser. Needs Firefox and geckodriver
+test-editor:
+    cargo nextest run -p zonk-web --test editor --run-ignored only --no-fail-fast
+
 test-doc:
     cargo test --workspace --doc
 

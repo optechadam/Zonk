@@ -1,0 +1,98 @@
+// Small helpers for building the page. Text from kids always goes in as text, never as HTML.
+
+/** Makes an element. `on...` settings are listeners, and the rest are attributes. */
+export function make(tag, settings = {}, ...inside) {
+  const element = document.createElement(tag);
+  for (const [name, value] of Object.entries(settings)) {
+    if (name.startsWith("on")) element.addEventListener(name.slice(2), value);
+    else if (value === true) element.setAttribute(name, "");
+    else if (value !== false && value !== null && value !== undefined) element.setAttribute(name, value);
+  }
+  element.append(...inside.filter((part) => part !== null && part !== undefined));
+  return element;
+}
+
+export const button = (words, onclick, look = "z-plain") =>
+  make("button", { type: "button", class: `z-btn ${look}`, onclick }, words);
+
+/** Opens a dialog. `fill(close)` gives what goes in it. Returns what `close` was given. */
+export function dialog(title, fill, { wide = false } = {}) {
+  return new Promise((done) => {
+    let answer;
+    const close = (value) => {
+      answer = value;
+      box.close();
+    };
+    const heading = make("h2", { id: "dialog-title" }, title);
+    const box = make(
+      "dialog",
+      {
+        class: wide ? "box is-wide" : "box",
+        "aria-labelledby": "dialog-title",
+        onclose() {
+          box.remove();
+          done(answer);
+        },
+        // Keys typed here are not for the blocks behind it.
+        onkeydown: (event) => event.stopPropagation(),
+      },
+      heading,
+    );
+    box.append(...[fill(close)].flat());
+    document.body.append(box);
+    box.showModal();
+    const first = box.querySelector("[autofocus]");
+    first?.focus();
+    // Typing replaces a suggested name.
+    first?.select?.();
+  });
+}
+
+/** Asks for some words. Returns them, or `null`. */
+export function askFor(title, { value = "", label = "Name", done = "OK", most = 40, check } = {}) {
+  return dialog(title, (close) => {
+    const input = make("input", { id: "answer", maxlength: most, autofocus: true, autocomplete: "off" });
+    input.value = value;
+    const problem = make("p", { class: "problem", role: "alert" });
+    return make(
+      "form",
+      {
+        async onsubmit(event) {
+          event.preventDefault();
+          const words = input.value.trim();
+          if (!words) {
+            problem.textContent = "Type something first.";
+            return;
+          }
+          const wrong = await check?.(words);
+          if (wrong) problem.textContent = wrong;
+          else close(words);
+        },
+      },
+      make("label", { for: "answer" }, label),
+      input,
+      problem,
+      make("div", { class: "row" },
+        make("button", { class: "z-btn z-stop" }, done),
+        button("Cancel", () => close(null))),
+    );
+  }).then((words) => words ?? null);
+}
+
+/** Asks a yes or no question. */
+export function confirmWith(title, words, yes) {
+  return dialog(title, (close) => [
+    make("p", {}, words),
+    make("div", { class: "row" },
+      button(yes, () => close(true), "z-stop"),
+      button("Cancel", () => close(false))),
+  ]).then(Boolean);
+}
+
+/** A date and time in words, for a Pi that may not know the date. */
+export function when({ time, sure }) {
+  const words = new Date(time * 1000).toLocaleString(undefined, {
+    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+  });
+  return sure ? words : `${words} (the Pi's clock may be wrong)`;
+}

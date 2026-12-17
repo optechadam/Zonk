@@ -150,6 +150,10 @@ impl Devices for Pretend {
         reading.unwrap_or(Ok(Reading::NotReady))
     }
 
+    fn is_sensor(&self, device: DeviceId) -> bool {
+        self.readings.contains_key(self.socket(device))
+    }
+
     fn all_safe(&mut self) -> Result<(), ZonkError> {
         self.told.push(format!("{} all safe", self.now.as_millis()));
         Ok(())

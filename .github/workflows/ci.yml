@@ -31,6 +31,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: just lint
       - run: just test
+      # Firefox and geckodriver are part of the runner.
+      - run: just test-editor
       - run: just test-doc
       - run: just coverage
       - run: just deny

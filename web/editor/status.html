@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status - Zonk</title>
+<link rel="icon" href="/brand/favicon.svg">
+<link rel="stylesheet" href="/brand/tokens.css">
+<link rel="stylesheet" href="/brand/zonk.css">
+<link rel="stylesheet" href="/editor/editor.css">
+<script type="module" src="/editor/status.js"></script>
+</head>
+<body class="is-plain">
+<header class="top">
+  <img class="logo" src="/brand/zonk-logo.svg" alt="Zonk" width="130" height="45">
+  <span class="gap"></span>
+  <a class="z-btn z-plain" href="/">Back to the blocks</a>
+</header>
+<main class="status">
+  <h1>What <span id="pi">this Pi</span> is doing</h1>
+  <p id="lost" class="problem" role="alert"></p>
+  <ul id="running" class="list"></ul>
+  <div class="row"><button type="button" class="z-btn z-stop" id="stop-all" disabled>
+    <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14"/></svg>Stop everything
+  </button></div>
+  <h2>For your teacher</h2>
+  <ul id="problems" class="list"></ul>
+  <p id="reach"></p>
+  <p>Zonk <span id="version"></span>. <a id="source" rel="noopener">Get the source code</a>, under the <span id="license"></span> license.</p>
+</main>
+</body>
+</html>

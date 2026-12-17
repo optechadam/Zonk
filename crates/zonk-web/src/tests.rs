@@ -1,0 +1,709 @@
+//! Asks the real server for things, as a page would. Only the board is pretend.
+
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::{Arc, mpsc::channel},
+    thread,
+    time::{Duration, Instant},
+};
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::{HeaderMap, Method, Request, StatusCode},
+};
+use serde_json::{Value as Json, json};
+use tower::ServiceExt;
+use zonk_board::{Board, MemoryBoard};
+use zonk_modules::Modules;
+use zonk_runner::Runner;
+use zonk_store::Store;
+
+use crate::{Access, App, Recorder, Setup, record, router, serve};
+
+const HOST: &str = "zonk-07.local";
+
+struct Bench {
+    _folder: tempfile::TempDir,
+    board: MemoryBoard,
+    app: Arc<App>,
+    router: Router,
+    cookie: String,
+    _recorder: Recorder,
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    text: String,
+}
+
+impl Reply {
+    fn json(&self) -> Json {
+        serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("not JSON: {}", self.text))
+    }
+
+    /// The short name of the error, or `ok`.
+    fn code(&self) -> String {
+        let code = self.json()["code"].as_str().map(String::from);
+        assert_eq!(code.is_none(), self.status.is_success(), "{}", self.text);
+        code.unwrap_or_else(|| "ok".into())
+    }
+}
+
+fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
+    let folder = tempfile::tempdir().unwrap();
+    let board = MemoryBoard::new();
+    let sockets = board.digital_sockets();
+    let store = Arc::new(Store::open(folder.path()).unwrap());
+    let (sender, events) = channel();
+    let recorder = record(events, Arc::clone(&store), || {}).unwrap();
+    let bad = ("bad.toml".to_owned(), "schema = 9".to_owned());
+    let modules = Modules::read(&[bad], &sockets);
+    let setup = Setup {
+        name: "zonk-07".into(),
+        access,
+        on_network: false,
+        runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
+        sockets,
+        store,
+        problems: Vec::new(),
+    };
+    let app = Arc::new(App::new(setup, folder.path()).unwrap());
+    (folder, board, app, recorder)
+}
+
+async fn bench() -> Bench {
+    let (folder, board, app, recorder) = app(Access::Code("rocket".into()));
+    let mut bench = Bench {
+        _folder: folder,
+        board,
+        router: router(Arc::clone(&app)),
+        app,
+        cookie: String::new(),
+        _recorder: recorder,
+    };
+    let reply = bench.post("/api/login", json!({ "code": "Rocket" })).await;
+    let cookie = reply.headers["set-cookie"].to_str().unwrap();
+    bench.cookie = cookie.split(';').next().unwrap().to_owned();
+    bench
+}
+
+fn request(method: Method, path: &str, body: String) -> Request<Body> {
+    let from = SocketAddr::from((Ipv4Addr::LOCALHOST, 1));
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", HOST)
+        .header("origin", format!("http://{HOST}"))
+        .extension(ConnectInfo(from))
+        .body(Body::from(body))
+        .unwrap()
+}
+
+impl Bench {
+    async fn send(&self, request: Request<Body>) -> Reply {
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        let (parts, body) = response.into_parts();
+        let bytes = to_bytes(body, usize::MAX).await.unwrap();
+        Reply {
+            status: parts.status,
+            headers: parts.headers,
+            text: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+
+    async fn ask(&self, method: Method, path: &str, body: String) -> Reply {
+        let mut request = request(method, path, body);
+        let cookie = self.cookie.parse().unwrap();
+        request.headers_mut().insert("cookie", cookie);
+        self.send(request).await
+    }
+
+    async fn get(&self, path: &str) -> Reply {
+        self.ask(Method::GET, path, String::new()).await
+    }
+
+    async fn post(&self, path: &str, body: Json) -> Reply {
+        self.ask(Method::POST, path, body.to_string()).await
+    }
+
+    async fn project(&self, name: &str, workspace: &str) -> String {
+        let body = format!(r#"{{"name":"{name}","workspace":{workspace}}}"#);
+        let made = self.ask(Method::POST, "/api/projects", body).await;
+        made.json()["id"].as_str().unwrap().to_owned()
+    }
+
+    async fn save(&self, id: &str, page: &str, revision: u64, workspace: &str) -> Reply {
+        let body = format!(r#"{{"page":"{page}","revision":{revision},"workspace":{workspace}}}"#);
+        let path = format!("/api/projects/{id}");
+        self.ask(Method::PUT, &path, body).await
+    }
+
+    fn wait_for_log(&self, id: &str, kind: &str) {
+        let began = Instant::now();
+        let log = self.app.store.log(id).unwrap();
+        while !log
+            .newest(100)
+            .unwrap()
+            .iter()
+            .any(|line| line.kind == kind)
+        {
+            assert!(began.elapsed() < Duration::from_secs(10), "no {kind}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+fn light() -> String {
+    json!({ "blocks": { "blocks": [{
+        "type": "zonk_when_started", "id": "top", "next": { "block": {
+            "type": "mod:led_button:set_light", "id": "light",
+            "fields": { "SOCKET": "D16", "STATE": "on" },
+        } },
+    }] } })
+    .to_string()
+}
+
+#[tokio::test]
+async fn only_someone_with_the_class_code_gets_in() {
+    let mut bench = bench().await;
+    assert_eq!(bench.get("/api/projects").await.code(), "ok");
+    assert_eq!(bench.get("/api/hello").await.json()["logged_in"], true);
+    let wrong = bench.post("/api/login", json!({ "code": "x" })).await;
+    assert_eq!(
+        (wrong.status, wrong.code().as_str()),
+        (StatusCode::UNAUTHORIZED, "wrong_code")
+    );
+    assert!(!wrong.headers.contains_key("set-cookie"));
+    bench.cookie = "zonk=12".into();
+    for path in [
+        "/api/projects",
+        "/api/blocks",
+        "/api/status",
+        "/api/live",
+        "/api/nothing",
+    ] {
+        assert_eq!(bench.get(path).await.code(), "not_logged_in", "{path}");
+    }
+    let hello = bench.get("/api/hello").await.json();
+    assert_eq!(hello["logged_in"], false);
+    assert_eq!(hello["name"], "zonk-07");
+    assert_eq!(bench.get("/").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_locked_pi_only_explains() {
+    let (_folder, _board, app, _recorder) = app(Access::Locked);
+    let router = router(app);
+    for (path, status) in [("/", 200), ("/api/hello", 200), ("/api/projects", 403)] {
+        let asked = request(Method::GET, path, String::new());
+        let reply = router.clone().oneshot(asked).await.unwrap();
+        assert_eq!(reply.status().as_u16(), status, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn without_a_class_code_only_this_pis_own_pages_get_in() {
+    let (folder, board, app, recorder) = app(Access::Open);
+    let bench = Bench {
+        _folder: folder,
+        board,
+        router: router(Arc::clone(&app)),
+        app,
+        cookie: String::new(),
+        _recorder: recorder,
+    };
+    assert_eq!(bench.get("/api/hello").await.json()["logged_in"], true);
+    assert_eq!(bench.get("/api/projects").await.code(), "ok");
+    let status = bench.get("/api/status").await.json();
+    assert_eq!(
+        (&status["on_network"], &status["class_code"]),
+        (&json!(false), &json!(false))
+    );
+    // A page from another website, open in the same browser, still can't do anything.
+    let mut asked = request(Method::POST, "/api/stop-everything", "{}".into());
+    let evil = "http://evil.example".parse().unwrap();
+    asked.headers_mut().insert("origin", evil);
+    assert_eq!(bench.send(asked).await.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn pages_from_other_places_are_refused() {
+    let bench = bench().await;
+    let try_host = async |host: &str, origin: Option<&str>, method| {
+        let mut asked = request(method, "/api/hello", String::new());
+        asked.headers_mut().insert("host", host.parse().unwrap());
+        asked.headers_mut().remove("origin");
+        if let Some(origin) = origin {
+            asked
+                .headers_mut()
+                .insert("origin", origin.parse().unwrap());
+        }
+        bench.send(asked).await.status.as_u16()
+    };
+    let hosts = [
+        "zonk-07",
+        "ZONK-07.local",
+        "zonk-07-2.local",
+        "zonk-07.local:8080",
+        "localhost:8080",
+        "127.0.0.1",
+        "[::1]:80",
+        "[::1]",
+    ];
+    for host in hosts {
+        assert_eq!(try_host(host, None, Method::GET).await, 200, "{host}");
+    }
+    for host in [
+        "evil.example",
+        "zonk-08.local",
+        "zonk-07x.local",
+        "zonk-07-.local",
+        "",
+    ] {
+        assert_eq!(try_host(host, None, Method::GET).await, 400, "{host}");
+    }
+    // The right place, but the wrong method for it, is as far as a good origin gets here.
+    assert_eq!(
+        try_host(HOST, Some("http://zonk-07.local"), Method::POST).await,
+        405
+    );
+    for origin in [
+        None,
+        Some("null"),
+        Some("http://evil.example"),
+        Some("http://zonk-07.local:1"),
+    ] {
+        assert_eq!(
+            try_host(HOST, origin, Method::POST).await,
+            400,
+            "{origin:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn files_are_sent_once_and_everything_has_safe_headers() {
+    let bench = bench().await;
+    let page = bench.get("/editor/editor.css").await;
+    assert_eq!(page.headers["content-type"], "text/css; charset=utf-8");
+    let policy = page.headers["content-security-policy"].to_str().unwrap();
+    assert!(policy.starts_with("default-src 'none'"));
+    let mut again = request(Method::GET, "/editor/editor.css", String::new());
+    let tag = page.headers["etag"].clone();
+    again.headers_mut().insert("if-none-match", tag);
+    let again = bench.send(again).await;
+    assert_eq!(
+        (again.status, again.text.as_str()),
+        (StatusCode::NOT_MODIFIED, "")
+    );
+    let api = bench.get("/api/projects").await;
+    assert_eq!(api.headers["cache-control"], "no-store");
+    assert_eq!(bench.get("/nothing").await.code(), "bad_request");
+}
+
+#[tokio::test]
+async fn a_project_is_made_saved_renamed_and_deleted() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", "{}").await;
+    let path = format!("/api/projects/{id}");
+    let opened = bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await
+        .json();
+    assert_eq!(opened["editor"], "you");
+    assert_eq!(opened["project"]["name"], "Alarm");
+    let saved = bench.save(&id, "a", 1, r#"{"v": 2}"#).await;
+    assert_eq!(saved.json()["revision"], 2);
+    let opened = bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await;
+    assert!(
+        opened.text.contains(r#""workspace":{"v": 2}"#),
+        "kept exactly"
+    );
+    let rename = json!({ "page": "a", "name": "Door" });
+    assert_eq!(
+        bench.post(&format!("{path}/name"), rename).await.code(),
+        "ok"
+    );
+    let on = json!({ "on": true });
+    assert_eq!(
+        bench
+            .post(&format!("{path}/start-with-pi"), on)
+            .await
+            .code(),
+        "ok"
+    );
+    let list = bench.get("/api/projects").await.json();
+    assert_eq!(
+        (&list[0]["name"], &list[0]["start_with_pi"]),
+        (&json!("Door"), &json!(true))
+    );
+    let page = json!({ "page": "a" }).to_string();
+    assert_eq!(bench.ask(Method::DELETE, &path, page).await.code(), "ok");
+    assert_eq!(bench.get("/api/projects").await.json(), json!([]));
+    assert_eq!(bench.get("/api/trash").await.json()[0]["name"], "Door");
+    let back = bench
+        .post(&format!("/api/trash/{id}/restore"), json!({}))
+        .await;
+    assert_eq!(back.json()["name"], "Door");
+    assert_eq!(
+        bench
+            .post("/api/projects/x/open", json!({ "page": "a" }))
+            .await
+            .status,
+        404
+    );
+}
+
+#[tokio::test]
+async fn blocks_nested_as_deep_as_allowed_survive() {
+    let bench = bench().await;
+    let deep = format!("{}1{}", "{\"a\":".repeat(5_000), "}".repeat(5_000));
+    let id = bench.project("Deep", "{}").await;
+    assert_eq!(bench.save(&id, "a", 1, &deep).await.code(), "ok");
+    let opened = bench
+        .post(&format!("/api/projects/{id}/open"), json!({ "page": "a" }))
+        .await;
+    assert!(opened.text.contains(&deep));
+}
+
+#[tokio::test]
+async fn nonsense_and_huge_requests_are_refused() {
+    let bench = bench().await;
+    let huge = format!(r#"{{"name":"{}"}}"#, "x".repeat(1_200_000));
+    let huge = bench.ask(Method::POST, "/api/projects", huge).await;
+    assert_eq!(huge.code(), "project_too_big");
+    for body in ["", "{", "[]", r#"{"nam":1}"#] {
+        let reply = bench.ask(Method::POST, "/api/projects", body.into()).await;
+        assert_eq!(reply.code(), "bad_request", "{body}");
+        assert!(
+            reply.json().get("detail").is_none(),
+            "the detail stays here"
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_one_page_edits_until_another_takes_over() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", "{}").await;
+    let open = format!("/api/projects/{id}/open");
+    let editor = async |page: &str, take_over: bool| {
+        let asked = json!({ "page": page, "take_over": take_over });
+        bench.post(&open, asked).await.json()["editor"].clone()
+    };
+    assert_eq!(editor("a", false).await, "you");
+    assert_eq!(editor("b", false).await, "someone_else");
+    let refused = bench.save(&id, "b", 1, r#"{"b":1}"#).await;
+    assert_eq!(refused.code(), "open_elsewhere");
+    let rename = json!({ "page": "b", "name": "B" });
+    let rename = bench
+        .post(&format!("/api/projects/{id}/name"), rename)
+        .await;
+    assert_eq!(rename.code(), "open_elsewhere");
+    assert_eq!(editor("b", true).await, "you");
+    // The first page didn't know yet. Its last change is kept as a checkpoint.
+    assert_eq!(
+        bench.save(&id, "a", 1, r#"{"a":1}"#).await.code(),
+        "open_elsewhere"
+    );
+    let kept = bench
+        .get(&format!("/api/projects/{id}/checkpoints"))
+        .await
+        .json();
+    let kinds: Vec<&str> = kept
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["other_page", "before", "other_page"]);
+    // A page that is gone doesn't hold on to the project.
+    bench.app.lose_page(&id);
+    assert_eq!(editor("a", false).await, "you");
+    bench
+        .post(&format!("/api/projects/{id}/close"), json!({ "page": "a" }))
+        .await;
+    assert_eq!(editor("b", false).await, "you");
+}
+
+#[tokio::test]
+async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    let ran = bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    let run = ran.json()["run"].clone();
+    let other = bench.project("Other", &light()).await;
+    let clash = bench
+        .post(&format!("/api/projects/{other}/run"), json!({}))
+        .await;
+    assert_eq!(clash.code(), "socket_leased");
+    assert_eq!(clash.json()["holder"], run);
+    assert!(
+        clash.json()["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Alarm is using")
+    );
+    let path = format!("/api/runs/{run}/stop");
+    assert_eq!(bench.post(&path, json!({})).await.code(), "ok");
+    bench
+        .app
+        .runner
+        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .unwrap();
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
+    let checkpoints = bench
+        .get(&format!("/api/projects/{id}/checkpoints"))
+        .await
+        .json();
+    assert_eq!(checkpoints[0]["kind"], "run");
+    let not_run = bench
+        .get(&format!("/api/projects/{other}/checkpoints"))
+        .await;
+    assert_eq!(not_run.json(), json!([]));
+    assert_eq!(
+        bench.post("/api/runs/99/stop", json!({})).await.code(),
+        "ok"
+    );
+    assert_eq!(
+        bench.post("/api/stop-everything", json!({})).await.code(),
+        "ok"
+    );
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
+async fn a_mistake_names_its_block_and_goes_in_no_log() {
+    let bench = bench().await;
+    let bad = light().replace("D16", "D99");
+    let id = bench.project("Alarm", &bad).await;
+    let reply = bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    assert_eq!(
+        (reply.code().as_str(), &reply.json()["block"]),
+        ("wrong_socket", &json!("light"))
+    );
+    assert_eq!(
+        bench.get(&format!("/api/projects/{id}/log")).await.json(),
+        json!([])
+    );
+}
+
+#[tokio::test]
+async fn the_log_tells_what_happened_and_can_be_kept_as_a_file() {
+    let bench = bench().await;
+    let divide = json!({ "blocks": { "blocks": [{
+        "type": "zonk_when_started", "id": "top", "next": { "block": {
+            "type": "zonk_log", "id": "log", "inputs": { "TEXT": { "block": {
+                "type": "zonk_math", "id": "sum", "fields": { "OP": "divide" }, "inputs": {
+                    "A": { "shadow": { "type": "zonk_number", "id": "n", "fields": { "NUM": 1 } } },
+                    "B": { "shadow": { "type": "zonk_number", "id": "m", "fields": { "NUM": 0 } } },
+                },
+            } } },
+        } },
+    }] } });
+    let id = bench.project("Alarm", &divide.to_string()).await;
+    bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    bench.wait_for_log(&id, "finished");
+    let log = bench.get(&format!("/api/projects/{id}/log")).await.json();
+    assert_eq!(
+        (&log[0]["kind"], &log[1]["kind"]),
+        (&json!("started"), &json!("problem"))
+    );
+    assert_eq!(log[1]["block"], "sum");
+    let file = bench
+        .get(&format!("/api/projects/{id}/log?file=true"))
+        .await;
+    assert!(
+        file.headers["content-disposition"]
+            .to_str()
+            .unwrap()
+            .contains("zonk-log.txt")
+    );
+    assert!(file.text.contains("I can't divide by zero."));
+    assert!(file.text.contains("[divided_by_zero]"));
+}
+
+#[tokio::test]
+async fn going_back_puts_old_blocks_back() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", r#"{"v":1}"#).await;
+    let path = format!("/api/projects/{id}/checkpoints");
+    let made = bench
+        .post(&path, json!({ "name": "works great" }))
+        .await
+        .json();
+    bench.save(&id, "a", 1, r#"{"v":2}"#).await;
+    bench.post(&path, json!({ "name": " " })).await;
+    let back = format!("{path}/{}/go-back", made["number"]);
+    assert_eq!(bench.post(&back, json!({ "page": "a" })).await.code(), "ok");
+    let opened = bench
+        .post(&format!("/api/projects/{id}/open"), json!({ "page": "a" }))
+        .await;
+    assert_eq!(opened.json()["workspace"], json!({ "v": 1 }));
+    let names = bench.get(&path).await.json();
+    assert_eq!(
+        (&names[0]["name"], &names[1]["name"]),
+        (&json!("Saved by you"), &json!("works great"))
+    );
+    let gone = bench
+        .post(&format!("{path}/99/go-back"), json!({ "page": "a" }))
+        .await;
+    assert_eq!(gone.code(), "checkpoint_missing");
+}
+
+#[tokio::test]
+async fn a_tune_can_be_tried_and_stopped() {
+    let bench = bench().await;
+    let tune = |notes: &str| {
+        json!({
+            "page": "a", "block": "mod:buzzer:play_tune", "socket": "D5",
+            "notes": notes, "tempo": 60,
+        })
+    };
+    assert_eq!(
+        bench.post("/api/tune/play", tune("A4:8")).await.code(),
+        "ok"
+    );
+    assert_eq!(
+        bench
+            .post("/api/tune/stop", json!({ "page": "a" }))
+            .await
+            .code(),
+        "ok"
+    );
+    assert_eq!(bench.board.told(), ["D5 440", "D5 stopped"]);
+    assert_eq!(
+        bench.post("/api/tune/play", tune("H9:1")).await.code(),
+        "bad_tune"
+    );
+    assert_eq!(
+        bench.get("/api/projects").await.json(),
+        json!([]),
+        "it isn't a project"
+    );
+}
+
+#[tokio::test]
+async fn the_status_page_shows_problems_with_their_detail() {
+    let bench = bench().await;
+    let status = bench.get("/api/status").await.json();
+    assert_eq!(status["source"], "https://github.com/optechadam/Zonk");
+    assert!(
+        status["problems"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("bad.toml")
+    );
+    assert!(
+        status["problems"][0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("schema")
+    );
+    let blocks = bench.get("/api/blocks").await.json();
+    assert!(blocks["toolbox"]["contents"].as_array().unwrap().len() > 5);
+}
+
+#[tokio::test]
+async fn a_live_page_sees_the_project_run() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    bench
+        .post(&format!("/api/projects/{id}/open"), json!({ "page": "a" }))
+        .await;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let (ready, address) = tokio::sync::oneshot::channel();
+    let app = Arc::clone(&bench.app);
+    let server = tokio::spawn(serve(
+        app,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        0,
+        |address| ready.send(address).unwrap(),
+        async { drop(stopped.await) },
+    ));
+    let address = address.await.unwrap();
+    let connect = async |origin: String| {
+        let url = format!("ws://{address}/api/live?page=a");
+        let mut request = url.into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        request
+            .headers_mut()
+            .insert("cookie", bench.cookie.parse().unwrap());
+        connect_async(request).await
+    };
+    assert!(connect("http://evil.example".into()).await.is_err());
+    let (mut page, _) = connect(format!("http://{address}")).await.unwrap();
+    let mut wait_for = async |open: Option<&str>, wanted: &dyn Fn(&Json) -> bool| {
+        let says = json!({ "project": open }).to_string();
+        page.send(Message::Text(says.into())).await.unwrap();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(5), page.next()).await;
+            let text = next.unwrap().unwrap().unwrap().into_text().unwrap();
+            let seen: Json = serde_json::from_str(&text).unwrap();
+            if wanted(&seen) {
+                return seen;
+            }
+        }
+    };
+    let first = wait_for(None, &|_| true).await;
+    assert_eq!(
+        first,
+        json!({ "running": [], "asked": null, "project": null })
+    );
+    let gone = wait_for(Some("gone"), &|seen| seen["asked"] == "gone").await;
+    assert_eq!(gone["project"], Json::Null);
+    let before = wait_for(Some(&id), &|seen| !seen["project"].is_null()).await;
+    assert_eq!(before["asked"], json!(id));
+    assert_eq!(before["project"]["editor"], "you");
+    assert!(before["project"]["live"].is_null());
+    bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    let keeping = wait_for(Some(&id), &|seen| {
+        seen["project"]["live"]["phase"] == "keeping_on"
+    });
+    let keeping = keeping.await;
+    assert_eq!(keeping["project"]["ran_revision"], 1);
+    assert_eq!(keeping["running"][0]["name"], "Alarm");
+    assert_eq!(keeping["running"][0]["uses"][0]["socket"], "D16");
+    bench.app.shut_down().unwrap();
+    let after = wait_for(Some(&id), &|seen| seen["running"] == json!([])).await;
+    assert_eq!(after["project"]["live"]["phase"], "stopped");
+    // Nonsense ends the connection.
+    page.send(Message::Text("what?".into())).await.unwrap();
+    let end = async { while let Some(Ok(_)) = page.next().await {} };
+    tokio::time::timeout(Duration::from_secs(5), end)
+        .await
+        .unwrap();
+    drop(stop);
+    assert_eq!(server.await.unwrap(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_port_in_use_is_explained() {
+    let (_folder, _board, app, _recorder) = app(Access::Open);
+    let here = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    let taken = std::net::TcpListener::bind((here, 0)).unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let served = serve(app, here, port, |_| {}, std::future::pending()).await;
+    assert!(served.unwrap_err().message().contains(&port.to_string()));
+}

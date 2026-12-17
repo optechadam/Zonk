@@ -1,6 +1,6 @@
 //! Runs a project: gives its scripts turns, starts them on events, and stops them safely.
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use zonk_errors::ZonkError;
 
@@ -82,7 +82,7 @@ impl Run {
                 .map(|_| ScriptRun::default())
                 .collect(),
             sensors,
-            world: World::new(program.variables, seed),
+            world: World::new(program.variables, program.steps.len(), seed),
             program: Arc::new(program),
             turn: 0,
             began: false,
@@ -121,6 +121,20 @@ impl Run {
     /// What happened since the last call, oldest first.
     pub fn reports(&mut self) -> Vec<Report> {
         std::mem::take(&mut self.world.reports)
+    }
+
+    /// The blocks that ran since the last call, and those that scripts are waiting on now.
+    pub fn busy_blocks(&mut self) -> BTreeSet<String> {
+        let waiting = self.scripts.iter().filter(|script| script.running);
+        let mut busy: BTreeSet<String> = waiting
+            .filter_map(|script| script.block(&self.program))
+            .collect();
+        for (step, taken) in self.program.steps.iter().zip(&mut self.world.taken) {
+            if std::mem::take(taken) && !busy.contains(&step.block) {
+                busy.insert(step.block.clone());
+            }
+        }
+        busy
     }
 
     /// Gives scripts turns until none can go on. Returns false if the tick's steps ran out first.
@@ -635,6 +649,22 @@ mod tests {
         };
         assert_eq!(at(0), Next::At(Duration::from_millis(100)));
         assert_eq!(at(151), Next::At(Duration::from_millis(251)));
+    }
+
+    #[test]
+    fn busy_blocks_are_the_ones_that_ran_and_the_ones_being_waited_on() {
+        let quick = block("zonk_reset_timer", "quick", "", "");
+        let later = block("zonk_reset_timer", "later", "", "");
+        let mut bench = Bench::new(&[when_started(&[quick, wait(0.1), later])]);
+        assert!(bench.run.busy_blocks().is_empty());
+        bench.until(0);
+        let busy = bench.run.busy_blocks();
+        assert!(busy.contains("quick") && busy.contains("wait") && !busy.contains("later"));
+        bench.until(50);
+        assert_eq!(Vec::from_iter(bench.run.busy_blocks()), ["wait"]);
+        bench.until(200);
+        assert!(bench.run.busy_blocks().contains("later"));
+        assert!(bench.run.busy_blocks().is_empty());
     }
 
     #[test]

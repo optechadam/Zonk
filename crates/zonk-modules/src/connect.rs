@@ -78,6 +78,11 @@ impl Devices for Connected {
         }
     }
 
+    fn is_sensor(&self, device: DeviceId) -> bool {
+        let part = self.0.get(device);
+        part.is_some_and(|part| matches!(part.kind, Kind::Input(_) | Kind::Distance(_)))
+    }
+
     fn all_safe(&mut self) -> Result<(), ZonkError> {
         let mut result = Ok(());
         for part in &mut self.0 {
@@ -148,6 +153,8 @@ mod tests {
         board.set_distance("D22", Ok(Some(42.0)));
         assert_eq!(connected.read(BUTTON), Ok(Reading::On(true)));
         assert_eq!(connected.read(RANGER), Ok(Reading::Distance(42.0)));
+        let sensors = (0..9).filter(|device| connected.is_sensor(*device));
+        assert_eq!(Vec::from_iter(sensors), [BUTTON, RANGER]);
     }
 
     #[test]

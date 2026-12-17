@@ -1,0 +1,381 @@
+//! Starts and stops projects, and hands out leases.
+
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+        mpsc::{Sender, channel},
+    },
+    thread,
+    time::Duration,
+};
+
+use zonk_board::Board;
+use zonk_engine::{Catalog, Problem, Program, Run};
+use zonk_errors::ZonkError;
+use zonk_modules::{Connected, Modules};
+
+use crate::{
+    event::{Event, EventKind, StartedBy, StoppedBy},
+    live::{Lease, Live, Phase, RunId, Running},
+    thread::{Audience, Job},
+};
+
+const MOST_RUNNING: usize = 8;
+/// Outputs confirm within half a second each. After this the thread itself must be stuck.
+const STOP_LIMIT: Duration = Duration::from_secs(5);
+
+/// Runs projects on one board.
+pub struct Runner {
+    board: Result<Arc<dyn Board>, ZonkError>,
+    modules: Modules,
+    catalog: Catalog,
+    shared: Arc<Shared>,
+    /// Held while starting, so two starts can't both find the same socket free.
+    starting: Mutex<()>,
+}
+
+/// A project to run.
+#[derive(Debug, Clone, Copy)]
+pub struct Request<'a> {
+    /// The project's ID.
+    pub project: &'a str,
+    /// Its name, for messages about its leases.
+    pub name: &'a str,
+    /// What Blockly saved.
+    pub workspace: &'a str,
+    /// What started it.
+    pub by: StartedBy,
+    /// Decides its random numbers.
+    pub seed: u64,
+}
+
+/// Why a project didn't start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refused {
+    /// What is wrong, and on which block.
+    pub problem: Problem,
+    /// The run that has what this project needs.
+    pub holder: Option<RunId>,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    /// Signals the end of a run.
+    ended: Condvar,
+    events: Mutex<Sender<Event>>,
+}
+
+#[derive(Default)]
+struct State {
+    runs: BTreeMap<RunId, Active>,
+    /// The end of each project's last run.
+    last: BTreeMap<String, Live>,
+    newest: RunId,
+}
+
+struct Active {
+    project: String,
+    name: String,
+    uses: Vec<Lease>,
+    stop: Sender<StoppedBy>,
+    live: Live,
+}
+
+impl Runner {
+    /// Gets ready to run projects. Without a board, starting one says what is wrong with it.
+    #[must_use]
+    pub fn new(
+        board: Result<Arc<dyn Board>, ZonkError>,
+        modules: Modules,
+        sockets: &[String],
+        events: Sender<Event>,
+    ) -> Self {
+        Self {
+            board,
+            catalog: modules.catalog(sockets),
+            modules,
+            shared: Arc::new(Shared {
+                state: Mutex::default(),
+                ended: Condvar::new(),
+                events: Mutex::new(events),
+            }),
+            starting: Mutex::new(()),
+        }
+    }
+
+    /// Runs a project, in place of its run that is going on. If it can't start, nothing changes.
+    pub fn start(&self, request: Request<'_>) -> Result<RunId, Refused> {
+        let _one_at_a_time = lock(&self.starting);
+        let program =
+            Program::read(request.workspace, &self.catalog).map_err(|problem| Refused {
+                problem,
+                holder: None,
+            })?;
+        let board = self
+            .board
+            .as_ref()
+            .map_err(|error| refused(error.clone()))?;
+        let names: Vec<String> = program
+            .devices
+            .iter()
+            .map(|device| self.name_of(&device.module))
+            .collect();
+        let mut uses: Vec<Lease> = Vec::new();
+        for (device, name) in program.devices.iter().zip(&names) {
+            if !uses.iter().any(|lease| lease.socket == device.socket) {
+                uses.push(Lease {
+                    socket: device.socket.clone(),
+                    module: name.clone(),
+                });
+            }
+        }
+        let before = self.check_leases(request.project, &uses)?;
+        if let Some(before) = before {
+            self.stop(before, StoppedBy::Restart);
+            self.wait_for_end(Some(before)).map_err(refused)?;
+        }
+        let parts = program.devices.clone();
+        let devices = Connected::new(&parts, &self.modules, &**board).map_err(refused)?;
+        let (stop, stopped) = channel();
+        let id = {
+            let mut state = self.shared.state();
+            state.newest = state.newest.saturating_add(1);
+            let id = state.newest;
+            state.last.remove(request.project);
+            state.runs.insert(
+                id,
+                Active {
+                    project: request.project.to_owned(),
+                    name: request.name.to_owned(),
+                    uses,
+                    stop,
+                    live: Live::new(id),
+                },
+            );
+            id
+        };
+        self.shared.tell(Event {
+            project: request.project.to_owned(),
+            seconds: 0.0,
+            kind: EventKind::Started,
+            text: request.by.words().into(),
+            detail: None,
+            block: None,
+        });
+        let mut job = Job {
+            project: request.project.to_owned(),
+            run: Run::new(program, request.seed),
+            parts,
+            names,
+            devices,
+            stop: stopped,
+        };
+        let shared = Arc::clone(&self.shared);
+        let spawned = thread::Builder::new()
+            .name(format!("project-{id}"))
+            .spawn(move || {
+                job.work(&ToPages {
+                    shared: &shared,
+                    id,
+                });
+                // The sockets are free before the lease ends, so the next project can take them.
+                drop(job);
+                shared.end(id);
+            });
+        if spawned.is_err() {
+            self.shared.end(id);
+            return Err(refused(ZonkError::RunBroke));
+        }
+        Ok(id)
+    }
+
+    /// Asks one run to stop. Does nothing if it has ended.
+    pub fn stop(&self, run: RunId, by: StoppedBy) {
+        if let Some(active) = self.shared.state().runs.get(&run) {
+            // Nobody listening means it is ending already.
+            active.stop.send(by).unwrap_or_default();
+        }
+    }
+
+    /// Asks every project to stop.
+    pub fn stop_everything(&self, by: StoppedBy) {
+        for active in self.shared.state().runs.values() {
+            active.stop.send(by).unwrap_or_default();
+        }
+    }
+
+    /// Stops a project if it is running, and waits until it has.
+    pub fn stop_project(&self, project: &str, by: StoppedBy) -> Result<(), ZonkError> {
+        let Some(run) = self.run_of(project) else {
+            return Ok(());
+        };
+        self.stop(run, by);
+        self.wait_for_end(Some(run))
+    }
+
+    /// Stops everything and waits until it has. `RunBroke` if something doesn't stop.
+    pub fn shut_down(&self) -> Result<(), ZonkError> {
+        let _nothing_starts = lock(&self.starting);
+        self.stop_everything(StoppedBy::Shutdown);
+        self.wait_for_end(None)
+    }
+
+    /// Every project that is running, the first one started first.
+    #[must_use]
+    pub fn running(&self) -> Vec<Running> {
+        let state = self.shared.state();
+        let running = state.runs.iter().map(|(run, active)| Running {
+            run: *run,
+            project: active.project.clone(),
+            name: active.name.clone(),
+            phase: active.live.phase,
+            uses: active.uses.clone(),
+        });
+        running.collect()
+    }
+
+    /// What a project is doing, or how its last run ended. `None` if it hasn't run.
+    #[must_use]
+    pub fn live(&self, project: &str) -> Option<Live> {
+        let state = self.shared.state();
+        let mut active = state.runs.values();
+        let active = active.find(|active| active.project == project);
+        active
+            .map(|active| &active.live)
+            .or_else(|| state.last.get(project))
+            .cloned()
+    }
+
+    /// The modules that projects can use.
+    pub const fn modules(&self) -> &Modules {
+        &self.modules
+    }
+
+    /// Why nothing can run, if the board can't be reached.
+    pub fn board_problem(&self) -> Option<&ZonkError> {
+        self.board.as_ref().err()
+    }
+
+    fn name_of(&self, module: &str) -> String {
+        let mut modules = self.modules.modules.iter();
+        let found = modules.find(|found| found.id == module);
+        found.map_or_else(|| module.to_owned(), |found| found.name.clone())
+    }
+
+    fn run_of(&self, project: &str) -> Option<RunId> {
+        let state = self.shared.state();
+        let mut runs = state.runs.iter();
+        runs.find(|(_, active)| active.project == project)
+            .map(|(run, _)| *run)
+    }
+
+    /// Checks that other projects leave enough free. Returns this project's own run, if any.
+    fn check_leases(&self, project: &str, uses: &[Lease]) -> Result<Option<RunId>, Refused> {
+        let state = self.shared.state();
+        let mut own = None;
+        let mut others = 0_usize;
+        for (run, active) in &state.runs {
+            if active.project == project {
+                own = Some(*run);
+                continue;
+            }
+            others = others.saturating_add(1);
+            let mut taken = active.uses.iter();
+            if let Some(lease) =
+                taken.find(|lease| uses.iter().any(|wanted| wanted.socket == lease.socket))
+            {
+                return Err(Refused {
+                    problem: Problem::from(ZonkError::SocketLeased {
+                        project: active.name.clone(),
+                        module: lease.module.clone(),
+                        socket: lease.socket.clone(),
+                    }),
+                    holder: Some(*run),
+                });
+            }
+        }
+        if others >= MOST_RUNNING {
+            return Err(refused(ZonkError::TooManyRunning { most: MOST_RUNNING }));
+        }
+        Ok(own)
+    }
+
+    /// Waits until one run, or every run, has ended.
+    fn wait_for_end(&self, run: Option<RunId>) -> Result<(), ZonkError> {
+        let going = |state: &mut State| {
+            run.map_or(!state.runs.is_empty(), |run| state.runs.contains_key(&run))
+        };
+        let state = self.shared.state();
+        let waited = self
+            .shared
+            .ended
+            .wait_timeout_while(state, STOP_LIMIT, going);
+        let (state, limit) = waited.unwrap_or_else(PoisonError::into_inner);
+        drop(state);
+        if limit.timed_out() {
+            Err(ZonkError::RunBroke)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Shared {
+    fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
+    }
+
+    fn tell(&self, event: Event) {
+        // Nobody listening means Zonk is ending, and its log with it.
+        lock(&self.events).send(event).unwrap_or_default();
+    }
+
+    fn end(&self, run: RunId) {
+        let mut state = self.state();
+        if let Some(active) = state.runs.remove(&run) {
+            state.last.insert(active.project, active.live);
+        }
+        self.ended.notify_all();
+    }
+}
+
+/// Passes what one run says to the pages and the logs.
+struct ToPages<'a> {
+    shared: &'a Shared,
+    id: RunId,
+}
+
+impl Audience for ToPages<'_> {
+    fn show(&self, change: &mut dyn FnMut(&mut Live)) {
+        if let Some(active) = self.shared.state().runs.get_mut(&self.id) {
+            change(&mut active.live);
+        }
+    }
+
+    fn tell(&self, event: Event) {
+        self.shared.tell(event);
+    }
+}
+
+fn refused(error: ZonkError) -> Refused {
+    Refused {
+        problem: error.into(),
+        holder: None,
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Phase {
+    /// Whether the project still has its sockets.
+    #[must_use]
+    pub const fn active(self) -> bool {
+        matches!(self, Self::Running | Self::KeepingOn)
+    }
+}
+
+#[cfg(test)]
+mod tests;

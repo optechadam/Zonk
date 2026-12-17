@@ -1,0 +1,214 @@
+//! Logging in, and opening projects without ever losing one.
+
+use std::{fs, time::Instant};
+
+use serde_json::{Value as Json, json};
+use zonk_web::Access;
+
+use crate::{browser::Browser, light, started, wait};
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_class_code_opens_the_editor() {
+    let browser = Browser::open(Access::Code("rocket".into()), false);
+    browser.wait_for_words("zonk-07");
+    browser.type_in("#code", "banana\u{e007}");
+    browser.wait_for_words("isn't the class code");
+    browser.take_picture("wrong-code");
+    browser.type_in("#code", "rocket\u{e007}");
+    browser.wait_for_words("Pick a project");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn without_a_class_code_the_editor_just_opens() {
+    let browser = Browser::open(Access::Open, false);
+    browser.wait_for_words("Pick a project");
+    browser.open_project("Open", &started(&[light("light", "on")]));
+    browser.click("#run");
+    browser.until("the light is told", || !browser.board.told().is_empty());
+    browser.go("/status");
+    browser.wait_for_words("Only this computer can open Zonk.");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_locked_pi_says_what_to_fix() {
+    let browser = Browser::open(Access::Locked, false);
+    browser.wait_for_words("zonk/settings.toml");
+    browser.take_picture("locked");
+    assert_eq!(
+        browser.run("return document.querySelectorAll('input').length"),
+        0
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_is_made_renamed_deleted_and_brought_back() {
+    let browser = Browser::logged_in();
+    browser.take_picture("welcome");
+    browser.press("Pick a project");
+    browser.press("New project");
+    browser.type_in("#answer", "Doorbell\u{e007}");
+    browser.wait_for("return document.querySelector('#name').textContent === 'Doorbell'");
+    browser.press("Doorbell");
+    browser.press("Rename");
+    browser.type_in("#answer", "Alarm\u{e007}");
+    browser.wait_for("return document.querySelector('#name').textContent === 'Alarm'");
+    browser.press("Delete");
+    browser.press("Delete it");
+    browser.wait_for("return document.querySelector('#run').disabled");
+    assert!(browser.store.list().is_empty());
+    browser.click("summary");
+    browser.press("Get it back");
+    browser.until("it is back", || browser.store.list().len() == 1);
+    browser.wait_for("return !!document.querySelector('button.item')");
+    browser.click("button.item");
+    browser.wait_for("return document.querySelector('#run').disabled === false");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn blocks_this_pi_does_not_know_are_kept_exactly() {
+    let browser = Browser::logged_in();
+    let mystery = json!({
+        "type": "mod:robot:wave", "id": "wave",
+        "extraState": { "arms": 2 },
+        "fields": { "SOCKET": "D18", "SPEED": 3, "WHO": { "id": "abc" } },
+        "inputs": {
+            "TIMES": { "block": {
+                "type": "mod:robot:mood", "id": "mood", "fields": { "NAME": "happy" },
+            } },
+            "DO": { "block": light("inside", "on") },
+        },
+    });
+    let mut unplugged = light("far", "on");
+    unplugged["fields"]["SOCKET"] = "D99".into();
+    let made = started(&[mystery, unplugged, light("last", "off")]);
+    let id = browser.open_project("Robot", &made);
+    browser.wait_for_words("This Pi doesn't know some of these blocks");
+    browser.take_picture("missing");
+    // Something else changes, and everything else stays as it was.
+    browser.run("Blockly.getMainWorkspace().getBlockById('last').setFieldValue('on', 'STATE')");
+    browser.until("it is saved", || browser.saved(&id) != made);
+    let saved = browser.saved(&id);
+    let first = &saved["blocks"]["blocks"][0]["next"]["block"];
+    let was = &made["blocks"]["blocks"][0]["next"]["block"];
+    for part in ["type", "id", "extraState", "fields"] {
+        assert_eq!(first[part], was[part], "{part}");
+    }
+    assert_eq!(
+        first["inputs"]["TIMES"]["block"]["fields"],
+        json!({ "NAME": "happy" })
+    );
+    assert_eq!(first["inputs"]["DO"]["block"]["id"], "inside");
+    assert_eq!(first["next"]["block"]["fields"]["SOCKET"], "D99");
+    assert_eq!(
+        first["next"]["block"]["next"]["block"]["fields"]["STATE"],
+        "on"
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_damaged_project_can_be_seen_but_never_saved() {
+    let browser = Browser::logged_in();
+    let mut odd = light("light", "on");
+    odd["fields"]["COLOR"] = "red".into();
+    let made = started(&[odd, light("last", "off")]);
+    let id = browser.open_project("Damaged", &made);
+    browser.wait_for_words("Part of this project is damaged");
+    browser.run("Blockly.getMainWorkspace().getBlockById('last').setFieldValue('on', 'STATE')");
+    browser.run("await new Promise((done) => setTimeout(done, 2500))");
+    assert_eq!(browser.saved(&id), made);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_from_a_newer_zonk_can_only_be_looked_at() {
+    let browser = Browser::logged_in();
+    let project = browser
+        .store
+        .create("Future", &started(&[]).to_string())
+        .unwrap();
+    let mut changed = 0;
+    let mut folders = vec![browser.folder.path().to_owned()];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            let Ok(mut file) = serde_json::from_str::<Json>(&text) else {
+                continue;
+            };
+            if file["name"] == "Future" {
+                file["format"] = 99.into();
+                fs::write(path, file.to_string()).unwrap();
+                changed += 1;
+            }
+        }
+    }
+    assert_eq!(changed, 1);
+    browser.reopen(&project.id);
+    browser.wait_for_words("made with a newer Zonk");
+    assert_eq!(
+        browser.run("return Blockly.getMainWorkspace().isReadOnly()"),
+        true
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_very_long_stack_opens_and_saves() {
+    let browser = Browser::logged_in();
+    let mut blocks: Vec<Json> = (0..400).map(|at| wait(&format!("wait{at}"), 0.1)).collect();
+    // Blockly measures the words in comments in another way.
+    for block in blocks.iter_mut().step_by(10) {
+        block["icons"] = json!({ "comment": { "text": "Why I did this", "pinned": false } });
+    }
+    let made = started(&blocks);
+    let began = Instant::now();
+    let id = browser.open_project("Long", &made);
+    let took = began.elapsed();
+    browser.wait_for_words("One stack is very long");
+    println!("400 blocks opened in {took:?}");
+    assert!(took.as_secs() < 15, "{took:?}");
+    browser
+        .run("Blockly.getMainWorkspace().getBlockById('wait399-seconds').setFieldValue(5, 'NUM')");
+    browser.until("it is saved", || {
+        browser.saved_text(&id).contains("\"NUM\":5")
+    });
+    let comments = browser.saved_text(&id).matches("Why I did this").count();
+    assert_eq!(comments, 40);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_second_page_can_look_or_take_over() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Shared", &started(&[light("light", "on")]));
+    let first = browser.another_page();
+    browser.reopen(&id);
+    browser.wait_for_words("open somewhere else");
+    browser.take_picture("elsewhere");
+    assert_eq!(
+        browser.run("return Blockly.getMainWorkspace().isReadOnly()"),
+        true
+    );
+    browser.press("Take over");
+    browser.wait_for("return !Blockly.getMainWorkspace().isReadOnly()");
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
+    browser.until("it is saved", || {
+        browser.saved(&id).to_string().contains("off")
+    });
+    // The first page notices, and shows the new blocks.
+    browser.use_page(&first);
+    browser.wait_for_words("open somewhere else");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('light').getFieldValue('STATE') === 'off'",
+    );
+}

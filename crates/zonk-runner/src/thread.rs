@@ -1,0 +1,283 @@
+//! The thread of one running project.
+
+use std::{
+    collections::BTreeSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::mpsc::{Receiver, RecvTimeoutError},
+    time::{Duration, Instant},
+};
+
+use zonk_engine::{Device, DeviceId, Devices, Next, Report, Run};
+use zonk_errors::ZonkError;
+
+use crate::{
+    event::{Event, EventKind, StoppedBy},
+    live::{Live, LiveProblem, Measured, Phase, ReadingNow},
+};
+
+/// How often pages can see something new.
+const SHOW_EVERY: Duration = Duration::from_millis(100);
+
+/// One project, ready to run.
+pub(crate) struct Job<D> {
+    pub(crate) project: String,
+    pub(crate) run: Run,
+    pub(crate) parts: Vec<Device>,
+    /// The name of each part's module.
+    pub(crate) names: Vec<String>,
+    pub(crate) devices: D,
+    pub(crate) stop: Receiver<StoppedBy>,
+}
+
+/// Where a running project tells what happens.
+pub(crate) trait Audience {
+    /// Changes what pages see.
+    fn show(&self, change: &mut dyn FnMut(&mut Live));
+    /// Adds to the log.
+    fn tell(&self, event: Event);
+}
+
+impl<D: Devices> Job<D> {
+    /// Runs the project to its end, then makes its outputs safe. Returns how it ended.
+    pub(crate) fn work(&mut self, audience: &dyn Audience) -> Phase {
+        let began = Instant::now();
+        let ended = catch_unwind(AssertUnwindSafe(|| self.drive(began, audience)));
+        let safe = catch_unwind(AssertUnwindSafe(|| self.run.stop(&mut self.devices)));
+        let (phase, kind, words) = match ended {
+            Ok(None) => (Phase::Finished, EventKind::Finished, "Finished."),
+            Ok(Some(by)) => (Phase::Stopped, EventKind::Stopped, by.words()),
+            Err(_panic) => {
+                self.problem(
+                    began,
+                    audience,
+                    EventKind::Problem,
+                    &ZonkError::RunBroke,
+                    None,
+                );
+                (Phase::Stopped, EventKind::Stopped, "Stopped.")
+            }
+        };
+        let safe = safe.unwrap_or(Err(ZonkError::RunBroke));
+        audience.tell(self.event(began, kind, words.into()));
+        if let Err(error) = safe {
+            self.problem(began, audience, EventKind::NotSafe, &error, None);
+        }
+        audience.show(&mut |live| {
+            live.phase = phase;
+            live.blocks.clear();
+            live.readings.clear();
+        });
+        phase
+    }
+
+    /// Runs until the project finishes, which is `None`, or someone stops it.
+    fn drive(&mut self, began: Instant, audience: &dyn Audience) -> Option<StoppedBy> {
+        let mut shown = Duration::ZERO;
+        let mut before = BTreeSet::new();
+        loop {
+            let next = self.run.advance(began.elapsed(), &mut self.devices);
+            for report in self.run.reports() {
+                self.pass_on(began, audience, report);
+            }
+            let (due, phase) = match next {
+                Next::At(at) => (Some(at), Phase::Running),
+                Next::KeepingOn => (None, Phase::KeepingOn),
+                Next::Finished => return None,
+            };
+            // Waits until the project needs to run again, and shows what it does meanwhile.
+            loop {
+                let now = began.elapsed();
+                if now >= shown {
+                    shown = now.saturating_add(SHOW_EVERY);
+                    before = self.show(audience, phase, before);
+                }
+                let wake = due.map_or(shown, |due| due.min(shown));
+                match self.stop.recv_timeout(wake.saturating_sub(now)) {
+                    Ok(by) => return Some(by),
+                    Err(RecvTimeoutError::Disconnected) => return Some(StoppedBy::Shutdown),
+                    Err(RecvTimeoutError::Timeout) => {}
+                }
+                if due.is_some_and(|due| began.elapsed() >= due) {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Shows busy blocks and readings. A block stays on show twice, so a page that looks at
+    /// another moment doesn't miss it.
+    fn show(
+        &mut self,
+        audience: &dyn Audience,
+        phase: Phase,
+        before: BTreeSet<String>,
+    ) -> BTreeSet<String> {
+        let busy = self.run.busy_blocks();
+        let mut blocks = before;
+        blocks.extend(busy.iter().cloned());
+        let readings = self.readings();
+        audience.show(&mut |live| {
+            live.phase = phase;
+            live.blocks = std::mem::take(&mut blocks);
+            live.readings.clone_from(&readings);
+        });
+        busy
+    }
+
+    fn readings(&mut self) -> Vec<ReadingNow> {
+        let parts = self.parts.iter().zip(&self.names).enumerate();
+        let sensors = parts.filter(|(device, _)| self.devices.is_sensor(*device));
+        let sensors: Vec<_> = sensors
+            .map(|(device, (part, name))| (device, part.socket.clone(), name.clone()))
+            .collect();
+        sensors
+            .into_iter()
+            .map(|(device, socket, module)| ReadingNow {
+                socket,
+                module,
+                value: self.devices.read(device).ok().and_then(Measured::from),
+            })
+            .collect()
+    }
+
+    fn pass_on(&self, began: Instant, audience: &dyn Audience, report: Report) {
+        match report {
+            Report::Problem(problem) => {
+                let kind = EventKind::Problem;
+                self.problem(began, audience, kind, &problem.error, problem.block);
+            }
+            Report::Wrote(line) => {
+                audience.show(&mut |live| live.add_line(line.clone()));
+                audience.tell(self.event(began, EventKind::Wrote, line));
+            }
+            Report::LinesSkipped => {
+                let text = "I left out some lines, because there were too many.";
+                audience.tell(self.event(began, EventKind::LinesSkipped, text.into()));
+            }
+            Report::SensorBack(device) => {
+                let text = format!("The {} answers again.", self.part(device));
+                audience.tell(self.event(began, EventKind::SensorBack, text));
+            }
+        }
+    }
+
+    fn problem(
+        &self,
+        began: Instant,
+        audience: &dyn Audience,
+        kind: EventKind,
+        error: &ZonkError,
+        block: Option<String>,
+    ) {
+        let message = error.message();
+        audience.show(&mut |live| {
+            live.add_problem(LiveProblem {
+                block: block.clone(),
+                message: message.clone(),
+            });
+        });
+        audience.tell(Event {
+            detail: Some(error.to_string()),
+            block,
+            ..self.event(began, kind, message)
+        });
+    }
+
+    fn event(&self, began: Instant, kind: EventKind, text: String) -> Event {
+        Event {
+            project: self.project.clone(),
+            seconds: (began.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+            kind,
+            text,
+            detail: None,
+            block: None,
+        }
+    }
+
+    fn part(&self, device: DeviceId) -> String {
+        let part = self.parts.get(device).zip(self.names.get(device));
+        part.map_or_else(
+            || "sensor".into(),
+            |(part, name)| format!("{name} on {}", part.socket),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, mpsc::channel};
+
+    use zonk_engine::{Act, Catalog, Program, Reading};
+
+    use super::*;
+
+    /// Breaks in a way that only a bug could.
+    struct Buggy;
+
+    impl Devices for Buggy {
+        fn act(&mut self, _: DeviceId, _: Act) -> Result<(), ZonkError> {
+            Ok(())
+        }
+
+        fn read(&mut self, _: DeviceId) -> Result<Reading, ZonkError> {
+            Ok(Reading::NotReady)
+        }
+
+        fn is_sensor(&self, _: DeviceId) -> bool {
+            panic!("a bug")
+        }
+
+        fn all_safe(&mut self) -> Result<(), ZonkError> {
+            Ok(())
+        }
+    }
+
+    struct Listener(Mutex<(Live, Vec<EventKind>)>);
+
+    impl Audience for Listener {
+        fn show(&self, change: &mut dyn FnMut(&mut Live)) {
+            change(&mut self.0.lock().unwrap().0);
+        }
+
+        fn tell(&self, event: Event) {
+            self.0.lock().unwrap().1.push(event.kind);
+        }
+    }
+
+    fn job(buggy: bool) -> Job<Buggy> {
+        let text = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
+            {"type":"zonk_forever","id":"loop"}}}]}}"#;
+        let parts = if buggy { 1 } else { 0 };
+        Job {
+            project: "a".into(),
+            run: Run::new(Program::read(text, &Catalog::new()).unwrap(), 1),
+            parts: vec![
+                Device {
+                    module: "m".into(),
+                    signal: "s".into(),
+                    socket: "D5".into(),
+                };
+                parts
+            ],
+            names: vec!["thing".into(); parts],
+            devices: Buggy,
+            stop: channel().1,
+        }
+    }
+
+    #[test]
+    fn a_bug_ends_only_that_project_and_is_reported() {
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        assert_eq!(job(true).work(&listener), Phase::Stopped);
+        let heard = listener.0.into_inner().unwrap();
+        assert_eq!(heard.1, [EventKind::Problem, EventKind::Stopped]);
+        assert_eq!(heard.0.problems[0].message, ZonkError::RunBroke.message());
+    }
+
+    #[test]
+    fn with_nobody_left_to_stop_it_a_project_stops() {
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        assert_eq!(job(false).work(&listener), Phase::Stopped);
+        assert_eq!(listener.0.into_inner().unwrap().1, [EventKind::Stopped]);
+    }
+}

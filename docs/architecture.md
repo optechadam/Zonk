@@ -2,7 +2,7 @@
 
 How Zonk is built and why. Block choices and behavior are in [blocks.md](blocks.md).
 
-Status: second draft, revised after an adversarial review. The engine, module files and drivers for the first three modules are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
+Status: second draft, revised after an adversarial review. The engine, module files, drivers for the first three modules and the web editor are built. Starting with the Pi and installing aren't. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
 
 ## Goals and limits
 
@@ -53,8 +53,10 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
 | `zonk-hat` | Base HAT drivers | The web, the engine |
-| `zonk-web` | Web server, class code, project store, editor files | GPIO |
-| `zonk` | Startup, settings, supervisor, command line | |
+| `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
+| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now | GPIO, the web |
+| `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
+| `zonk` | Startup, settings, command line | |
 
 A crate is created at the milestone that needs it. Editor files live in `web/`, Blockly in `web/vendor/blockly/` and built-in modules in `modules/`. All are embedded in the program.
 
@@ -137,7 +139,7 @@ The caller also says what time it is, and so is the network (see [Network messag
 
 **Tunes and Morse code** become a list of timed steps when the project is compiled. The engine plays the list with the same chained deadlines as separate notes, so they stay in time, other scripts keep running, and Stop works in the middle. A tempo change applies from the next note. Morse code uses the same list for a buzzer and a light.
 
-Tunes belong to the project and are saved inside Blockly's `workspace`, under their own name. They are part of autosave and checkpoints, and changing one can be undone like any other edit **[test: milestone 4]**.
+Tunes belong to the project and are saved inside Blockly's `workspace`, under their own name. They are part of autosave and checkpoints, and changing one can be undone like any other edit.
 
 ### When something fails while running
 
@@ -184,7 +186,8 @@ The page is a remote control. Opening it again, on the same computer or another,
 - Opening a running project brings back its highlighting, live readings and any errors since it started.
 - If the blocks have changed since ZONK! was pressed, the editor says "The Pi is running an earlier version. Press ZONK! to update it." Highlighting shows only on blocks that still exist.
 - A page that loses its connection says so and reconnects by itself. The page and Pi exchange a ping every 3 seconds, because a lost Wi-Fi connection gives no signal.
-- Live readings also work when nothing is running, for the sensors in the open project. They don't need a lease, and they give way if a project wants the socket for something else.
+- Each update names the project the page asked about. Without that, a page that had just reconnected would take "you haven't told me yet" for "deleted".
+- Not built yet: live readings when nothing is running, for the sensors in the open project. They won't need a lease, and they'll give way if a project wants the socket for something else.
 
 ### Starting with the Pi
 
@@ -302,7 +305,7 @@ It sits behind its own trait, like the network, so tests use made-up answers.
 
 ## Project logs
 
-Each project has its own log, readable and downloadable from the status page after the fact.
+Each project has its own log, readable and downloadable from the editor after the fact.
 
 - It records: started, and whether by ZONK! or by the Pi turning on; stopped, and why; every error with its code, detail, block and socket; sensors lost and found; and text from the "write in the log" block.
 - Each line has the time since the project started, plus the date and time, marked if the clock hasn't been set. The Pi 4 has no clock battery.
@@ -463,12 +466,15 @@ A bad project or setting must never need a terminal to fix.
 | Request | Purpose |
 |---|---|
 | `GET /` and `GET /status` | Editor and status page |
-| `POST /api/login` | Class code in, cookie out |
+| `GET /api/hello`, `POST /api/login` | The Pi's name; class code in, cookie out |
 | `GET /api/blocks` | Block definitions and toolbox, built from Rust and the module files |
-| `/api/projects`, `/api/projects/{id}` | List, create, open, autosave, delete |
+| `/api/projects`, `/api/projects/{id}` | List, create, open, close, rename, autosave, delete |
+| `/api/trash` | List deleted projects, bring one back |
 | `/api/projects/{id}/checkpoints` | List, make, go back |
 | `GET /api/projects/{id}/log` | Read or download the log |
 | `POST /api/projects/{id}/run`, `POST /api/runs/{run}/stop`, `POST /api/stop-everything` | Run and stop |
+| `POST /api/tune/play`, `POST /api/tune/stop` | Try a tune while drawing it |
+| `GET /api/status` | What a teacher should fix, the version and the source address |
 | `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
 
 Live updates are combined and sent at most 10 times a second.
@@ -492,9 +498,14 @@ Stock Blockly doesn't meet the brand book in these places, so the editor overrid
 
 | Stock behavior | Change |
 |---|---|
-| Dropdown words are white on bright blocks | Sockets get a white badge with dark words |
+| Dropdown words are white on bright blocks | Dark words, and sockets get a white badge |
+| Menus are small, in the block's color with white words | Our own colors, with each choice at least 44 px high |
+| Menus In Title Case | Sentence case |
 | Running blocks are embossed and selected blocks glow | A flat outline |
-| Fields are 36 px high | Start at a zoom where they are at least 44 px |
+| Fields are 36 px high | On a touchscreen, start at a zoom where they are at least 44 px. With a mouse, blocks open at their normal size |
+| Every page opens at the same zoom | The browser remembers the last size used |
+| Zooming changes the size of the blocks in the drawer too | The drawer keeps one size |
+| The drawer closes after each block, and covers the blocks behind it | A "Keep open" switch. The block area then moves over to make room |
 | The toolbox uses a system font | Rubik |
 
 **Long stacks.** Left alone, Blockly takes 6.8 seconds to open a stack of 200 blocks. Each time it measures a field's words it asks the browser for their font, which makes the browser rework the styles of the whole half-built stack. The editor avoids this without changing Blockly's files:
@@ -511,19 +522,31 @@ Time to open and show one stack, in Firefox on a desktop, with two dropdowns in 
 | 400 | not measured | 0.9 s | 0.7 s |
 | 1,000 | not measured | 11 s | 11 s |
 
-Block positions, sizes and outlines were identical with and without the fix at 100 and 200 blocks. Beyond about 400 the remaining time is the browser drawing blocks nested hundreds deep, which this doesn't fix. So the editor suggests splitting a stack at 200 blocks, and the limit is 500. **[test: milestone 4, in Chrome on a school laptop, and with block comments, which are measured differently]**
+Block positions, sizes and outlines were identical with and without the fix at 100 and 200 blocks. Beyond about 400 the remaining time is the browser drawing blocks nested hundreds deep, which this doesn't fix. So the editor suggests splitting a stack at 200 blocks, and the limit is 500. Comments on every tenth block made no difference. **[test: before the first release, in Chrome on a school laptop]**
 
 ### Safety
 
 The threat is a curious student on the classroom network, not a determined attacker.
 
-- Each Pi has its own class code. Wrong guesses are slowed down. Until a code is set, the page only explains how to set one.
+Who can open the editor is two separate choices:
+
+| `address` in `zonk.toml` | `class_code` in `settings.toml` | Who gets in |
+|---|---|---|
+| Left out | Left out | Only someone at the Pi. This is the default |
+| `"0.0.0.0"` | Left out | Anyone on the network |
+| `"0.0.0.0"` | Set | Anyone on the network who knows the code |
+
+- Opening a Pi to the network is always a choice someone made. The status page and Zonk's first lines say who can reach it.
+- Wrong guesses at the class code are slowed down.
+- If the teacher's settings can't be read, the last good ones are used. If there never were good ones, the Pi is locked and the page says what to fix, because the unreadable file may ask for a class code.
+- `Host` and `Origin` are checked with or without a class code, so another website open in the same browser can't reach Zonk.
 - The cookie is `HttpOnly` and `SameSite=Strict`.
-- `Host` must be an IP address, the Pi's name, or that name with a number the network added. `Origin` must match `Host`, for WebSockets too.
+- `Host` must be an IP address, the Pi's name, or that name with a number the network added. `Origin` must match `Host`, for WebSockets too. The referrer policy is `same-origin`: `no-referrer` would also hide the origin of a closing page's goodbye, which would then be refused.
 - Content security policy: everything from this Pi only; scripts limited to our files plus a hash for the import map; inline styles allowed, because Blockly needs them.
 - Names, messages and log text are always inserted as text, never as HTML.
 - The service runs as its own user with access to GPIO, I2C and its data folder only.
 - **Accepted risk:** traffic isn't encrypted, so someone capturing it could read the class code.
+- **Accepted risk:** on the network without a class code, anyone there can change, run and delete projects.
 
 | Limit | Value |
 |---|---|
@@ -538,8 +561,9 @@ The threat is a curious student on the classroom network, not a determined attac
 ## Setup and settings
 
 - Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`, or the Pi's IP address if the school blocks such names.
-- `zonk/settings.toml` on the boot partition holds the Pi's name and class code, so a teacher can set or recover them by putting the SD card in any computer.
+- `zonk/settings.toml` on the boot partition holds the Pi's name and, if wanted, a class code, so a teacher can set or recover them by putting the SD card in any computer.
 - `/etc/zonk/zonk.toml` holds everything else: port, network address, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
+- Only the Pi itself can open the editor until `address` is changed. Students on other computers need `address = "0.0.0.0"`.
 - The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access applies the name and turns on I2C at boot. The main service has no root access.
@@ -552,7 +576,7 @@ The threat is a curious student on the classroom network, not a determined attac
 | Modules | Good and bad files, with the error text checked |
 | Project store | Interrupted saves, full disk, two pages, going back |
 | Supervisor and web | Real server with the in-memory board: lease clashes, leases released after a failure, closing and reopening a page |
-| Opening projects | In a browser: missing modules, unknown sockets, long stacks |
+| Editor | `just test-editor` drives a real Firefox against a real server with the in-memory board. It covers building, saving, losing the connection, missing modules, long stacks, two pages, running, tunes, and whether words can be read and buttons can be tapped in both themes |
 | Drivers | On the Pi, with `zonk test` and a person pressing, looking and listening |
 
 Only two files can't be tested without a Pi: `hardware.rs`, which makes the pin and I2C calls and decides nothing, and the `zonk test` commands. Coverage leaves them out.
@@ -574,6 +598,9 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | `forever` with a wait of 0 | About 3% of one core |
 | Stop while a loop sets the light as fast as it can | Off, and the program ended, after 4 ms |
 | Ctrl+C or a request to end, with the light on | The pin went low |
+| The editor, from a browser on another computer | Opens in about 0.3 seconds. ZONK! to "Running" takes about 0.1 seconds. Zonk uses about 7 MB of memory |
+| Opening a stack of 400 blocks from the Pi | 0.9 seconds |
+| Killed with `kill -9` 0.3 seconds after a change, then started again | The change was kept. The open page came back by itself after 2 seconds |
 | Killed with `kill -9` while a tone plays | The pin can stay high. `zonk all-off` then turns it off |
 
 Not tried yet, because someone has to press, look or listen: button presses, the light as seen, and all sound. The I2C bus and analog sockets haven't been tried either.
