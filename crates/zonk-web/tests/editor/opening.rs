@@ -5,7 +5,7 @@ use std::{fs, time::Instant};
 use serde_json::{Value as Json, json};
 use zonk_web::Access;
 
-use crate::{browser::Browser, light, started, wait};
+use crate::{browser::Browser, light, number, started, wait};
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
@@ -114,14 +114,51 @@ fn blocks_this_pi_does_not_know_are_kept_exactly() {
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_damaged_project_can_be_seen_but_never_saved() {
     let browser = Browser::logged_in();
-    let mut odd = light("light", "on");
+    let mut odd = light("odd", "on");
     odd["fields"]["COLOR"] = "red".into();
-    let made = started(&[odd, light("last", "off")]);
-    let id = browser.open_project("Damaged", &made);
-    browser.wait_for_words("Part of this project is damaged");
+    let mut odd_number = wait("odd", 0.1);
+    odd_number["inputs"]["SECONDS"]["shadow"]["fields"]["COLOR"] = "red".into();
+    for (name, odd) in [("Damaged", odd), ("Damaged number", odd_number)] {
+        let made = started(&[odd, light("last", "off")]);
+        let id = browser.open_project(name, &made);
+        browser.wait_for_words("Part of this project is damaged");
+        browser.run("Blockly.getMainWorkspace().getBlockById('last').setFieldValue('on', 'STATE')");
+        browser.run("await new Promise((done) => setTimeout(done, 2500))");
+        assert_eq!(browser.saved(&id), made);
+    }
+}
+
+/// Copying a block also copies the name of the number hidden under its value. When a value is
+/// taken out of one copy, two numbers have that name, and Blockly gives one of them a new name.
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn copied_numbers_with_the_same_name_are_not_damage() {
+    let browser = Browser::logged_in();
+    let mut covered = wait("second", 0.3);
+    covered["inputs"]["SECONDS"] = number("twin", 0.3);
+    covered["inputs"]["SECONDS"]["block"] = json!({
+        "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+        "inputs": { "A": number("twin", 1.0), "B": number("other", 2.0) },
+    });
+    let mut first = wait("first", 0.1);
+    first["inputs"]["SECONDS"] = number("twin", 0.1);
+    let made = started(&[first, covered, light("last", "off")]);
+    let id = browser.open_project("Copies", &made);
+    browser.wait_for("return !!Blockly.getMainWorkspace().getBlockById('last')");
+    assert_eq!(
+        browser.run("return document.body.innerText.includes('is damaged')"),
+        false
+    );
     browser.run("Blockly.getMainWorkspace().getBlockById('last').setFieldValue('on', 'STATE')");
-    browser.run("await new Promise((done) => setTimeout(done, 2500))");
-    assert_eq!(browser.saved(&id), made);
+    browser.until("it is saved", || browser.saved(&id) != made);
+    let saved = browser.saved(&id);
+    let first = &saved["blocks"]["blocks"][0]["next"]["block"];
+    let second = &first["next"]["block"]["inputs"]["SECONDS"];
+    assert_eq!(first["inputs"]["SECONDS"]["shadow"]["fields"]["NUM"], 0.1);
+    assert_eq!(second["shadow"]["fields"]["NUM"], 0.3);
+    let sum = &second["block"]["inputs"];
+    assert_eq!(sum["A"]["shadow"]["fields"]["NUM"], 1.0);
+    assert_eq!(sum["B"]["shadow"]["fields"]["NUM"], 2.0);
 }
 
 #[test]

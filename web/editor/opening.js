@@ -1,21 +1,20 @@
 // Checks a saved project before Blockly sees it. Blockly drops what it doesn't know without saying
 // so, and autosave would then save the damage.
 
-/** Calls `visit(block, place)` for every saved block. `place` is "top", "next" or an input. */
+/**
+ * Calls `visit(block, place, parent, shadow)` for every saved block, a parent before what's inside
+ * it. `place` is "top", "next" or an input. A `shadow` is what shows when nothing is plugged in.
+ */
 export function everyBlock(workspace, visit) {
   // A list instead of recursion, because stacks can be hundreds of blocks deep.
-  const waiting = (workspace.blocks?.blocks ?? []).map((block) => ({ block, place: "top", parent: null }));
+  const waiting = (workspace.blocks?.blocks ?? []).map((block) => ({ block, place: "top", parent: null, shadow: false }));
   while (waiting.length > 0) {
     const found = waiting.pop();
     const { block } = found;
-    visit(block, found.place, found.parent);
-    for (const [input, slot] of Object.entries(block.inputs ?? {})) {
-      for (const inside of [slot.block, slot.shadow]) {
-        if (inside) waiting.push({ block: inside, place: input, parent: block });
-      }
-    }
-    for (const below of [block.next?.block, block.next?.shadow]) {
-      if (below) waiting.push({ block: below, place: "next", parent: block });
+    visit(block, found.place, found.parent, found.shadow);
+    for (const [place, slot] of [...Object.entries(block.inputs ?? {}), ["next", block.next]]) {
+      if (slot?.block) waiting.push({ block: slot.block, place, parent: block, shadow: false });
+      if (slot?.shadow) waiting.push({ block: slot.shadow, place, parent: block, shadow: true });
     }
   }
 }
@@ -49,14 +48,21 @@ const inputShape = (type, input) => {
   return slots?.get(input) ?? null;
 };
 
-/** One line for each block, so two versions of a project can be compared. */
+/**
+ * One line for each block, so two versions of a project can be compared. A shadow goes by its place
+ * and not its ID: copying a block copies the IDs of its shadows too, and Blockly changes those when
+ * it opens the project.
+ */
 export function summarize(workspace) {
   const lines = [];
-  everyBlock(workspace, (block, place, parent) => {
+  const names = new Map();
+  everyBlock(workspace, (block, place, parent, shadow) => {
+    const inside = `${names.get(parent) ?? ""}/${place}`;
+    names.set(block, shadow ? `${inside}/shadow` : block.id);
     const fields = Object.entries(block.fields ?? {})
       .map(([name, value]) => `${name}=${JSON.stringify(value?.id ?? value)}`)
       .sort();
-    lines.push(`${parent?.id ?? ""}/${place}/${block.type}/${block.id}/${fields}`);
+    lines.push(`${inside}/${block.type}/${names.get(block)}/${fields}`);
   });
   return lines.sort().join("\n");
 }
