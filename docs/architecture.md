@@ -1,0 +1,539 @@
+# Zonk architecture
+
+How Zonk is built and why. Block choices and behavior are in [blocks.md](blocks.md).
+
+Status: second draft, revised after an adversarial review. Nothing here has been tested on a Pi. Claims marked **[test]** must be proven at the milestone named.
+
+## Goals and limits
+
+- Kids build in a web browser. Projects run on the Pi, with or without a browser.
+- Each student has their own Pi, on a shared classroom network.
+- Several projects can run at once.
+- Kids never lose work.
+- Daily use never needs a terminal. Works with no internet.
+- Hardware: a Raspberry Pi 4 with a Seeed Grove Base HAT, using its digital, PWM, analog and I2C sockets.
+- Later revisions, but designed for now: messages between Pis, and requests to web services.
+- Not in scope: sprites, student accounts, use over the internet.
+
+## Overview
+
+```text
+ Browser                                Raspberry Pi: one "zonk" process
++-----------------+   HTTP + WebSocket  +-------------------------------------+
+| Blockly editor  | <-----------------> | web server ---- project store       |
+| status page     |                     |     |                               |
++-----------------+                     | supervisor                          |
+                                        |     |            |            |     |
+                                        | project A    project B    project C |
+                                        | (thread)     (thread)     (thread)  |
+                                        |     \            |            /     |
+                                        | board: sole owner of the pins       |
+                                        | output, sensor and I2C threads      |
+                                        +-------------------------------------+
+```
+
+The engine doesn't know whether a browser is connected. Running headless is the normal case and the editor is the addition.
+
+## Platform
+
+| Item | Choice |
+|---|---|
+| Computer | Raspberry Pi 4 |
+| System | Raspberry Pi OS based on Debian 13 "Trixie", 64-bit |
+| Build target | `aarch64-unknown-linux-gnu`, linked with `gcc-aarch64-linux-gnu`. The build machine's C library must not be newer than Trixie's 2.41 **[test: milestone 2]** |
+| GPIO | `gpiocdev`, finding the chip by its label rather than its number |
+| Package | A `.deb`. Installed from a terminal now; a double-click installer later reuses it |
+
+## Crates
+
+| Crate | Contents | Must not depend on |
+|---|---|---|
+| `zonk-errors` | `ZonkError`, the one error type | Any other Zonk crate |
+| `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
+| `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
+| `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
+| `zonk-hat` | Base HAT drivers | The web, the engine |
+| `zonk-web` | Web server, class code, project store, editor files | GPIO |
+| `zonk` | Startup, settings, supervisor, command line | |
+
+A crate is created at the milestone that needs it. Editor files live in `web/`, Blockly in `web/vendor/blockly/` and built-in modules in `modules/`. All are embedded in the program.
+
+## Errors
+
+Every failure is a `ZonkError`, an enum with typed fields. Each error has two faces:
+
+| Part | For | Example |
+|---|---|---|
+| Message | The kid | I can't hear the distance sensor on D22. Is it plugged in? |
+| Code and detail | The log | `sensor_no_echo socket=D22 pin=22 misses=3` |
+
+- A message says what happened, then what to try, in plain words. It never blames the kid.
+- The place it happened (project, script, block, socket) is attached once, where the engine or web server catches it.
+- The browser gets the code, message, block and socket. It never gets the detail.
+- A test goes through every variant and checks that its message exists, is short and contains no technical words from a banned list.
+
+## Engine
+
+### From blocks to program
+
+Pressing ZONK! sends Blockly's saved JSON. Rust compiles it to a flat list of instructions before anything runs, so a bad project fails with a clear message instead of halfway through.
+
+1. Check size and nesting with a scan that uses no recursion.
+2. Parse, then flatten.
+3. Keep only stacks that start with an event block. Loose blocks are ignored and disabled blocks are skipped.
+4. Check every block type, field and input. A missing or `null` number is an error on that block.
+5. Check sockets: each exists, suits its module, and is used by only one module in the project.
+6. If nothing can start, say "Add a 'when started' block so I know where to begin."
+
+Each instruction keeps its Blockly block ID for highlighting and errors.
+
+**Nesting.** Blockly nests each block inside the one above it. The JSON reader's default limit of 128 levels rejects stacks of about 62 blocks, or 42 inside loops, and removing the limit overflowed a 2 MB thread stack at 1,000 blocks in a debug build. So our scan counts JSON levels, and parsing runs on a thread with a stack sized for our limit. A test parses a project at exactly the limit in a debug build.
+
+### Values
+
+A value is a number (`f64`), text or true/false. Conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
+
+### Scheduling
+
+Each running project has its own thread. Inside a project, scripts take turns on that thread, so their order is predictable and they can share variables safely. A script is a saved position plus a stack of loop and call frames.
+
+- A script runs until it waits, finishes a loop pass, or has run 200 instructions. Then the next one gets a turn.
+- Time is divided into 10 ms ticks. All projects together get 4,000 instructions per tick, and one project at most 2,000.
+- Starting a script costs 10 instructions, and any one script starts at most once per tick. This keeps broadcast loops inside the budget.
+- When the budget is spent, the project sleeps until the next tick, even if something is due sooner. Otherwise it sleeps until the next deadline, command or device event.
+- At each tick, scripts whose waits are due go first.
+- Target: ten tight `forever` loops in one project use under 25% of one core **[test: milestone 3]**.
+
+Counting instructions instead of time makes tests repeatable.
+
+**Waits are deadlines.** A wait that follows another wait or note counts from when the last one was due, so small delays don't add up and songs keep time. If a script is more than 50 ms late, it counts from now.
+
+**Broadcast and wait** ends when every script it started has finished or been restarted by someone else.
+
+**Stopping.** Commands are checked between turns. Target: silent and dark within 50 ms of the Pi receiving Stop **[test: milestones 2 and 3]**.
+
+### Devices
+
+The engine sees named actions, never pins:
+
+```rust
+pub trait Devices {
+    /// Starts an action. Never blocks.
+    fn act(&mut self, device: DeviceId, action: Action) -> Result<ActionId, ZonkError>;
+    /// Ends one timed action, such as a note. Does nothing if a newer one replaced it.
+    fn end(&mut self, action: ActionId) -> Result<(), ZonkError>;
+    /// Latest background reading. Never blocks.
+    fn read(&self, device: DeviceId) -> Result<Reading, ZonkError>;
+    /// Makes this project's outputs safe and waits, up to a deadline, for confirmation.
+    fn all_safe(&mut self) -> Result<(), ZonkError>;
+}
+```
+
+The clock is passed in the same way, and so is the network (see [Network messages](#network-messages-later-revision)). A stage for sprites would be another set of actions.
+
+`Reading` includes "not ready yet". A script that reads a sensor before its first reading waits for it, up to a limit set by the sensor type.
+
+**Sound.** The newest sound on a buzzer wins. A note's end stops only that note. A script that is stopped or restarted ends its own note. Each note is silent for its last 25 ms, or a fifth of its length if shorter, so repeated notes sound separate.
+
+### When something fails while running
+
+- An error stops the script it happened in. Others continue.
+- If a sensor caused it, the script starts again from the top once the sensor answers, and sensor events work again. A bumped cable must not end a project that runs by itself.
+- It shows on the block and status page, and goes in the project's log.
+
+## Running projects
+
+Several projects can run at once. Each one owns what it uses, through a lease.
+
+### Leases
+
+Pressing ZONK! reserves every socket and module the project's blocks use, sensors included. The project owns them until it finishes or is stopped.
+
+- **All or nothing.** A project gets everything it needs at the start or doesn't start at all. Two projects can never each hold half of what the other needs.
+- **A clash is explained.** "Motion alarm is using the distance sensor on D22. Stop it first, or use another socket." The message has a button to stop that project.
+- **The run holds the lease, not the page.** Closing a browser doesn't release anything.
+- **Leases always end:** when the project finishes, is stopped or fails, after its outputs are confirmed safe. They live only in memory, so a restart of Zonk starts with none.
+- **What is leased:** each digital, PWM and analog socket, and each I2C module by its address. The I2C bus itself is shared, so a screen and a temperature sensor can belong to different projects.
+- Pressing ZONK! on a running project restarts it. It keeps its leases, and asks only for what is new.
+- Two modules on one socket inside the same project is a mistake in the project, and is reported before any lease is asked for.
+
+### Starting, finishing and stopping
+
+| Situation | What happens |
+|---|---|
+| ZONK! on a project | It runs alongside any others, if its leases are free |
+| Its scripts end but a light or tone is still on | Still running, shown as "keeping things on", until Stop |
+| Its scripts end, nothing is on, and no event blocks are waiting | Finished |
+| Stop | Stops that run only. It names the run, so a second press or an old page does nothing |
+| Stop everything | Stops all projects |
+| The page closes or loses its connection | The project keeps running |
+| The Pi restarts | Only projects switched on for "Run when the Pi turns on" start again |
+
+- Variables, messages, the timer and "stop all" belong to one project. Projects can't see each other's.
+- At most 8 projects run at once.
+
+### Coming back to a running project
+
+The page is a remote control. Opening it again, on the same computer or another, shows what is really happening on the Pi.
+
+- Every page shows the running projects, what each one is using, and a Stop button for each.
+- Opening a running project brings back its highlighting, live readings and any errors since it started.
+- If the blocks have changed since ZONK! was pressed, the editor says "The Pi is running an earlier version. Press ZONK! to update it." Highlighting shows only on blocks that still exist.
+- A page that loses its connection says so and reconnects by itself. The page and Pi exchange a ping every 3 seconds, because a lost Wi-Fi connection gives no signal.
+- Live readings also work when nothing is running, for the sensors in the open project. They don't need a lease, and they give way if a project wants the socket for something else.
+
+### Starting with the Pi
+
+Zonk always starts with the Pi. It then starts each project whose "Run when the Pi turns on" switch is on.
+
+- It starts **the version last run with ZONK!**, not a half-finished edit. The editor says so beside the switch.
+- Projects take their leases in the order their switches were turned on. One that can't get its leases is skipped, and the status page and its log say why.
+- Turning the switch on warns if another switched-on project uses the same things.
+
+## Never losing work
+
+There is no unsaved state for a kid to lose. Autosave keeps the latest blocks; checkpoints keep earlier ones.
+
+**Autosave**
+
+- Every change is kept in the browser at once and sent to the Pi two seconds after the last change. The editor shows "Saved" or "Saving".
+- If the Pi or Wi-Fi drops out, the browser's copy is sent when the connection returns.
+
+**Checkpoints** are full copies of a project that a kid can go back to. One is made:
+
+- each time ZONK! is pressed
+- every 10 minutes while blocks are changing
+- when the kid presses "Save a checkpoint", with an optional name
+- before anything that replaces or removes blocks: going back, taking over or deleting
+
+A copy identical to the last one is skipped. The newest 20 automatic checkpoints and up to 20 named ones are kept. Going back makes a checkpoint first, so it can be undone.
+
+**Two pages, one project.** The first page edits. Another sees "This project is open somewhere else" and can look or take over. If both changed it while disconnected, the older edit becomes a checkpoint, so neither is lost.
+
+**Deleting** moves a project to a trash that keeps the last 20. It counts projects rather than days because the Pi's clock can be wrong.
+
+**Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them.
+
+**Low space.** The oldest automatic checkpoints go first. Saving the current blocks always takes priority.
+
+### Opening a project safely
+
+Autosave must never save a damaged copy. Tested in Blockly 13.5.1: one unknown block makes it drop the rest of that stack and every later stack, and a socket that isn't on the list silently changes to another.
+
+- Before loading, the editor scans the saved blocks. An unknown block gets a placeholder built from its own fields and inputs, so it is kept exactly. An unknown socket is added to the dropdown and marked.
+- After loading, the number and types of blocks must match the file. If they don't, the project opens read-only and autosave stays off.
+- A project with placeholders can be edited but not run, and the message names the missing module.
+
+### Files
+
+```text
+/var/lib/zonk/projects/<id>/
+    project.json        latest blocks
+    checkpoints/        earlier copies
+    log.jsonl           what happened when it ran
+```
+
+```json
+{
+  "format": 1,
+  "id": "6f1c0a52-...",
+  "name": "Motion alarm",
+  "revision": 7,
+  "start_with_pi": false,
+  "last_run": "checkpoint id",
+  "blockly": "13.5.1",
+  "workspace": { "blocks": {}, "variables": [] }
+}
+```
+
+- `workspace` is exactly what Blockly saved.
+- A file with a newer `format` opens read-only with "This project was made with a newer Zonk."
+- Names are unique, ignoring capitals.
+
+## Network messages (later revision)
+
+Projects on different Pis can send each other messages, for two-player games, a doorbell across the room or one Pi's sensor driving another's lights. The network is a first-class part of the engine, like devices and the clock, so adding it later changes no existing project. Documents and blocks say "network message", because "socket" already means a place to plug something in.
+
+```rust
+pub trait Network {
+    /// Queues a message. Never blocks and never fails the script.
+    fn send(&mut self, to: Recipient, message: NetworkMessage);
+    /// The next message that has arrived for this project, if any.
+    fn next(&mut self) -> Option<NetworkMessage>;
+}
+```
+
+First version:
+
+- **Who:** another Pi by name, or every Pi on the same team. Pis find each other on the local network; a name can also be typed in.
+- **What:** a message name and one value, which is a number or text.
+- **Event:** "when I get [message] from the network" starts scripts under the same rules as "when I receive". It is a separate block, so a classmate can't set off a project's own messages by accident.
+- **Delivery:** best effort, in order from each sender. If a Pi can't be reached, the script carries on and the project's log says so.
+- **Off by default.** Each project has a switch, and the Pis must share a team code. Messages are signed with it, so others on the network can't fake one.
+- **Harmless by design:** a message only starts event blocks. It can't run, stop, open or change a project, or touch a pin directly.
+- **Limits:** 10 messages a second each way for each project, 200 characters each. Starting scripts this way uses the normal instruction budget.
+
+**Protocol.** One small JSON message at a time over a WebSocket, on the same port as the editor:
+
+```json
+{ "zonk": 1, "from": "zonk-07", "name": "doorbell", "value": 3, "number": 42, "signature": "..." }
+```
+
+`zonk` is the protocol version. `number` goes up with each message, so repeated or replayed ones are ignored. The signature is made with the team code. Any program that knows the team code can speak it, so a laptop or another device can join in.
+
+A test connects two engines through an in-memory network, including lost and repeated messages.
+
+## Web requests (later revision)
+
+A project can ask a web service for something, such as the weather or the position of the space station, and use the answer. This is the one feature that needs internet. Everything else keeps working without it.
+
+- **Blocks:** "get [web address]", "[name] from the web answer" and "send [value] to [web address]". Answers are read as JSON or plain text, by name, such as `main.temp`.
+- **Waiting:** the script waits up to 10 seconds. Other scripts carry on. If it fails, the script stops with a message such as "I couldn't reach that website. Is the Pi online?"
+- **Off by default.** A teacher lists the allowed websites in `settings.toml`. Addresses inside the school network, including other Pis, are refused even if a website redirects to them.
+- **Limits:** one request a second for each project, and answers up to 100 KB.
+- **Keys and passwords** that a service needs are stored in the Pi's settings and used by name. They never appear in blocks, project files, checkpoints or logs.
+- **Clock:** secure websites need the right time. The Pi 4 has no clock battery, so requests wait until the Pi has set its clock from the network.
+
+It sits behind its own trait, like the network, so tests use made-up answers.
+
+## Project logs
+
+Each project has its own log, readable and downloadable from the status page after the fact.
+
+- It records: started, and whether by ZONK! or by the Pi turning on; stopped, and why; every error with its code, detail, block and socket; sensors lost and found; and text from the "write in the log" block.
+- Each line has the time since the project started, plus the date and time, marked if the clock hasn't been set. The Pi 4 has no clock battery.
+- Errors are written at once, everything else within 5 seconds, to spare the SD card.
+- A log is at most 1 MB, plus one older file. The "write in the log" block is limited to 10 lines a second.
+- Zonk's own messages go to the system log.
+
+## Modules
+
+A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do.
+
+```toml
+schema = 1
+id = "led_button"
+name = "LED button"
+sockets = "digital"
+default_socket = "D16"
+tested = true
+
+[signals]
+light  = { type = "digital_out", pin = 1 }
+button = { type = "digital_in", pin = 2, pull = "up", invert = true }
+
+[[blocks]]
+id = "set_light"
+category = "lights"
+text = "turn button light {socket} {on_off}"
+use = "light.set"
+
+[[blocks]]
+id = "when_pressed"
+category = "events"
+text = "when button {socket} pressed"
+use = "button.turned_on"
+```
+
+`use = "light.set"` means "this block sets the part called `light`". The action decides the block's shape and which slots its text must have, so a file can't describe a block that makes no sense.
+
+| Signal type | Actions | Good for |
+|---|---|---|
+| `digital_out` | `set` | LED, relay |
+| `digital_in` | `is_on`, `turned_on` | Button, touch, motion, tilt |
+| `tone` | `play`, `start`, `stop` | Buzzer |
+| `pulse_echo` | `distance`, `closer_than` | Ultrasonic ranger |
+| `analog` | `level`, `above`, `below` | Light, sound, knob, soil moisture |
+| `i2c_value` | `value`, `above`, `below` | I2C sensors with a simple reading |
+| `dht` | `temperature`, `humidity` | DHT11 and DHT22 |
+| `text_screen` | `show`, `clear`, `color` | Grove LCD RGB Backlight |
+| `led_chain` | `set_one`, `set_all`, `clear` | LED ring. Later |
+
+- `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
+- IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
+- A bad file is skipped. The status page shows the file, the line and what to fix.
+- Built-in modules are embedded. Extra ones are read at startup from `zonk/modules` on the SD card's boot partition, which any computer can open.
+
+### How universal is it?
+
+**Analog: one driver fits all.** Every analog sensor gives a voltage, so each needs only a short file that says how to turn it into a useful number:
+
+```toml
+id = "light_sensor"
+name = "Light sensor"
+sockets = "analog"
+default_socket = "A0"
+
+[signals]
+light = { type = "analog", pin = 1, range = [0, 100] }
+
+[[blocks]]
+id = "level"
+category = "sensors"
+text = "light level {socket}"
+use = "light.level"
+```
+
+**I2C: partly.** Each chip has its own address and layout. If reading it means "ask for a register and scale the number", a file can describe it:
+
+```toml
+[signals]
+temperature = { type = "i2c_value", address = 0x48, register = 0x00, format = "i16_be", scale = 0.0078125 }
+```
+
+Chips that need calculations, pictures or a setup sequence, such as many weather sensors, LCD screens and the thermal camera, each need a Rust driver. Blocks for them still come from a module file.
+
+## Board and drivers
+
+| Socket | Connects to |
+|---|---|
+| D5, D16, D18, D22, D24, D26 | BCM pins n and n+1 |
+| PWM | BCM 12 and 13. Also accepts digital modules |
+| A0, A2, A4, A6 | Channels n and n+1 of the HAT's analog chip, which is on the I2C bus |
+| I2C (three) | The Pi's I2C bus. All three are the same bus, so blocks don't ask which one. Two modules with the same address can't be used together |
+
+| Driver | How it works | Must prove on the Pi |
+|---|---|---|
+| Digital out | Sets a line. Safe state: off | |
+| Digital in | Kernel edge events with a 20 ms debounce | Pull-up works through `gpiocdev` |
+| Tone | One thread per buzzer in use, switching the pin at absolute deadlines. It alone owns the pin | Notes stay recognizable under load |
+| Distance | One thread for all rangers, taking turns, at least 60 ms apart | Kernel timestamps catch the start of the echo after the pin switches from output to input |
+| I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
+| LCD screen | Two chips on the I2C bus: one for text, one for the backlight color. Finds the version by which backlight address answers | Text and color on the version in hand |
+
+Distance rules:
+
+- cm = echo time in microseconds ÷ 58, capped at 350. An echo of 30 ms or more means nothing is in range: 350.
+- **No echo at all:** three in a row is an error.
+- **The end of an echo without its start:** that reading is thrown away and counted separately, because it means the Pi was late, not that the sensor failed.
+- Blocks see the median of the last three readings. The first single reading is enough to begin, and the limit for it grows with the number of rangers.
+
+### Voltage
+
+Every socket on the Base HAT supplies 3.3 V, and Seeed says 5 V modules don't work in it. Higher voltage on a signal wire can damage the Pi. So each built-in module file records which voltages it accepts, and the teacher guide lists modules that don't fit.
+
+### The LCD screen
+
+The Grove LCD RGB Backlight has 2 lines of 16 characters. From Seeed's documentation and library:
+
+| Version on the board | Power | Text address | Backlight address | On the Base HAT |
+|---|---|---|---|---|
+| V5.0 | 3.3 V or 5 V | `0x3E` | `0x30` | Supported |
+| V4.0 and earlier | 5 V only | `0x3E` | `0x62` | Not directly. The driver knows it, but it needs its own 5 V supply and a level converter on the signal wires |
+
+- Text is sent only when it changes, and at most 5 times a second, so a tight loop can't flood the bus.
+- A line longer than 16 characters is cut off. Characters the screen can't show become "?".
+- Stop clears the text and turns the backlight off.
+
+### When the bus doesn't answer
+
+If the bus is stuck, digital sockets keep working and the message says "I can't reach the analog and I2C sockets."
+
+### Making outputs safe
+
+| What happens | What turns things off |
+|---|---|
+| Stop, or a project ends | The board, for that project's outputs. Each output's thread confirms |
+| An output doesn't confirm | The process exits, so systemd runs `zonk all-off` |
+| A project's thread fails | The supervisor makes that project's outputs safe and reports it. Others continue |
+| A board thread fails | The process exits, so `zonk all-off` runs |
+| The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |
+| The program hangs | systemd's watchdog. Zonk answers it only if every thread has checked in |
+
+On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run **[test: milestone 2]**.
+
+### Staying reachable
+
+A bad project or setting must never need a terminal to fix.
+
+- systemd always restarts Zonk.
+- After two failures within a minute, Zonk starts without any startup projects. The status page says so and which ones were running.
+- With a missing or broken settings file, Zonk uses the last good settings and shows what is wrong.
+
+## Web
+
+| Request | Purpose |
+|---|---|
+| `GET /` and `GET /status` | Editor and status page |
+| `POST /api/login` | Class code in, cookie out |
+| `GET /api/blocks` | Block definitions and toolbox, built from Rust and the module files |
+| `/api/projects`, `/api/projects/{id}` | List, create, open, autosave, delete |
+| `/api/projects/{id}/checkpoints` | List, make, go back |
+| `GET /api/projects/{id}/log` | Read or download the log |
+| `POST /api/projects/{id}/run`, `POST /api/runs/{run}/stop`, `POST /api/stop-everything` | Run and stop |
+| `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
+
+Live updates are combined and sent at most 10 times a second.
+
+### Editor
+
+- Plain HTML, CSS and JavaScript modules. No build step.
+- An import map points `blockly/core` at a small file that re-exports `Theme` and `Themes` from the prebuilt Blockly, so `brand/blockly-theme.js` is used as it is.
+- Blockly starts only after Rubik has loaded, because it measures words once.
+- Blockly's `media` option points at our copy. Its default is a Google address.
+- Block definitions come from `/api/blocks`. JavaScript adds only what Blockly can't take as data: "New message", "New variable" and placeholder blocks. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
+
+**Undo, copy and paste.** Tested in the pinned Blockly: undo, redo, copy, cut, paste, duplicate and delete all work from the keyboard, and undo goes back up to 1,024 steps. The editor adds:
+
+- Undo and Redo buttons with words, because many kids don't know the shortcuts and tablets have no Ctrl key.
+- Copying a block takes everything below it, as Duplicate does in Scratch. Blockly copies only the one block.
+- Copying between projects. Pasting into a newly opened project did nothing in the test, so the editor keeps its own copy in the browser.
+- Undo history ends when a page is refreshed or a project is opened. Checkpoints cover going back further than that.
+
+Stock Blockly doesn't meet the brand book in these places, so the editor overrides them:
+
+| Stock behavior | Change |
+|---|---|
+| Dropdown words are white on bright blocks | Sockets get a white badge with dark words |
+| Running blocks are embossed and selected blocks glow | A flat outline |
+| Fields are 36 px high | Start at a zoom where they are at least 44 px |
+| The toolbox uses a system font | Rubik |
+
+**Long stacks are slow.** Blockly's drawing time climbs steeply with the length of one stack. Measured in Firefox on a desktop: 50 blocks took 0.1 s, 100 took 0.5 s and 200 took 6.7 s, while ten stacks of 50 took 0.6 s. The editor suggests splitting a stack at 75 blocks, and the limit is 150. Songs should use several stacks joined by "broadcast and wait". **[test: milestone 4, in Chrome on a school laptop]**
+
+### Safety
+
+The threat is a curious student on the classroom network, not a determined attacker.
+
+- Each Pi has its own class code. Wrong guesses are slowed down. Until a code is set, the page only explains how to set one.
+- The cookie is `HttpOnly` and `SameSite=Strict`.
+- `Host` must be an IP address, the Pi's name, or that name with a number the network added. `Origin` must match `Host`, for WebSockets too.
+- Content security policy: everything from this Pi only; scripts limited to our files plus a hash for the import map; inline styles allowed, because Blockly needs them.
+- Names, messages and log text are always inserted as text, never as HTML.
+- The service runs as its own user with access to GPIO, I2C and its data folder only.
+- **Accepted risk:** traffic isn't encrypted, so someone capturing it could read the class code.
+
+| Limit | Value |
+|---|---|
+| Project size | 1 MB |
+| Blocks in one project | 1,000 |
+| Blocks in one stack | 150 |
+| JSON nesting | 400 levels |
+| Scripts running in one project | 200, then a clear error |
+| Text value length | 10,000 characters |
+| Saved projects | 200 |
+
+## Setup and settings
+
+- Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`, or the Pi's IP address if the school blocks such names.
+- `zonk/settings.toml` on the boot partition holds the Pi's name and class code, so a teacher can set or recover them by putting the SD card in any computer.
+- A small setup step with root access applies the name and turns on I2C at boot. The main service has no root access.
+
+## Testing
+
+| Layer | How |
+|---|---|
+| Engine | Fake clock and recorded device actions. No threads or sleeping |
+| Modules | Good and bad files, with the error text checked |
+| Project store | Interrupted saves, full disk, two pages, going back |
+| Supervisor and web | Real server with the in-memory board: lease clashes, leases released after a failure, closing and reopening a page |
+| Opening projects | In a browser: missing modules, unknown sockets, long stacks |
+| Drivers | On the Pi, with `zonk test` and a person pressing, looking and listening |
+
+The in-memory board only records actions and replays readings. It doesn't imitate hardware, and passing against it says nothing about the drivers.
+
+## Open questions
+
+1. **LED ring.** The usual library needs root, which the service shouldn't have. Use a small separate helper, or another way to drive the ring?
+2. **Finding the Pi.** If a school blocks `.local` names, how does a student learn the IP address with no screen attached?
+3. **Long stacks and songs.** Should long stacks get a warning instead of a limit of 150, and songs a "play tune" block that holds many notes?

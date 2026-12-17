@@ -1,0 +1,117 @@
+# Baseline blocks
+
+What Zonk takes from Scratch, what it leaves out, and why. The survey covers every block in the default palettes of Scratch 3 and TurboWarp, plus Scratch's Music extension, read from their source code in December 2026. TurboWarp's default palette adds only `while` and an `online?` block that Scratch's newer editor also has.
+
+Status: second draft, revised after an adversarial review.
+
+## First version
+
+| Category | Block | Scratch equivalent |
+|---|---|---|
+| Events | when started | when flag clicked |
+| Events | when I receive [message] | same |
+| Events | broadcast [message] | same |
+| Events | broadcast [message] and wait | same (**added**) |
+| Events | when button [D16] pressed | when key pressed |
+| Events | when distance [D22] is less than [20] cm | when [timer] > |
+| Control | wait [1] seconds | same |
+| Control | wait until < > | same |
+| Control | repeat [10] | same |
+| Control | repeat until < > | same |
+| Control | forever | same |
+| Control | if, if/else | same |
+| Control | stop [this script, other scripts, all] | same ("other scripts" **added**) |
+| Math | + − × ÷ | same |
+| Math | remainder of [ ] ÷ [ ] | mod (**added**) |
+| Math | round [ ] | same (**added**) |
+| Math | random number from [1] to [10] | pick random |
+| Math | < = > | same |
+| Math | and, or, not | same |
+| Variables | set, change, read | same |
+| Variables | write [ ] in the log | say (**added**) |
+| Sensors | timer, reset timer | same (**added**) |
+| Sensors | button [D16] pressed? | key pressed? |
+| Sensors | distance [D22] in cm | distance to |
+| Sound | play note [C4] for [0.25] seconds on [D5] | Music: play note for beats |
+| Sound | start tone [440] Hz on [D5], stop buzzer [D5] | none |
+| Lights | turn button light [D16] [on] | none |
+
+The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "Write in the log" lets kids see what their code was doing, even when no one was watching.
+
+Every hardware block has a dropdown for the socket it is plugged into.
+
+## Sensor and output blocks to follow
+
+| Module | Blocks | Needs |
+|---|---|---|
+| LED, relay | turn on or off | A module file |
+| Button, touch, motion | is it on?, when it turns on | A module file |
+| Light, sound, knob, soil moisture | level, when above, when below | The analog driver, then a module file each |
+| DHT temperature and humidity | temperature, humidity | The DHT driver |
+| Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |
+| LED ring | set one light, set all, turn off | The LED chain driver |
+| LCD screen | show [text] on line [1], clear screen, set screen color | The LCD driver |
+| Text, alongside the LCD | join [ ] [ ] | Nothing new. Shows "Distance: 42" on the screen |
+| Thermal camera | hottest, coldest and middle temperature | Its own driver. Later |
+
+## Later, without sprites
+
+| Blocks | Why not now |
+|---|---|
+| Network messages: send [message] with [value] to [Pi or team], when I get [message] from the network, network value, who sent it | Planned for a later revision. The engine has a place for them from the start. |
+| Web requests: get [web address], [name] from the web answer, send [value] to [web address] | Planned for a later revision. Needs internet and a teacher's list of allowed websites. |
+| My blocks (custom blocks) | Most wanted next. The engine's call stack is designed for them. |
+| Lists | Need an editor for their contents. |
+| letter of, length, contains | Little use at first, even with a screen. |
+| abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
+| Tempo, beats, rests | Make songs easier to write. Add with the song examples if seconds prove awkward. |
+| ask and answer, key pressed, mouse | Need a browser, so they can't work in a project that starts with the Pi. |
+| Current time and date | The Pi 4 has no clock battery, so the time is wrong without internet. |
+
+## With sprites
+
+All of Motion and Looks, clones, "when this sprite clicked", "when backdrop switches", touching, and dragging.
+
+## Not planned
+
+| Blocks | Why |
+|---|---|
+| Recorded sounds, sound effects, volume | The buzzer can't play them. |
+| Loudness | There is no microphone. |
+| username, online? | Privacy, and Zonk works offline. |
+| while | "repeat until" does the same job. |
+
+## How blocks behave
+
+Zonk follows Scratch unless this table says otherwise, so what kids already know still works.
+
+| Situation | Behavior |
+|---|---|
+| "when started" or "when I receive" fires while its script is running | The script restarts from the top |
+| A button or distance event fires while its script is running | Ignored |
+| "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
+| A button is already held down when the project starts | Doesn't fire until it is released and pressed again |
+| Text used as a number | Counts as 0 if it isn't a number |
+| Comparing | As numbers if both sides are numbers, otherwise as text, ignoring capitals |
+| Random between two whole numbers | A whole number, both ends included |
+| Remainder | Takes the sign of the divisor, as in Scratch |
+| repeat with a fraction | Rounded |
+| A negative wait | No wait |
+| Dividing by zero, or the remainder of it | **Differs.** The script stops and says "I can't divide by zero." Scratch gives "Infinity" |
+| Loose blocks, with no event block on top | Ignored |
+| Two sounds on one buzzer | The newest wins |
+| A light is on when the scripts end | It stays on until Stop |
+| A sensor is missing or has failed | **Zonk only.** The script stops and the message names the socket. It starts again when the sensor answers |
+| Nothing in range | Distance is 350, the same as the furthest reading |
+
+## Allowed values
+
+Anything outside these ranges is moved to the nearest allowed value, so a typing slip can't freeze or crash a project.
+
+| Value | Range |
+|---|---|
+| Tone | 20 to 5,000 Hz |
+| Note length | 0 to 60 seconds |
+| Wait | 0 seconds to 1 day |
+| Distance to compare with | 0 to 350 cm |
+| Log text | 200 characters |
