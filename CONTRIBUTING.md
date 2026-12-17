@@ -68,7 +68,7 @@ Read [brand/README.md](brand/README.md) before changing anything people see. The
 
 Everything here is public, including old commits. Never commit passwords, keys, private network addresses, or anything about a student or a school. Check screenshots and logs too.
 
-If you find a security problem, don't put the details in a public issue. Open an issue that only asks for a private way to send them.
+If you find a security problem, don't open a public issue. [Report it privately](https://github.com/optechadam/Zonk/security/advisories/new) instead.
 
 ## Sign off your commits
 
