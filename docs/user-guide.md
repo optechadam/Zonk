@@ -1,0 +1,179 @@
+# Zonk user guide
+
+> **Draft.** Zonk is still being built. This guide shows how it will work, and some of it may change.
+
+With Zonk you build a program by snapping blocks together, and real things happen: lights turn on, buzzers play and sensors tell you what's going on around them.
+
+Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You build them on a web page.
+
+## Get started
+
+1. **Plug in your parts.** Each socket has a name printed next to it, such as `D5`. Start with these three:
+
+   | Part | Socket |
+   |---|---|
+   | Button with a light | `D16` |
+   | Buzzer | `D5` |
+   | Distance sensor | `D22` |
+
+2. **Turn on the Pi.**
+3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
+4. **Type the class code** your teacher gives you.
+
+You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.
+
+## Make your first project
+
+Let's make a doorbell. Snap these blocks together:
+
+```text
+when button [D16] pressed
+  play note [E5] for [0.3] seconds on [D5]
+  play note [C5] for [0.5] seconds on [D5]
+```
+
+Press **ZONK!**, then press the button on `D16`. You should hear two notes.
+
+Press **Stop** when you're done. Stop turns off your lights and sounds too.
+
+**Try this:** change the notes, or add a third one.
+
+## How a project starts
+
+Every stack needs an event block on top. It tells Zonk when to run the blocks under it.
+
+| Event block | When it runs |
+|---|---|
+| when started | When you press ZONK! |
+| when button pressed | Each time you press the button |
+| when distance is less than | When something gets closer than the number you pick |
+| when I receive | When another stack broadcasts that message |
+
+A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
+
+You can have lots of stacks, and they all run at the same time.
+
+## Measure distance
+
+The distance sensor sends out a sound too high for you to hear, then listens for the echo. You can measure in **cm** or **inches**. Pick one on the block.
+
+This alarm beeps when something gets close:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20]
+      play note [A5] for [0.1] seconds on [D5]
+    wait [0.1] seconds
+```
+
+It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
+
+## Make music
+
+There are two ways to play music.
+
+**Play note** plays one note for as many seconds as you say. Use it for beeps, doorbells and sound effects.
+
+**Play tune** plays a whole piece of music that you draw on a grid. Higher squares are higher notes, and longer bars are longer notes. Give each tune a name, then put them in order to build a song:
+
+```text
+when started
+  set tempo to [120] beats per minute
+  play tune [intro] on [D5]
+  repeat [2]
+    play tune [verse] on [D5]
+    play tune [chorus] on [D5]
+```
+
+**Tempo** is how fast the beat goes. A bigger number is faster. It changes your tunes, but not "play note", because that block uses seconds.
+
+A buzzer plays one sound at a time. If two blocks use the same buzzer, the newest sound wins.
+
+## Send Morse code
+
+Morse code spells words with short dots and long dashes. You work out the code, and Zonk gets the timing right.
+
+| Type | To make |
+|---|---|
+| `.` | A dot |
+| `-` | A dash |
+| space | The next letter |
+| `/` | The next word |
+
+```text
+when button [D16] pressed
+  flash Morse [... --- ...] on [D16]
+```
+
+The block shows what your code spells. This one says SOS.
+
+## Remember things
+
+A **variable** is a name for something you want Zonk to remember, such as a score.
+
+```text
+when button [D16] pressed
+  change [score] by [1]
+  write [score] in the log
+```
+
+Every variable goes back to 0 each time your project starts. If you want to start from another number, use a "set" block under "when started".
+
+The **log** is your project's diary. Look there to see what your project did, even when you weren't watching.
+
+## Your work is saved for you
+
+Zonk saves while you work. It also keeps earlier copies, called checkpoints, and makes one each time you press ZONK!.
+
+If you change your mind:
+
+- **Undo** takes back your last change. Press it again to go back further.
+- **Checkpoints** take you back to an earlier copy of your project. Your newest blocks are kept too, so you can't lose them by looking back.
+
+You can also save a checkpoint yourself and give it a name, such as "works great".
+
+## Keep it running
+
+Your project runs on the Pi, not on the web page. If you close the page, your project keeps going. Open the page again to see it or stop it.
+
+To make a project start by itself, turn on **Run when the Pi turns on**. The Pi will run the version you last started with ZONK!. After that, you don't even need a computer.
+
+Two projects can run at the same time if they use different parts. If they both need the same one, Zonk tells you which project has it.
+
+## When something isn't right
+
+Zonk shows which block had the problem. Your other stacks keep going.
+
+| Zonk says | Try this |
+|---|---|
+| I can't hear the distance sensor on D22. Is it plugged in? | Push the cable in at both ends, and check the socket name on your block. Your stack starts again by itself when the sensor answers. |
+| Motion alarm is using the distance sensor on D22. | Stop that project, or plug your sensor into another socket. |
+| I can't divide by zero. | Look at the number after ÷. If it's a variable, it may still be 0. |
+| Add a "when started" block so I know where to begin. | Put an event block on top of your stack. |
+
+If nothing happens at all:
+
+1. Did you press ZONK!?
+2. Does your stack have an event block on top?
+3. Does the socket on your block match the socket your part is plugged into?
+4. What does the log say?
+
+Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day.
+
+## Words to know
+
+| Word | What it means |
+|---|---|
+| Block | One step in your program |
+| Stack | Blocks snapped together, running from top to bottom |
+| Event | Something that starts a stack, such as a button press |
+| Loop | Blocks that run again and again |
+| Sensor | A part that measures something, such as distance |
+| Socket | Where you plug in a part |
+| Variable | A name for something Zonk remembers |
+| Broadcast | A message from one stack to the others |
+
+---
+
+This guide is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You can copy, change and share it if you credit Zonk and share your version the same way.
