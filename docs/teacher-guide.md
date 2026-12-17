@@ -1,0 +1,102 @@
+# Zonk teacher guide
+
+> **Draft.** Zonk is still being built and isn't ready for a classroom. This guide describes the first version as planned, and details may change.
+
+Zonk is block coding for real buttons, buzzers, lights and sensors, for students aged 10 to 12. Students build programs in a web browser, and the programs run on a Raspberry Pi. You don't need to know how to code to teach with it.
+
+Students have their own [user guide](user-guide.md), written for them to read by themselves.
+
+## What you need
+
+For each student:
+
+- A Raspberry Pi 4 with its power supply and an SD card
+- A Seeed Grove Base HAT, the board with the sockets that sits on top of the Pi
+- A Grove LED button, buzzer and ultrasonic distance sensor, with cables
+- A computer with a web browser, on the same network as the Pi
+
+Zonk doesn't need the internet once it's installed. Students don't need accounts.
+
+**Check the voltage before buying or plugging in other modules.** The Base HAT gives 3.3 V. Modules that need 5 V don't work in it, and a module that puts a higher voltage on its signal wires can damage the Pi. Some modules come in both kinds. For example, the Grove LCD RGB Backlight works from version 5.0, but version 4.0 and earlier need 5 V. The version is printed on the board.
+
+Put the Base HAT on only when the Pi is turned off and unplugged.
+
+## Before the first lesson
+
+Installing Zonk is done in a terminal for now. The steps will be added here with the first release.
+
+1. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Students then open `http://zonk-07.local`.
+2. **Set a class code.** Students type it to open the editor. It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password.
+3. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
+4. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
+
+The Pi's name and class code are in a file on the SD card, `zonk/settings.toml`. If you forget a code, put the card in any computer and change it there. Whoever looks after the Pis can change other settings, such as the port, in `/etc/zonk/zonk.toml`.
+
+## If your students know Scratch
+
+Zonk works like Scratch wherever it can. There are no sprites or stage; the parts plugged into the Pi take their place. These things are different:
+
+| In Zonk | In Scratch |
+|---|---|
+| Variables go back to 0 each time a project starts | Variables keep their last value |
+| Dividing by zero stops that stack with a message | The answer is "Infinity" |
+| Only stacks with an event block on top can run | Clicking any block runs it |
+| A project keeps running after the page is closed | Closing the page stops it |
+| "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
+
+## Lesson ideas
+
+Each one builds on the last. Times are up to you and your group.
+
+| Project | What students make | What they learn |
+|---|---|---|
+| Doorbell | Press the button, hear two notes | Events, order of steps |
+| Flashing light | A light that blinks in a pattern | Loops, waiting |
+| Too close | A beep when something is near | Sensors, if and else, comparing |
+| Parking helper | Beeps that get faster as something gets closer | Math with sensor readings |
+| Secret message | A word flashed in Morse code | Codes, patterns, careful work |
+| Our song | A song made from an intro, verse and chorus | Breaking a problem into parts |
+| Reaction game | Press the button as soon as the light turns on | The timer, random numbers, variables |
+| Room alarm | An alarm that starts with the Pi | Planning, testing, running without a computer |
+
+**Predict, run, explain.** Before students press ZONK!, ask what they think will happen. Afterward, ask what really happened and why.
+
+**Measure in cm or inches.** The distance blocks do both, so use whichever fits your math lessons. Comparing the sensor with a ruler makes a good activity on measuring and error.
+
+## Helping a student who is stuck
+
+1. Ask them to read Zonk's message aloud. It says what happened and what to try.
+2. Compare the socket name on the block with the one the part is plugged into. This is a good first thing to check.
+3. Look at the log together. It shows when the project started and stopped, and any problems.
+4. Ask them to test one small piece by itself.
+
+Some things that can surprise students:
+
+- **One stack stopped but the others are still going.** That's on purpose. The block with the problem is marked.
+- **A sensor's stack started again by itself.** When a sensor that was unplugged answers again, its stack restarts from the top.
+- **A light stayed on after the blocks finished.** It stays on until they press Stop.
+- **The project is still running after they closed the page.** Opening the page again shows it, with a Stop button.
+- **A project won't start because another one has the sensor.** Two projects can't share a part. Zonk names the one that has it.
+
+## Saved work
+
+Zonk saves as students work and keeps earlier copies, so closing the page or losing the network shouldn't cost them their project. Projects are stored on the Pi's SD card, so a lost or broken card loses them.
+
+Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. Check for these before passing a Pi to another student.
+
+## Privacy
+
+- Projects and logs stay on the Pi. Zonk doesn't send them anywhere.
+- Students don't enter a name, email address or password. Ask them not to put personal details in project names or the log.
+- Traffic between the browser and the Pi isn't encrypted, so someone with the right tools on the same network could read it.
+
+## Planned for later
+
+- Custom blocks: students name a group of blocks, such as "police siren" or "blink [5] times", and use it like any other block
+- Light, sound and temperature sensors, and an LCD screen
+- Messages from one Pi to another
+- A double-click installer
+
+---
+
+This guide is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You can copy, change and share it if you credit Zonk and share your version the same way.

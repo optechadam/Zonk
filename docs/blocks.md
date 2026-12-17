@@ -13,7 +13,7 @@ Status: second draft, revised after an adversarial review.
 | Events | broadcast [message] | same |
 | Events | broadcast [message] and wait | same (**added**) |
 | Events | when button [D16] pressed | when key pressed |
-| Events | when distance [D22] is less than [20] cm | when [timer] > |
+| Events | when distance [D22] is less than [20] [cm, inches] | when [timer] > |
 | Control | wait [1] seconds | same |
 | Control | wait until < > | same |
 | Control | repeat [10] | same |
@@ -31,7 +31,7 @@ Status: second draft, revised after an adversarial review.
 | Variables | write [ ] in the log | say (**added**) |
 | Sensors | timer, reset timer | same (**added**) |
 | Sensors | button [D16] pressed? | key pressed? |
-| Sensors | distance [D22] in cm | distance to |
+| Sensors | distance [D22] in [cm, inches] | distance to |
 | Sound | play note [C4] for [0.25] seconds on [D5] | Music: play note for beats |
 | Sound | start tone [440] Hz on [D5], stop buzzer [D5] | none |
 | Sound | play tune [chorus] on [D5] | none (**added**) |
@@ -101,7 +101,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 |---|---|
 | Network messages: send [message] with [value] to [Pi or team], when I get [message] from the network, network value, who sent it | Planned for a later revision. The engine has a place for them from the start. |
 | Web requests: get [web address], [name] from the web answer, send [value] to [web address] | Planned for a later revision. Needs internet and a teacher's list of allowed websites. |
-| My blocks (custom blocks) | Most wanted next. The engine's call stack is designed for them. |
+| Custom blocks: name a group of blocks, such as "police siren" or "blink [5] times", and use it like any other | A future feature. They save copying a stack and teach breaking a problem into parts. The engine's call stack is designed for them. |
 | Lists | Need an editor for their contents. |
 | letter of, length, contains | Little use at first, even with a screen. |
 | abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
@@ -130,6 +130,9 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | "when started" or "when I receive" fires while its script is running | The script restarts from the top |
 | A button or distance event fires while its script is running | Ignored |
 | "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
+| A project starts | **Differs.** Every variable is 0, so a project behaves the same each time. Scratch keeps the old values |
+| A script starts again while the project is running | Variables keep their values |
+| One script stops because of a problem | The others keep going, and the block with the problem is marked |
 | A button is already held down when the project starts | Doesn't fire until it is released and pressed again |
 | Text used as a number | Counts as 0 if it isn't a number |
 | Comparing | As numbers if both sides are numbers, otherwise as text, ignoring capitals |
@@ -142,7 +145,9 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | Two sounds on one buzzer | The newest wins |
 | A light is on when the scripts end | It stays on until Stop |
 | A sensor is missing or has failed | **Zonk only.** The script stops and the message names the socket. It starts again when the sensor answers |
-| Nothing in range | Distance is 350, the same as the furthest reading |
+| Nothing in range | Distance is 350 cm, the same as the furthest reading |
+| Distance in inches | The reading in cm divided by 2.54. Each block has its own choice, so both can be used in one project |
+| Tempo | Changes tunes only. "Play note" and Morse code are in seconds |
 
 ## Allowed values
 
@@ -156,5 +161,5 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Tempo | 20 to 500 beats per minute |
 | Morse dot | 0.05 to 1 second |
 | Morse text | 200 characters |
-| Distance to compare with | 0 to 350 cm |
+| Distance to compare with | 0 to 350 cm, or the same in inches |
 | Log text | 200 characters |
