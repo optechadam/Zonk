@@ -170,6 +170,43 @@ mod tests {
     }
 
     #[test]
+    fn problems_and_waits_are_handled_while_it_runs() {
+        let board = MemoryBoard::new();
+        let wait = r#"{"type":"zonk_wait","id":"w","inputs":{"SECONDS":{"shadow":
+            {"type":"zonk_number","id":"n","fields":{"NUM":0.03}}}},"next":{"block":LIGHT}}"#;
+        let text = started(&wait.replacen("LIGHT", LIGHT, 1));
+        board.press("D16", false);
+        let began = Instant::now();
+        let (sender, stopped) = channel();
+        let mut lines = Vec::new();
+        let result = play(&text, 1, &board, &stopped, &mut |line| {
+            lines.push(line.to_owned());
+            // The light's socket breaks before its turn comes.
+            board.break_socket("D16");
+            Ok(())
+        });
+        drop(sender);
+        assert!(began.elapsed() >= Duration::from_millis(30));
+        assert_eq!(
+            result,
+            Err(ZonkError::OutputNotSafe {
+                socket: "D16".into()
+            })
+        );
+        assert!(lines[1].contains("block=light pin_failed"), "{lines:?}");
+    }
+
+    #[test]
+    fn without_anyone_to_stop_it_a_project_still_finishes() {
+        let board = MemoryBoard::new();
+        let wait = r#"{"type":"zonk_wait","id":"w","inputs":{"SECONDS":{"shadow":
+            {"type":"zonk_number","id":"n","fields":{"NUM":0.03}}}}}"#;
+        let (result, lines) = shown(&started(wait), &board, false);
+        assert_eq!(result, Ok(()));
+        assert_eq!(lines.last().unwrap(), "Finished.");
+    }
+
+    #[test]
     fn a_mistake_names_the_block_and_starts_nothing() {
         let board = MemoryBoard::new();
         let (result, lines) = shown(&started(r#"{"type":"zonk_wait","id":"w"}"#), &board, false);

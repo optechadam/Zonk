@@ -1129,6 +1129,52 @@ mod tests {
     }
 
     #[test]
+    fn values_out_of_range_are_moved_to_the_nearest_allowed_one() {
+        // Each block with a huge and a tiny number, and when the light after it comes on.
+        let flash = block(
+            "mod:led_button:flash_morse",
+            "f",
+            r#""SOCKET":"D16","CODE":".""#,
+            "",
+        );
+        let tune = buzzer("play_tune", r#","TUNE":"t""#);
+        let tempo = |beats| block("zonk_set_tempo", "tempo", "", &number("TEMPO", beats));
+        let dot = |seconds| block("zonk_set_morse_dot", "dot", "", &number("SECONDS", seconds));
+        for (blocks, done) in [
+            (vec![note("A4", 1e300)], 60_000),
+            (vec![note("A4", -1.0)], 0),
+            (vec![wait(1e300)], 86_400_000),
+            (vec![tempo(1e9), tune.clone()], 120),
+            (vec![tempo(0.0), tune], 3_000),
+            (vec![dot(99.0), flash.clone()], 8_000),
+            (vec![dot(0.0), flash], 400),
+        ] {
+            let mut stack = blocks;
+            stack.push(log("done"));
+            let text = project(&[when_started(&stack)]);
+            let tunes = r#"{"zonk_tunes":[{"id":"t","name":"one beat","notes":"A4:1"}],"#;
+            let mut bench = Bench::from_text(&text.replacen('{', tunes, 1));
+            assert_eq!(bench.until(90_000_000), Next::Finished);
+            assert_eq!(
+                bench.reports,
+                [(done, Report::Wrote("done".into()))],
+                "{text}"
+            );
+        }
+        for (hz, told) in [(1e300, "0 D5 5000"), (-3.0, "0 D5 20")] {
+            let start = block(
+                "mod:buzzer:start",
+                "start",
+                r#""SOCKET":"D5""#,
+                &number("HZ", hz),
+            );
+            let mut bench = Bench::new(&[when_started(&[start])]);
+            assert_eq!(bench.until(1_000), Next::KeepingOn);
+            assert_eq!(bench.devices.told, [told]);
+        }
+    }
+
+    #[test]
     fn stop_works_in_the_middle_of_a_tune() {
         let play = buzzer("play_morse", r#","CODE":"---""#);
         let mut bench = Bench::new(&[when_started(&[around("zonk_forever", &[play])])]);
@@ -1150,7 +1196,11 @@ mod tests {
             when_started(&[log("fine")]),
         ]);
         bench.devices.broken = true;
-        bench.until(1_000);
+        assert_eq!(
+            bench.until(1_000),
+            Next::Finished,
+            "nothing is on, so it doesn't wait for Stop"
+        );
         assert_eq!(bench.problems(), ["0 light pin_failed"]);
         assert_eq!(bench.lines(), ["fine"]);
     }

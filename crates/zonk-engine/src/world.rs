@@ -145,6 +145,7 @@ impl World {
             Act::Light(_) => Act::Light(false),
             Act::Tone(_) | Act::Silence => Act::Silence,
         };
+        devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);
         let number = self.uses;
         self.on.insert(
@@ -154,7 +155,6 @@ impl World {
                 off,
             },
         );
-        devices.act(device, act)?;
         Ok(Use { device, number })
     }
 
