@@ -2,13 +2,26 @@
 
 Zonk is in early development. For anything bigger than a small fix, please open an issue first.
 
+[docs/architecture.md](docs/architecture.md) explains how Zonk is designed, and [docs/blocks.md](docs/blocks.md) lists the blocks.
+
 ## Set up
 
 Install [Rust](https://rustup.rs). The right version is picked up from `rust-toolchain.toml`. Then install the tools the checks use:
 
 ```sh
-cargo install --locked just cargo-nextest cargo-deny cargo-shear
+cargo install --locked just cargo-nextest cargo-deny cargo-shear cargo-llvm-cov
 ```
+
+You don't need a Raspberry Pi to build Zonk or run its tests. To build the program for one, install the `gcc-aarch64-linux-gnu` package and run `just build-pi`.
+
+## Make a change
+
+1. Start a branch from `dev`.
+2. Make one change per pull request, with its tests.
+3. Run the checks below.
+4. Open your pull request into `dev`, not `main`. Say what changed, why, and how you tested it.
+
+GitHub runs the same checks, builds the program for the Raspberry Pi, and makes sure every commit is signed off. `dev` goes into `main` when a release is ready.
 
 ## Check your change
 
@@ -20,12 +33,42 @@ just test-doc
 just deny
 ```
 
-Start your branch from `dev` and open your pull request into `dev`. GitHub runs the same checks on it, builds the program for the Raspberry Pi, and makes sure every commit is signed off.
+## Tests
 
-- Add tests for new behavior and for bugs you fix.
-- Keep user-facing words short and kind. [brand/README.md](brand/README.md) explains how Zonk talks.
-- Use dependencies from crates.io only.
-- Never commit passwords, keys or private network addresses.
+- Every feature, block, error message and bug fix comes with tests in the same pull request.
+- For a bug, write a test that fails first, then fix it.
+- Test the normal case, the edges and the failures.
+- Tests must pass without a Raspberry Pi. Keep logic apart from the code that touches the pins.
+- If you changed a driver, try it on a real Pi with `zonk test` and say what you saw. If you couldn't, say so.
+- We're working toward tests that run 90% of the lines. `just coverage` shows what's missing. Don't add empty tests to raise the number.
+- Don't delete, skip or loosen a test to make the checks pass.
+
+## Code
+
+- Choose clear names, and give each function and type one job.
+- Don't use `unwrap`, `expect`, `panic!` or indexing that can fail outside tests. Return a `ZonkError` instead.
+- Don't ignore an error. Handle it, log it or pass it on.
+- `unsafe` code isn't allowed. If hardware can't work without it, open an issue first.
+- Fix what `just lint` reports. If it's wrong, use `#[expect(..., reason = "...")]` on the smallest piece of code.
+- Delete code that nothing uses.
+- Give public items a short doc comment. Other comments explain why, not what.
+- Use dependencies from crates.io only, and add one only when it saves real work.
+- Zonk has no Node, npm or JavaScript build step, and it must work without internet. Don't edit the files in `web/vendor/`.
+
+## Words, colors and pictures
+
+Read [brand/README.md](brand/README.md) before changing anything people see. The main rules:
+
+- Error messages say what happened, then what to try, in words a 10 year old can read. Never blame the reader. Technical detail goes in the log.
+- Use sentence case and no emoji.
+- Never rely on color alone, and make everything people tap at least 44 pixels.
+- Don't use the logos or colors of Seeed, Scratch or Raspberry Pi.
+
+## Keep private things out
+
+Everything here is public, including old commits. Never commit passwords, keys, private network addresses, or anything about a student or a school. Check screenshots and logs too.
+
+If you find a security problem, don't open a public issue. [Report it privately](https://github.com/optechadam/Zonk/security/advisories/new) instead.
 
 ## Sign off your commits
 
@@ -34,3 +77,9 @@ Every commit needs a sign-off, which says you agree to the [Developer Certificat
 ```sh
 git commit -s
 ```
+
+The sign-off uses the name and email address from your git settings, and both become public. You can use your GitHub username and the [private email address GitHub gives you](https://docs.github.com/en/account-and-profile/setting-up-and-managing-your-personal-account-on-github/managing-email-preferences/setting-your-commit-email-address).
+
+## License
+
+Code you contribute is under the [GNU AGPL, version 3 or later](LICENSE). Lessons and guides are under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
