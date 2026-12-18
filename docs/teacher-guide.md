@@ -62,11 +62,32 @@ Zonk works like Scratch wherever it can. There are no sprites or stage; the part
 
 | In Zonk | In Scratch |
 |---|---|
-| Variables go back to 0 each time a project starts | Variables keep their last value |
+| Variables go back to 0, an empty string or false each time a project starts | Variables keep their last value |
 | Dividing by zero stops that stack with a message | The answer is "Infinity" |
 | Only stacks with an event block on top can run | Clicking any block runs it |
 | A project keeps running after the page is closed | Closing the page stops it |
 | "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
+| Every value has a type: number, string or boolean | Values change type without a word |
+| Strings are compared exactly, so capitals count | Comparing ignores capitals |
+
+### Why Zonk has types
+
+In Scratch, `"hello" + 1` gives 1, because text that isn't a number quietly counts as 0. A mistake gives a wrong answer instead of a message, and students never see why.
+
+In Zonk every value has a type that never changes, and each type has its own block shape: round for numbers, square for strings and pointed for booleans. A block only fits a space of its own shape, so most of these mistakes can't be built. Dropping a block where it doesn't fit says why. Turning one type into another always takes a block, such as "as a string" or "as a number", so students see it happen.
+
+These are the real names and the real idea. Python, JavaScript, Java and nearly every other language have numbers, strings and booleans, and students who learn with types find untyped languages easy later.
+
+A good order to teach it in:
+
+1. Shapes first, without the word type: "Round blocks are numbers. They only fit in round holes."
+2. Then the names: number, string and boolean, and what each holds.
+3. Then turning one into another. The user guide has a doorbell that writes "Pressed 3 times" by joining a string and a number.
+4. Then a "find the mistake" activity: blocks that don't fit, and the message that says why.
+
+Two things may surprise students. `"Yes" = "yes"` is false; "in lowercase" fixes it. And `0.1 + 0.2` written as a string is `"0.30000000000000004"`, because computers store most decimals as a number very close to them. That's a real lesson, and "format" rounds it. [types.md](types.md) has the full design.
+
+Projects made before Zonk had types still open. A block that no longer fits is moved beside its old place with a note, and the project runs again once the empty spaces are filled.
 
 ## Lesson ideas
 

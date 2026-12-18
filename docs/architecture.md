@@ -57,6 +57,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now | GPIO, the web |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
 | `zonk` | Startup, settings, command line | |
+| `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
 
 A crate is created at the milestone that needs it. Editor files live in `web/`, Blockly in `web/vendor/blockly/` and built-in modules in `modules/`. All are embedded in the program.
 
@@ -84,8 +85,9 @@ Pressing ZONK! sends Blockly's saved JSON. Rust compiles it to a flat list of in
 2. Parse, then flatten.
 3. Keep only stacks that start with an event block. Loose blocks are ignored and disabled blocks are skipped.
 4. Check every block type, field and input. A missing or `null` number is an error on that block.
-5. Check sockets: each exists, suits its module, and is used by only one module in the project.
-6. If nothing can start, say "Add a 'when started' block so I know where to begin."
+5. Check types: each input gets a value of the type it takes, and each variable holds only its own type. A mistake is an error on the block that doesn't fit.
+6. Check sockets: each exists, suits its module, and is used by only one module in the project.
+7. If nothing can start, say "Add a 'when started' block so I know where to begin."
 
 Each instruction keeps its Blockly block ID for highlighting and errors.
 
@@ -93,7 +95,7 @@ Each instruction keeps its Blockly block ID for highlighting and errors.
 
 ### Values
 
-A value is a number (`f64`), text or true/false. Conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
+A value is a number (`f64`), a string or a boolean, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string or false. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
 
 ### Scheduling
 
@@ -487,7 +489,9 @@ Live updates are combined and sent at most 10 times a second.
 - An import map points `blockly/core` at a small file that re-exports `Theme` and `Themes` from the prebuilt Blockly, so `brand/blockly-theme.js` is used as it is.
 - Blockly starts only after Rubik has loaded, because it measures words once.
 - Blockly's `media` option points at our copy. Its default is a Google address.
-- Block definitions come from `/api/blocks`. JavaScript adds only what Blockly can't take as data: "New message", "New variable", placeholder blocks, the tune grid and the Morse buttons. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
+- Block definitions come from `/api/blocks`, each with the type it gives and the types its inputs take, as Blockly connection checks. JavaScript adds only what Blockly can't take as data: "New message", "New variable" with its type, placeholder blocks, the tune grid and the Morse buttons.
+- **Types.** A small renderer based on zelos gives strings square ends; zelos already makes numbers round and booleans six-sided. A connection checker remembers why a block was refused, so dropping it near a space it doesn't fit says why. A variable's get and set blocks take the shape of the variable's type, and a compare block's other side follows the first.
+- **Old projects.** Before an older project opens, `upgrade.js` gives untyped variables the number type and takes out each block that no longer fits. The block goes beside its old place with a note, and its space is left empty. The damage check compares against the upgraded project. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
 
 **Undo, copy and paste.** Tested in the pinned Blockly: undo, redo, copy, cut, paste, duplicate and delete all work from the keyboard, and undo goes back up to 1,024 steps. The editor adds:
 

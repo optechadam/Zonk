@@ -25,8 +25,19 @@ Status: second draft, revised after an adversarial review.
 | Math | remainder of [ ] ÷ [ ] | mod (**added**) |
 | Math | round [ ] | same (**added**) |
 | Math | random number from [1] to [10] | pick random |
-| Math | < = > | same |
-| Math | and, or, not | same |
+| Math | [number] as a string | none (**added**) |
+| Math | format [2.675] with [2] decimal places | none (**added**) |
+| Math, under "Strings" | [string] + [string] | join |
+| Math, under "Strings" | [string] × [number] | none (**added**) |
+| Math, under "Strings" | [string] contains [string] | same |
+| Math, under "Strings" | length of [string] | same |
+| Math, under "Strings" | [string] in lowercase | none (**added**) |
+| Math, under "Strings" | [string] as a number | none (**added**) |
+| Math, under "Strings" | is [string] a number? | none (**added**) |
+| Logic | true, false | none (**added**) |
+| Logic | < = ≠ > | < = > ("≠" **added**) |
+| Logic | and, or, not | same |
+| Logic | [boolean] as a string | none (**added**) |
 | Variables | set, change, read | same |
 | Variables | write [ ] in the log | say (**added**) |
 | Sensors | timer, reset timer | same (**added**) |
@@ -42,6 +53,8 @@ Status: second draft, revised after an adversarial review.
 | Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "Write in the log" lets kids see what their code was doing, even when no one was watching.
+
+Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 
 Every hardware block has a dropdown for the socket it is plugged into.
 
@@ -92,7 +105,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 | Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |
 | LED ring | set one light, set all, turn off | The LED chain driver |
 | LCD screen | show [text] on line [1], clear screen, set screen color | The LCD driver |
-| Text, alongside the LCD | join [ ] [ ] | Nothing new. Shows "Distance: 42" on the screen |
+| Text, alongside the LCD | [string] + [string], [number] as a string | Built already. Shows "Distance: 42" on the screen |
 | Thermal camera | hottest, coldest and middle temperature | Its own driver. Later |
 
 ## Later, without sprites
@@ -103,7 +116,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 | Web requests: get [web address], [name] from the web answer, send [value] to [web address] | Planned for a later revision. Needs internet and a teacher's list of allowed websites. |
 | Custom blocks: name a group of blocks, such as "police siren" or "blink [5] times", and use it like any other | A future feature. They save copying a stack and teach breaking a problem into parts. The engine's call stack is designed for them. |
 | Lists | Need an editor for their contents. |
-| letter of, length, contains | Little use at first, even with a screen. |
+| letter of | Little use at first, even with a screen. |
 | abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
 | ask and answer, key pressed, mouse | Need a browser, so they can't work in a project that starts with the Pi. |
 | Current time and date | The Pi 4 has no clock battery, so the time is wrong without internet. |
@@ -130,12 +143,17 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | "when started" or "when I receive" fires while its script is running | The script restarts from the top |
 | A button or distance event fires while its script is running | Ignored |
 | "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
-| A project starts | **Differs.** Every variable is 0, so a project behaves the same each time. Scratch keeps the old values |
+| A project starts | **Differs.** Every number variable is 0, every string is empty and every boolean is false, so a project behaves the same each time. Scratch keeps the old values |
 | A script starts again while the project is running | Variables keep their values |
 | One script stops because of a problem | The others keep going, and the block with the problem is marked |
 | A button is already held down when the project starts | Doesn't fire until it is released and pressed again |
-| Text used as a number | Counts as 0 if it isn't a number |
-| Comparing | As numbers if both sides are numbers, otherwise as text, ignoring capitals |
+| A value of the wrong type | **Differs.** It doesn't fit, so it can't be built. Scratch changes it without a word |
+| A string used as a number | **Differs.** Only "as a number" does it, and a string that isn't a number stops the script with a message. Scratch counts it as 0 |
+| Comparing | **Differs.** Both sides have the same type. Strings are compared exactly, so capitals count, and < and > put them in the order of their letters' codes, as Python does: every capital comes before every small letter. Scratch ignores capitals |
+| < or > with booleans | Not allowed. = and ≠ work |
+| A number written as a string | The way Python writes it: `3`, `2.5`, `0.30000000000000004`, `1e+16`. "format" sets the decimal places |
+| format | Rounds halves away from zero, as taught in school, so 2.675 to 2 places is "2.68" |
+| A string × a fraction | Rounded down. 0 or less gives an empty string |
 | Random between two whole numbers | A whole number, both ends included |
 | Remainder | Takes the sign of the divisor, as in Scratch |
 | repeat with a fraction | Rounded |
@@ -163,3 +181,6 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Morse text | 200 characters |
 | Distance to compare with | 0 to 350 cm, or the same in inches |
 | Log text | 200 characters |
+| Decimal places in "format" | 0 to 10 |
+
+One limit stops the script instead: a string longer than 10,000 letters, such as `"ha" × 1000000000`, stops it with a message, so it can't fill the Pi's memory.
