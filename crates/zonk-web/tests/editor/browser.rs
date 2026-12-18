@@ -39,7 +39,15 @@ impl Browser {
 
     /// The same, for someone who uses dark mode.
     pub fn logged_in_with(dark: bool) -> Self {
-        let browser = Self::open(Access::Code("rocket".into()), dark);
+        Self::logged_in_as(Self::open(Access::Code("rocket".into()), dark))
+    }
+
+    /// The same, for someone whose computer is set to reduce motion.
+    pub fn logged_in_calm() -> Self {
+        Self::logged_in_as(Self::open_with(Access::Code("rocket".into()), false, true))
+    }
+
+    fn logged_in_as(browser: Self) -> Self {
         browser.wait_for("return !!document.querySelector('#code')");
         browser.type_in("#code", "rocket\u{e007}");
         browser.wait_for("return document.querySelector('#projects')?.disabled === false");
@@ -47,6 +55,10 @@ impl Browser {
     }
 
     pub fn open(access: Access, dark: bool) -> Self {
+        Self::open_with(access, dark, false)
+    }
+
+    fn open_with(access: Access, dark: bool, calm: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
@@ -73,6 +85,7 @@ impl Browser {
                 "prefs": {
                     "devtools.console.stdout.content": true,
                     "layout.css.prefers-color-scheme.content-override": i32::from(!dark),
+                    "ui.prefersReducedMotion": i32::from(calm),
                 } },
             "timeouts": { "script": 20_000, "pageLoad": 20_000 },
         } } });
@@ -165,11 +178,15 @@ impl Browser {
         self.post(&format!("/element/{element}/click"), &json!({}));
     }
 
-    /// Clicks the newest button with these words on it.
+    /// Clicks the newest button with these words on it. A menu item's words leave out its
+    /// shortcut key.
     pub fn press(&self, words: &str) {
         let mark = format!(
-            "const found = [...document.querySelectorAll('button, .blocklyMenuItem')]
-                .filter((button) => button.textContent.trim() === {} && !button.disabled).at(-1);
+            "const words = (button) =>
+                 (button.querySelector('.blocklyShortcutContainer > span:first-child') ?? button)
+                     .textContent.trim();
+             const found = [...document.querySelectorAll('button, .blocklyMenuItem')]
+                .filter((button) => words(button) === {} && !button.disabled).at(-1);
              document.querySelector('[data-press]')?.removeAttribute('data-press');
              found?.setAttribute('data-press', '');
              return !!found;",
@@ -211,6 +228,17 @@ impl Browser {
             at(middle, 100),
             at(to, 100),
             { "type": "pointerUp", "button": 0 },
+        ]);
+        let mouse = json!({ "type": "pointer", "id": "mouse", "actions": steps });
+        self.post("/actions", &json!({ "actions": [mouse] }));
+    }
+
+    /// Clicks the right mouse button at a place in the window.
+    pub fn right_click_at(&self, (x, y): (i64, i64)) {
+        let steps = json!([
+            { "type": "pointerMove", "x": x, "y": y, "duration": 0 },
+            { "type": "pointerDown", "button": 2 },
+            { "type": "pointerUp", "button": 2 },
         ]);
         let mouse = json!({ "type": "pointer", "id": "mouse", "actions": steps });
         self.post("/actions", &json!({ "actions": [mouse] }));

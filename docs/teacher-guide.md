@@ -110,6 +110,8 @@ Each one builds on the last. Times are up to you and your group.
 
 **Predict, run, explain.** Before students press ZONK!, ask what they think will happen. Afterward, ask what really happened and why.
 
+**Breakpoints and stepping** are what programmers use in real tools such as Visual Studio Code. Students can try them from the first loop: put a breakpoint inside the loop and watch a counter go up with each round.
+
 **Measure in cm or inches.** The distance blocks do both, so use whichever fits your math lessons. Comparing the sensor with a ruler makes a good activity on measuring and error.
 
 ## Helping a student who is stuck
@@ -118,6 +120,7 @@ Each one builds on the last. Times are up to you and your group.
 2. Compare the socket name on the block with the one the part is plugged into. This is a good first thing to check.
 3. Look at the log together. It shows when the project started and stopped, and any problems. **Keep a copy** saves it as a file.
 4. Ask them to test one small piece by itself.
+5. Open the **Debugger** and add a breakpoint where things seem to go wrong. Press **Step** and ask them to say what each block will do before it runs. Seeing a variable change, or not change, often shows the mistake.
 
 The **Status** button opens a page that shows every project running on that Pi and the sockets each one uses. You can stop them there. It also lists anything you need to fix, such as a mistake in a settings file.
 

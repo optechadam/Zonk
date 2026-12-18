@@ -119,6 +119,12 @@ pub(crate) struct World {
     pub(crate) reports: Vec<Report>,
     /// Which steps were taken since someone last asked.
     pub(crate) taken: Vec<bool>,
+    /// Whether scripts wait before each block until they are told to do it.
+    pub(crate) stepping: bool,
+    /// The blocks to pause before, even when not going step by step.
+    pub(crate) breakpoints: BTreeSet<String>,
+    /// In slow motion, how long each stack waits before each block in it.
+    pub(crate) slow: Option<Duration>,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -141,6 +147,9 @@ impl World {
             random: Random::new(seed),
             reports: Vec::new(),
             taken: vec![false; steps],
+            stepping: false,
+            breakpoints: BTreeSet::new(),
+            slow: None,
             on: BTreeMap::new(),
             uses: 0,
             lines: Allowance::new(LINES_PER_SECOND),
@@ -167,6 +176,15 @@ impl World {
         let into = self.now.as_nanos() % TICK.as_nanos();
         let into = Duration::from_nanos(u64::try_from(into).unwrap_or(0));
         self.now.saturating_sub(into).saturating_add(TICK)
+    }
+
+    /// Starts the limits again. Time stands still between blocks when going step by step, so they
+    /// would never do that by themselves.
+    pub(crate) fn renew_limits(&mut self) {
+        self.steps_left = STEPS_PER_TICK;
+        self.lines = Allowance::new(LINES_PER_SECOND);
+        self.prints = Allowance::new(PRINTS_PER_SECOND);
+        self.problems.clear();
     }
 
     pub(crate) const fn spend(&mut self, steps: u32) {

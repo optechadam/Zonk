@@ -18,7 +18,7 @@ const DRAWERS: [&str; 10] = [
 ];
 
 /// Works out how well one color shows on another. 3 is the least for big, heavy letters.
-const CONTRAST: &str = r#"
+pub const CONTRAST: &str = r#"
     const shine = (color) => {
         const parts = color.match(/[\d.]+/g).slice(0, 3).map((part) => {
             const share = part / 255;
@@ -156,6 +156,41 @@ fn words_can_be_read_in_dark_mode() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_keep_open_switch_never_covers_a_drawer() {
+    // The drawers' list, the switch, and the list scrolled to its end.
+    const PLACES: &str = "
+        const list = document.querySelector('.blocklyToolbox');
+        const switchTop = document.querySelector('#keep-open').getBoundingClientRect().top;
+        list.scrollTop = list.scrollHeight;
+        const last = [...list.querySelectorAll('.blocklyToolboxCategory')].at(-1);
+        return {
+            list: list.getBoundingClientRect().bottom - switchTop,
+            last: last.getBoundingClientRect().bottom - switchTop,
+            scrolls: list.scrollHeight > list.clientHeight,
+        };";
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let id = browser.open_project("Short", &started(&[light("light", "on")]));
+        // A tall console leaves little room for the blocks, as on a small laptop screen.
+        browser.run(
+            "localStorage.setItem('zonk-console-open', 'true');
+             localStorage.setItem('zonk-console-size', '400');",
+        );
+        browser.reopen(&id);
+        browser.wait_for("return !document.querySelector('#console-panel').hidden");
+        let places = browser.run(PLACES);
+        browser.take_picture(&format!(
+            "short-drawers-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        assert_eq!(places["scrolls"], json!(true), "{places}");
+        assert!(places["list"].as_f64().unwrap() <= 0.5, "{places}");
+        assert!(places["last"].as_f64().unwrap() <= 0.5, "{places}");
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn everything_is_big_enough_to_tap() {
     const TOO_SMALL: &str = "
         return [...document.querySelectorAll('button, a.z-btn, input, summary, .blocklyToolboxCategory')]
@@ -194,4 +229,30 @@ fn everything_is_big_enough_to_tap() {
     browser.wait_for_words("Nothing is running.");
     browser.take_picture("status");
     assert_eq!(browser.run(TOO_SMALL), json!([]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn undo_and_redo_are_bendy_arrows_that_still_say_their_names() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Arrows", &started(&[light("light", "on")]));
+        // Each shows an arrow. Its words are still there for screen readers, but take no room.
+        let buttons = browser.run(
+            "return ['undo', 'redo'].map((id) => {
+                 const button = document.querySelector('#' + id);
+                 const box = button.querySelector('.z-unseen')?.getBoundingClientRect();
+                 return [button.textContent.trim(), button.title, !!button.querySelector('svg'),
+                         !!box && box.width <= 1 && box.height <= 1];
+             });",
+        );
+        assert_eq!(
+            buttons,
+            json!([["Undo", "Undo", true, true], ["Redo", "Redo", true, true]])
+        );
+        browser.take_picture(&format!(
+            "undo-redo-{}",
+            if dark { "dark" } else { "light" }
+        ));
+    }
 }

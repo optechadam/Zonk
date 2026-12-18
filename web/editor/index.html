@@ -21,8 +21,12 @@
   </button>
   <span id="saved" role="status"></span>
   <span class="gap"></span>
-  <button type="button" class="z-btn z-plain needs-project" id="undo" disabled>Undo</button>
-  <button type="button" class="z-btn z-plain needs-project" id="redo" disabled>Redo</button>
+  <button type="button" class="z-btn z-plain z-icon needs-project" id="undo" title="Undo" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4L3 9l5 5"/><path d="M3 9h11.5a5.5 5.5 0 0 1 0 11H10"/></svg><span class="z-unseen">Undo</span>
+  </button>
+  <button type="button" class="z-btn z-plain z-icon needs-project" id="redo" title="Redo" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4l5 5-5 5"/><path d="M21 9H9.5a5.5 5.5 0 0 0 0 11H14"/></svg><span class="z-unseen">Redo</span>
+  </button>
   <button type="button" class="z-btn z-plain needs-project" id="checkpoints" disabled>Checkpoints</button>
   <button type="button" class="z-btn z-plain needs-project" id="log" disabled>Log</button>
   <button type="button" class="z-btn z-stop" id="stop" disabled>
@@ -49,6 +53,7 @@
   <div id="readings" aria-label="What your sensors say"></div>
   <span class="gap"></span>
   <span id="state" role="status"></span>
+  <button type="button" class="z-btn z-plain needs-project" id="debugger" disabled>Debugger</button>
   <button type="button" class="z-btn z-plain needs-project" id="console" disabled>Console</button>
   <a class="z-btn z-plain" href="/status">Status</a>
 </footer>

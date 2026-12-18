@@ -55,6 +55,7 @@ Blocks are grouped by what they do, not by which wire they use. There are ten ca
 - A device block shows its socket in a white badge (`socket`) with the name printed on the board: `D5`, `A0`, `I2C`, `UART`. Kids learn the buses from the badge, not from color.
 - Under the hood blocks live in their own drawer, closed until a teacher or a kid turns it on. They share one gunmetal color. Each says its bus first in words: "i2c read", "uart send", "pin write".
 - `cat-math` and `cat-hood` are close in lightness. They are never in the same drawer, so keep it that way.
+- In slow motion, every block but the ones running rests in `block-resting`, a warm gray, and keeps its own words: both `on-bright` and `on-deep` read on it. It is never a block's own color, and the running block keeps its outline, so color isn't the only sign.
 
 ## Type
 

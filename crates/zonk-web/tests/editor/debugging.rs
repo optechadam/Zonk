@@ -1,0 +1,488 @@
+//! The debugger on the right of the blocks: breakpoints from a block's menu, Pause, Step and
+//! Continue, and what the variables hold.
+
+use serde_json::{Value as Json, json};
+
+use crate::{browser::Browser, light, number, started, wait};
+
+/// A project whose variable "count" starts the stack: set it, then these blocks.
+fn with_count(set_to: f64, below: &[Json]) -> Json {
+    let set = json!({
+        "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "c" } },
+        "inputs": { "VALUE": number("set-value", set_to) },
+    });
+    let mut project = started(&[[set].as_slice(), below].concat());
+    project["variables"] = json!([{ "id": "c", "name": "count", "type": "Number" }]);
+    project
+}
+
+/// Waits until the block the project does next is marked.
+fn paused_on(browser: &Browser, id: &str) {
+    browser.wait_for(&format!(
+        "return document.querySelector('.zonk-paused')?.dataset.id === {};",
+        json!(id)
+    ));
+}
+
+fn panel_says(browser: &Browser, words: &str) {
+    browser.wait_for(&format!(
+        "const panel = document.querySelector('#debugger-panel');
+         return !panel.hidden && panel.textContent.includes({});",
+        json!(words)
+    ));
+}
+
+/// Opens a block's menu, as a right-click does.
+pub(crate) fn right_click(browser: &Browser, id: &str) {
+    browser.run(&format!(
+        "const block = Blockly.getMainWorkspace().getBlockById({});
+         const box = block.pathObject.svgPath.getBoundingClientRect();
+         block.showContextMenu(new PointerEvent('contextmenu',
+             {{ bubbles: true, clientX: box.left + 10, clientY: box.top + 20, button: 2 }}));",
+        json!(id)
+    ));
+}
+
+/// Whether a block's menu has "Add breakpoint". Closes the menu.
+fn offers_breakpoint(browser: &Browser, id: &str) -> bool {
+    right_click(browser, id);
+    browser.wait_for("return !!document.querySelector('.blocklyMenu');");
+    let offered = browser.run(
+        "return [...document.querySelectorAll('.blocklyMenuItem')].some((item) => item.checkVisibility() && item.textContent.trim() === 'Add breakpoint');",
+    );
+    browser.keys("\u{e00c}");
+    browser.wait_for("return !document.querySelector('.blocklyMenu')?.checkVisibility();");
+    offered.as_bool().unwrap()
+}
+
+/// Checks that each entry of a list in the debugger has the list's width to itself for its words,
+/// with its buttons under them, so long words don't wrap into a narrow column.
+fn entries_are_stacked(browser: &Browser, list: &str, count: usize) {
+    let marks = browser.run(&format!(
+        "return [...document.querySelectorAll('#debugger-panel {list} li:not(.is-empty)')].map((mark) => {{
+             const words = mark.querySelector('.item').getBoundingClientRect();
+             const whole = mark.getBoundingClientRect();
+             const under = [...mark.querySelectorAll('button')]
+                 .every((button) => button.getBoundingClientRect().top >= words.bottom);
+             return [mark.querySelector('.item').textContent, under, whole.width - words.width < 1];
+         }});"
+    ));
+    let marks = marks.as_array().unwrap();
+    assert_eq!(marks.len(), count, "{marks:?}");
+    for mark in marks {
+        assert_eq!((&mark[1], &mark[2]), (&json!(true), &json!(true)), "{mark}");
+    }
+}
+
+fn signs(browser: &Browser) -> i64 {
+    browser
+        .run("return document.querySelectorAll('.zonk-breakpoint-sign').length;")
+        .as_i64()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project(
+        "Lights",
+        &with_count(7.0, &[light("first", "on"), light("second", "off")]),
+    );
+    right_click(&browser, "first");
+    browser.press("Add breakpoint");
+    assert_eq!(signs(&browser), 1);
+    // Breakpoints stay in this browser. The project doesn't change.
+    assert!(!browser.saved_text(&id).contains("breakpoint"));
+    browser.click("#run");
+    panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+    paused_on(&browser, "first");
+    panel_says(&browser, "count number7");
+    assert!(
+        browser.board.told().is_empty(),
+        "it paused before the light"
+    );
+    browser.wait_for("return !!document.querySelector('.zonk-paused');");
+    browser.wait_for_words("Paused");
+    browser.take_picture("debugger-light");
+    browser.press("Step");
+    browser.until("the light is on", || browser.board.told() == ["D16 on"]);
+    paused_on(&browser, "second");
+    browser.press("Continue");
+    panel_says(&browser, "Not running.");
+    browser.wait_for("return !document.querySelector('.zonk-paused');");
+    // The sign on the block takes the breakpoint away too.
+    browser.press("Remove");
+    assert_eq!(signs(&browser), 0);
+    panel_says(&browser, "None. Right-click a block");
+    // It comes back when the project opens again.
+    right_click(&browser, "second");
+    browser.press("Add breakpoint");
+    browser.reopen(&id);
+    browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 1;");
+    panel_says(&browser, "turn button light D16 off");
+    right_click(&browser, "set");
+    browser.press("Add breakpoint");
+    panel_says(&browser, "set count to");
+    entries_are_stacked(&browser, ".debug-marks", 2);
+    browser.run("const body = document.querySelector('#debugger-panel .debug-body'); body.scrollTop = body.scrollHeight;");
+    browser.take_picture("debugger-breakpoints");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
+    let browser = Browser::logged_in_with(true);
+    let forever = json!({
+        "type": "zonk_forever", "id": "loop", "inputs": { "DO": { "block": {
+            "type": "math_change", "id": "change", "fields": { "VAR": { "id": "c" } },
+            "inputs": { "DELTA": number("by", 1.0) },
+            "next": { "block": wait("wait", 0.1) },
+        } } },
+    });
+    browser.open_project("Counter", &with_count(0.0, &[forever]));
+    browser.click("#debugger");
+    panel_says(&browser, "Not running. Press Step");
+    browser.press("Step");
+    paused_on(&browser, "set");
+    browser.press("Step");
+    paused_on(&browser, "loop");
+    browser.press("Step");
+    paused_on(&browser, "change");
+    panel_says(&browser, "Blockswhen started");
+    entries_are_stacked(&browser, ".debug-now", 1);
+    browser.press("Continue");
+    panel_says(&browser, "Running.");
+    browser.wait_for(
+        "return [...document.querySelectorAll('.debug-variables dd')].some((value) => Number(value.textContent) >= 3);",
+    );
+    browser.press("Pause");
+    panel_says(&browser, "Paused before");
+    // A loop is described by its own words, not by everything inside it.
+    browser.press("Continue");
+    right_click(&browser, "loop");
+    browser.press("Add breakpoint");
+    panel_says(&browser, "Stopped at a breakpoint. Paused before: forever");
+    assert_eq!(
+        browser.run("return document.querySelector('.debug-state').textContent;"),
+        json!("Stopped at a breakpoint. Paused before: forever")
+    );
+    browser.take_picture("debugger-dark");
+    // Closing the debugger doesn't stop the project, and Stop works while it is paused.
+    browser.click("#debugger");
+    browser.wait_for("return document.querySelector('#debugger-panel').hidden;");
+    browser.click("#stop");
+    browser.wait_for_words("Stopped.");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_event_block_or_a_value_block_can_be_a_breakpoint() {
+    let browser = Browser::logged_in();
+    let sum = json!({
+        "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+        "inputs": { "A": number("two", 2.0), "B": number("three", 3.0) },
+    });
+    let set = json!({
+        "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "c" } },
+        "inputs": { "VALUE": { "block": sum } },
+    });
+    let mut project = started(&[set, light("first", "off")]);
+    project["variables"] = json!([{ "id": "c", "name": "count", "type": "Number" }]);
+    browser.open_project("Sum", &project);
+    assert!(offers_breakpoint(&browser, "top"));
+    right_click(&browser, "top");
+    browser.press("Add breakpoint");
+    // The number that fills a slot isn't a block of its own. Right-clicking it opens the menu of
+    // the block it is in, so the breakpoint goes there.
+    let two = browser.run(
+        "const box = Blockly.getMainWorkspace().getBlockById('two').pathObject.svgPath.getBoundingClientRect();
+         return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
+    );
+    browser.right_click_at((two[0].as_i64().unwrap(), two[1].as_i64().unwrap()));
+    browser.press("Add breakpoint");
+    assert_eq!(signs(&browser), 2);
+    let marked = browser.run(
+        "return ['top', 'sum', 'two'].filter((id) =>
+            Blockly.getMainWorkspace().getBlockById(id).getIcon('zonk_breakpoint'));",
+    );
+    assert_eq!(marked, json!(["top", "sum"]));
+    browser.take_picture("breakpoints-event-and-value");
+    browser.click("#run");
+    // The event block holds its stack before anything under it runs.
+    panel_says(
+        &browser,
+        "Stopped at a breakpoint. Paused before: when started",
+    );
+    paused_on(&browser, "top");
+    browser.press("Continue");
+    // The value block holds it before it is worked out, so count hasn't changed yet.
+    paused_on(&browser, "sum");
+    panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+    panel_says(&browser, "count number0");
+    browser.press("Continue");
+    browser.until("the light is off", || {
+        browser
+            .board
+            .told()
+            .first()
+            .is_some_and(|first| first == "D16 off")
+    });
+    panel_says(&browser, "Not running.");
+}
+
+/// The fill of a block's own shape, as the page shows it.
+fn fill(browser: &Browser, id: &str) -> String {
+    browser
+        .run(&format!(
+            "return getComputedStyle(Blockly.getMainWorkspace().getBlockById({}).pathObject.svgPath).fill;",
+            json!(id)
+        ))
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+const RESTING: &str = "rgb(138, 127, 99)";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn slow_motion_grays_every_block_but_the_one_running() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let sum = json!({
+            "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+            "inputs": { "A": number("two", 0.2), "B": number("three", 0.3) },
+        });
+        let wait = json!({
+            "type": "zonk_wait", "id": "wait", "inputs": { "SECONDS": { "block": sum } },
+        });
+        browser.open_project("Slow", &started(&[wait, light("first", "on")]));
+        let colored = fill(&browser, "first");
+        browser.click("#debugger");
+        panel_says(&browser, "Slow motion");
+        browser.click("#debugger-panel .slow-motion .switch");
+        browser.run(
+            "const speed = document.querySelector('#slow-speed');
+             speed.value = '2';
+             speed.dispatchEvent(new Event('input'));
+             speed.dispatchEvent(new Event('change'));",
+        );
+        panel_says(&browser, "Wait before each block: 2.0 seconds");
+        browser.click("#run");
+        browser.wait_for(
+            "return document.querySelector('.injectionDiv').classList.contains('zonk-slow');",
+        );
+        // The wait is next, so it and the sum inside it keep their colors. The rest are gray.
+        browser.wait_for(
+            "const lit = (id) => Blockly.getMainWorkspace().getBlockById(id).getSvgRoot().classList.contains('zonk-lit');
+             return lit('wait') && lit('sum') && !lit('first') && !lit('top');",
+        );
+        assert_eq!(fill(&browser, "first"), RESTING);
+        assert_eq!(fill(&browser, "top"), RESTING);
+        assert_ne!(fill(&browser, "wait"), RESTING);
+        assert_ne!(fill(&browser, "sum"), RESTING);
+        assert!(
+            browser.board.told().is_empty(),
+            "it waits before each block"
+        );
+        // Words still read on gray: big, heavy words need 3 to 1.
+        let hard = browser.run(&format!(
+            "{}
+             const gray = 'rgb(138, 127, 99)';
+             return [...document.querySelectorAll('.blocklySvg .blocklyDraggable:not(.zonk-lit) > .blocklyText')]
+                 .filter((words) => contrast(getComputedStyle(words).fill, gray) < 3)
+                 .map((words) => words.textContent);",
+            crate::looks::CONTRAST
+        ));
+        assert_eq!(hard, json!([]));
+        browser.take_picture(&format!(
+            "slow-motion-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        // Once the light is next, the wait leaves a trail: it fades back to gray, slowly.
+        browser.wait_for(
+            "const lit = (id) => Blockly.getMainWorkspace().getBlockById(id).getSvgRoot().classList.contains('zonk-lit');
+             return lit('first') && !lit('wait');",
+        );
+        let trail = browser.run(
+            "const wait = Blockly.getMainWorkspace().getBlockById('wait');
+             return [wait.getSvgRoot().classList.contains('zonk-fading'),
+                     getComputedStyle(wait.pathObject.svgPath).transitionDuration];",
+        );
+        // Three blocks' worth of waits, 2 seconds each, for the color and the outline.
+        assert_eq!(trail, json!([true, "6s, 6s, 6s"]));
+        assert!(browser.board.told().is_empty());
+        // Going faster while it runs makes the trail fade faster too.
+        browser.run(
+            "const speed = document.querySelector('#slow-speed');
+             speed.value = '0.5';
+             speed.dispatchEvent(new Event('input'));
+             speed.dispatchEvent(new Event('change'));",
+        );
+        browser.wait_for(
+            "return getComputedStyle(Blockly.getMainWorkspace().getBlockById('wait').pathObject.svgPath)
+                 .transitionDuration === '1.5s, 1.5s, 1.5s';",
+        );
+        // Closing the debugger goes back to full speed, and every block to its color.
+        browser.click("#debugger");
+        browser.wait_for(
+            "return !document.querySelector('.injectionDiv').classList.contains('zonk-slow');",
+        );
+        browser.until("the light is on", || !browser.board.told().is_empty());
+        browser.wait_for(&format!(
+            "return getComputedStyle(Blockly.getMainWorkspace().getBlockById('first').pathObject.svgPath).fill === {};",
+            json!(colored)
+        ));
+    }
+}
+
+fn panel_width(browser: &Browser) -> f64 {
+    browser
+        .run("return document.querySelector('#debugger-panel').getBoundingClientRect().width;")
+        .as_f64()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_can_be_made_wider_scrolled_and_minimized() {
+    const LEFT: &str = "\u{e012}";
+    const HOME: &str = "\u{e011}";
+    const END: &str = "\u{e010}";
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Panel", &with_count(1.0, &[light("first", "on")]));
+    browser.click("#debugger");
+    panel_says(&browser, "Breakpoints");
+    let edge = browser.run(
+        "const edge = document.querySelector('#debugger-edge');
+         return [edge.getAttribute('role'), edge.getAttribute('aria-orientation')];",
+    );
+    assert_eq!(edge, json!(["separator", "vertical"]));
+    let started = panel_width(&browser);
+    // The arrow keys make it wider or narrower, and Home and End go to the ends.
+    browser.run("document.querySelector('#debugger-edge').focus();");
+    browser.keys(LEFT);
+    assert!((panel_width(&browser) - started - 40.0).abs() < 1.0);
+    browser.keys(HOME);
+    assert!((panel_width(&browser) - 260.0).abs() < 1.0);
+    browser.keys(END);
+    let room = browser
+        .run("return document.querySelector('.building').clientWidth;")
+        .as_f64()
+        .unwrap();
+    assert!((panel_width(&browser) - (room * 0.7).round()).abs() < 1.0);
+    // Dragging its title sideways makes it wider or narrower too.
+    browser.keys(HOME);
+    let grip = browser.run(
+        "const box = document.querySelector('#debugger-edge').getBoundingClientRect();
+         return [Math.round(box.left + 6), Math.round(box.top + box.height / 2)];",
+    );
+    let grip = (grip[0].as_i64().unwrap(), grip[1].as_i64().unwrap());
+    browser.drag(grip, (grip.0 - 100, grip.1));
+    let dragged = panel_width(&browser);
+    assert!((dragged - 360.0).abs() < 3.0, "{dragged}");
+    // The blocks get the rest of the room.
+    let blocks = browser
+        .run("return document.querySelector('#blocks').getBoundingClientRect().right;")
+        .as_f64()
+        .unwrap();
+    let panel = browser
+        .run("return document.querySelector('#debugger-panel').getBoundingClientRect().left;")
+        .as_f64()
+        .unwrap();
+    assert!((blocks - panel).abs() < 1.0);
+    // What doesn't fit scrolls, under a title that stays put.
+    let scrolled = browser.run(
+        "const body = document.querySelector('#debugger-panel .debug-body');
+         const title = document.querySelector('#debugger-title').getBoundingClientRect().top;
+         body.scrollTop = body.scrollHeight;
+         return [getComputedStyle(body).overflowY, body.scrollTop > 0,
+                 document.querySelector('#debugger-title').getBoundingClientRect().top === title];",
+    );
+    assert_eq!(scrolled, json!(["auto", true, true]));
+    // Minimized, it is a thin strip. Expanded, it has the width it had.
+    browser.press("Minimize");
+    assert!(panel_width(&browser) < 80.0);
+    assert_eq!(
+        browser
+            .run("return document.querySelector('#debugger-panel .debug-body').checkVisibility();"),
+        json!(false)
+    );
+    browser.take_picture("debugger-minimized");
+    // It stays small when the project opens again, and reaching a breakpoint opens it out.
+    right_click(&browser, "first");
+    browser.press("Add breakpoint");
+    browser.reopen(&id);
+    browser.wait_for(
+        "return document.querySelector('#debugger-panel').classList.contains('is-small');",
+    );
+    browser.click("#run");
+    paused_on(&browser, "first");
+    browser.wait_for(
+        "return !document.querySelector('#debugger-panel').classList.contains('is-small');",
+    );
+    assert!((panel_width(&browser) - dragged).abs() < 1.0);
+    browser.press("Minimize");
+    browser.press("Expand");
+    assert!((panel_width(&browser) - dragged).abs() < 1.0);
+    browser.press("Continue");
+}
+
+/// Whether the row of the variable "count" is popping, and the animations its parts are playing.
+fn count_pops(browser: &Browser) -> Json {
+    browser.run(
+        "const row = [...document.querySelectorAll('#debugger-panel .debug-variables > div')]
+             .find((row) => row.querySelector('dt').textContent.startsWith('count'));
+         return [row.querySelector('dd').textContent, row.classList.contains('is-changed'),
+                 row.getAnimations({ subtree: true }).map((played) => played.animationName).sort()];",
+    )
+}
+
+fn a_changed_value_pops(browser: &Browser, animations: &[&str]) {
+    browser.open_project(
+        "Pop",
+        &with_count(5.0, &[light("first", "on"), light("second", "off")]),
+    );
+    browser.click("#debugger");
+    browser.press("Step");
+    paused_on(browser, "set");
+    // Every variable starts at 0, which isn't a change.
+    assert_eq!(count_pops(browser), json!(["0", false, []]));
+    browser.press("Step");
+    paused_on(browser, "first");
+    assert_eq!(count_pops(browser), json!(["5", true, animations]));
+    browser.take_picture("debugger-variable-pops");
+    browser.wait_for(
+        "return !document.querySelector('#debugger-panel .debug-variables > div.is-changed');",
+    );
+    // A value that stays the same doesn't pop.
+    browser.press("Step");
+    paused_on(browser, "second");
+    assert_eq!(count_pops(browser), json!(["5", false, []]));
+    browser.press("Continue");
+    panel_says(browser, "Not running.");
+    // The next run starts again from 0, without a pop.
+    browser.press("Step");
+    paused_on(browser, "set");
+    assert_eq!(count_pops(browser), json!(["0", false, []]));
+    browser.press("Continue");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_variable_pops_in_the_debugger_when_its_value_changes() {
+    a_changed_value_pops(
+        &Browser::logged_in(),
+        &["zonk-changed", "zonk-changed-words", "zonk-pop"],
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn with_reduced_motion_a_changed_value_flashes_without_growing() {
+    a_changed_value_pops(
+        &Browser::logged_in_calm(),
+        &["zonk-changed", "zonk-changed-words"],
+    );
+}

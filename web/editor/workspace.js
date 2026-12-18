@@ -11,6 +11,8 @@ const Blockly = globalThis.Blockly;
 const CLIPBOARD = "zonk:clipboard";
 const SIZE = "zonk:size";
 const KEEP_OPEN = "zonk:keep-open";
+/** In slow motion, a trail fades over the time this many blocks take. */
+const TRAIL_BLOCKS = 3;
 const [SMALLEST, LARGEST] = [0.5, 2.5];
 /** Fields are 36 pixels high. With a finger they have to be bigger to hit. */
 const START_SCALE = matchMedia("(pointer: coarse)").matches ? 1.25 : 1;
@@ -28,6 +30,131 @@ for (const name of IN_SENTENCE_CASE) {
   const words = Blockly.Msg[name];
   Blockly.Msg[name] = words.charAt(0) + words.slice(1).toLowerCase();
 }
+
+/** The blocks a kid sees: not the numbers and words in spaces, which are part of their block. */
+const seen = (blocks) => blocks.filter((block) => !block.isShadow());
+
+const deleteWords = (count) =>
+  count === 1 ? Blockly.Msg.DELETE_BLOCK : Blockly.Msg.DELETE_X_BLOCKS.replace("%1", String(count));
+
+/**
+ * Blockly's delete items count the numbers and words in spaces as blocks of their own, so
+ * "set count to 1" said "Delete 2 blocks", and they didn't count the stack an event block takes.
+ * Count only the blocks that go, as Blockly's own delete picks them.
+ */
+function countDeletes() {
+  const registry = Blockly.ContextMenuRegistry.registry;
+  registry.getItem("blockDelete").displayText = ({ block }) => {
+    const kept = new Set(staying(block)?.getDescendants(false));
+    return deleteWords(seen(block.getDescendants(false)).filter((inside) => !kept.has(inside)).length);
+  };
+  const all = registry.getItem("workspaceDelete");
+  all.displayText = ({ workspace }) => deleteWords(goingAll(workspace).count);
+  all.callback = ({ workspace }) => {
+    workspace.cancelCurrentGesture();
+    const { stacks, count } = goingAll(workspace);
+    const go = () => {
+      Blockly.Events.setGroup(true);
+      for (const stack of stacks) stack.dispose(false, true);
+      Blockly.Events.setGroup(false);
+    };
+    if (count < 2) go();
+    else Blockly.dialog.confirm(Blockly.Msg.DELETE_ALL_BLOCKS.replace("%1", String(count)), (sure) => sure && go());
+  };
+}
+
+/**
+ * The first block under one being deleted that stays, with the blocks under it: the stack closes
+ * up over the gap. A block with nothing above it, such as an event block, keeps none, so its
+ * whole stack goes.
+ */
+function staying(block) {
+  if (!block.previousConnection) return null;
+  let next = block.getNextBlock();
+  while (next && (next.isShadow() || !next.isMovable())) next = next.getNextBlock();
+  return next;
+}
+
+/** What deleting everything takes away, as Blockly picks it: blocks that can't be deleted stay. */
+function goingAll(workspace) {
+  const deletable = (block) => (block.isDeletable() ? [block] : block.getChildren(false).flatMap(deletable));
+  const stacks = workspace.getTopBlocks(true).flatMap(deletable);
+  return { stacks, count: stacks.reduce((sum, stack) => sum + seen(stack.getDescendants(false)).length, 0) };
+}
+
+/** How big a breakpoint's sign is, in the block's own pixels. */
+const BREAKPOINT_SIZE = 22;
+/** An octagon, like a road sign that says to stop, with two bars that say "paused". */
+const BREAKPOINT_SHAPE = "M6.4 0h9.2L22 6.4v9.2L15.6 22H6.4L0 15.6V6.4z";
+const PAUSE_BARS = "M7.5 6h2.5v10H7.5zM12 6h2.5v10H12z";
+
+/** The sign on a block that is a breakpoint. It isn't saved with the project. */
+class BreakpointSign extends Blockly.icons.Icon {
+  static TYPE = new Blockly.icons.IconType("zonk_breakpoint");
+
+  constructor(block, remove) {
+    super(block);
+    this.remove = remove;
+  }
+
+  getType() {
+    return BreakpointSign.TYPE;
+  }
+
+  initView(pointerdown) {
+    if (this.svgRoot) return;
+    super.initView(pointerdown);
+    this.svgRoot.classList.add("zonk-breakpoint-sign");
+    const title = Blockly.utils.dom.createSvgElement("title", {}, this.svgRoot);
+    title.textContent = "Breakpoint: the project pauses before this block";
+    Blockly.utils.dom.createSvgElement("path", { class: "zonk-sign-back", d: BREAKPOINT_SHAPE }, this.svgRoot);
+    Blockly.utils.dom.createSvgElement("path", { class: "zonk-sign-bars", d: PAUSE_BARS }, this.svgRoot);
+  }
+
+  getSize() {
+    return new Blockly.utils.Size(BREAKPOINT_SIZE, BREAKPOINT_SIZE);
+  }
+
+  getWeight() {
+    return -10;
+  }
+
+  isShownWhenCollapsed() {
+    return true;
+  }
+
+  onClick() {
+    this.remove();
+  }
+}
+
+/** The longest description of a block, in letters. */
+const MOST_WORDS = 60;
+
+/**
+ * A block's own words and what is in its slots, without the blocks inside a loop or an "if",
+ * so "repeat 10" isn't followed by everything it repeats.
+ */
+function ownWords(block) {
+  const parts = [];
+  for (const input of block.inputList) {
+    if (input.connection?.type === Blockly.ConnectionType.NEXT_STATEMENT) break;
+    for (const field of input.fieldRow) {
+      const text = field.getText();
+      if (text) parts.push(text);
+    }
+    const inside = input.connection?.targetBlock();
+    if (inside) parts.push(inside.toString(MOST_WORDS));
+  }
+  const words = parts.join(" ");
+  return words.length > MOST_WORDS ? `${words.slice(0, MOST_WORDS - 1)}…` : words;
+}
+
+/**
+ * Any block a kid placed can be a breakpoint: an event block pauses its stack as it starts, and a
+ * value block pauses before it is worked out. Not one in a drawer, or the shadow that fills a slot.
+ */
+const canPauseAt = (block) => Boolean(block) && !block.isInFlyout && !block.isShadow();
 
 const tunes = new WeakMap();
 const tunesIn = (workspace) => tunes.get(workspace?.targetWorkspace ?? workspace) ?? [];
@@ -101,7 +228,12 @@ export class Blocks {
   #last = "";
   #loading = false;
   #busy = new Set();
+  /** The blocks that keep their colors in slow motion. */
+  #lit = new Set();
   #problems = new Map();
+  #breakpoints = new Set();
+  #paused = null;
+  #breakpointsChanged = () => {};
 
   /**
    * `changed(workspace)` is called after each real change. `openTune` opens the tune grid, and
@@ -168,6 +300,77 @@ export class Blocks {
       });
     });
     this.#useOwnClipboard();
+    this.#offerBreakpoints();
+    countDeletes();
+  }
+
+  /** Adds "Add breakpoint" to a block's menu, and forgets the breakpoints of deleted blocks. */
+  #offerBreakpoints() {
+    const registry = Blockly.ContextMenuRegistry.registry;
+    registry.register({
+      id: "zonkBreakpoint",
+      scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+      weight: 0,
+      displayText: ({ block }) => (this.#breakpoints.has(block.id) ? "Remove breakpoint" : "Add breakpoint"),
+      preconditionFn: ({ block }) => (canPauseAt(block) && block.workspace === this.#workspace ? "enabled" : "hidden"),
+      callback: ({ block }) => this.toggleBreakpoint(block.id),
+    });
+    this.#workspace.addChangeListener((event) => {
+      if (event.type !== Blockly.Events.BLOCK_DELETE || this.#loading) return;
+      const gone = event.ids.filter((id) => this.#breakpoints.has(id));
+      if (gone.length === 0) return;
+      for (const id of gone) this.#breakpoints.delete(id);
+      this.#breakpointsChanged(this.breakpoints);
+    });
+  }
+
+  /** `changed(ids)` is called when a breakpoint is added or removed here. */
+  onBreakpoints(changed) {
+    this.#breakpointsChanged = changed;
+  }
+
+  /** The blocks the project pauses before. */
+  get breakpoints() {
+    return [...this.#breakpoints];
+  }
+
+  /** Sets the breakpoints, leaving out blocks that aren't here or can't be one. */
+  setBreakpoints(ids) {
+    const wanted = new Set(ids.filter((id) => canPauseAt(this.#workspace.getBlockById(id))));
+    for (const id of new Set([...wanted, ...this.#breakpoints])) {
+      const block = this.#workspace.getBlockById(id);
+      if (!block) continue;
+      const sign = block.getIcon(BreakpointSign.TYPE);
+      if (wanted.has(id) && !sign) {
+        block.addIcon(new BreakpointSign(block, () => this.toggleBreakpoint(id)));
+      } else if (!wanted.has(id) && sign) {
+        block.removeIcon(BreakpointSign.TYPE);
+      }
+    }
+    this.#breakpoints = wanted;
+  }
+
+  toggleBreakpoint(id) {
+    const next = new Set(this.#breakpoints);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.setBreakpoints([...next]);
+    this.#breakpointsChanged(this.breakpoints);
+  }
+
+  /** Marks the block a paused project does next, or none. */
+  showPaused(id) {
+    if (id === this.#paused) return;
+    this.#workspace.getBlockById(this.#paused)?.getSvgRoot().classList.remove("zonk-paused");
+    this.#workspace.getBlockById(id)?.getSvgRoot().classList.add("zonk-paused");
+    this.#paused = id;
+    this.#light();
+  }
+
+  /** A block's words, such as "turn light D16 on", or `null` if it isn't here. */
+  describe(id) {
+    const block = this.#workspace.getBlockById(id);
+    return block ? ownWords(block) : null;
   }
 
   /** Keeps the drawer's blocks at one size, and lets it stay open. */
@@ -233,6 +436,8 @@ export class Blocks {
     whileOpening(true);
     this.showBusy([]);
     this.showProblems([]);
+    this.#breakpoints.clear();
+    this.#paused = null;
     // Projects saved before types are upgraded first. The damage check compares with the upgrade.
     const { project, moved } = upgrade(saved, this.#definitions);
     for (const [type, shape] of findMissing(project, shapeOf)) definePlaceholder(type, shape);
@@ -323,6 +528,46 @@ export class Blocks {
       block?.getSvgRoot().classList.toggle("zonk-busy", busy.has(id));
     }
     this.#busy = busy;
+    this.#light();
+  }
+
+  /**
+   * In slow motion, with `seconds` before each block, every block rests in gray except the ones
+   * running. One that stops running fades back over a few of those waits, so the trail is about
+   * as many blocks long at any speed. `null` is full speed.
+   */
+  showSlow(seconds) {
+    const area = this.#workspace.getInjectionDiv();
+    const on = typeof seconds === "number";
+    if (on) area.style.setProperty("--trail", `${Math.round(TRAIL_BLOCKS * seconds * 10) / 10}s`);
+    if (area.classList.contains("zonk-slow") === on) return;
+    // Going in or out of slow motion changes every block at once. Only a trail fades.
+    for (const fading of area.querySelectorAll(".zonk-fading")) fading.classList.remove("zonk-fading");
+    area.classList.toggle("zonk-slow", on);
+  }
+
+  /**
+   * Marks the blocks that keep their colors in slow motion: the ones running or paused at, and
+   * the blocks that fill their spaces, which run with them.
+   */
+  #light() {
+    const lit = new Set();
+    const add = (block) => {
+      if (!block || lit.has(block.id)) return;
+      lit.add(block.id);
+      for (const input of block.inputList) {
+        const inside = input.connection?.targetBlock();
+        if (inside?.outputConnection) add(inside);
+      }
+    };
+    for (const id of [...this.#busy, this.#paused]) add(id ? this.#workspace.getBlockById(id) : null);
+    for (const id of new Set([...lit, ...this.#lit])) {
+      const classes = this.#workspace.getBlockById(id)?.getSvgRoot().classList;
+      classes?.toggle("zonk-lit", lit.has(id));
+      // A block that stops running fades back to gray, leaving a trail.
+      classes?.toggle("zonk-fading", !lit.has(id));
+    }
+    this.#lit = lit;
   }
 
   /** Marks blocks that had a problem, with a sign that says what it was. */

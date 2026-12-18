@@ -465,3 +465,35 @@ fn the_switch_follows_a_change_made_in_the_start_order() {
     browser.wait_for_words("changed on another page");
     browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_block_that_ran_keeps_a_fading_outline_for_a_moment() {
+    let browser = Browser::logged_in();
+    browser.open_project(
+        "Trail",
+        &started(&[wait("wait", 1.0), light("light", "on"), wait("long", 600.0)]),
+    );
+    let outline = "const path = Blockly.getMainWorkspace().getBlockById('wait').pathObject.svgPath;
+         const look = getComputedStyle(path);
+         return [path.parentNode.classList.contains('zonk-busy'), look.transitionDuration];";
+    browser.click("#run");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('wait').getSvgRoot().classList.contains('zonk-busy')",
+    );
+    // While it runs, its outline is there at once.
+    assert_eq!(browser.run(outline), json!([true, "0s"]));
+    browser.until("the light is on", || !browser.board.told().is_empty());
+    browser.wait_for(
+        "return !Blockly.getMainWorkspace().getBlockById('wait').getSvgRoot().classList.contains('zonk-busy')",
+    );
+    // Once it is done, the outline fades over a second, so a fast project leaves a trail.
+    assert_eq!(browser.run(outline), json!([false, "1s, 1s"]));
+    let classes = browser
+        .run("return [...Blockly.getMainWorkspace().getBlockById('wait').getSvgRoot().classList];");
+    assert!(
+        classes.as_array().unwrap().contains(&json!("zonk-fading")),
+        "{classes}"
+    );
+    browser.click("#stop");
+}

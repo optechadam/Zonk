@@ -31,8 +31,8 @@ a.z-btn{text-decoration:none}
 #readings{display:flex;flex-wrap:wrap}
 
 .middle{flex:1;min-height:0;display:flex;flex-direction:column;position:relative}
-.building{flex:1;min-height:0;position:relative}
-#blocks{height:100%;position:relative}
+.building{flex:1;min-height:0;position:relative;display:flex}
+#blocks{flex:1;min-width:0;height:100%;position:relative}
 #blocks.is-loading .blocklyBlockCanvas{display:none}
 #notices{display:grid;gap:var(--space-2);max-height:45vh;overflow:auto}
 #notices:not(:empty){padding:var(--space-2) var(--space-3)}
@@ -91,6 +91,44 @@ small{font-size:15px;color:var(--ink-muted)}
 .log span{flex:1}
 .log time{min-width:5.5em;text-align:right;font-family:var(--font-code)}
 .log .is-problem span,.log .is-not_safe span{color:var(--error);font-weight:600}
+/* The debugger, on the right of the blocks as the drawer is on the left. */
+/* It can be made wider by its title strip, minimized to a strip, and its body scrolls. */
+#debugger-panel{flex:none;display:flex;flex-direction:column;min-height:0;width:340px;border-left:2px solid var(--line);background:var(--surface)}
+#debugger-panel[hidden]{display:none}
+.debug-head{flex:none;position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:64px;padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4)}
+.debug-head h2,.debug-head button{position:relative}
+.debug-head h2{margin:0;pointer-events:none;user-select:none}
+#debugger-edge{position:absolute;inset:0;cursor:ew-resize;touch-action:none}
+#debugger-edge::after{content:"";position:absolute;left:6px;top:calc(50% - 16px);width:5px;height:32px;border-radius:3px;background:var(--line)}
+#debugger-edge:focus-visible{outline-offset:-3px}
+.debug-body{flex:1;min-height:0;overflow-y:auto;padding:0 var(--space-3) var(--space-3)}
+#debugger-panel.is-small{width:auto!important}
+#debugger-panel.is-small .debug-body,#debugger-panel.is-small #debugger-edge{display:none}
+#debugger-panel.is-small .debug-head{flex-direction:column-reverse;justify-content:flex-end;padding:var(--space-1)}
+#debugger-panel.is-small h2{writing-mode:vertical-rl;transform:rotate(180deg)}
+#debugger-panel h3{margin-bottom:var(--space-2)}
+.debug-state{margin:0 0 var(--space-2);font-weight:600;overflow-wrap:anywhere}
+.debug-variables{margin:0;display:grid;gap:var(--space-1)}
+.debug-variables>div{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--space-2);padding:var(--space-1) var(--space-2);border-radius:var(--radius-block);background:var(--surface-tint)}
+.debug-variables dt{font-weight:600}
+.debug-variables dd{margin:0;font-family:var(--font-code);overflow-wrap:anywhere}
+/* A value that changes pops: its row flashes the variable blocks' color and the value grows, then both settle. */
+.debug-variables>div.is-changed{animation:zonk-changed .8s ease-out}
+.debug-variables>div.is-changed small{animation:zonk-changed-words .8s ease-out}
+.debug-variables>div.is-changed dd{animation:zonk-pop .4s ease-out;transform-origin:right center}
+@keyframes zonk-changed{from{background:var(--cat-variables);color:var(--on-deep)}}
+@keyframes zonk-changed-words{from{color:var(--on-deep)}}
+@keyframes zonk-pop{35%{transform:scale(1.3)}}
+@media (prefers-reduced-motion:reduce){.debug-variables>div.is-changed dd{animation:none}}
+.debug-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-2)}
+/* The panel is narrow, so each entry's words get the whole width, with its buttons under them. */
+.debug-list li{display:grid;align-items:stretch;gap:var(--space-1)}
+.debug-list .item{min-height:44px}
+.is-empty{color:var(--ink-muted)}
+.debug-timer{margin:0;font-family:var(--font-code)}
+.slow-motion{display:grid;gap:var(--space-1);margin:var(--space-3) 0 0}
+.slow-motion label{font-weight:600}
+.slow-motion input{width:100%;min-height:44px;padding:0;border:0;background:transparent;accent-color:var(--ink)}
 /* The run console under the blocks. Its top edge is a strip that is easy to grab. */
 #console-panel{flex:none;display:flex;flex-direction:column;min-height:0;border-top:2px solid var(--line);background:var(--surface);padding:0 var(--space-3) var(--space-2)}
 #console-panel[hidden]{display:none}
@@ -108,9 +146,11 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox,.blocklyToolboxCategoryLabel,.blocklyFlyoutLabelText,.blocklyFlyoutButton text{font-family:var(--font-display)!important}
 .blocklyToolboxCategoryLabel{font-weight:600;font-size:16px!important}
 .blocklyToolboxCategory{min-height:44px!important;display:flex;align-items:center}
-/* The switch lies over the end of the list of drawers. */
-.blocklyToolbox{min-width:140px;padding-bottom:60px!important}
-#keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:52px;border-top:2px solid var(--line);background:var(--surface-tint)}
+/* The switch sits under the list of drawers. The list ends above it and scrolls, so the switch
+   never covers a drawer, however little room the blocks have. Blockly sets the list's height. */
+.building{--keep-open:52px}
+.blocklyToolbox{min-width:140px;height:calc(100% - var(--keep-open))!important}
+#keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:var(--keep-open);border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
@@ -121,6 +161,20 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyFlyoutButton .blocklyText{fill:var(--surface)!important}
 .blocklyFlyoutButtonShadow{display:none}
 .zonk-busy > .blocklyPath{stroke:var(--ink);stroke-width:4px}
+/* Slow motion: every block a kid placed rests in gray, and the ones running keep their colors.
+   One that stops running fades back to gray, which leaves a trail behind each stack. The page
+   sets --trail from how slowly the project goes. */
+.injectionDiv.zonk-slow .blocklySvg .blocklyDraggable:not(.zonk-lit) > .blocklyPath{fill:var(--block-resting)}
+/* A block that stops running keeps its outline a moment, fading, so a fast project leaves a trail
+   too. In slow motion the outline fades with the color. A block picked later doesn't fade in. */
+.injectionDiv .blocklySvg .zonk-fading:not(.zonk-busy):not(.blocklySelected) > .blocklyPath{transition:stroke 1s ease-in,stroke-width 1s ease-in}
+.injectionDiv.zonk-slow .blocklySvg .zonk-fading:not(.zonk-lit):not(.blocklySelected) > .blocklyPath{transition:fill var(--trail) ease-in,stroke var(--trail) ease-in,stroke-width var(--trail) ease-in}
+@media (prefers-reduced-motion:reduce){.injectionDiv .blocklySvg .zonk-fading > .blocklyPath{transition:none!important}}
+/* The block a paused project does next: thicker than a busy one, and in dashes. */
+.zonk-paused > .blocklyPath{stroke:var(--ink);stroke-width:6px;stroke-dasharray:14 6}
+.zonk-breakpoint-sign .zonk-sign-back{fill:var(--ink)}
+.zonk-breakpoint-sign .zonk-sign-bars{fill:var(--surface)}
+.zonk-breakpoint-sign{cursor:pointer}
 .zonk-problem > .blocklyPath{stroke:var(--error);stroke-width:4px;stroke-dasharray:8 5}
 .blocklySelected > .blocklyPath{stroke:var(--focus);stroke-width:3px;filter:none!important}
 /* Blockly's menus are in the block's color with white words, and too small to tap. */

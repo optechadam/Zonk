@@ -52,7 +52,7 @@ Every stack needs an event block on top. It tells Zonk when to run the blocks un
 
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
 
-You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline.
+You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline. When a block is done, its outline fades away over a second, so you can see the path your project took even when it runs fast.
 
 ## Measure distance
 
@@ -259,7 +259,7 @@ Zonk saves while you work. It also keeps earlier copies, called checkpoints, and
 
 If you change your mind:
 
-- **Undo** takes back your last change. Press it again to go back further.
+- **Undo**, the arrow that bends to the left at the top, takes back your last change. Press it again to go back further. **Redo**, the arrow that bends to the right, puts it back.
 - **Checkpoints** take you back to an earlier copy of your project. Your newest blocks are kept too, so you can't lose them by looking back.
 
 You can also save a checkpoint yourself and give it a name, such as "works great".
@@ -269,6 +269,7 @@ If the page can't reach the Pi, keep building. Your blocks are safe on your comp
 ## Copy, rename and delete
 
 - **Copy blocks:** click a block, then press Ctrl and C together. Everything below it comes too. Ctrl and V pastes it, even in another project. You can also right-click a block, or hold your finger on it, and pick **Duplicate**.
+- **Delete blocks:** right-click a block, or hold your finger on it, and pick **Delete**. You can also click it and press Delete. The block goes, with any blocks in its spaces, and the blocks under it move up to close the gap. An event block such as **when started** takes its whole stack with it. The menu says how many blocks will go. You can also drag a block onto the trash can: everything below it goes too. Undo brings blocks back.
 - **Your projects:** press the button with your project's name at the top. You can open, rename or delete projects there.
 - **Deleted the wrong one?** Look under **Deleted projects** in the same list to get it back.
 
@@ -315,6 +316,33 @@ If nothing happens at all:
 
 Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day.
 
+## Find bugs with the debugger
+
+The debugger lets you watch your project one block at a time. Press **Debugger** at the bottom to open it on the right of your blocks.
+
+- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
+- **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
+- **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
+- **Continue:** runs on until the next breakpoint.
+- **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
+
+The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
+
+The debugger also shows:
+
+| Part | What it shows |
+|---|---|
+| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
+| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
+| Timer | The project's timer, in seconds |
+| Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
+
+Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. The arrow button beside the title shrinks the debugger to a thin strip so your blocks get the room, and opens it out again. When your project reaches a breakpoint, the debugger opens out by itself.
+
+Zonk remembers your breakpoints, slow motion and the debugger's size on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
+
+Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
+
 ## Words to know
 
 | Word | What it means |
@@ -326,6 +354,8 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Sensor | A part that measures something, such as distance |
 | Socket | Where you plug in a part |
 | Variable | A name for something Zonk remembers |
+| Breakpoint | A block where your project pauses so you can look inside |
+| Debugger | The panel that shows what your project is doing, one block at a time |
 | Type | The kind of value: number, string or boolean |
 | Number | A value you can do math with, such as 7 or 2.5 |
 | String | Text: letters, digits, spaces and symbols in a row |

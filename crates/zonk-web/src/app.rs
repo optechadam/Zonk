@@ -1,7 +1,7 @@
 //! Everything the web server works with.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -22,6 +22,14 @@ use crate::{
     blocks::editor_blocks,
     class_code::{Access, ClassCode, read_secret},
 };
+
+/// How the page that starts a run wants it: where it pauses, and how slowly it goes. A project
+/// that starts with the Pi has neither.
+#[derive(Debug, Default)]
+pub(crate) struct Watching {
+    pub(crate) breakpoints: BTreeSet<String>,
+    pub(crate) slow: Option<Duration>,
+}
 
 /// A page that hasn't been heard from for this long no longer holds its project.
 const PAGE_GONE: Duration = Duration::from_secs(10);
@@ -194,8 +202,14 @@ impl App {
 
     fn start_last_run(&self, id: &str) -> Result<(), ZonkError> {
         let ran = self.store.last_run(id)?;
-        self.start(id, &ran.name, ran.workspace.get(), StartedBy::Pi)
-            .map_err(|refused| refused.problem.error)?;
+        self.start(
+            id,
+            &ran.name,
+            ran.workspace.get(),
+            StartedBy::Pi,
+            &Watching::default(),
+        )
+        .map_err(|refused| refused.problem.error)?;
         // Pages say so if the blocks have changed since.
         if self.store.get(id)?.workspace.get() == ran.workspace.get() {
             self.pages().ran.insert(id.to_owned(), ran.revision);
@@ -355,13 +369,22 @@ impl App {
         self.store.save(id, revision, workspace.get())
     }
 
-    /// Runs the version that is on disk. Also gives what may keep it, or another project, from
-    /// starting with the Pi, if it starts with the Pi.
-    pub(crate) fn run(&self, id: &str) -> Result<(RunId, Option<ZonkError>), Failure> {
+    /// Runs the version that is on disk, as the page watching it asks. Also gives what may keep
+    /// it, or another project, from starting with the Pi, if it starts with the Pi.
+    pub(crate) fn run(
+        &self,
+        id: &str,
+        by: StartedBy,
+        watching: &Watching,
+    ) -> Result<(RunId, Option<ZonkError>), Failure> {
         let project = self.store.get(id)?;
         let workspace = project.workspace.get();
-        let run = self.start(id, &project.name, workspace, StartedBy::Zonk)?;
+        let run = self.start(id, &project.name, workspace, by, watching)?;
         self.pages().ran.insert(id.to_owned(), project.revision);
+        if by == StartedBy::Step {
+            // Someone looking for a mistake doesn't want the Pi to start with this version.
+            return Ok((run, None));
+        }
         // Its blocks run whether or not the copy can be kept, for example in a newer Zonk's file.
         if let Err(error) = self.store.mark_run(&project) {
             tracing::warn!(%error, id, "the version that ran wasn't kept");
@@ -398,7 +421,8 @@ impl App {
         });
         let project = format!("{TUNE_PROJECT}{page}");
         let workspace = workspace.to_string();
-        Ok(self.start(&project, "A tune", &workspace, StartedBy::Zonk)?)
+        let none = Watching::default();
+        Ok(self.start(&project, "A tune", &workspace, StartedBy::Zonk, &none)?)
     }
 
     /// Stops the tune that this page is trying out.
@@ -413,6 +437,7 @@ impl App {
         name: &str,
         workspace: &str,
         by: StartedBy,
+        watching: &Watching,
     ) -> Result<RunId, Refused> {
         let mut seed = [0; 8];
         getrandom::fill(&mut seed).map_err(|error| {
@@ -428,6 +453,8 @@ impl App {
             workspace,
             by,
             seed: u64::from_be_bytes(seed),
+            breakpoints: &watching.breakpoints,
+            slow: watching.slow,
         })
     }
 

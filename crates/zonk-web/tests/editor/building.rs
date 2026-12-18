@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::{browser::Browser, light, started, wait};
+use crate::{browser::Browser, debugging::right_click, light, number, started, wait};
 
 const CTRL: char = '\u{e009}';
 
@@ -265,4 +265,100 @@ fn the_size_is_remembered_and_the_drawer_keeps_its_own() {
     browser.reopen(&id);
     browser.open_drawer("Lights");
     assert_eq!(browser.run(SIZES), json!([1.5, 1]));
+}
+
+/// The words on the open menu's delete item, without its shortcut key. Closes the menu.
+fn delete_words(browser: &Browser) -> String {
+    browser.wait_for("return !!document.querySelector('.blocklyMenu');");
+    let words = browser.run(
+        "return [...document.querySelectorAll('.blocklyMenuItem')]
+             .map((item) => (item.querySelector('.blocklyShortcutContainer > span:first-child') ?? item)
+                 .textContent.trim())
+             .find((words) => words.startsWith('Delete'));",
+    );
+    browser.keys("\u{e00c}");
+    browser.wait_for("return !document.querySelector('.blocklyMenu')?.checkVisibility();");
+    words.as_str().unwrap().to_owned()
+}
+
+/// The blocks a kid can see in the workspace: not the numbers in spaces, which are part of
+/// the block they sit in.
+fn blocks_seen(browser: &Browser) -> Vec<String> {
+    let ids = browser.run(
+        "return Blockly.getMainWorkspace().getAllBlocks(true)
+             .filter((block) => !block.isShadow()).map((block) => block.id).sort();",
+    );
+    serde_json::from_value(ids).unwrap()
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn delete_counts_the_blocks_it_takes_away() {
+    let browser = Browser::logged_in();
+    let sum = json!({
+        "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+        "inputs": { "A": number("two", 2.0), "B": number("three", 3.0) },
+    });
+    let set = json!({
+        "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "c" } },
+        "inputs": { "VALUE": { "block": sum } },
+    });
+    let mut inside = light("one", "on");
+    inside["next"] = json!({ "block": wait("pause", 1.0) });
+    let repeat = json!({
+        "type": "zonk_repeat", "id": "again",
+        "inputs": { "TIMES": number("times", 3.0), "DO": { "block": inside } },
+    });
+    let mut project = started(&[set, repeat, light("last", "off")]);
+    project["variables"] = json!([{ "id": "c", "name": "count", "type": "Number" }]);
+    browser.open_project("Delete", &project);
+    // A block takes away itself and the blocks in its spaces, and the stack under it closes
+    // up. An event block has nothing to close up onto, so its whole stack goes with it.
+    for (block, words) in [
+        ("top", "Delete 7 blocks"),
+        ("set", "Delete 2 blocks"),
+        ("sum", "Delete block"),
+        ("again", "Delete 3 blocks"),
+        ("one", "Delete block"),
+        ("pause", "Delete block"),
+        ("last", "Delete block"),
+    ] {
+        right_click(&browser, block);
+        assert_eq!(delete_words(&browser), words, "{block}");
+    }
+    // The workspace's own menu counts every block.
+    workspace_menu(&browser);
+    assert_eq!(delete_words(&browser), "Delete 7 blocks");
+    // What goes is what the menu said.
+    right_click(&browser, "again");
+    browser.press("Delete 3 blocks");
+    browser.until("the loop is gone", || blocks_seen(&browser).len() == 4);
+    assert_eq!(blocks_seen(&browser), ["last", "set", "sum", "top"]);
+    assert_eq!(
+        browser.run("return Blockly.getMainWorkspace().getBlockById('set').getNextBlock().id;"),
+        json!("last")
+    );
+    // Deleting everything asks first, with the same count, and comes back in one undo.
+    workspace_menu(&browser);
+    browser.press("Delete 4 blocks");
+    browser.wait_for("return document.querySelector('dialog[open]')?.textContent.includes('Delete all 4 blocks?');");
+    browser.press("Yes");
+    browser.until("the workspace is empty", || {
+        blocks_seen(&browser).is_empty()
+    });
+    browser.press("Undo");
+    browser.until("everything is back", || blocks_seen(&browser).len() == 4);
+    right_click(&browser, "top");
+    browser.press("Delete 4 blocks");
+    browser.until("the stack is gone", || blocks_seen(&browser).is_empty());
+}
+
+/// Opens the workspace's own menu, away from the blocks.
+fn workspace_menu(browser: &Browser) {
+    browser.run(
+        "const box = document.querySelector('.blocklySvg').getBoundingClientRect();
+         Blockly.getMainWorkspace().showContextMenu(new PointerEvent('contextmenu',
+             { bubbles: true, clientX: box.right - 200, clientY: box.bottom - 200, button: 2 }));",
+    );
+    browser.wait_for("return !!document.querySelector('.blocklyMenu');");
 }

@@ -6,7 +6,7 @@ use std::{
 use zonk_board::{Board, MemoryBoard, Sockets};
 
 use super::*;
-use crate::live::{LiveProblem, Measured, ReadingNow};
+use crate::live::{DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
 
 const FOREVER: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
     {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
@@ -61,6 +61,8 @@ impl Bench {
             workspace,
             by: StartedBy::Zonk,
             seed: 1,
+            breakpoints: &BTreeSet::new(),
+            slow: None,
         })
     }
 
@@ -301,6 +303,8 @@ fn without_a_board_starting_says_why() {
         workspace: &started(&light("D16")),
         by: StartedBy::Pi,
         seed: 1,
+        breakpoints: &BTreeSet::new(),
+        slow: None,
     });
     assert_eq!(refused.unwrap_err().problem.error, missing);
     assert_eq!(runner.board_problem(), Some(&missing));
@@ -356,4 +360,137 @@ fn a_project_that_goes_silent_is_noticed() {
         thread::sleep(Duration::from_millis(5));
     }
     bench.runner.shut_down().unwrap();
+}
+
+#[test]
+fn a_project_goes_step_by_step_until_told_to_keep_going() {
+    let bench = bench();
+    let light = light("D16");
+    let light = light.strip_suffix('}').unwrap();
+    let blocks = started(&format!(r#"{light},"next":{{"block":{FOREVER}}}}}"#));
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace: &blocks,
+            by: StartedBy::Step,
+            seed: 1,
+            breakpoints: &BTreeSet::new(),
+            slow: None,
+        })
+        .unwrap();
+    let next = |block: &'static str| move |live: &Live| next_block(live) == Some(block);
+    let live = bench.wait_for("a", next("light-D16"));
+    assert!(is_paused(&live));
+    assert_eq!(live.phase, Phase::Running);
+    assert!(bench.board.told().is_empty());
+    bench.runner.step(run);
+    bench.wait_for("a", next("loop"));
+    assert_eq!(bench.board.told(), ["D16 on"]);
+    bench.runner.step(run);
+    bench.wait_for("a", next("wait"));
+    bench.runner.step(run);
+    bench.wait_for("a", next("loop"));
+    bench.runner.keep_going(run);
+    let live = bench.wait_for("a", |live| !is_paused(live) && live.blocks.contains("wait"));
+    assert_eq!(next_block(&live), None);
+    // Pause pauses it again, and Stop works while it is paused.
+    bench.runner.pause(run);
+    bench.wait_for("a", |live| next_block(live).is_some());
+    bench.runner.stop(run, StoppedBy::Stop);
+    let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
+    assert_eq!(live.inside, None, "an ended run has nothing inside to show");
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
+    // An old page can't do anything to a run that has ended.
+    bench.runner.step(run);
+    bench.runner.keep_going(run);
+    bench.runner.pause(run);
+    bench.runner.set_breakpoints(run, BTreeSet::new());
+    let first = bench.events.try_iter().next().unwrap();
+    assert_eq!(first.text, "Started, one step at a time.");
+}
+
+fn next_block(live: &Live) -> Option<&str> {
+    live.inside.as_ref()?.next_block.as_deref()
+}
+
+fn is_paused(live: &Live) -> bool {
+    live.inside.as_ref().is_some_and(|inside| inside.paused)
+}
+
+#[test]
+fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
+    let bench = bench();
+    let workspace = r#"{"variables":[{"id":"c","name":"count","type":"Number"}],
+        "blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
+        {"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
+        {"type":"math_change","id":"change","fields":{"VAR":{"id":"c"}},
+         "inputs":{"DELTA":{"shadow":{"type":"zonk_number","id":"n","fields":{"NUM":1}}}}}}}}}}]}}"#;
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace,
+            by: StartedBy::Zonk,
+            seed: 1,
+            breakpoints: &BTreeSet::from(["change".to_owned()]),
+            slow: None,
+        })
+        .unwrap();
+    let live = bench.wait_for("a", |live| next_block(live) == Some("change"));
+    let inside = live.inside.unwrap();
+    assert_eq!(
+        inside.variables,
+        [VariableNow {
+            name: "count".into(),
+            value: ValueNow::Number(0.0)
+        }]
+    );
+    assert_eq!(inside.stacks[0].top, "top");
+    assert_eq!(inside.stacks[0].doing, DoingNow::Paused);
+    bench.runner.keep_going(run);
+    let counted = |live: &Live| {
+        let inside = live.inside.as_ref();
+        inside.is_some_and(|inside| inside.variables[0].value == ValueNow::Number(1.0))
+    };
+    let live = bench.wait_for("a", |live| counted(live) && is_paused(live));
+    assert_eq!(
+        next_block(&live),
+        Some("change"),
+        "it goes once round the loop"
+    );
+    bench.runner.set_breakpoints(run, BTreeSet::new());
+    bench.runner.keep_going(run);
+    let live = bench.wait_for("a", |live| !is_paused(live) && live.inside.is_some());
+    assert_eq!(live.inside.unwrap().stacks[0].doing, DoingNow::Running);
+    bench.runner.stop(run, StoppedBy::Stop);
+}
+
+#[test]
+fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
+    let bench = bench();
+    let workspace = started(&light("D16"));
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace: &workspace,
+            by: StartedBy::Zonk,
+            seed: 1,
+            breakpoints: &BTreeSet::new(),
+            slow: Some(Duration::from_secs(2)),
+        })
+        .unwrap();
+    let live = bench.wait_for("a", |live| live.inside.is_some());
+    let inside = live.inside.unwrap();
+    assert_eq!(inside.slow, Some(2.0));
+    assert_eq!(inside.stacks[0].doing, DoingNow::Running);
+    assert_eq!(inside.stacks[0].block.as_deref(), Some("light-D16"));
+    assert!(bench.board.told().is_empty(), "it waits before the light");
+    bench.runner.set_slow(run, None);
+    bench.wait_for("a", |_| !bench.board.told().is_empty());
+    bench.runner.stop(run, StoppedBy::Stop);
 }

@@ -128,6 +128,7 @@ impl<'a> Compiler<'a> {
             let first_step = self.here();
             self.stack(block.next)?;
             self.step(block, Does::End);
+            self.begins(first_step, block);
             self.program.scripts.push(Script {
                 event,
                 first_step,
@@ -185,6 +186,13 @@ impl<'a> Compiler<'a> {
     }
 
     fn statement(&mut self, block: &'a Block) -> Outcome {
+        let first = self.here();
+        self.statement_steps(block)?;
+        self.pause_at(first, block);
+        Ok(())
+    }
+
+    fn statement_steps(&mut self, block: &'a Block) -> Outcome {
         match block.kind.as_str() {
             "zonk_wait" => self.with_number(block, "SECONDS", Does::Wait),
             "zonk_wait_until" => {
@@ -202,7 +210,8 @@ impl<'a> Compiler<'a> {
                 let start = self.step(block, Does::Repeat(0));
                 let body = self.here();
                 self.inside(block, "DO")?;
-                self.step(block, Does::RepeatAgain(body));
+                let again = self.step(block, Does::RepeatAgain(body));
+                self.pause_at(again, block);
                 self.fix(start, Does::Repeat(self.here()));
                 Ok(())
             }
@@ -217,9 +226,12 @@ impl<'a> Compiler<'a> {
                 Ok(())
             }
             "zonk_forever" => {
-                let body = self.here();
+                // A step of its own, so there is a place to pause before what is inside.
+                let body = self.here().saturating_add(1);
+                self.step(block, Does::Jump(body));
                 self.inside(block, "DO")?;
-                self.step(block, Does::NextPass(body));
+                let again = self.step(block, Does::NextPass(body));
+                self.pause_at(again, block);
                 Ok(())
             }
             "zonk_if" => {
@@ -360,6 +372,7 @@ impl<'a> Compiler<'a> {
     /// Adds the steps that leave the value of a block in a slot, and returns its type.
     fn expression(&mut self, block: &'a Block) -> Outcome<Type> {
         use Type::{Boolean, Number, String};
+        let first = self.here();
         let (does, gives) = match block.kind.as_str() {
             "zonk_number" => (
                 Does::Give(Value::number(number_field(block, "NUM")?)),
@@ -497,6 +510,7 @@ impl<'a> Compiler<'a> {
             },
         };
         self.step(block, does);
+        self.begins(first, block);
         Ok(gives)
     }
 
@@ -609,6 +623,8 @@ impl<'a> Compiler<'a> {
             let saved = self.project.variables.iter().find(|saved| saved.id == id);
             let kind = saved.map_or(Type::Number, |saved| saved.kind);
             self.variable_kinds.push(kind);
+            let name = saved.map_or(id, |saved| saved.name.as_str());
+            self.program.variable_names.push(name.to_owned());
         }
         let kind = self
             .variable_kinds
@@ -654,8 +670,26 @@ impl<'a> Compiler<'a> {
         self.program.steps.push(Step {
             does,
             block: block.id.clone(),
+            pause_at: None,
+            begins: Vec::new(),
         });
         place
+    }
+
+    /// Makes a step one to pause before when going step by step.
+    fn pause_at(&mut self, place: usize, block: &Block) {
+        if let Some(step) = self.program.steps.get_mut(place) {
+            step.pause_at = Some(block.id.clone());
+        }
+        self.begins(place, block);
+    }
+
+    /// Marks the step where a block's work begins. Blocks inside it were marked first, so it
+    /// goes in front of them.
+    fn begins(&mut self, place: usize, block: &Block) {
+        if let Some(step) = self.program.steps.get_mut(place) {
+            step.begins.insert(0, block.id.clone());
+        }
     }
 
     /// Replaces a step whose target wasn't known yet.
@@ -793,7 +827,13 @@ mod tests {
         let both = format!(r#"{body},"ELSE":{{"block":{}}}"#, log("m"));
         assert_eq!(
             steps(&[block("zonk_forever", "f", "", &body)]),
-            [give(1.0), Does::Log, Does::NextPass(0), Does::End]
+            [
+                Does::Jump(1),
+                give(1.0),
+                Does::Log,
+                Does::NextPass(1),
+                Does::End
+            ]
         );
         assert_eq!(
             steps(&[block("zonk_if", "i", "", &body)]),

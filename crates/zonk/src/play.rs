@@ -59,7 +59,9 @@ fn play(
             }
             let wait = match next {
                 Next::At(at) => at.saturating_sub(began.elapsed()),
-                Next::KeepingOn => Duration::from_secs(3_600),
+                // Nothing here sets a breakpoint or asks for a pause, so a paused
+                // project only waits to be stopped, like one keeping a light on.
+                Next::KeepingOn | Next::Paused => Duration::from_secs(3_600),
                 Next::Finished => return Ok("Finished."),
             };
             match stopped.recv_timeout(wait) {

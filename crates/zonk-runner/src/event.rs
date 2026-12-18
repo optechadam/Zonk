@@ -1,5 +1,7 @@
 //! What happens to running projects, for their logs.
 
+use std::{collections::BTreeSet, time::Duration};
+
 use serde::Serialize;
 
 /// Something that happened to a running project.
@@ -63,6 +65,8 @@ impl EventKind {
 pub enum StartedBy {
     /// The ZONK! button.
     Zonk,
+    /// The Step button. The project pauses before each block.
+    Step,
     /// The Pi turning on.
     Pi,
 }
@@ -71,9 +75,26 @@ impl StartedBy {
     pub(crate) const fn words(self) -> &'static str {
         match self {
             Self::Zonk => "Started with ZONK!",
+            Self::Step => "Started, one step at a time.",
             Self::Pi => "Started because the Pi turned on.",
         }
     }
+}
+
+/// What someone asks of a project that is running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Ask {
+    Stop(StoppedBy),
+    /// To pause every stack before its next block.
+    Pause,
+    /// To do one block and pause, or only to pause if it isn't going step by step yet.
+    Step,
+    /// To run on until the next breakpoint.
+    KeepGoing,
+    /// The blocks to pause before, in place of the ones before.
+    Breakpoints(BTreeSet<String>),
+    /// To go in slow motion, waiting this long before each block, or at full speed.
+    Slow(Option<Duration>),
 }
 
 /// What stopped a project.

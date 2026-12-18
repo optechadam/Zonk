@@ -17,6 +17,6 @@ mod world;
 pub use compile::{Action, Catalog, ModuleBlock};
 pub use program::{Device, DeviceId, Problem, Program};
 pub use project::{Block, Field, Project, Tune, Variable};
-pub use run::{Next, Run};
+pub use run::{Doing, Inside, Next, Run, Stack};
 pub use value::Value;
 pub use world::{Act, Devices, Reading, Report};

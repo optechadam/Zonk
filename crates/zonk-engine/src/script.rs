@@ -52,6 +52,10 @@ pub(crate) enum Waiting {
     },
     /// For these runs of other scripts to finish.
     Scripts(Vec<(usize, u64)>),
+    /// To be told to do the next block, when going step by step.
+    Step,
+    /// In slow motion, for the moment before its next block is due.
+    Slow(Duration),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +78,14 @@ pub(crate) struct ScriptRun {
     pub(crate) due: Option<Duration>,
     /// The sensor that stopped it. It starts again when that answers.
     pub(crate) lost: Option<DeviceId>,
+    /// How many of its next step's blocks, from the outside in, it has gone past without pausing.
+    /// While it is paused, the block it is paused at is the next one.
+    pub(crate) passed: usize,
+    /// While a "wait until" looks again, the step where that look ends. Nothing before it pauses
+    /// the script, or a breakpoint in the condition would hold it at every tick.
+    looking_again: Option<usize>,
+    /// In slow motion, it has waited before the block its next step begins.
+    waited_slowly: bool,
     step: usize,
     values: Vec<Value>,
     repeats: Vec<f64>,
@@ -105,10 +117,25 @@ impl ScriptRun {
         }
     }
 
-    /// The block it is on.
+    /// The block it is on. In slow motion, while it waits before a block, that block.
     pub(crate) fn block(&self, program: &Program) -> Option<String> {
+        if matches!(self.waiting, Waiting::Slow(_)) {
+            return program.steps.get(self.step)?.pause_at.clone();
+        }
         let step = self.step.saturating_sub(1);
         program.steps.get(step).map(|step| step.block.clone())
+    }
+
+    /// The block it is paused at.
+    pub(crate) fn pause_at<'a>(&self, program: &'a Program) -> Option<&'a String> {
+        program.steps.get(self.step)?.begins.get(self.passed)
+    }
+
+    /// Goes on past the block it is paused at. A block inside it that begins with the same step
+    /// can still pause it.
+    pub(crate) fn go_on(&mut self) {
+        self.waiting = Waiting::No;
+        self.passed = self.passed.saturating_add(1);
     }
 
     /// Runs steps until something ends the turn.
@@ -146,6 +173,39 @@ impl ScriptRun {
         let Some(step) = program.steps.get(self.step) else {
             return Ok(Some(TurnEnd::Finished));
         };
+        if self.looking_again.is_some_and(|end| self.step > end) {
+            self.looking_again = None;
+        }
+        if let Some(gap) = world.slow
+            && !world.stepping
+            && !self.waited_slowly
+            && step.pause_at.is_some()
+        {
+            // A wait or a note after this counts from now, not from before the gap.
+            self.waited_slowly = true;
+            self.due = None;
+            self.waiting = Waiting::Slow(world.now.saturating_add(gap));
+            return Ok(None);
+        }
+        let quiet = if self.looking_again.is_some() {
+            usize::MAX
+        } else {
+            self.passed
+        };
+        let blocks = step.begins.iter().enumerate().skip(quiet);
+        let mut pauses = blocks.filter(|&(_, block)| {
+            world.breakpoints.contains(block)
+                || (world.stepping && step.pause_at.as_ref() == Some(block))
+        });
+        if let Some((place, _)) = pauses.next() {
+            // A breakpoint pauses every stack, the way a debugger does.
+            world.stepping = true;
+            self.waiting = Waiting::Step;
+            self.passed = place;
+            return Ok(None);
+        }
+        self.passed = 0;
+        self.waited_slowly = false;
         if let Some(taken) = world.taken.get_mut(self.step) {
             *taken = true;
         }
@@ -291,6 +351,8 @@ impl ScriptRun {
                 return Ok(Some(TurnEnd::Paused));
             }
             Does::LookAgain(place) => {
+                // This step, which has already moved `step` on, is where the look ends.
+                self.looking_again = Some(self.step.saturating_sub(1));
                 self.step = place;
                 self.wait_for_tick(world);
             }
@@ -455,7 +517,11 @@ impl ScriptRun {
         None
     }
 
+    /// Waits to go on with the same block at the next tick.
     fn wait_for_tick(&mut self, world: &World) {
+        // It is part way through this step, so none of the step's blocks pause it again.
+        self.passed = usize::MAX;
+        self.waited_slowly = true;
         self.due = None;
         self.waiting = Waiting::Tick(world.tick);
     }
