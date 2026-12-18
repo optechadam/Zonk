@@ -6,7 +6,7 @@ use zonk_engine::Action;
 use zonk_modules::{BlockText, Module, Modules};
 
 /// The drawers, in order: the name in the theme, and the name people see.
-const DRAWERS: [(&str, &str); 10] = [
+const DRAWERS: [(&str, &str); 11] = [
     ("events", "Events"),
     ("control", "Control"),
     ("lights", "Lights"),
@@ -17,6 +17,12 @@ const DRAWERS: [(&str, &str); 10] = [
     ("math", "Operators"),
     ("logic", "Logic"),
     ("variables", "Variables"),
+    ("functions", "Functions"),
+];
+/// The drawers that start with a button, and its words and what it does in the editor.
+const BUTTONS: [(&str, &str, &str); 2] = [
+    ("variables", "New variable", "zonk_new_variable"),
+    ("functions", "Make a function", "zonk_new_function"),
 ];
 const NOTES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -80,11 +86,11 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
                 .map(|block| module_block(module, block, module.sockets.names(sockets))),
         );
     }
-    let new_variable = json!({
-        "kind": "button", "text": "New variable", "callbackkey": "zonk_new_variable",
-    });
     let drawers = DRAWERS.iter().filter_map(|(drawer, name)| {
-        let new = (*drawer == "variables").then(|| new_variable.clone());
+        let new = BUTTONS
+            .iter()
+            .find(|(with, _, _)| with == drawer)
+            .map(|(_, text, key)| json!({ "kind": "button", "text": text, "callbackkey": key }));
         let blocks = offers.iter().filter(|offer| offer.drawer == *drawer);
         let blocks = blocks.flat_map(|offer| {
             let kind = offer.start.get("type");
@@ -972,8 +978,17 @@ mod tests {
             "Operators",
             "Logic",
             "Variables",
+            "Functions",
         ];
         assert_eq!(names(&blocks), all);
+        // The editor fills the Functions drawer with the functions a project has.
+        let drawers = array(&blocks["toolbox"], "contents");
+        let functions = drawers.iter().find(|drawer| drawer["name"] == "Functions");
+        assert_eq!(
+            functions.unwrap()["contents"],
+            json!([{ "kind": "button", "text": "Make a function", "callbackkey": "zonk_new_function" }])
+        );
+        assert_eq!(functions.unwrap()["categorystyle"], "functions_category");
         // The relay is the only part in Motion so far.
         modules.modules.retain(|module| module.id != "relay");
         let without = names(&editor_blocks(&modules, &sockets()));

@@ -2,6 +2,7 @@
 
 import { zonkBlockTextCss, zonkDark, zonkLight, injectZonkBlockText } from "/brand/blockly-theme.js";
 import { defineBlocks, definePlaceholder, shapeOf, useTunes } from "./fields.js";
+import { DEFINE, addFunctions, functionsDrawer, functionsUsedBy, useFunctions } from "./functions.js";
 import { findMissing, longestStack, summarize } from "./opening.js";
 import { askFor, confirmWith, dialog, button, make } from "./page.js";
 import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./types.js";
@@ -251,6 +252,7 @@ export class Blocks {
       variables.custom = "ZONK_VARIABLES";
       delete variables.contents;
     }
+    const drawFunctions = functionsDrawer(toolbox);
     useTunes(tunesIn, openTune);
     useOwnDialogs();
     injectZonkBlockText();
@@ -288,6 +290,7 @@ export class Blocks {
       if (toolbox.getSelectedItem() === drawer) toolbox.refreshSelection();
       else toolbox.setSelectedItem(drawer);
     });
+    useFunctions(this.#workspace, drawFunctions, { place: (found) => this.#placeFunction(found) });
     explainRefusals(this.#workspace, (words) => refused?.(words));
     let asked = false;
     this.#workspace.addChangeListener((event) => {
@@ -322,6 +325,23 @@ export class Blocks {
       for (const id of gone) this.#breakpoints.delete(id);
       this.#breakpointsChanged(this.breakpoints);
     });
+  }
+
+  /** Opens the drawer with a new function's blocks, and puts its function block in view beside it. */
+  #placeFunction(found) {
+    const toolbox = this.#workspace.getToolbox();
+    const drawer = toolbox.getToolboxItems().find((item) => item.getName?.() === "Functions");
+    if (toolbox.getSelectedItem() !== drawer) toolbox.setSelectedItem(drawer);
+    const view = this.#workspace.getMetricsManager().getViewMetrics(true);
+    // A drawer that closes by itself lies over the left of the blocks, so the block goes beside it.
+    const flyout = toolbox.getFlyout();
+    const covered = flyout.isVisible() && flyout.autoClose ? flyout.getWidth() / this.#workspace.scale : 0;
+    const spot = this.#freeSpot({ x: view.left + covered + 40, y: view.top + 40 });
+    const state = { type: DEFINE, fields: { FUNCTION: found.id }, ...spot };
+    const block = Blockly.serialization.blocks.append(state, this.#workspace, { recordUndo: true });
+    Blockly.common.setSelected(block);
+    // It no longer offers the function block, which is in the project now.
+    toolbox.refreshSelection();
   }
 
   /** `changed(ids)` is called when a breakpoint is added or removed here. */
@@ -619,7 +639,9 @@ export class Blocks {
     };
     const chosen = () => {
       const block = Blockly.common.getSelected();
-      return block instanceof Blockly.BlockSvg && block.workspace === this.#workspace && block.isDeletable()
+      // A function block isn't copied, so each function has one.
+      return block instanceof Blockly.BlockSvg && block.workspace === this.#workspace && block.isDeletable() &&
+        block.type !== DEFINE
         ? block
         : null;
     };
@@ -647,8 +669,13 @@ export class Blocks {
 
   #take(block) {
     const state = Blockly.serialization.blocks.save(block, { addCoordinates: true, saveIds: false });
-    const used = new Set(block.getDescendants(false).map((inside) => inside.getFieldValue("TUNE")));
-    return { state, tunes: this.tunes.filter((tune) => used.has(tune.id)) };
+    const inside = block.getDescendants(false);
+    const used = new Set(inside.map((one) => one.getFieldValue("TUNE")));
+    return {
+      state,
+      tunes: this.tunes.filter((tune) => used.has(tune.id)),
+      functions: functionsUsedBy(this.#workspace, inside),
+    };
   }
 
   #copy(block) {
@@ -678,8 +705,9 @@ export class Blocks {
     Blockly.Events.setGroup(true);
     try {
       const have = new Set(this.tunes.map((tune) => tune.id));
-      const extra = copied.tunes.filter((tune) => !have.has(tune.id));
+      const extra = (copied.tunes ?? []).filter((tune) => !have.has(tune.id));
       if (extra.length > 0) this.changeTunes([...this.tunes, ...extra]);
+      addFunctions(this.#workspace, copied.functions);
       Blockly.Events.setGroup(true);
       const spot = this.#freeSpot(state);
       const block = Blockly.serialization.blocks.append({ ...state, ...spot }, this.#workspace, { recordUndo: true });

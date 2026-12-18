@@ -44,11 +44,11 @@ The palette is Arcade: cabinet yellow, blaze orange and near-black.
 
 ## Blocks
 
-Blocks are grouped by what they do, not by which wire they use. There are ten categories.
+Blocks are grouped by what they do, not by which wire they use. There are eleven categories.
 
 | Tier | Categories |
 |---|---|
-| Coding | `cat-events`, `cat-control`, `cat-math`, `cat-logic`, `cat-variables` |
+| Coding | `cat-events`, `cat-control`, `cat-math`, `cat-logic`, `cat-variables`, `cat-functions` |
 | Devices | `cat-lights`, `cat-sound`, `cat-sensors`, `cat-motion`, `cat-screen` |
 | Under the hood | `cat-hood`: raw pins, PWM, analog, I2C and UART |
 

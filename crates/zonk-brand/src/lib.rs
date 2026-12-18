@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use serde::Deserialize;
 
 /// Each drawer's color, and the Blockly styles that use it, Blockly's own included.
-const STYLES: [(&str, &[&str]); 11] = [
+const STYLES: [(&str, &[&str]); 12] = [
     ("events", &["events_blocks", "hat_blocks"]),
     (
         "control",
@@ -28,8 +28,11 @@ const STYLES: [(&str, &[&str]); 11] = [
     ("sensors", &["sensors_blocks"]),
     ("motion", &["motion_blocks"]),
     ("screen", &["screen_blocks"]),
+    ("functions", &["functions_blocks"]),
     ("hood", &["hood_blocks"]),
 ];
+/// Drawers with a block that starts a stack.
+const HATS: [&str; 2] = ["events", "functions"];
 /// Drawers with bright colors, whose words are dark.
 const BRIGHT: [&str; 6] = ["events", "control", "logic", "lights", "sensors", "screen"];
 
@@ -332,7 +335,9 @@ fn theme(tokens: &Tokens, light: &Palette, dark: &Palette) -> Result<String, Bra
                     Json::Text(mix(drawer, base, [0; 3], 0.3)?),
                 ),
             ];
-            if drawer == "events" {
+            // A block that starts a stack gets a cap: event blocks, and the block that makes a
+            // function. Blocks with something above them never show one.
+            if HATS.contains(&drawer) {
                 colors.push(("hat".to_owned(), Json::text("cap")));
             }
             block_styles.push(((*style).to_owned(), Json::Object(colors)));

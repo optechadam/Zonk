@@ -14,7 +14,7 @@ export const TYPES = [
 const nameOf = (type) => TYPES.find((found) => found.type === type)?.name ?? "number";
 
 /** What an empty space of each type holds, so it can be typed in. */
-const SHADOWS = {
+export const SHADOWS = {
   Number: { type: "zonk_number", fields: { NUM: 0 } },
   String: { type: "zonk_text", fields: { TEXT: "" } },
   Boolean: { type: "zonk_boolean", fields: { BOOL: "true" } },
@@ -39,6 +39,7 @@ let opening = false;
 export function whileOpening(on) {
   opening = on;
 }
+export const isOpening = () => opening;
 
 /**
  * Zelos draws strings round, like numbers. Here they get square ends, so each type has its own
@@ -63,7 +64,7 @@ class Renderer extends Blockly.zelos.Renderer {
 once(Blockly.registry.Type.RENDERER, "zonk", () => Blockly.blockRendering.register("zonk", Renderer));
 
 /** Puts an empty space's typing box back with the right type, if it has one of another type. */
-function matchShadow(connection, type) {
+export function matchShadow(connection, type) {
   const shadow = connection?.getShadowState(true);
   if (shadow && SHADOW_TYPES[shadow.type] !== type) connection.setShadowState(SHADOWS[type] ?? null);
 }

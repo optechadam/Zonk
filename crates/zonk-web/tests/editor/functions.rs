@@ -1,0 +1,484 @@
+//! Functions: making one, using it, changing it, deleting it, and stepping through it.
+
+use serde_json::{Value as Json, json};
+
+use crate::{browser::Browser, debugging::right_click, number, started};
+
+const CTRL: &str = "\u{e009}";
+
+/// A project's list with one function: its inputs as `(id, name, type)`, and what it gives back.
+fn function(id: &str, name: &str, inputs: &[(&str, &str, &str)], gives: Option<&str>) -> Json {
+    let inputs: Vec<Json> = inputs
+        .iter()
+        .map(|(id, name, kind)| json!({ "id": id, "name": name, "type": kind }))
+        .collect();
+    json!({ "id": id, "name": name, "inputs": inputs, "gives": gives })
+}
+
+/// A function block with these blocks under it.
+fn define(function: &str, below: &[Json]) -> Json {
+    let mut stack = started(below)["blocks"]["blocks"][0].clone();
+    stack["type"] = json!("zonk_function");
+    stack["id"] = json!(format!("def-{function}"));
+    stack["fields"] = json!({ "FUNCTION": function });
+    stack["x"] = json!(40);
+    stack["y"] = json!(400);
+    stack
+}
+
+fn print(id: &str, inside: Json) -> Json {
+    json!({ "type": "zonk_print", "id": id, "inputs": { "TEXT": { "block": inside } } })
+}
+
+fn input(id: &str, input: &str) -> Json {
+    json!({ "type": "zonk_input", "id": id, "fields": { "INPUT": input } })
+}
+
+fn text(id: &str, words: &str) -> Json {
+    json!({ "type": "zonk_text", "id": id, "fields": { "TEXT": words } })
+}
+
+/// A project with these stacks and functions.
+fn project(mut stacks: Json, functions: &[Json], more: &[Json]) -> Json {
+    let list = stacks["blocks"]["blocks"].as_array_mut().unwrap();
+    list.extend(more.iter().cloned());
+    stacks["zonk_functions"] = json!(functions);
+    stacks
+}
+
+fn functions(browser: &Browser, id: &str) -> Json {
+    browser.saved(id)["zonk_functions"].clone()
+}
+
+fn count(browser: &Browser, kind: &str) -> i64 {
+    browser
+        .run(&format!(
+            "return Blockly.getMainWorkspace().getAllBlocks(false).filter((block) => block.type === {}).length;",
+            json!(kind)
+        ))
+        .as_i64()
+        .unwrap()
+}
+
+/// What a block says, as the debugger and screen readers would read it.
+fn words(browser: &Browser, id: &str) -> String {
+    browser
+        .run(&format!(
+            "return Blockly.getMainWorkspace().getBlockById({}).toString();",
+            json!(id)
+        ))
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn set_value(browser: &Browser, selector: &str, value: &str) {
+    browser.run(&format!(
+        "const box = document.querySelector({}); box.value = {}; box.dispatchEvent(new Event('input'));",
+        json!(selector),
+        json!(value)
+    ));
+}
+
+/// Presses the drawer's "Make a function" button.
+fn make_a_function(browser: &Browser) {
+    let button = browser.run(
+        "const box = document.querySelector('.blocklyFlyoutButton').getBoundingClientRect();
+         return [Math.round(box.left + 20), Math.round(box.top + 20)];",
+    );
+    let button = (button[0].as_i64().unwrap(), button[1].as_i64().unwrap());
+    browser.drag(button, button);
+    browser.wait_for("return !!document.querySelector('#function-name')");
+}
+
+fn undo(browser: &Browser) {
+    browser.run("Blockly.getMainWorkspace().undo(false)");
+}
+
+fn redo(browser: &Browser) {
+    browser.run("Blockly.getMainWorkspace().undo(true)");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn make_a_function_puts_its_block_out_and_its_blocks_in_the_drawer() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let id = browser.open_project("Blinker", &started(&[]));
+        browser.open_drawer("Functions");
+        make_a_function(&browser);
+        // A name is needed, and inputs need names that differ.
+        browser.press("Make it");
+        browser.wait_for_words("Type a name for the function first.");
+        browser.type_in("#function-name", "average");
+        for _ in 0..2 {
+            browser.press("Add an input");
+        }
+        assert_eq!(
+            browser.run("return [...document.querySelectorAll('.function-input > input')].map((box) => box.value);"),
+            json!(["num", "num2"]),
+            "each input starts with a name for its type"
+        );
+        set_value(&browser, "#input-name-2", "Num");
+        browser.press("Make it");
+        browser.wait_for_words("Two inputs are called Num. Give each one its own name.");
+        set_value(&browser, "#input-name-1", "a");
+        set_value(&browser, "#input-name-2", "b");
+        browser.click("input[name=function-gives][value=Number]");
+        browser.take_picture(if dark {
+            "function-dialog-dark"
+        } else {
+            "function-dialog"
+        });
+        browser.press("Make it");
+        browser.until("the function is saved", || {
+            functions(&browser, &id)[0]["name"] == "average"
+        });
+        let made = functions(&browser, &id)[0].clone();
+        assert_eq!(made["gives"], "Number");
+        let inputs: Vec<_> = made["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|input| (input["name"].clone(), input["type"].clone()))
+            .collect();
+        assert_eq!(
+            inputs,
+            [(json!("a"), json!("Number")), (json!("b"), json!("Number"))]
+        );
+        // Its function block is in view beside the drawer, and the drawer has the block that
+        // uses it.
+        assert_eq!(count(&browser, "zonk_function"), 1);
+        let beside = browser.run(
+            "const block = Blockly.getMainWorkspace().getAllBlocks(false).find((block) => block.type === 'zonk_function');
+             const drawer = document.querySelector('.blocklyFlyout').getBoundingClientRect();
+             const box = block.pathObject.svgPath.getBoundingClientRect();
+             const area = document.querySelector('#blocks').getBoundingClientRect();
+             return [box.left >= drawer.right, box.right <= area.right, box.top >= area.top];",
+        );
+        assert_eq!(beside, json!([true, true, true]), "left, right and top");
+        let define = browser.run("return Blockly.getMainWorkspace().getAllBlocks(false).find((block) => block.type === 'zonk_function').toString();");
+        assert_eq!(
+            define,
+            json!("function average (a: number, b: number) gives number")
+        );
+        let drawer = browser.wait_for(
+            "const flyout = Blockly.getMainWorkspace().getFlyout();
+             return flyout.isVisible() && flyout.getWorkspace().getTopBlocks(true).map((block) => block.type);",
+        );
+        assert_eq!(
+            drawer,
+            json!([
+                "zonk_call_value",
+                "zonk_input",
+                "zonk_input",
+                "zonk_set_input",
+                "zonk_change_input",
+                "zonk_return_value"
+            ])
+        );
+        browser.take_picture(if dark {
+            "function-drawer-dark"
+        } else {
+            "function-drawer"
+        });
+        // A second function can't have the same name.
+        make_a_function(&browser);
+        browser.type_in("#function-name", "Average");
+        browser.press("Make it");
+        browser.wait_for_words("You already have a function called Average. Try another name.");
+        browser.press("Cancel");
+        // One Undo takes the function and its block away.
+        undo(&browser);
+        browser.until("the function is gone", || {
+            functions(&browser, &id).is_null()
+        });
+        assert_eq!(count(&browser, "zonk_function"), 0);
+        redo(&browser);
+        browser.until("the function is back", || {
+            functions(&browser, &id)[0]["name"] == "average"
+        });
+        assert_eq!(count(&browser, "zonk_function"), 1);
+    }
+}
+
+/// `average` gives back (a + b) ÷ 2, and the started stack prints `average a (3) b (4)`.
+fn averaging() -> Json {
+    let half = json!({
+        "type": "zonk_math", "id": "half", "fields": { "OP": "divide" },
+        "inputs": {
+            "A": { "block": {
+                "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+                "inputs": { "A": { "block": input("in-a", "a") }, "B": { "block": input("in-b", "b") } },
+            } },
+            "B": number("two", 2.0),
+        },
+    });
+    let give = json!({ "type": "zonk_return_value", "id": "give", "inputs": { "VALUE": { "block": half } } });
+    let call = json!({
+        "type": "zonk_call_value", "id": "call", "fields": { "FUNCTION": "avg" },
+        "inputs": { "IN_a": number("three", 3.0), "IN_b": number("four", 4.0) },
+    });
+    project(
+        started(&[print("print", call)]),
+        &[function(
+            "avg",
+            "average",
+            &[("a", "a", "Number"), ("b", "b", "Number")],
+            Some("Number"),
+        )],
+        &[define("avg", &[give])],
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_function_runs_and_gives_back_its_answer() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Average", &averaging());
+    // It opens as it was saved: nothing is added or called damaged.
+    assert_eq!(words(&browser, "call"), "average a 3 b 4");
+    assert_eq!(
+        words(&browser, "def-avg"),
+        "function average (a: number, b: number) gives number"
+    );
+    assert_eq!(
+        browser.run(
+            "return Blockly.getMainWorkspace().getBlockById('call').outputConnection.getCheck();"
+        ),
+        json!(["Number"])
+    );
+    assert_eq!(
+        browser.run("return Blockly.getMainWorkspace().getBlockById('give').getInput('VALUE').connection.getCheck();"),
+        json!(["Number"])
+    );
+    let damaged =
+        browser.run("return document.body.innerText.includes('Part of this project is damaged');");
+    assert_eq!(damaged, json!(false));
+    assert_eq!(functions(&browser, &id)[0]["name"], "average");
+    browser.click("#run");
+    browser.wait_for(
+        "return [...document.querySelectorAll('#console-panel .console li')].some((line) => line.textContent === '3.5')",
+    );
+    // A block that doesn't fit is refused with the reason.
+    assert_eq!(
+        browser.run(
+            "const workspace = Blockly.getMainWorkspace();
+             const call = workspace.getBlockById('call');
+             const words = Blockly.serialization.blocks.append({ type: 'zonk_text', fields: { TEXT: 'x' } }, workspace);
+             return workspace.connectionChecker.canConnect(call.getInput('IN_a').connection, words.outputConnection, false);"
+        ),
+        json!(false)
+    );
+}
+
+/// `say` prints its input, and the started stack uses it with the words "hi".
+fn saying() -> Json {
+    let call = json!({
+        "type": "zonk_call", "id": "call", "fields": { "FUNCTION": "say" },
+        "inputs": { "IN_what": { "block": text("hi", "hi") } },
+    });
+    project(
+        started(&[call]),
+        &[function("say", "say", &[("what", "what", "String")], None)],
+        &[define("say", &[print("print", input("in-what", "what"))])],
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn changing_a_function_changes_every_block_that_uses_it() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Say", &saying());
+    right_click(&browser, "def-say");
+    browser.press("Change name or inputs");
+    browser.wait_for("return document.querySelector('#function-name')?.value === 'say'");
+    // An input that exists keeps its type, and so does what the function gives back.
+    assert_eq!(
+        browser.run("return [...document.querySelectorAll('input[name=input-type-1]')].map((choice) => [choice.value, choice.disabled]);"),
+        json!([["String", true]])
+    );
+    browser.wait_for_words("say gives back nothing. That can't change.");
+    set_value(&browser, "#function-name", "shout");
+    set_value(&browser, "#input-name-1", "words");
+    browser.press("Add an input");
+    set_value(&browser, "#input-name-2", "times");
+    browser.press("Save");
+    browser.until("the function changed", || {
+        functions(&browser, &id)[0]["name"] == "shout"
+    });
+    assert_eq!(words(&browser, "call"), "shout words hi times 0");
+    assert_eq!(
+        words(&browser, "def-say"),
+        "function shout (words: string, times: number)"
+    );
+    assert_eq!(words(&browser, "in-what"), "words");
+    // Removing an input that blocks inside the function use asks first. Those blocks go, and a
+    // block put in its space is kept beside the block that used the function.
+    right_click(&browser, "def-say");
+    browser.press("Change name or inputs");
+    browser.wait_for("return !!document.querySelector('#input-name-1')");
+    browser.run("document.querySelector('.function-input button').click()");
+    browser.press("Save");
+    browser.wait_for_words(
+        "words is used by 1 block inside shout. Removing it takes those blocks away too.",
+    );
+    browser.press("Remove");
+    browser.until("the input is gone", || {
+        functions(&browser, &id)[0]["inputs"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
+    });
+    assert_eq!(count(&browser, "zonk_input"), 0);
+    assert_eq!(words(&browser, "call"), "shout times 0");
+    assert_eq!(
+        browser.run("const hi = Blockly.getMainWorkspace().getBlockById('hi'); return [!!hi, hi?.getParent()?.id ?? null];"),
+        json!([true, null])
+    );
+    // One Undo puts it all back.
+    undo(&browser);
+    browser.until("the input is back", || {
+        functions(&browser, &id)[0]["inputs"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 2
+    });
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('hi')?.getParent()?.id === 'call'",
+    );
+    assert_eq!(count(&browser, "zonk_input"), 1);
+    browser.take_picture("function-changed");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_used_function_is_deleted_with_its_uses_only_after_asking() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Say", &saying());
+    let deletable = "return Blockly.getMainWorkspace().getBlockById('def-say').isDeletable()";
+    assert_eq!(browser.run(deletable), json!(false));
+    // It can't be copied, so a function has one function block.
+    browser.choose("def-say");
+    browser.keys(&format!("{CTRL}c"));
+    browser.keys(&format!("{CTRL}v"));
+    assert_eq!(count(&browser, "zonk_function"), 1);
+    right_click(&browser, "def-say");
+    browser.press("Delete function");
+    browser.wait_for_words("say is used by 1 block. Deleting it deletes those blocks too.");
+    browser.press("Delete all of it");
+    browser.until("the function is gone", || {
+        functions(&browser, &id).is_null()
+    });
+    assert_eq!(
+        count(&browser, "zonk_call") + count(&browser, "zonk_function"),
+        0
+    );
+    undo(&browser);
+    browser.until("the function is back", || {
+        functions(&browser, &id)[0]["name"] == "say"
+    });
+    assert_eq!(
+        count(&browser, "zonk_call") + count(&browser, "zonk_function"),
+        2
+    );
+    // Once nothing uses it, its block goes like any block, and the function goes with it.
+    browser.run("Blockly.getMainWorkspace().getBlockById('call').dispose(true, true)");
+    browser.wait_for(deletable);
+    browser.choose("def-say");
+    browser.keys("\u{e017}");
+    browser.until("the function is gone", || {
+        functions(&browser, &id).is_null()
+    });
+    undo(&browser);
+    browser.until("the function is back", || {
+        functions(&browser, &id)[0]["name"] == "say"
+    });
+    assert_eq!(count(&browser, "zonk_function"), 1);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_copied_use_of_a_function_takes_the_function_along() {
+    let browser = Browser::logged_in();
+    browser.open_project("Say", &saying());
+    browser.choose("call");
+    browser.keys(&format!("{CTRL}c"));
+    let other = browser.open_project("Other", &started(&[]));
+    browser.run("Blockly.getFocusManager().focusTree(Blockly.getMainWorkspace())");
+    browser.keys(&format!("{CTRL}v"));
+    browser.until("the function came along", || {
+        functions(&browser, &other)[0]["name"] == "say"
+    });
+    // Its function block isn't in this project, so the drawer offers it.
+    browser.open_drawer("Functions");
+    let drawer = browser.wait_for(
+        "return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks(true).map((block) => block.type);",
+    );
+    assert_eq!(drawer[0], "zonk_function");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_steps_into_over_and_out_of_a_function_and_shows_the_call_stack() {
+    let browser = Browser::logged_in();
+    let call = |id: &str, words: &str| {
+        json!({
+            "type": "zonk_call", "id": id, "fields": { "FUNCTION": "say" },
+            "inputs": { "IN_what": { "block": text(&format!("{id}-words"), words) } },
+        })
+    };
+    let wait = json!({ "type": "zonk_wait", "id": "pause", "inputs": { "SECONDS": number("pause-seconds", 0.0) } });
+    let made = project(
+        started(&[call("first", "one"), call("second", "two")]),
+        &[function("say", "say", &[("what", "what", "String")], None)],
+        &[define(
+            "say",
+            &[wait, print("print", input("in-what", "what"))],
+        )],
+    );
+    browser.open_project("Say", &made);
+    browser.click("#debugger");
+    let paused_on = |id: &str| {
+        browser.wait_for(&format!(
+            "return document.querySelector('.zonk-paused')?.dataset.id === {};",
+            json!(id)
+        ));
+    };
+    let can_press = |words: &str| {
+        browser
+            .run(&format!(
+                "return [...document.querySelectorAll('#debugger-panel button')].find((button) => button.textContent === {})?.disabled === false;",
+                json!(words)
+            ))
+            .as_bool()
+            .unwrap()
+    };
+    browser.press("Step");
+    paused_on("first");
+    assert!(!can_press("Step out"), "it isn't in a function yet");
+    // Step goes into the function, and the call stack shows its input.
+    browser.press("Step");
+    paused_on("pause");
+    browser.wait_for(
+        "const calls = document.querySelector('#debugger-panel .debug-calls');
+         return calls?.textContent.includes('In say') && calls.textContent.includes('what = \"one\"');",
+    );
+    assert!(can_press("Step out"));
+    browser.run(
+        "document.querySelector('#debugger-panel .debug-calls').scrollIntoView({ block: 'end' })",
+    );
+    browser.take_picture("debugger-call-stack");
+    // Step out runs the rest of it, and Step over runs the next one whole.
+    browser.press("Step out");
+    paused_on("second");
+    browser.wait_for("return !document.querySelector('#debugger-panel .debug-calls')");
+    browser.press("Step over");
+    browser.wait_for_words("Not running.");
+    let printed = browser.run(
+        "return [...document.querySelectorAll('#console-panel .console li:not(.is-empty)')].map((line) => line.textContent);",
+    );
+    assert_eq!(printed, json!(["one", "two"]));
+}

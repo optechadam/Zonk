@@ -1,6 +1,7 @@
 // The debugger, which opens on the right of the blocks. It pauses a running project, does one
-// block at a time, and shows what the variables hold and what each stack is doing. Breakpoints
-// are set from a block's menu and kept in this browser, not in the project.
+// block at a time, and shows what the variables hold, what each stack is doing and which
+// functions it is in. Breakpoints are set from a block's menu and kept in this browser, not in
+// the project.
 
 import { post, project } from "./api.js";
 import { button, make } from "./page.js";
@@ -42,6 +43,8 @@ export class DebuggerPanel {
   #state;
   #pause;
   #step;
+  #stepOver;
+  #stepOut;
   #carryOn;
   #variables;
   /** Each variable's row as it is shown, by name, so a value that changes can pop. */
@@ -85,6 +88,10 @@ export class DebuggerPanel {
         await post(project(this.#project, "/run"), { step: true, breakpoints: this.#blocks.breakpoints, slow: this.slow });
       }
     }));
+    this.#stepOver = button("Step over", act(() => this.#ask("step-over")));
+    this.#stepOver.title = "Does the next block. A function it uses runs all at once.";
+    this.#stepOut = button("Step out", act(() => this.#ask("step-out")));
+    this.#stepOut.title = "Runs the rest of this function, and pauses after the block that used it.";
     this.#carryOn = button("Continue", act(() => this.#ask("keep-going")));
     this.#variables = make("dl", { class: "debug-variables" });
     this.#stacks = make("ol", { class: "debug-list debug-now" });
@@ -131,7 +138,7 @@ export class DebuggerPanel {
         this.#sizer),
       make("div", { class: "debug-body" },
         this.#state,
-        make("div", { class: "row" }, this.#pause, this.#step, this.#carryOn),
+        make("div", { class: "row" }, this.#pause, this.#step, this.#stepOver, this.#stepOut, this.#carryOn),
         make("div", { class: "slow-motion" },
           this.#slowSwitch,
           make("label", { for: "slow-speed" }, "Wait before each block: ", this.#speedWords),
@@ -313,6 +320,8 @@ export class DebuggerPanel {
     this.#state.textContent = state;
     this.#pause.disabled = !inside || paused;
     this.#step.disabled = !this.#project || (inside !== null && !(paused && next));
+    this.#stepOver.disabled = !(paused && next);
+    this.#stepOut.disabled = !(paused && next && inside?.can_step_out);
     this.#carryOn.disabled = !paused;
     this.#drawVariables(inside);
     this.#drawStacks(inside);
@@ -359,15 +368,32 @@ export class DebuggerPanel {
       this.#stacks.replaceChildren(make("li", { class: "is-empty" }, "The block each stack is doing shows here while your project runs."));
       return;
     }
-    this.#stacks.replaceChildren(...stacks.map(({ top, doing, seconds_left: left, block }) => {
+    this.#stacks.replaceChildren(...stacks.map(({ top, doing, seconds_left: left, block, calls = [] }) => {
       let words = DOING[doing] ?? doing;
       if (doing === "paused" && block) words = `${words}: ${this.#words(block)}`;
       else if ((doing === "waiting" || doing === "sound") && left !== null) words = `${words}, ${left.toFixed(1)} seconds left`;
       else if (doing === "running" && block) words = `${words}: ${this.#words(block)}`;
       return make("li", {},
         make("span", { class: "item" }, make("strong", {}, this.#words(top)), make("small", {}, words)),
-        make("div", { class: "row" }, button("Show", () => this.#blocks.find(block ?? top))));
+        make("div", { class: "row" }, button("Show", () => this.#blocks.find(block ?? top))),
+        calls.length > 0 ? this.#callStack(calls) : null);
     }));
+  }
+
+  /** The functions a stack is in, the innermost first: each one's inputs, and what used it. */
+  #callStack(calls) {
+    return make("div", { class: "debug-calls" },
+      make("p", {}, "Call stack, innermost first"),
+      make("ol", {}, ...calls.map(({ function: name, block, inputs }) => {
+        const values = inputs.map(({ name: input, type, value }) =>
+          `${input} = ${type === "string" ? `"${value}"` : String(value)}`);
+        return make("li", {},
+          make("span", { class: "item" },
+            make("strong", {}, `In ${name}`),
+            make("small", {}, values.length > 0 ? values.join(", ") : "No inputs"),
+            make("small", {}, `Used by: ${this.#words(block)}`)),
+          make("div", { class: "row" }, button("Show", () => this.#blocks.find(block))));
+      })));
   }
 
   #drawBreakpoints() {

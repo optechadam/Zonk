@@ -91,6 +91,12 @@ const blockStyles = {
     "colourSecondary": "#bedd80",
     "colourTertiary": "#6d8e2a"
   },
+  "functions_blocks": {
+    "colourPrimary": "#7a5200",
+    "colourSecondary": "#a98f59",
+    "colourTertiary": "#553900",
+    "hat": "cap"
+  },
   "hood_blocks": {
     "colourPrimary": "#3d4451",
     "colourSecondary": "#81858e",
@@ -128,6 +134,9 @@ const categoryStyles = {
   },
   "screen_category": {
     "colour": "#9bcb3c"
+  },
+  "functions_category": {
+    "colour": "#7a5200"
   },
   "hood_category": {
     "colour": "#3d4451"
