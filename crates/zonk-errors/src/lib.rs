@@ -232,6 +232,19 @@ pub enum ZonkError {
         /// The socket.
         socket: String,
     },
+    /// A project that starts with the Pi uses a socket that a later one needs too.
+    #[error("start_blocked project={project:?} module={module:?} socket={socket}")]
+    StartBlocked {
+        /// The project that won't start.
+        project: String,
+        /// What is plugged in there.
+        module: String,
+        /// The socket.
+        socket: String,
+    },
+    /// The order asked for doesn't name exactly the projects that start with the Pi.
+    #[error("starts_changed")]
+    StartsChanged,
     /// A running project stopped because of a bug in Zonk.
     #[error("run_broke")]
     RunBroke,
@@ -423,6 +436,17 @@ impl ZonkError {
             } => format!(
                 "{project} starts first and uses the {module} on {socket}. Only one of them can have it."
             ),
+            Self::StartBlocked {
+                project,
+                module,
+                socket,
+            } => format!(
+                "{project} also starts with the Pi and needs the {module} on {socket}, so it won't start."
+            ),
+            Self::StartsChanged => {
+                "The projects that start with the Pi changed on another page. Here they are again."
+                    .into()
+            }
             Self::RunBroke => {
                 "Something inside me broke, so I stopped this project. Press ZONK! to try again."
                     .into()
@@ -550,6 +574,12 @@ mod tests {
                 module: "distance sensor".into(),
                 socket: socket(),
             },
+            ZonkError::StartBlocked {
+                project: "Doorbell".into(),
+                module: "buzzer".into(),
+                socket: socket(),
+            },
+            ZonkError::StartsChanged,
             ZonkError::RunBroke,
             ZonkError::ClassCodeUnknown,
             ZonkError::WrongCode,

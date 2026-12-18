@@ -12,9 +12,9 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
 use zonk_runner::{
-    EventKind, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
+    EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
 };
-use zonk_store::{Entry, Kind, Project, Stamp, Store};
+use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
 
 use crate::{
     answer::Failure,
@@ -26,6 +26,17 @@ use crate::{
 const PAGE_GONE: Duration = Duration::from_secs(10);
 /// A tune that someone tries out runs as a project with a name like this.
 const TUNE_PROJECT: &str = "tune:";
+
+/// A project that starts with the Pi.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Start {
+    pub(crate) id: String,
+    pub(crate) name: String,
+    /// What would keep it from starting.
+    pub(crate) problem: Option<ZonkError>,
+    /// The earlier project that would have one of its sockets.
+    pub(crate) blocked_by: Option<String>,
+}
 
 /// What the web server needs to start.
 pub struct Setup {
@@ -189,42 +200,82 @@ impl App {
         Ok(())
     }
 
-    /// Switches "Run when the Pi turns on". Returns what may keep the project from starting.
+    /// Switches "Run when the Pi turns on". Returns what may keep it, or another project that
+    /// starts with the Pi, from starting.
     pub(crate) fn set_start_with_pi(
         &self,
         id: &str,
         on: bool,
     ) -> Result<Option<ZonkError>, ZonkError> {
         self.store.set_start_with_pi(id, on)?;
-        if !on {
-            return Ok(None);
-        }
-        let workspace = match self.store.last_run(id) {
-            Ok(ran) => ran.workspace,
-            Err(error) => return Ok(Some(error)),
-        };
-        let uses = |workspace: &RawValue| self.runner.uses(workspace.get()).unwrap_or_default();
-        let wanted = uses(&workspace);
-        for other in self.store.starting_with_pi() {
-            if other.id == id {
-                // Those after this one have to wait for it, not the other way around.
-                break;
-            }
-            let Ok(ran) = self.store.last_run(&other.id) else {
-                continue;
+        Ok(if on { self.start_warning(id) } else { None })
+    }
+
+    /// The projects that start with the Pi, in order, and what would keep each from starting. A
+    /// project that starts gets its sockets, and later ones can't have them.
+    pub(crate) fn starts(&self) -> Vec<Start> {
+        let mut taken: Vec<(Lease, &Summary)> = Vec::new();
+        let starting = self.store.starting_with_pi();
+        let mut starts = Vec::new();
+        for project in &starting {
+            let wanted = self.store.last_run(&project.id).and_then(|ran| {
+                let uses = self.runner.uses(ran.workspace.get());
+                uses.map_err(|refused| refused.error)
+            });
+            let (problem, blocked_by) = match wanted {
+                Err(error) => (Some(error), None),
+                Ok(wanted) => {
+                    let mut clashes = taken
+                        .iter()
+                        .filter(|(lease, _)| wanted.iter().any(|want| want.socket == lease.socket));
+                    if let Some((lease, first)) = clashes.next() {
+                        let clash = ZonkError::StartClash {
+                            project: first.name.clone(),
+                            module: lease.module.clone(),
+                            socket: lease.socket.clone(),
+                        };
+                        (Some(clash), Some(first.id.clone()))
+                    } else {
+                        taken.extend(wanted.into_iter().map(|lease| (lease, project)));
+                        (None, None)
+                    }
+                }
             };
-            let taken = uses(&ran.workspace).into_iter();
-            let mut taken =
-                taken.filter(|lease| wanted.iter().any(|want| want.socket == lease.socket));
-            if let Some(lease) = taken.next() {
-                return Ok(Some(ZonkError::StartClash {
-                    project: other.name,
-                    module: lease.module,
-                    socket: lease.socket,
-                }));
-            }
+            starts.push(Start {
+                id: project.id.clone(),
+                name: project.name.clone(),
+                problem,
+                blocked_by,
+            });
         }
-        Ok(None)
+        starts
+    }
+
+    /// What keeps a project that starts with the Pi from starting, or else a later project that it
+    /// keeps from starting.
+    fn start_warning(&self, id: &str) -> Option<ZonkError> {
+        let starts = self.starts();
+        let own = starts.iter().find(|start| start.id == id);
+        if let Some(problem) = own.and_then(|start| start.problem.clone()) {
+            return Some(problem);
+        }
+        let blocked = starts
+            .into_iter()
+            .find(|start| start.blocked_by.as_deref() == Some(id))?;
+        match blocked.problem? {
+            ZonkError::StartClash { module, socket, .. } => Some(ZonkError::StartBlocked {
+                project: blocked.name,
+                module,
+                socket,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Changes the order that projects start in when the Pi turns on.
+    pub(crate) fn set_start_order(&self, ids: &[String]) -> Result<Vec<Start>, ZonkError> {
+        self.store.set_start_order(ids)?;
+        Ok(self.starts())
     }
 
     /// Opens a project in a page. Returns it, and whether the page may change it.
@@ -301,8 +352,9 @@ impl App {
         self.store.save(id, revision, workspace.get())
     }
 
-    /// Runs the version that is on disk.
-    pub(crate) fn run(&self, id: &str) -> Result<RunId, Failure> {
+    /// Runs the version that is on disk. Also gives what may keep it, or another project, from
+    /// starting with the Pi, if it starts with the Pi.
+    pub(crate) fn run(&self, id: &str) -> Result<(RunId, Option<ZonkError>), Failure> {
         let project = self.store.get(id)?;
         let workspace = project.workspace.get();
         let run = self.start(id, &project.name, workspace, StartedBy::Zonk)?;
@@ -311,7 +363,11 @@ impl App {
         if let Err(error) = self.store.mark_run(&project) {
             tracing::warn!(%error, id, "the version that ran wasn't kept");
         }
-        Ok(run)
+        let warning = project
+            .start_with_pi
+            .then(|| self.start_warning(id))
+            .flatten();
+        Ok((run, warning))
     }
 
     /// Plays some notes on a buzzer, for the tune grid.

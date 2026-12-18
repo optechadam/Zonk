@@ -1,7 +1,7 @@
 //! All the projects on this Pi.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
@@ -189,6 +189,30 @@ impl Store {
         project.start_place = places.max().unwrap_or_default().saturating_add(1);
         project.start_with_pi = on;
         self.write(&mut known, &project)
+    }
+
+    /// Puts the projects that run when the Pi turns on in this order. `ids` must name each of
+    /// them once, or nothing changes and it's `StartsChanged`: another page may have changed them.
+    pub fn set_start_order(&self, ids: &[String]) -> Result<(), ZonkError> {
+        let mut known = self.known();
+        let starting: BTreeSet<String> = known
+            .projects
+            .iter()
+            .filter(|(_, found)| found.start_with_pi)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let asked: BTreeSet<String> = ids.iter().cloned().collect();
+        if asked.len() != ids.len() || asked != starting {
+            return Err(ZonkError::StartsChanged);
+        }
+        for (place, id) in (1_u64..).zip(ids) {
+            let mut project = self.read_to_change(&known, id)?;
+            if project.start_place != place {
+                project.start_place = place;
+                self.write(&mut known, &project)?;
+            }
+        }
+        Ok(())
     }
 
     /// The projects that run when the Pi turns on, in the order they start in.
@@ -650,6 +674,47 @@ mod tests {
         assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
         let missing = store.set_start_with_pi("x", true);
         assert_eq!(missing, Err(ZonkError::ProjectMissing));
+    }
+
+    #[test]
+    fn the_start_order_can_be_changed() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C", "D"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids[..3] {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        let order = |names: [usize; 3]| names.map(|at| ids[at].clone());
+        store.set_start_order(&order([2, 0, 1])).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["C", "A", "B"]);
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&again.starting_with_pi()), ["C", "A", "B"]);
+        // Switched on again, a project goes to the end.
+        store.set_start_with_pi(&ids[2], false).unwrap();
+        store.set_start_with_pi(&ids[2], true).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
+        // The blocks' revision stays, so a page that is open can still save.
+        assert_eq!(store.get(&ids[0]).unwrap().revision, 1);
+    }
+
+    #[test]
+    fn a_start_order_must_name_each_starting_project_once() {
+        let (_folder, store) = store();
+        let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids[..2] {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        let wrong = [
+            vec![ids[0].clone()],
+            vec![ids[0].clone(), ids[0].clone()],
+            vec![ids[0].clone(), ids[2].clone()],
+            vec![ids[1].clone(), ids[0].clone(), ids[2].clone()],
+            vec![ids[1].clone(), ids[0].clone(), "x".into()],
+        ];
+        for order in wrong {
+            assert_eq!(store.set_start_order(&order), Err(ZonkError::StartsChanged));
+        }
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B"]);
+        assert_eq!(store.set_start_order(&[]), Err(ZonkError::StartsChanged));
     }
 
     #[test]

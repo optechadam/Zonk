@@ -194,7 +194,7 @@ The page is a remote control. Opening it again, on the same computer or another,
 Zonk always starts with the Pi. It then starts each project whose "Run when the Pi turns on" switch is on.
 
 - It starts **the version last run with ZONK!**, not a half-finished edit. The editor says so beside the switch.
-- Projects take their leases in the order their switches were turned on. One that can't get its leases is skipped, and the status page and its log say why.
+- Projects take their leases in the start order: the order their switches were turned on, unless it was changed in **Start order**. One that can't get its leases is skipped, and the status page and its log say why. Turning a switch on, pressing ZONK! on a project that starts with the Pi, and the **Start order** list all check this in advance, from the version each project last ran.
 - Turning the switch on warns if a project that starts sooner uses the same things, or if this one was never run.
 - The projects start once the editor can be opened, so there is always a way to stop them.
 

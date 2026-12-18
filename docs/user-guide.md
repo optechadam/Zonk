@@ -158,8 +158,9 @@ If you change blocks while your project runs, the Pi keeps running the old ones.
 To make a project start by itself, turn on **Run when the Pi turns on** at the bottom of the page. After that, you don't even need a computer.
 
 - Press ZONK! at least once first. The Pi starts the version you last ran with ZONK!, so press it again after you change your blocks.
-- If two projects need the same part, only the first one you switched on gets it. Zonk warns you when you turn on the switch.
-- **My projects** shows which projects start by themselves.
+- If two projects need the same part, only the one higher in the start order gets it. Zonk warns you when you turn on the switch, and when you press ZONK! on a project that starts by itself.
+- **Start order**, next to the switch, lists the projects that start by themselves, from the top down. Pick one and move it with the arrows, or drag it by its handle. You can also take one off the list, or add another. It says which ones won't start, and why.
+- **My projects** also shows which projects start by themselves.
 
 Two projects can run at the same time if they use different parts. If they both need the same one, Zonk tells you which project has it.
 

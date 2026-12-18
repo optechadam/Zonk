@@ -17,7 +17,7 @@ use zonk_store::{Entry, Kind};
 
 use crate::{
     answer::{Answer, Body, Failure, answer},
-    app::App,
+    app::{App, Start},
     class_code::Access,
     guard::is_allowed,
     live,
@@ -40,6 +40,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/projects/{id}/close", post(close))
         .route("/api/projects/{id}/name", post(rename))
         .route("/api/projects/{id}/start-with-pi", post(start_with_pi))
+        .route("/api/starts", get(starts).post(order_starts))
         .route("/api/projects/{id}/run", post(run))
         .route("/api/projects/{id}/log", get(read_log))
         .route(
@@ -211,12 +212,46 @@ async fn start_with_pi(
     Body(switch): Body<Switch>,
 ) -> Answer {
     let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
-    answer(&json!({ "warning": warning.map(|warning| warning.message()) }))
+    let (warning, clash) = warning_words(warning);
+    answer(&json!({ "warning": warning, "clash": clash }))
+}
+
+/// What may keep projects from starting with the Pi, and whether it's about sharing a socket.
+fn warning_words(warning: Option<ZonkError>) -> (Option<String>, bool) {
+    let clash = matches!(
+        warning,
+        Some(ZonkError::StartClash { .. } | ZonkError::StartBlocked { .. })
+    );
+    (warning.map(|warning| warning.message()), clash)
+}
+
+fn starts_json(starts: &[Start]) -> serde_json::Value {
+    let starts = starts.iter().map(|start| {
+        let problem = start.problem.as_ref().map(ZonkError::message);
+        json!({ "id": start.id, "name": start.name, "problem": problem })
+    });
+    serde_json::Value::Array(starts.collect())
+}
+
+async fn starts(State(app): Shared) -> Answer {
+    let starts = work(app, |app| Ok::<_, ZonkError>(app.starts())).await?;
+    answer(&starts_json(&starts))
+}
+
+#[derive(Deserialize)]
+struct Order {
+    ids: Vec<String>,
+}
+
+async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
+    let starts = work(app, move |app| app.set_start_order(&order.ids)).await?;
+    answer(&starts_json(&starts))
 }
 
 async fn run(State(app): Shared, Path(id): Path<String>) -> Answer {
-    let run = work(app, move |app| app.run(&id)).await?;
-    answer(&json!({ "run": run }))
+    let (run, warning) = work(app, move |app| app.run(&id)).await?;
+    let (warning, clash) = warning_words(warning);
+    answer(&json!({ "run": run, "warning": warning, "clash": clash }))
 }
 
 async fn stop(State(app): Shared, Path(run): Path<RunId>) -> Answer {

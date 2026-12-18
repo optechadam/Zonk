@@ -153,7 +153,7 @@ fn everything_is_big_enough_to_tap() {
     let browser = Browser::logged_in();
     browser.open_project("Looks", &started(&[light("light", "on")]));
     assert_eq!(browser.run(TOO_SMALL), json!([]));
-    for button in ["Looks", "Checkpoints", "Log"] {
+    for button in ["Looks", "Checkpoints", "Log", "Start order"] {
         browser.press(button);
         browser.wait_for("return !!document.querySelector('dialog')");
         browser.take_picture(&format!("dialog-{button}"));
