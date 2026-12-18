@@ -428,3 +428,61 @@ fn the_debugger_can_be_made_wider_scrolled_and_minimized() {
     assert!((panel_width(&browser) - dragged).abs() < 1.0);
     browser.press("Continue");
 }
+
+/// Whether the row of the variable "count" is popping, and the animations its parts are playing.
+fn count_pops(browser: &Browser) -> Json {
+    browser.run(
+        "const row = [...document.querySelectorAll('#debugger-panel .debug-variables > div')]
+             .find((row) => row.querySelector('dt').textContent.startsWith('count'));
+         return [row.querySelector('dd').textContent, row.classList.contains('is-changed'),
+                 row.getAnimations({ subtree: true }).map((played) => played.animationName).sort()];",
+    )
+}
+
+fn a_changed_value_pops(browser: &Browser, animations: &[&str]) {
+    browser.open_project(
+        "Pop",
+        &with_count(5.0, &[light("first", "on"), light("second", "off")]),
+    );
+    browser.click("#debugger");
+    browser.press("Step");
+    paused_on(browser, "set");
+    // Every variable starts at 0, which isn't a change.
+    assert_eq!(count_pops(browser), json!(["0", false, []]));
+    browser.press("Step");
+    paused_on(browser, "first");
+    assert_eq!(count_pops(browser), json!(["5", true, animations]));
+    browser.take_picture("debugger-variable-pops");
+    browser.wait_for(
+        "return !document.querySelector('#debugger-panel .debug-variables > div.is-changed');",
+    );
+    // A value that stays the same doesn't pop.
+    browser.press("Step");
+    paused_on(browser, "second");
+    assert_eq!(count_pops(browser), json!(["5", false, []]));
+    browser.press("Continue");
+    panel_says(browser, "Not running.");
+    // The next run starts again from 0, without a pop.
+    browser.press("Step");
+    paused_on(browser, "set");
+    assert_eq!(count_pops(browser), json!(["0", false, []]));
+    browser.press("Continue");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_variable_pops_in_the_debugger_when_its_value_changes() {
+    a_changed_value_pops(
+        &Browser::logged_in(),
+        &["zonk-changed", "zonk-changed-words", "zonk-pop"],
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn with_reduced_motion_a_changed_value_flashes_without_growing() {
+    a_changed_value_pops(
+        &Browser::logged_in_calm(),
+        &["zonk-changed", "zonk-changed-words"],
+    );
+}

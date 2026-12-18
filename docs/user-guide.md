@@ -332,7 +332,7 @@ The debugger also shows:
 
 | Part | What it shows |
 |---|---|
-| Variables | The value of each variable right now, and its type |
+| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
 | Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |

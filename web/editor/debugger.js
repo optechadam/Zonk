@@ -44,6 +44,10 @@ export class DebuggerPanel {
   #step;
   #carryOn;
   #variables;
+  /** Each variable's row as it is shown, by name, so a value that changes can pop. */
+  #shown = new Map();
+  /** The run whose variables are shown. */
+  #shownRun = null;
   #stacks;
   #timer;
   #marks;
@@ -188,6 +192,8 @@ export class DebuggerPanel {
     // Closing the debugger takes a running project out of slow motion, and opening it puts it back.
     if (wasOpen !== open) this.#tellSlow().catch((error) => this.#fail(error));
     if (open) this.#resize(this.#size());
+    // Values that changed while it was closed don't pop when it opens.
+    if (open && !wasOpen) this.#shown = new Map();
     this.#draw();
   }
 
@@ -316,15 +322,35 @@ export class DebuggerPanel {
 
   #drawVariables(inside) {
     const variables = inside?.variables ?? [];
+    // A new run starts every variable again, so nothing has changed yet.
+    const run = inside ? this.#live.run : null;
+    if (run !== this.#shownRun) this.#shown = new Map();
+    this.#shownRun = run;
     if (variables.length === 0) {
+      this.#shown = new Map();
       this.#variables.replaceChildren(make("div", { class: "is-empty" },
         inside ? "This project has no variables." : "Variables show here while your project runs."));
       return;
     }
-    this.#variables.replaceChildren(...variables.map(({ name, type, value }) =>
-      make("div", {},
-        make("dt", {}, name, make("small", {}, ` ${TYPES[type] ?? type}`)),
-        make("dd", {}, type === "string" ? `"${value}"` : String(value)))));
+    const rows = variables.map(({ name, type, value }) => {
+      const words = type === "string" ? `"${value}"` : String(value);
+      const shown = this.#shown.get(name);
+      if (shown?.type === type) {
+        if (shown.words !== words) {
+          shown.cell.textContent = words;
+          shown.words = words;
+          changed(shown.row);
+        }
+        return shown.row;
+      }
+      const cell = make("dd", {}, words);
+      const row = make("div", {}, make("dt", {}, name, make("small", {}, ` ${TYPES[type] ?? type}`)), cell);
+      this.#shown.set(name, { type, words, row, cell });
+      return row;
+    });
+    const same = rows.length === this.#variables.children.length &&
+      rows.every((row, at) => this.#variables.children[at] === row);
+    if (!same) this.#variables.replaceChildren(...rows);
   }
 
   #drawStacks(inside) {
@@ -363,6 +389,24 @@ export class DebuggerPanel {
   #words(id) {
     return this.#blocks.describe(id) ?? "a block that isn't here any more";
   }
+}
+
+/**
+ * Makes a variable's row pop because its value changed. A pop that is still going isn't started
+ * again, so a value that changes all the time doesn't make the row flash.
+ */
+function changed(row) {
+  // A hidden row never finishes a pop, so it would never pop again.
+  if (row.classList.contains("is-changed") || !row.checkVisibility()) return;
+  const done = (event) => {
+    if (event.target !== row) return;
+    row.classList.remove("is-changed");
+    row.removeEventListener("animationend", done);
+    row.removeEventListener("animationcancel", done);
+  };
+  row.addEventListener("animationend", done);
+  row.addEventListener("animationcancel", done);
+  row.classList.add("is-changed");
 }
 
 /** A drawn sign for a button, from one path. */

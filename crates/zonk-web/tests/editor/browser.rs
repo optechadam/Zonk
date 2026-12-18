@@ -39,7 +39,15 @@ impl Browser {
 
     /// The same, for someone who uses dark mode.
     pub fn logged_in_with(dark: bool) -> Self {
-        let browser = Self::open(Access::Code("rocket".into()), dark);
+        Self::logged_in_as(Self::open(Access::Code("rocket".into()), dark))
+    }
+
+    /// The same, for someone whose computer is set to reduce motion.
+    pub fn logged_in_calm() -> Self {
+        Self::logged_in_as(Self::open_with(Access::Code("rocket".into()), false, true))
+    }
+
+    fn logged_in_as(browser: Self) -> Self {
         browser.wait_for("return !!document.querySelector('#code')");
         browser.type_in("#code", "rocket\u{e007}");
         browser.wait_for("return document.querySelector('#projects')?.disabled === false");
@@ -47,6 +55,10 @@ impl Browser {
     }
 
     pub fn open(access: Access, dark: bool) -> Self {
+        Self::open_with(access, dark, false)
+    }
+
+    fn open_with(access: Access, dark: bool, calm: bool) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
@@ -73,6 +85,7 @@ impl Browser {
                 "prefs": {
                     "devtools.console.stdout.content": true,
                     "layout.css.prefers-color-scheme.content-override": i32::from(!dark),
+                    "ui.prefersReducedMotion": i32::from(calm),
                 } },
             "timeouts": { "script": 20_000, "pageLoad": 20_000 },
         } } });
