@@ -92,7 +92,10 @@ impl MemoryBoard {
 
 impl Board for MemoryBoard {
     fn digital_sockets(&self) -> Vec<String> {
-        ["D5", "D16", "D22"].map(String::from).to_vec()
+        // The same as the Base HAT's, so module files can name any of them.
+        ["D5", "D16", "D18", "D22", "D24", "D26", "PWM"]
+            .map(String::from)
+            .to_vec()
     }
 
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError> {

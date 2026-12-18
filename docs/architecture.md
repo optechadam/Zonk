@@ -633,7 +633,7 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
 
-Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, and the LCD.
+Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, the LCD, and the LED, touch sensor, motion sensor and relay. A test in `zonk-modules` names each built-in module that is still to try.
 
 ## Open questions
 

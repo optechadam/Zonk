@@ -97,12 +97,26 @@ Kids work out the dots and dashes. Zonk handles the timing.
 - It ends with the gap between words, so repeating it sounds right.
 - The editor has Dot, Dash, Next letter and Next word buttons. Typing works too, and the "…" and "—" that some devices type by themselves are read as three dots and two dashes.
 
+## More parts
+
+Each comes with Zonk as a module file. They work in the tests, but haven't been tried on a Pi yet.
+
+| Drawer | Block | Part |
+|---|---|---|
+| Events | when touch sensor [D5] touched | Grove touch sensor |
+| Events | when motion sensor [D18] sees movement | Grove mini PIR motion sensor |
+| Sensors | touch sensor [D5] touched? | Grove touch sensor |
+| Sensors | motion sensor [D18] sees movement? | Grove mini PIR motion sensor |
+| Lights | turn LED [D24] [on] | Grove LED |
+| Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
+| Motion | turn relay [D26] [on] | Grove relay |
+
+The relay is in Motion because in class it mostly switches a fan, a pump or a motor.
+
 ## Sensor and output blocks to follow
 
 | Module | Blocks | Needs |
 |---|---|---|
-| LED, relay | turn on or off | A module file |
-| Button, touch, motion | is it on?, when it turns on | A module file |
 | Light, sound, knob, soil moisture | level, when above, when below | The analog driver, then a module file each |
 | DHT temperature and humidity | temperature, humidity | The DHT driver |
 | Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |

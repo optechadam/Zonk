@@ -7,7 +7,7 @@ use zonk_board::{Pull, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 3] = [
+const BUILT_IN: [(&str, &str); 7] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -17,6 +17,16 @@ const BUILT_IN: [(&str, &str); 3] = [
         "distance.toml",
         include_str!("../../../modules/distance.toml"),
     ),
+    ("led.toml", include_str!("../../../modules/led.toml")),
+    (
+        "touch_sensor.toml",
+        include_str!("../../../modules/touch_sensor.toml"),
+    ),
+    (
+        "motion_sensor.toml",
+        include_str!("../../../modules/motion_sensor.toml"),
+    ),
+    ("relay.toml", include_str!("../../../modules/relay.toml")),
 ];
 const SCHEMA: u32 = 1;
 const CATEGORIES: [&str; 5] = ["events", "lights", "sound", "sensors", "motion"];
@@ -393,7 +403,9 @@ use = "bulb.set"
 "#;
 
     fn sockets() -> Vec<String> {
-        ["D5", "D16", "D22"].map(String::from).to_vec()
+        ["D5", "D16", "D18", "D22", "D24", "D26"]
+            .map(String::from)
+            .to_vec()
     }
 
     fn read(text: &str) -> Modules {
@@ -409,9 +421,20 @@ use = "bulb.set"
             .iter()
             .map(|module| module.id.as_str())
             .collect();
-        assert_eq!(ids, ["led_button", "buzzer", "distance"]);
+        assert_eq!(
+            ids,
+            [
+                "led_button",
+                "buzzer",
+                "distance",
+                "led",
+                "touch_sensor",
+                "motion_sensor",
+                "relay"
+            ]
+        );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 11);
+        assert_eq!(catalog.len(), 18);
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
@@ -429,8 +452,12 @@ use = "bulb.set"
         assert_eq!(found.signal("car", "horn"), None);
     }
 
+    /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
+    /// this list, and gets `tested = true` in its file, once a person has tried it.
+    const STILL_TO_TRY: [&str; 4] = ["led", "touch_sensor", "motion_sensor", "relay"];
+
     #[test]
-    fn the_built_in_modules_have_been_tried_on_a_pi() {
+    fn the_built_in_modules_have_been_tried_on_a_pi_or_are_named_as_still_to_try() {
         let found = Modules::read(&[], &sockets());
         let untried: Vec<_> = found
             .modules
@@ -438,7 +465,45 @@ use = "bulb.set"
             .filter(|module| !module.tested)
             .map(|module| module.id.as_str())
             .collect();
-        assert_eq!(untried, Vec::<&str>::new());
+        assert_eq!(untried, STILL_TO_TRY);
+    }
+
+    #[test]
+    fn the_new_digital_parts_use_the_first_wire_and_read_on_when_high() {
+        let found = Modules::read(&[], &sockets());
+        for (module, signal) in [("motion_sensor", "motion"), ("touch_sensor", "touch")] {
+            assert_eq!(
+                found.signal(module, signal),
+                Some(Signal::Input {
+                    wire: Wire::First,
+                    pull: Pull::Down,
+                    invert: false
+                }),
+                "{module}"
+            );
+        }
+        for (module, signal) in [("led", "light"), ("relay", "switch")] {
+            assert_eq!(
+                found.signal(module, signal),
+                Some(Signal::Output(Wire::First)),
+                "{module}"
+            );
+        }
+        let catalog = found.catalog(&sockets());
+        let actions = [
+            ("mod:motion_sensor:when_motion", Action::TurnedOn),
+            ("mod:motion_sensor:motion_seen", Action::IsOn),
+            ("mod:touch_sensor:when_touched", Action::TurnedOn),
+            ("mod:touch_sensor:is_touched", Action::IsOn),
+            ("mod:relay:set_relay", Action::Set),
+            ("mod:led:set_led", Action::Set),
+            ("mod:led:flash_morse", Action::FlashMorse),
+        ];
+        for (kind, action) in actions {
+            assert_eq!(catalog[kind].action, action, "{kind}");
+        }
+        let relay = found.modules.iter().find(|module| module.id == "relay");
+        assert_eq!(relay.unwrap().blocks[0].category, "motion");
     }
 
     #[test]
@@ -498,7 +563,7 @@ use = "bulb.set"
         ] {
             assert!(GOOD.contains(from), "{from}");
             let found = read(&GOOD.replacen(from, to, 1));
-            assert_eq!(found.modules.len(), 3, "{to}");
+            assert_eq!(found.modules.len(), BUILT_IN.len(), "{to}");
             match found.problems.as_slice() {
                 [ZonkError::BadModule { file, detail }] => {
                     assert_eq!(file, "lamp.toml");

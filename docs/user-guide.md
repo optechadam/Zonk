@@ -70,6 +70,21 @@ when started
 
 It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
+## More parts
+
+These parts plug into a digital socket, like the button. Pick the socket on the block.
+
+| Part | Blocks | What it does |
+|---|---|---|
+| Touch sensor | when touch sensor touched, touch sensor touched? | Notices a finger on its pad. Nothing needs to move |
+| Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
+| LED | turn LED on or off, flash Morse on LED | A light on its own |
+| Relay | turn relay on or off, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
+
+The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
+
+Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+
 ## Make music
 
 There are two ways to play music.
