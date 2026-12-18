@@ -570,7 +570,7 @@ Who can open the editor is two separate choices:
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access, `zonk set-name`, applies the name before the network starts. The main service has no root access.
 - A name that a network can't use is left out, and the status page says so.
-- The package is built by `just package` from `packaging/`. It adds the program, both services, the `zonk` user and the two settings files, and turns on I2C the first time. Updating or removing it never touches projects or the teacher's settings.
+- The package is built by `just package` from `packaging/`. It adds the program, both services, the `zonk` user and the two settings files, and turns on I2C the first time. It also adds `gpio=5,6=pd` to the Pi's `config.txt`, once: the Pi pulls pins 0 to 8 up as it turns on, so a buzzer on D5 would sound until Zonk takes the pin. It's a pull and not a low output, because a button pressed on D5 would short a pin that's driven low. Removing the package takes the line out again. Updating or removing it never touches projects or the teacher's settings.
 - On Raspberry Pi OS set up with cloud-init, `/etc/hosts` gets the old name back at each start. Only the Pi itself looks there, and all it does is make `sudo` print a warning.
 
 ## Testing

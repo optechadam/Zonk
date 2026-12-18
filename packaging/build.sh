@@ -15,6 +15,7 @@ put 644 "$from/zonk-name.service" usr/lib/systemd/system/zonk-name.service
 put 644 "$from/zonk.sysusers" usr/lib/sysusers.d/zonk.conf
 put 644 "$from/zonk.toml" etc/zonk/zonk.toml
 put 644 "$from/settings.toml" usr/share/zonk/settings.toml
+put 755 "$from/quiet-pins.sh" usr/share/zonk/quiet-pins.sh
 put 644 "$from/debian/copyright" usr/share/doc/zonk/copyright
 put 644 "$from/../LICENSE" usr/share/doc/zonk/LICENSE
 for font in "$from"/../brand/fonts/*-OFL.txt; do
