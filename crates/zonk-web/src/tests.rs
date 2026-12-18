@@ -823,6 +823,51 @@ async fn a_mistake_names_its_block_and_goes_in_no_log() {
 }
 
 #[tokio::test]
+async fn a_running_projects_lines_are_in_the_log_at_once_and_pages_hear_of_them() {
+    let bench = bench().await;
+    let writes = json!({ "blocks": { "blocks": [{
+        "type": "zonk_when_started", "id": "top", "next": { "block": {
+            "type": "zonk_log", "id": "log", "inputs": { "TEXT": {
+                "shadow": { "type": "zonk_text", "id": "t", "fields": { "TEXT": "hello" } },
+            } },
+            "next": { "block": { "type": "zonk_wait", "id": "wait", "inputs": { "SECONDS": {
+                "shadow": { "type": "zonk_number", "id": "n", "fields": { "NUM": 600 } },
+            } } } },
+        } },
+    }] } });
+    let id = bench.project("Greeter", &writes.to_string()).await;
+    let heard = || {
+        let seen = serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap();
+        seen["project"]["log_lines"].clone()
+    };
+    assert_eq!(heard(), 0);
+    bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    // Lines are saved every few seconds, but the log has them well before that.
+    let began = Instant::now();
+    loop {
+        let log = bench.get(&format!("/api/projects/{id}/log")).await.json();
+        let wrote = log
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|line| line["text"] == "hello");
+        if wrote {
+            break;
+        }
+        assert!(began.elapsed() < Duration::from_secs(2), "{log}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(heard(), 2, "started, then hello");
+    bench
+        .app
+        .runner
+        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .unwrap();
+}
+
+#[tokio::test]
 async fn the_log_tells_what_happened_and_can_be_kept_as_a_file() {
     let bench = bench().await;
     let divide = json!({ "blocks": { "blocks": [{

@@ -264,6 +264,10 @@ impl ScriptRun {
                 let line = self.take().to_string();
                 world.write(&line);
             }
+            Does::Print => {
+                let line = self.take().to_string();
+                world.print(&line);
+            }
             Does::ResetTimer => world.timer_start = world.now,
             Does::SetTempo => world.beats_per_minute = self.take_number(20.0, 500.0),
             Does::SetMorseDot => world.morse_dot = self.take_number(0.05, 1.0),

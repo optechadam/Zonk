@@ -252,6 +252,11 @@ impl<'a> Compiler<'a> {
                 self.step(block, Does::Log);
                 Ok(())
             }
+            "zonk_print" => {
+                self.any_value(block, "TEXT")?;
+                self.step(block, Does::Print);
+                Ok(())
+            }
             "zonk_reset_timer" => {
                 self.step(block, Does::ResetTimer);
                 Ok(())
@@ -1258,9 +1263,11 @@ mod tests {
     }
 
     #[test]
-    fn the_log_takes_any_type() {
+    fn print_and_the_log_take_any_type() {
         for value in [text("s", "hi"), num("n", 1.0), boolean("b", "false")] {
             assert!(read(&[started(&[log_of(&value)])]).is_ok());
+            let print = with("zonk_print", "p", "", &[("TEXT", &value)]);
+            assert!(steps(&[print]).contains(&Does::Print));
         }
     }
 

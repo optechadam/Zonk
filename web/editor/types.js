@@ -261,18 +261,19 @@ export async function makeVariable(workspace) {
  */
 export function variablesDrawer(templates) {
   const find = (type) => templates.find((item) => item.type === type);
-  const [newVariable, get, set, change, log] = [
+  const [newVariable, get, set, change, print, log] = [
     templates.find((item) => item.kind === "button"),
     find("variables_get"),
     find("variables_set"),
     find("math_change"),
+    find("zonk_print"),
     find("zonk_log"),
   ];
   return (workspace) => {
     const variables = variablesOf(workspace);
     const using = (template, variable) => ({ ...template, fields: { VAR: { id: variable.getId() } } });
-    // The log block goes first, so it is never pushed out of sight by a long list of variables.
-    const items = [newVariable, { kind: "label", text: "Log" }, log];
+    // Print and log go first, so they are never pushed out of sight by a long list of variables.
+    const items = [newVariable, { kind: "label", text: "Print and log" }, print, log];
     const first = variables[0];
     if (first) {
       items.push({ kind: "label", text: "Your variables" });

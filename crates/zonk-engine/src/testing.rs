@@ -216,7 +216,18 @@ impl Bench {
         self.devices.readings.insert(socket.into(), reading);
     }
 
-    /// What "write in the log" wrote.
+    /// What "print" printed.
+    pub fn printed(&self) -> Vec<&str> {
+        let reports = self.reports.iter();
+        reports
+            .filter_map(|(_, report)| match report {
+                Report::Printed(line) => Some(line.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What "log" wrote.
     pub fn lines(&self) -> Vec<&str> {
         let reports = self.reports.iter();
         reports

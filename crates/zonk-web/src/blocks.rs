@@ -589,12 +589,23 @@ fn variables() -> Vec<Offer> {
         ),
         with_strings(
             offer(
+                "zonk_print",
+                "variables",
+                Shape::Step,
+                "print %1",
+                vec![any("TEXT")],
+                "Shows this in the console while your project runs. It isn't saved. Any type fits.",
+            ),
+            &[("TEXT", "hello")],
+        ),
+        with_strings(
+            offer(
                 "zonk_log",
                 "variables",
                 Shape::Step,
-                "write %1 in the log",
+                "log %1",
                 vec![any("TEXT")],
-                "Writes this in your project's log. Any type fits.",
+                "Writes this in your project's log on the Pi, with the time, so you can look later. Any type fits.",
             ),
             &[("TEXT", "hello")],
         ),
@@ -1004,6 +1015,7 @@ mod tests {
             ("variables_set", vec![slot("VALUE", &Json::Null)]),
             ("math_change", vec![slot("DELTA", &n)]),
             ("zonk_log", vec![slot("TEXT", &Json::Null)]),
+            ("zonk_print", vec![slot("TEXT", &Json::Null)]),
             ("mod:buzzer:play_note", vec![slot("SECONDS", &n)]),
             ("mod:buzzer:start_tone", vec![slot("HZ", &n)]),
         ] {
@@ -1022,6 +1034,8 @@ mod tests {
             assert_eq!(found["args0"][0]["variableTypes"], typed, "{kind}");
             assert_eq!(found["extensions"], json!(["zonk_typed_variable"]));
         }
+        assert_eq!(definition(&blocks, "zonk_print")["message0"], "print %1");
+        assert_eq!(definition(&blocks, "zonk_log")["message0"], "log %1");
         let change = definition(&blocks, "math_change");
         assert_eq!(change["args0"][0]["variableTypes"], json!(["Number"]));
         assert_eq!(

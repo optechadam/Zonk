@@ -91,6 +91,16 @@ small{font-size:15px;color:var(--ink-muted)}
 .log span{flex:1}
 .log time{min-width:5.5em;text-align:right;font-family:var(--font-code)}
 .log .is-problem span,.log .is-not_safe span{color:var(--error);font-weight:600}
+/* The run console under the blocks. Its top edge is a strip that is easy to grab. */
+#console-panel{flex:none;display:flex;flex-direction:column;min-height:0;border-top:2px solid var(--line);background:var(--surface);padding:0 var(--space-3) var(--space-2)}
+#console-panel[hidden]{display:none}
+#console-edge{position:absolute;inset:0 calc(-1 * var(--space-3));cursor:ns-resize;touch-action:none}
+#console-edge::after{content:"";position:absolute;top:5px;left:calc(50% - 32px);width:64px;height:5px;border-radius:3px;background:var(--line)}
+#console-edge:focus-visible{outline-offset:-3px}
+.console-head{flex:none;position:relative;min-height:48px;padding-top:6px}
+.console-head h2,.console-head p{position:relative;margin:0;pointer-events:none;user-select:none}
+.console{flex:1;min-height:0;overflow:auto;list-style:none;margin:var(--space-2) 0 0;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block);font-family:var(--font-code);white-space:pre-wrap;overflow-wrap:anywhere}
+.console .is-empty{font-family:var(--font-body);color:var(--ink-muted)}
 .status h2{margin-top:var(--space-4)}
 .status{max-width:50em;margin:0 auto;padding:var(--space-4) var(--space-3)}
 

@@ -1,4 +1,4 @@
-// The lists that open over the blocks: projects, checkpoints and the log.
+// The lists that open over the blocks: projects and checkpoints.
 
 import { ask, get, page, post, project } from "./api.js";
 import { askFor, button, confirmWith, dialog, make, when } from "./page.js";
@@ -267,33 +267,3 @@ export function chooseCheckpoint(id, canChange) {
   }).then(Boolean);
 }
 
-/** What happened when a project ran. `find` shows a block and closes the log. */
-export function showLog(id, find) {
-  return dialog("Log", (close) => {
-    const problem = problemLine();
-    const list = make("ol", { class: "log" });
-    const fill = async () => {
-      const lines = await get(project(id, "/log"));
-      list.replaceChildren(...lines.map(({ seconds, text, kind, block, when: at }) =>
-        make("li", { class: `is-${kind}` },
-          make("time", { title: when(at) }, `${seconds.toFixed(2)} s`),
-          make("span", {}, text),
-          block && find ? button("Show the block", () => {
-            close();
-            find(block);
-          }) : null)));
-      if (lines.length === 0) list.append(make("li", {}, "Nothing yet. Press ZONK! to run your project."));
-      list.lastElementChild.scrollIntoView({ block: "nearest" });
-    };
-    trying(problem, fill)();
-    return [
-      make("p", {}, "What your project did. Times count from when it started."),
-      problem, list,
-      make("div", { class: "row" },
-        button("Refresh", trying(problem, fill)),
-        make("a", { class: "z-btn z-plain", href: `${project(id, "/log")}?file=true`, download: "zonk-log.txt" },
-          "Keep a copy"),
-        button("Close", () => close(), "z-stop")),
-    ];
-  }, { wide: true });
-}

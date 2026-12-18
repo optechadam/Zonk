@@ -171,6 +171,12 @@ fn everything_is_big_enough_to_tap() {
         assert_eq!(browser.run(TOO_SMALL), json!([]), "{button}");
         browser.run("document.querySelector('dialog').close()");
     }
+    browser.press("Console");
+    browser.wait_for("return !document.querySelector('#console-panel').hidden");
+    browser.take_picture("console-open");
+    assert_eq!(browser.run(TOO_SMALL), json!([]), "console");
+    browser.press("Console");
+    browser.wait_for("return document.querySelector('#console-panel').hidden");
     browser.open_drawer("Variables");
     let button = browser.run(
         "const box = document.querySelector('.blocklyFlyoutButton').getBoundingClientRect();

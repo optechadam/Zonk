@@ -18,6 +18,8 @@ use crate::{
 /// How often pages can see something new.
 const SHOW_EVERY: Duration = Duration::from_millis(100);
 
+const TOO_MANY: &str = "I left out some lines, because there were too many.";
+
 /// One project, ready to run.
 pub(crate) struct Job<D> {
     pub(crate) project: String,
@@ -151,9 +153,11 @@ impl<D: Devices> Job<D> {
                 audience.tell(self.event(began, EventKind::Wrote, line));
             }
             Report::LinesSkipped => {
-                let text = "I left out some lines, because there were too many.";
-                audience.tell(self.event(began, EventKind::LinesSkipped, text.into()));
+                audience.tell(self.event(began, EventKind::LinesSkipped, TOO_MANY.into()));
             }
+            // The console is only for pages to show. It never goes in the log.
+            Report::Printed(line) => audience.show(&mut |live| live.add_printed(line.clone())),
+            Report::PrintsSkipped => audience.show(&mut |live| live.add_printed(TOO_MANY.into())),
             Report::SensorBack(device) => {
                 let text = format!("The {} answers again.", self.part(device));
                 audience.tell(self.event(began, EventKind::SensorBack, text));
@@ -272,6 +276,32 @@ mod tests {
         let heard = listener.0.into_inner().unwrap();
         assert_eq!(heard.1, [EventKind::Problem, EventKind::Stopped]);
         assert_eq!(heard.0.problems[0].message, ZonkError::RunBroke.message());
+    }
+
+    #[test]
+    fn printing_goes_to_the_console_and_never_to_the_log() {
+        let text = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
+            {"type":"zonk_print","id":"p","inputs":{"TEXT":{"shadow":
+                {"type":"zonk_text","id":"t","fields":{"TEXT":"hello"}}}},
+            "next":{"block":{"type":"zonk_repeat","id":"r","inputs":{
+                "TIMES":{"shadow":{"type":"zonk_number","id":"n","fields":{"NUM":60}}},
+                "DO":{"block":{"type":"zonk_print","id":"q","inputs":{"TEXT":{"shadow":
+                    {"type":"zonk_text","id":"u","fields":{"TEXT":"more"}}}}}}}}}}}}]}}"#;
+        let mut job = job(false);
+        job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        let (keep, stop) = channel();
+        job.stop = stop;
+        assert_eq!(job.work(&listener), Phase::Finished);
+        drop(keep);
+        let (live, events) = listener.0.into_inner().unwrap();
+        assert_eq!(live.console[0], "hello");
+        assert_eq!(live.printed, 51, "50 in the first second, then a note");
+        assert_eq!(
+            live.console.back().map(String::as_str),
+            Some("I left out some lines, because there were too many.")
+        );
+        assert_eq!(events, [EventKind::Finished]);
     }
 
     #[test]

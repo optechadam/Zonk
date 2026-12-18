@@ -2,7 +2,6 @@
 //! SD card never holds up a project.
 
 use std::{
-    collections::BTreeMap,
     sync::{
         Arc,
         mpsc::{Receiver, RecvTimeoutError},
@@ -54,7 +53,6 @@ pub fn record(
 }
 
 fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
-    let mut waiting: BTreeMap<String, Vec<Entry>> = BTreeMap::new();
     let mut write_at: Option<Instant> = None;
     loop {
         let event = write_at.map_or_else(
@@ -76,17 +74,17 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
                         | EventKind::Finished
                 );
                 let project = event.project.clone();
-                waiting.entry(project).or_default().push(entry(event));
+                store.hold(&project, entry(event));
                 (now, stuck)
             }
             Err(RecvTimeoutError::Timeout) => (true, false),
             Err(RecvTimeoutError::Disconnected) => {
-                write(&mut waiting, store);
+                write(store);
                 return;
             }
         };
         if now {
-            write(&mut waiting, store);
+            write(store);
             write_at = None;
         } else if write_at.is_none() {
             write_at = Instant::now().checked_add(WRITE_EVERY);
@@ -97,13 +95,9 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
     }
 }
 
-fn write(waiting: &mut BTreeMap<String, Vec<Entry>>, store: &Store) {
-    for (project, entries) in std::mem::take(waiting) {
-        match store.log(&project).and_then(|log| log.add(&entries)) {
-            // A deleted project, or a tune being tried out, has no log.
-            Ok(()) | Err(ZonkError::ProjectMissing) => {}
-            Err(error) => tracing::error!(%error, project, "a log couldn't be written"),
-        }
+fn write(store: &Store) {
+    for (project, error) in store.save_held() {
+        tracing::error!(%error, project, "a log couldn't be written");
     }
 }
 

@@ -320,7 +320,7 @@ async fn read_log(
     Path(id): Path<String>,
     Query(form): Query<LogForm>,
 ) -> Answer {
-    let lines = work(app, move |app| app.store.log(&id)?.newest(MOST_LOG_LINES)).await?;
+    let lines = work(app, move |app| app.store.newest_lines(&id, MOST_LOG_LINES)).await?;
     if !form.file {
         return answer(&lines);
     }
