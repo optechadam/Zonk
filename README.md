@@ -33,7 +33,8 @@ when button [D16] pressed
 - **Real parts:** a button with a light, a buzzer and a distance sensor, tried on a Pi. Blocks for an LED, a relay, touch, motion, light, moisture, sound, temperature and humidity sensors, a knob and two LCD screens are in too, still to try on a Pi.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
 - **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
-- **A real debugger:** add breakpoints from a block's menu, then pause, step one block at a time and watch every variable and stack. Slow motion grays every block but the one running, and leaves a fading trail behind.
+- **Functions:** name a group of blocks and use it like one block, with typed inputs and a value it can give back.
+- **A real debugger:** add breakpoints from a block's menu, then pause, step one block at a time, step into, over and out of functions, and watch every variable, stack and call stack. Slow motion grays every block but the one running, and leaves a fading trail behind.
 - **Music and Morse code:** draw a tune on a grid, or work out the dots and dashes while Zonk handles the timing.
 - **Distance in cm or inches.**
 - **No lost work:** projects save themselves, even if the network drops out, and earlier copies are kept.

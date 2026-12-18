@@ -105,12 +105,15 @@ Each one builds on the last. Times are up to you and your group.
 | Parking helper | Beeps that get faster as something gets closer | Math with sensor readings |
 | Secret message | A word flashed in Morse code | Codes, patterns, careful work |
 | Our song | A song made from an intro, verse and chorus | Breaking a problem into parts |
+| Siren with a function | A siren made into a "siren" function, used by two buttons | Functions, inputs, not repeating yourself |
 | Reaction game | Press the button as soon as the light turns on | The timer, random numbers, variables |
 | Room alarm | An alarm that starts with the Pi | Planning, testing, running without a computer |
 
 **Predict, run, explain.** Before students press ZONK!, ask what they think will happen. Afterward, ask what really happened and why.
 
 **Breakpoints and stepping** are what programmers use in real tools such as Visual Studio Code. Students can try them from the first loop: put a breakpoint inside the loop and watch a counter go up with each round.
+
+**Teach functions by finding copies.** Start from a project where students built the same blocks twice, such as a siren under two buttons. Ask what they'd have to do to make both sirens faster. Then make a "siren" function, move one copy of the blocks under it, and replace both copies with the siren block. Change the siren once and both buttons change. Next, give it a number input called `times`, and show that the input is a copy: changing `times` inside the function doesn't change the variable that was put in. A function that gives back a value, such as `average`, fits in a space like any number block. Step into a function with the debugger to see its inputs in the call stack, and use Step over to run it all at once.
 
 **Measure in cm or inches.** The distance blocks do both, so use whichever fits your math lessons. Comparing the sensor with a ruler makes a good activity on measuring and error.
 
@@ -150,7 +153,7 @@ Removing Zonk with `sudo apt remove zonk` leaves the projects on the card, in `/
 
 ## Planned for later
 
-- Custom blocks: students name a group of blocks, such as "police siren" or "blink [5] times", and use it like any other block
+- Inputs that share a variable with the stack that used them, and variables that belong to one function only
 - Messages from one Pi to another
 - A double-click installer
 

@@ -126,9 +126,9 @@ The Logic drawer has its own block color, sky blue `#6cc0f5` with dark words, in
 - Zonk checks the types again before it runs a project, in case the file was changed by hand or by an older editor. A mistake stops the project before anything runs and marks the block.
 - Messages follow Zonk's rules: what happened, then what to try, in a 10 to 12 year old's words.
 
-## Functions, later
+## Functions
 
-Functions come after types and breakpoints. Types settle how they'll work. **Decided** in the plan for functions:
+Functions are built; [functions.md](functions.md) has the design. Types settle how they work:
 
 - A function's inputs each have a type, or there are none.
 - **Decided:** a function says what it gives back when it's made: nothing, a number, a string or a boolean. Nothing is already picked. Its block gets the matching shape at once, so it fits where it should before its blocks are even built.
