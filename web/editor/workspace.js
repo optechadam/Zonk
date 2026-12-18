@@ -29,6 +29,77 @@ for (const name of IN_SENTENCE_CASE) {
   Blockly.Msg[name] = words.charAt(0) + words.slice(1).toLowerCase();
 }
 
+/** How big a breakpoint's sign is, in the block's own pixels. */
+const BREAKPOINT_SIZE = 22;
+/** An octagon, like a road sign that says to stop, with two bars that say "paused". */
+const BREAKPOINT_SHAPE = "M6.4 0h9.2L22 6.4v9.2L15.6 22H6.4L0 15.6V6.4z";
+const PAUSE_BARS = "M7.5 6h2.5v10H7.5zM12 6h2.5v10H12z";
+
+/** The sign on a block that is a breakpoint. It isn't saved with the project. */
+class BreakpointSign extends Blockly.icons.Icon {
+  static TYPE = new Blockly.icons.IconType("zonk_breakpoint");
+
+  constructor(block, remove) {
+    super(block);
+    this.remove = remove;
+  }
+
+  getType() {
+    return BreakpointSign.TYPE;
+  }
+
+  initView(pointerdown) {
+    if (this.svgRoot) return;
+    super.initView(pointerdown);
+    this.svgRoot.classList.add("zonk-breakpoint-sign");
+    const title = Blockly.utils.dom.createSvgElement("title", {}, this.svgRoot);
+    title.textContent = "Breakpoint: the project pauses before this block";
+    Blockly.utils.dom.createSvgElement("path", { class: "zonk-sign-back", d: BREAKPOINT_SHAPE }, this.svgRoot);
+    Blockly.utils.dom.createSvgElement("path", { class: "zonk-sign-bars", d: PAUSE_BARS }, this.svgRoot);
+  }
+
+  getSize() {
+    return new Blockly.utils.Size(BREAKPOINT_SIZE, BREAKPOINT_SIZE);
+  }
+
+  getWeight() {
+    return -10;
+  }
+
+  isShownWhenCollapsed() {
+    return true;
+  }
+
+  onClick() {
+    this.remove();
+  }
+}
+
+/** The longest description of a block, in letters. */
+const MOST_WORDS = 60;
+
+/**
+ * A block's own words and what is in its slots, without the blocks inside a loop or an "if",
+ * so "repeat 10" isn't followed by everything it repeats.
+ */
+function ownWords(block) {
+  const parts = [];
+  for (const input of block.inputList) {
+    if (input.connection?.type === Blockly.ConnectionType.NEXT_STATEMENT) break;
+    for (const field of input.fieldRow) {
+      const text = field.getText();
+      if (text) parts.push(text);
+    }
+    const inside = input.connection?.targetBlock();
+    if (inside) parts.push(inside.toString(MOST_WORDS));
+  }
+  const words = parts.join(" ");
+  return words.length > MOST_WORDS ? `${words.slice(0, MOST_WORDS - 1)}…` : words;
+}
+
+/** Only a block that stands on its own in a stack is a place a project can pause before. */
+const canPauseAt = (block) => Boolean(block?.previousConnection) && !block.isInFlyout && !block.isShadow();
+
 const tunes = new WeakMap();
 const tunesIn = (workspace) => tunes.get(workspace?.targetWorkspace ?? workspace) ?? [];
 
@@ -102,6 +173,9 @@ export class Blocks {
   #loading = false;
   #busy = new Set();
   #problems = new Map();
+  #breakpoints = new Set();
+  #paused = null;
+  #breakpointsChanged = () => {};
 
   /**
    * `changed(workspace)` is called after each real change. `openTune` opens the tune grid, and
@@ -168,6 +242,75 @@ export class Blocks {
       });
     });
     this.#useOwnClipboard();
+    this.#offerBreakpoints();
+  }
+
+  /** Adds "Add breakpoint" to a block's menu, and forgets the breakpoints of deleted blocks. */
+  #offerBreakpoints() {
+    const registry = Blockly.ContextMenuRegistry.registry;
+    registry.register({
+      id: "zonkBreakpoint",
+      scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+      weight: 0,
+      displayText: ({ block }) => (this.#breakpoints.has(block.id) ? "Remove breakpoint" : "Add breakpoint"),
+      preconditionFn: ({ block }) => (canPauseAt(block) && block.workspace === this.#workspace ? "enabled" : "hidden"),
+      callback: ({ block }) => this.toggleBreakpoint(block.id),
+    });
+    this.#workspace.addChangeListener((event) => {
+      if (event.type !== Blockly.Events.BLOCK_DELETE || this.#loading) return;
+      const gone = event.ids.filter((id) => this.#breakpoints.has(id));
+      if (gone.length === 0) return;
+      for (const id of gone) this.#breakpoints.delete(id);
+      this.#breakpointsChanged(this.breakpoints);
+    });
+  }
+
+  /** `changed(ids)` is called when a breakpoint is added or removed here. */
+  onBreakpoints(changed) {
+    this.#breakpointsChanged = changed;
+  }
+
+  /** The blocks the project pauses before. */
+  get breakpoints() {
+    return [...this.#breakpoints];
+  }
+
+  /** Sets the breakpoints, leaving out blocks that aren't here or can't be one. */
+  setBreakpoints(ids) {
+    const wanted = new Set(ids.filter((id) => canPauseAt(this.#workspace.getBlockById(id))));
+    for (const id of new Set([...wanted, ...this.#breakpoints])) {
+      const block = this.#workspace.getBlockById(id);
+      if (!block) continue;
+      const sign = block.getIcon(BreakpointSign.TYPE);
+      if (wanted.has(id) && !sign) {
+        block.addIcon(new BreakpointSign(block, () => this.toggleBreakpoint(id)));
+      } else if (!wanted.has(id) && sign) {
+        block.removeIcon(BreakpointSign.TYPE);
+      }
+    }
+    this.#breakpoints = wanted;
+  }
+
+  toggleBreakpoint(id) {
+    const next = new Set(this.#breakpoints);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    this.setBreakpoints([...next]);
+    this.#breakpointsChanged(this.breakpoints);
+  }
+
+  /** Marks the block a paused project does next, or none. */
+  showPaused(id) {
+    if (id === this.#paused) return;
+    this.#workspace.getBlockById(this.#paused)?.getSvgRoot().classList.remove("zonk-paused");
+    this.#workspace.getBlockById(id)?.getSvgRoot().classList.add("zonk-paused");
+    this.#paused = id;
+  }
+
+  /** A block's words, such as "turn light D16 on", or `null` if it isn't here. */
+  describe(id) {
+    const block = this.#workspace.getBlockById(id);
+    return block ? ownWords(block) : null;
   }
 
   /** Keeps the drawer's blocks at one size, and lets it stay open. */
@@ -233,6 +376,8 @@ export class Blocks {
     whileOpening(true);
     this.showBusy([]);
     this.showProblems([]);
+    this.#breakpoints.clear();
+    this.#paused = null;
     // Projects saved before types are upgraded first. The damage check compares with the upgrade.
     const { project, moved } = upgrade(saved, this.#definitions);
     for (const [type, shape] of findMissing(project, shapeOf)) definePlaceholder(type, shape);

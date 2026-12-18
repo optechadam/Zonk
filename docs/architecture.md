@@ -326,6 +326,18 @@ What "print" writes goes to the run console, a panel under the blocks. It is nev
 - "print" is limited to 50 lines a second. Past that, one line says some were left out.
 - `zonk run` writes printed lines in the terminal as they are, and log lines set in a little.
 
+### The debugger
+
+The editor's debugger pauses a running project, steps through it one block at a time and shows what it holds. Its panel opens on the right of the blocks.
+
+- **Where it can pause.** When a project is compiled, the first step of each block that stands in a stack is marked with the block's id, and so is a loop's decision, so a loop pauses on every round. Event blocks and blocks that fill a space can't be breakpoints.
+- **Breakpoints** are block ids. The page sends them when it presses ZONK! or Step, and again whenever they change while the project runs. They live in the browser, not in the project, so a project that starts with the Pi never pauses.
+- **Pausing.** Reaching a breakpoint, or Pause, puts the run in step mode: each stack stops before its next marked step. A stack in a wait or a note finishes that block first. Once every stack is paused, the run's clock stands still, so waits, notes and the timer carry on where they were.
+- **Step** lets one paused stack do one block, taking turns between stacks. On a project that isn't running, Step starts it already paused. **Continue** leaves step mode and releases every paused stack; each pauses again at the next breakpoint.
+- **What pages see.** Live updates carry `inside` while a project runs: whether it is paused, the next block, each variable's name, type and value, what each stack is doing with any seconds left in its wait or note, and the timer. It is gone when the run ends.
+- **Routes.** `POST /api/projects/{id}/run` takes `{ "step": true, "breakpoints": [ ... ] }`, both optional. `POST /api/runs/{run}/pause`, `/step` and `/keep-going` act on a run, and `/api/runs/{run}/breakpoints` takes `{ "blocks": [ ... ] }`. Each names the run, so an old page can't step a newer one.
+- `zonk run` never pauses: it sets no breakpoints.
+
 ## Modules
 
 A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do.

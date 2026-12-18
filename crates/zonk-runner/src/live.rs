@@ -1,9 +1,12 @@
 //! What a running project is doing now, for the pages that show it.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    time::Duration,
+};
 
 use serde::Serialize;
-use zonk_engine::Reading;
+use zonk_engine::{Doing, Inside, Reading, Value};
 
 const MOST_PROBLEMS: usize = 20;
 const MOST_LINES: usize = 50;
@@ -87,6 +90,123 @@ impl Measured {
     }
 }
 
+/// What a project holds and what each stack is doing, for the debugger.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InsideNow {
+    /// Whether it is paused, going one block at a time.
+    pub paused: bool,
+    /// The block the next step does.
+    pub next_block: Option<String>,
+    /// Each variable, in the order the blocks use them.
+    pub variables: Vec<VariableNow>,
+    /// Each stack.
+    pub stacks: Vec<StackNow>,
+    /// What the timer block would give, in seconds.
+    pub timer: f64,
+}
+
+/// A variable and what it holds now.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VariableNow {
+    /// The name the kid gave it.
+    pub name: String,
+    /// Its type and value.
+    #[serde(flatten)]
+    pub value: ValueNow,
+}
+
+/// A value and its type.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
+pub enum ValueNow {
+    /// A number.
+    Number(f64),
+    /// A string.
+    String(String),
+    /// True or false.
+    Boolean(bool),
+}
+
+impl From<Value> for ValueNow {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Number(number) => Self::Number(number),
+            Value::String(text) => Self::String(text),
+            Value::Boolean(truth) => Self::Boolean(truth),
+        }
+    }
+}
+
+/// One stack, and what it is doing.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackNow {
+    /// Its event block.
+    pub top: String,
+    /// What it is doing.
+    pub doing: DoingNow,
+    /// For a wait, a note or a flash: the seconds left, to a tenth.
+    pub seconds_left: Option<f64>,
+    /// The block it is on, if it is running.
+    pub block: Option<String>,
+}
+
+/// What a stack is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DoingNow {
+    /// Its event hasn't happened, or it finished.
+    NotRunning,
+    /// Doing its blocks.
+    Running,
+    /// Paused before its block.
+    Paused,
+    /// In a wait block.
+    Waiting,
+    /// Playing a note or flashing.
+    Sound,
+    /// Waiting for the stacks that got its message.
+    WaitingForStacks,
+}
+
+impl From<Inside> for InsideNow {
+    fn from(inside: Inside) -> Self {
+        let tenths = |left: Duration| Some((left.as_secs_f64() * 10.0).round() / 10.0);
+        Self {
+            paused: inside.paused,
+            next_block: inside.next_block,
+            variables: inside
+                .variables
+                .into_iter()
+                .map(|(name, value)| VariableNow {
+                    name,
+                    value: value.into(),
+                })
+                .collect(),
+            stacks: inside
+                .stacks
+                .into_iter()
+                .map(|stack| {
+                    let (doing, seconds_left) = match stack.doing {
+                        Doing::NotRunning => (DoingNow::NotRunning, None),
+                        Doing::Running => (DoingNow::Running, None),
+                        Doing::Paused => (DoingNow::Paused, None),
+                        Doing::Waiting(left) => (DoingNow::Waiting, tenths(left)),
+                        Doing::Sound(left) => (DoingNow::Sound, tenths(left)),
+                        Doing::WaitingForStacks => (DoingNow::WaitingForStacks, None),
+                    };
+                    StackNow {
+                        top: stack.top,
+                        doing,
+                        seconds_left,
+                        block: stack.block,
+                    }
+                })
+                .collect(),
+            timer: (inside.timer.as_secs_f64() * 100.0).round() / 100.0,
+        }
+    }
+}
+
 /// What is happening in one run, or how it ended.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Live {
@@ -94,6 +214,8 @@ pub struct Live {
     pub run: RunId,
     /// What it is doing.
     pub phase: Phase,
+    /// What it holds and what each stack is doing, for the debugger. `None` once it has ended.
+    pub inside: Option<InsideNow>,
     /// The blocks that were busy a moment ago.
     pub blocks: BTreeSet<String>,
     /// What its sensors say.
@@ -113,6 +235,7 @@ impl Live {
         Self {
             run,
             phase: Phase::Running,
+            inside: None,
             blocks: BTreeSet::new(),
             readings: Vec::new(),
             problems: VecDeque::new(),

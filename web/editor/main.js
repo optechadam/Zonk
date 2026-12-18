@@ -3,6 +3,7 @@
 import { ask, get, page, post, project } from "./api.js";
 import { Live } from "./live.js";
 import { ConsolePanel } from "./console.js";
+import { DebuggerPanel } from "./debugger.js";
 import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
@@ -21,6 +22,7 @@ const SAVED_WORDS = {
 let blocks;
 let live;
 let consolePanel;
+let debuggerPanel;
 let saver = null;
 /** The open project: its ID, name, and whether this page may change it and why not. */
 let open = null;
@@ -144,6 +146,7 @@ async function openProject(id, takeOver = false) {
   }
   live.watch(id);
   consolePanel.watch(id);
+  debuggerPanel.watch(id);
 }
 
 function explainElsewhere() {
@@ -176,6 +179,7 @@ function leave(words) {
   at("start-with-pi").setAttribute("aria-checked", false);
   live.watch(null);
   consolePanel.watch(null);
+  debuggerPanel.watch(null);
   blocks.load({}).then(() => blocks.setReadOnly(true));
   choose();
 }
@@ -209,7 +213,7 @@ async function run() {
   blocks.showProblems([]);
   await saveAll();
   try {
-    const { warning, clash } = await post(project(open.id, "/run"));
+    const { warning, clash } = await post(project(open.id, "/run"), { breakpoints: blocks.breakpoints });
     if (warning) showStartWarning(warning, clash);
   } catch (error) {
     if (error.holder === null) throw error;
@@ -275,15 +279,18 @@ function show(now) {
     at("stop").disabled = true;
     at("state").textContent = state;
     at("readings").replaceChildren();
+    debuggerPanel?.heard(null);
     return;
   }
   logHeard(current.log_lines);
   consolePanel.heard(current.live);
+  debuggerPanel?.heard(current.live);
   const running = isActive(current.live);
   at("stop").disabled = !running;
   document.body.classList.toggle("is-running", running);
   if (running) {
     state = current.live.phase === "keeping_on" ? "Keeping things on" : "Running";
+    if (current.live.inside?.paused) state = "Paused";
   } else if (current.live) {
     state = current.live.phase === "stopped" ? "Stopped." : "Finished.";
   }
@@ -440,6 +447,15 @@ async function start() {
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
   consolePanel = new ConsolePanel(at("console"));
   document.querySelector(".middle").append(consolePanel.element);
+  debuggerPanel = new DebuggerPanel(at("debugger"), blocks, {
+    fail: (error) => showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page.")),
+    beforeStart: async () => {
+      hide("problem");
+      blocks.showProblems([]);
+      await saveAll();
+    },
+  });
+  document.querySelector(".building").append(debuggerPanel.element);
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();
     if (await chooseCheckpoint(open.id, open.canChange)) await openProject(open.id);

@@ -10,6 +10,7 @@
 mod browser;
 mod building;
 mod console;
+mod debugging;
 mod looks;
 mod opening;
 mod running;

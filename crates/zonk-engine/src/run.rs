@@ -7,6 +7,7 @@ use zonk_errors::ZonkError;
 use crate::{
     program::{DeviceId, Event, Problem, Program, Stop},
     script::{ScriptRun, TurnEnd, Waiting},
+    value::Value,
     world::{Devices, Reading, Report, World},
 };
 
@@ -26,6 +27,9 @@ const FURTHEST_CM: f64 = 350.0;
 pub enum Next {
     /// At this time since it started.
     At(Duration),
+    /// Not until [`Run::step`] or [`Run::keep_going`]. Its time stands still meanwhile, but it has
+    /// to be called again each tick with the same time, so it can notice what sensors say.
+    Paused,
     /// Not until Stop: its scripts are done, but a light or tone is still on.
     KeepingOn,
     /// Never: it is finished.
@@ -41,8 +45,53 @@ pub struct Run {
     world: World,
     /// The script whose turn is next.
     turn: usize,
+    /// The script to look at first for the next block, when going step by step.
+    step_turn: usize,
     began: bool,
     ended: bool,
+}
+
+/// What a project holds and what each stack is doing, for a debugger.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inside {
+    /// Whether it is paused, going one block at a time.
+    pub paused: bool,
+    /// The block the next step does.
+    pub next_block: Option<String>,
+    /// Each variable's name and value.
+    pub variables: Vec<(String, Value)>,
+    /// Each stack, in the order they were read.
+    pub stacks: Vec<Stack>,
+    /// The time the timer block would give.
+    pub timer: Duration,
+}
+
+/// One stack, as a debugger shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stack {
+    /// Its event block.
+    pub top: String,
+    /// What it is doing.
+    pub doing: Doing,
+    /// The block it is on, if it is running.
+    pub block: Option<String>,
+}
+
+/// What a stack is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doing {
+    /// It isn't running, because its event hasn't happened or it finished.
+    NotRunning,
+    /// It is doing its blocks.
+    Running,
+    /// It is paused before its block.
+    Paused,
+    /// It is in a wait block, with this much left.
+    Waiting(Duration),
+    /// It is playing a note or flashing, with this much left.
+    Sound(Duration),
+    /// It sent a message and waits for the stacks that got it.
+    WaitingForStacks,
 }
 
 /// An event that a sensor causes.
@@ -90,6 +139,7 @@ impl Run {
             world: World::new(program.variables.clone(), program.steps.len(), seed),
             program: Arc::new(program),
             turn: 0,
+            step_turn: 0,
             began: false,
             ended: false,
         }
@@ -106,11 +156,128 @@ impl Run {
                 devices,
             );
             self.look_at_sensors(devices);
-        } else if new_tick && !self.ended {
+        } else if (new_tick || self.world.stepping) && !self.ended {
             self.look_at_sensors(devices);
         }
         let all_had_turns = self.give_turns(devices);
         self.next(all_had_turns)
+    }
+
+    /// Does one block, then pauses again. In a project that isn't going step by step yet, this
+    /// pauses each script before its next block.
+    pub fn step(&mut self) {
+        if !self.world.stepping {
+            self.world.stepping = true;
+            return;
+        }
+        self.world.renew_limits();
+        if let Some(place) = self.next_to_step()
+            && let Some(script) = self.scripts.get_mut(place)
+        {
+            script.waiting = Waiting::No;
+            script.may_go = true;
+            self.step_turn = place;
+        }
+    }
+
+    /// Pauses every stack before its next block. Does nothing if it is paused already.
+    pub fn pause(&mut self) {
+        self.world.stepping = true;
+    }
+
+    /// Stops going step by step. It pauses again at the next breakpoint.
+    pub fn keep_going(&mut self) {
+        self.world.stepping = false;
+        for script in &mut self.scripts {
+            if script.waiting == Waiting::Step {
+                script.waiting = Waiting::No;
+                // Not the breakpoint it is paused at, but the next one.
+                script.may_go = true;
+            }
+        }
+    }
+
+    /// The blocks to pause before. Only blocks that stand on their own in a stack can be one.
+    pub fn set_breakpoints(&mut self, blocks: BTreeSet<String>) {
+        self.world.breakpoints = blocks;
+    }
+
+    /// What the project holds and what each stack is doing, for a debugger.
+    #[must_use]
+    pub fn inside(&self) -> Inside {
+        let variables = self.program.variable_names.iter().cloned();
+        let variables = variables
+            .zip(self.world.variables.iter().cloned())
+            .collect();
+        let stacks = self.program.scripts.iter().zip(&self.scripts);
+        let stacks = stacks
+            .map(|(script, run)| {
+                let doing = if !run.running {
+                    Doing::NotRunning
+                } else {
+                    match run.waiting {
+                        Waiting::No | Waiting::Tick(_) => Doing::Running,
+                        Waiting::Step => Doing::Paused,
+                        Waiting::Until(due) => Doing::Waiting(due.saturating_sub(self.world.now)),
+                        Waiting::Sound { due, .. } => {
+                            Doing::Sound(due.saturating_sub(self.world.now))
+                        }
+                        Waiting::Scripts(_) => Doing::WaitingForStacks,
+                    }
+                };
+                let block = if doing == Doing::Paused {
+                    run.pause_at(&self.program).cloned()
+                } else {
+                    run.running.then(|| run.block(&self.program)).flatten()
+                };
+                Stack {
+                    top: script.block.clone(),
+                    doing,
+                    block,
+                }
+            })
+            .collect();
+        let timer = self.world.now.saturating_sub(self.world.timer_start);
+        Inside {
+            paused: self.world.stepping,
+            next_block: self.next_block(),
+            variables,
+            stacks,
+            timer,
+        }
+    }
+
+    /// Whether it goes step by step.
+    #[must_use]
+    pub const fn is_stepping(&self) -> bool {
+        self.world.stepping
+    }
+
+    /// The block that the next [`Run::step`] does. `None` if no script is paused.
+    #[must_use]
+    pub fn next_block(&self) -> Option<String> {
+        let script = self.scripts.get(self.next_to_step()?)?;
+        script.pause_at(&self.program).cloned()
+    }
+
+    /// The script that does the next block. One script keeps its turn until it waits or ends a
+    /// loop's pass, as it would without pausing.
+    fn next_to_step(&self) -> Option<usize> {
+        let paused = self.scripts.iter().enumerate();
+        let mut paused = paused
+            .filter(|(_, script)| script.running && script.waiting == Waiting::Step)
+            .map(|(place, _)| place);
+        let first = paused.clone().next();
+        paused.find(|place| *place >= self.step_turn).or(first)
+    }
+
+    /// Whether nothing can happen until the next block is done.
+    fn is_paused(&self) -> bool {
+        let mut running = self.scripts.iter().filter(|script| script.running);
+        self.next_to_step().is_some()
+            && running.all(|script| {
+                !script.start_asked && matches!(script.waiting, Waiting::Step | Waiting::Scripts(_))
+            })
     }
 
     /// Stops every script and turns every output off. `OutputNotSafe` if one may still be on.
@@ -130,7 +297,8 @@ impl Run {
 
     /// The blocks that ran since the last call, and those that scripts are waiting on now.
     pub fn busy_blocks(&mut self) -> BTreeSet<String> {
-        let waiting = self.scripts.iter().filter(|script| script.running);
+        let scripts = self.scripts.iter();
+        let waiting = scripts.filter(|script| script.running && script.waiting != Waiting::Step);
         let mut busy: BTreeSet<String> = waiting
             .filter_map(|script| script.block(&self.program))
             .collect();
@@ -199,7 +367,11 @@ impl Run {
         let Some(script) = self.scripts.get_mut(place) else {
             return false;
         };
-        match script.turn(&program, &mut self.world, devices) {
+        let end = script.turn(&program, &mut self.world, devices);
+        if place == self.step_turn && script.waiting != Waiting::Step {
+            self.step_turn = place.saturating_add(1);
+        }
+        match end {
             TurnEnd::Paused => {}
             TurnEnd::Finished => {
                 script.halt();
@@ -412,6 +584,9 @@ impl Run {
         if self.ended {
             return Next::Finished;
         }
+        if all_had_turns && self.is_paused() {
+            return Next::Paused;
+        }
         let watching = !self.sensors.is_empty()
             || self.scripts.iter().any(|script| script.lost.is_some())
             || !all_had_turns;
@@ -425,7 +600,7 @@ impl Run {
                     used: None, due, ..
                 } => due,
                 Waiting::Sound { quiet, .. } => quiet,
-                Waiting::Scripts(_) => continue,
+                Waiting::Scripts(_) | Waiting::Step => continue,
             };
             next = Some(next.map_or(at, |next| next.min(at)));
         }
@@ -1887,5 +2062,344 @@ mod tests {
         assert_eq!(skipped.count(), 2);
         let long = written(&[log(&"é".repeat(300))]);
         assert_eq!(long[0].chars().count(), 200);
+    }
+
+    /// A project that goes step by step from the start.
+    fn stepping(stacks: &[String]) -> Bench {
+        let mut bench = Bench::new(stacks);
+        bench.run.step();
+        bench
+    }
+
+    fn named(kind: &str, id: &str, inputs: &str) -> String {
+        block(kind, id, "", inputs)
+    }
+
+    /// Presses Step until the project ends. Gives the block that was next each time.
+    fn blocks_in_order(bench: &mut Bench, most: usize) -> Vec<String> {
+        let mut order = Vec::new();
+        for _ in 0..most {
+            if bench.until(60_000) != Next::Paused {
+                break;
+            }
+            order.push(bench.run.next_block().unwrap());
+            bench.run.step();
+        }
+        order
+    }
+
+    #[test]
+    fn step_by_step_one_block_runs_at_a_time() {
+        let mut bench = stepping(&[when_started(&[light("on"), log("hi"), light("off")])]);
+        assert_eq!(bench.until(0), Next::Paused);
+        assert!(bench.run.is_stepping());
+        assert_eq!(bench.run.next_block().as_deref(), Some("light"));
+        assert!(bench.devices.told.is_empty());
+        // Being asked again changes nothing. Only a step does.
+        assert_eq!(bench.until(0), Next::Paused);
+        bench.run.step();
+        assert_eq!(bench.until(0), Next::Paused);
+        assert_eq!(bench.devices.told, ["0 D16 on"]);
+        assert_eq!(bench.run.next_block().as_deref(), Some("log"));
+        assert!(bench.lines().is_empty());
+        // The block that is done was busy. The one that comes next isn't yet.
+        assert_eq!(bench.run.busy_blocks(), ["light".to_owned()].into());
+        assert!(bench.run.busy_blocks().is_empty());
+        bench.run.step();
+        assert_eq!(bench.until(0), Next::Paused);
+        assert_eq!(bench.lines(), ["hi"]);
+        bench.run.step();
+        assert_eq!(bench.until(0), Next::Finished);
+        assert_eq!(bench.run.next_block(), None);
+    }
+
+    #[test]
+    fn a_step_does_a_whole_wait_and_time_stands_still_between_steps() {
+        let reset = named("zonk_reset_timer", "reset", "");
+        let timer = named("zonk_timer", "time", "");
+        let blocks = [reset, wait(1.0), log_value(&timer), note("A4", 0.5)];
+        let mut bench = stepping(&[when_started(&blocks)]);
+        bench.until(0);
+        bench.run.step();
+        assert_eq!(bench.until(5_000), Next::Paused);
+        bench.run.busy_blocks();
+        bench.run.step();
+        // While the block goes on, time does too, and nothing else is next.
+        assert_eq!(bench.until(500), Next::At(Duration::from_secs(1)));
+        assert_eq!(bench.run.next_block(), None);
+        assert_eq!(
+            bench.run.busy_blocks(),
+            ["n", "wait"].map(String::from).into()
+        );
+        assert_eq!(bench.run.busy_blocks(), ["wait".to_owned()].into());
+        // A press too early does nothing.
+        bench.run.step();
+        assert_eq!(bench.until(60_000), Next::Paused);
+        assert_eq!(bench.run.next_block().as_deref(), Some("log"));
+        bench.run.step();
+        assert_eq!(bench.until(60_000), Next::Paused);
+        assert_eq!(bench.lines(), ["1"]);
+        bench.run.step();
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.devices.told, ["1000 D5 440", "1475 D5 quiet"]);
+    }
+
+    #[test]
+    fn loops_are_next_once_before_each_pass() {
+        let again = |kind: &str, inputs: &str| {
+            let inputs = format!("{inputs}{}", slot("DO", &log("x")));
+            named(kind, "loop", &inputs)
+        };
+        let twice = again("zonk_repeat", &format!("{},", number("TIMES", 2.0)));
+        let mut bench = stepping(&[when_started(&[twice])]);
+        assert_eq!(
+            blocks_in_order(&mut bench, 9),
+            ["loop", "log", "loop", "log", "loop"]
+        );
+        assert_eq!(bench.lines(), ["x", "x"]);
+
+        let mut bench = stepping(&[when_started(&[again("zonk_forever", "")])]);
+        assert_eq!(
+            blocks_in_order(&mut bench, 5),
+            ["loop", "log", "loop", "log", "loop"]
+        );
+
+        let mut bench = stepping(&[when_started(&[again("zonk_repeat_until", "")])]);
+        assert_eq!(
+            blocks_in_order(&mut bench, 4),
+            ["loop", "log", "loop", "log"]
+        );
+
+        // Even an empty one, which would never get anywhere.
+        let mut bench = stepping(&[when_started(&[named("zonk_forever", "loop", "")])]);
+        assert_eq!(blocks_in_order(&mut bench, 3), ["loop", "loop", "loop"]);
+    }
+
+    #[test]
+    fn only_the_blocks_that_run_are_stepped_through() {
+        let inputs = format!("{},{}", slot("DO", &log("yes")), slot("ELSE", &light("on")));
+        let choice = named("zonk_if_else", "choice", &inputs);
+        let mut bench = stepping(&[when_started(&[choice])]);
+        assert_eq!(blocks_in_order(&mut bench, 9), ["choice", "light"]);
+    }
+
+    #[test]
+    fn stacks_take_turns_as_they_do_without_pausing() {
+        let mut bench = stepping(&[
+            when_started(&[log("a1"), log("a2"), wait(5.0), log("a3")]),
+            when_started(&[log("b1"), log("b2")]),
+        ]);
+        let mut said = Vec::new();
+        for _ in 0..3 {
+            assert_eq!(bench.until(0), Next::Paused);
+            said.push(bench.run.next_block().unwrap());
+            bench.run.step();
+        }
+        assert_eq!(said, ["log", "log", "wait"]);
+        // While the first stack waits, the other one can be stepped through.
+        bench.until(1_000);
+        assert_eq!(bench.run.next_block().as_deref(), Some("log"));
+        bench.step_at(1_000);
+        bench.until(1_000);
+        bench.step_at(2_000);
+        assert_eq!(bench.until(2_000), Next::At(Duration::from_secs(5)));
+        assert_eq!(bench.lines(), ["a1", "a2", "b1", "b2"]);
+        assert_eq!(bench.until(60_000), Next::Paused);
+        bench.run.step();
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.lines().last(), Some(&"a3"));
+    }
+
+    #[test]
+    fn broadcast_and_wait_is_done_when_the_other_stack_is() {
+        let mut bench = stepping(&[
+            when_started(&[broadcast_wait("go"), log("after")]),
+            when_received("go", &[log("during")]),
+        ]);
+        assert_eq!(blocks_in_order(&mut bench, 9), ["send", "log", "log"]);
+        assert_eq!(bench.lines(), ["during", "after"]);
+    }
+
+    #[test]
+    fn a_press_is_noticed_while_paused() {
+        let mut bench = stepping(&[
+            when_started(&[log("started")]),
+            when_pressed(&[log("pressed")]),
+        ]);
+        bench.set("D16", Ok(Reading::On(false)));
+        assert_eq!(bench.until(0), Next::Paused);
+        bench.set("D16", Ok(Reading::On(true)));
+        bench.until(0);
+        bench.set("D16", Ok(Reading::On(false)));
+        assert_eq!(bench.until(0), Next::Paused);
+        bench.run.step();
+        assert_eq!(bench.until(0), Next::Paused);
+        bench.run.step();
+        bench.until(100);
+        assert_eq!(bench.lines(), ["started", "pressed"]);
+        // With nothing to step through, it waits for the next press.
+        assert_eq!(bench.run.next_block(), None);
+    }
+
+    #[test]
+    fn a_block_that_looks_at_a_sensor_again_stays_one_step() {
+        let pressed = block("mod:led_button:is_pressed", "is", r#""SOCKET":"D16""#, "");
+        let until = named("zonk_wait_until", "until", &slot("CONDITION", &pressed));
+        let mut bench = stepping(&[when_started(&[until, log_value(&pressed)])]);
+        bench.until(0);
+        bench.run.step();
+        // First the sensor isn't ready, then the button isn't pressed.
+        assert!(matches!(bench.until(100), Next::At(_)));
+        bench.set("D16", Ok(Reading::On(false)));
+        assert!(matches!(bench.until(200), Next::At(_)));
+        assert_eq!(bench.run.next_block(), None);
+        bench.set("D16", Ok(Reading::On(true)));
+        assert_eq!(bench.until(300), Next::Paused);
+        assert_eq!(bench.run.next_block().as_deref(), Some("log"));
+    }
+
+    #[test]
+    fn many_steps_at_one_moment_dont_use_up_the_limits() {
+        let inputs = format!("{},{}", number("TIMES", 800.0), slot("DO", &log("x")));
+        let many = named("zonk_repeat", "loop", &inputs);
+        let mut bench = stepping(&[when_started(&[many])]);
+        assert_eq!(blocks_in_order(&mut bench, 5_000).len(), 1_601);
+        assert_eq!(bench.lines().len(), 800);
+    }
+
+    #[test]
+    fn a_running_project_can_be_paused_and_keep_going() {
+        let blocks = [wait(1.0), log("one"), log("two"), log("three")];
+        let mut bench = Bench::new(&[when_started(&blocks)]);
+        bench.until(500);
+        assert!(!bench.run.is_stepping());
+        bench.run.step();
+        assert_eq!(bench.until(60_000), Next::Paused);
+        assert!(bench.lines().is_empty());
+        bench.run.step();
+        assert_eq!(bench.until(60_000), Next::Paused);
+        assert_eq!(bench.lines(), ["one"]);
+        bench.run.keep_going();
+        assert!(!bench.run.is_stepping());
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.lines(), ["one", "two", "three"]);
+    }
+
+    /// A project whose variable `c` is called "count".
+    fn with_count(stacks: &[String]) -> Bench {
+        let variables = r#"[{"id":"c","name":"count","type":"Number"}]"#;
+        let stacks = stacks.join(",");
+        Bench::from_text(&format!(
+            r#"{{"variables":{variables},"blocks":{{"blocks":[{stacks}]}}}}"#
+        ))
+    }
+
+    fn breakpoints(blocks: &[&str]) -> BTreeSet<String> {
+        blocks.iter().map(|&block| block.to_owned()).collect()
+    }
+
+    #[test]
+    fn a_breakpoint_pauses_every_stack_and_continue_goes_to_the_next_one() {
+        let inputs = format!("{},{}", number("TIMES", 3.0), slot("DO", &change("c", 1.0)));
+        let three = named("zonk_repeat", "loop", &inputs);
+        let mut bench = with_count(&[
+            when_started(&[three, log("done")]),
+            when_received("never", &[log("no")]),
+            when_started(&[wait(5.0), log("late")]),
+        ]);
+        bench.run.set_breakpoints(breakpoints(&["change"]));
+        assert_eq!(bench.until(1_000), Next::Paused);
+        let inside = bench.run.inside();
+        assert!(inside.paused);
+        assert_eq!(inside.next_block.as_deref(), Some("change"));
+        assert_eq!(inside.variables, [("count".into(), Value::Number(0.0))]);
+        let doing: Vec<_> = inside.stacks.iter().map(|stack| stack.doing).collect();
+        assert_eq!(
+            doing,
+            [Doing::Paused, Doing::NotRunning, Doing::Paused],
+            "a stack that started at the same moment pauses before its first block"
+        );
+        assert_eq!(inside.stacks[0].top, "started");
+        assert_eq!(inside.stacks[0].block.as_deref(), Some("change"));
+        assert_eq!(inside.stacks[1].block, None);
+        assert_eq!(inside.stacks[2].block.as_deref(), Some("wait"));
+        assert_eq!(
+            inside.timer,
+            Duration::ZERO,
+            "time stands still while paused"
+        );
+        // The waiting stack finishes its block, then pauses too.
+        for count in [1.0, 2.0] {
+            bench.run.keep_going();
+            assert_eq!(bench.until(60_000), Next::Paused);
+            let inside = bench.run.inside();
+            assert_eq!(inside.variables[0].1, Value::Number(count));
+            assert_eq!(inside.stacks[0].doing, Doing::Paused);
+            assert_eq!(inside.stacks[0].block.as_deref(), Some("change"));
+        }
+        // Without breakpoints, it runs to the end.
+        bench.run.set_breakpoints(BTreeSet::new());
+        bench.run.keep_going();
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.lines(), ["late", "done"]);
+        assert!(!bench.run.inside().paused);
+    }
+
+    #[test]
+    fn pause_and_step_work_with_a_breakpoint_and_the_inside_says_what_each_stack_waits_for() {
+        let mut bench = Bench::new(&[
+            when_started(&[note("A4", 2.0), log("after")]),
+            when_started(&[broadcast_wait("go"), log("sent")]),
+            when_received("go", &[wait(1.0)]),
+            when_started(&[wait(0.5), log("half")]),
+        ]);
+        bench.until(500);
+        let doing: Vec<_> = bench
+            .run
+            .inside()
+            .stacks
+            .iter()
+            .map(|stack| stack.doing)
+            .collect();
+        assert_eq!(
+            doing,
+            [
+                Doing::Sound(Duration::from_millis(1_500)),
+                Doing::WaitingForStacks,
+                Doing::Waiting(Duration::from_millis(500)),
+                Doing::NotRunning
+            ]
+        );
+        assert_eq!(bench.run.inside().timer, Duration::from_millis(500));
+        bench.run.pause();
+        bench.run.pause();
+        assert_eq!(bench.until(60_000), Next::Paused);
+        assert_eq!(bench.run.inside().next_block.as_deref(), Some("log"));
+        bench.run.set_breakpoints(breakpoints(&["log"]));
+        bench.run.step();
+        assert_eq!(
+            bench.until(60_000),
+            Next::Paused,
+            "the other stack is still paused"
+        );
+        assert_eq!(bench.lines().len(), 2);
+        // A breakpoint on the block a stack is paused at doesn't hold it there.
+        bench.run.keep_going();
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.lines().len(), 3);
+    }
+
+    #[test]
+    fn a_problem_while_stepping_stops_only_its_stack() {
+        let inputs = format!("{},{}", number("A", 1.0), number("B", 0.0));
+        let sum = block("zonk_math", "sum", r#""OP":"divide""#, &inputs);
+        let mut bench = stepping(&[
+            when_started(&[log_value(&sum), log("never")]),
+            when_started(&[light("on")]),
+        ]);
+        assert_eq!(blocks_in_order(&mut bench, 9), ["log", "light"]);
+        assert_eq!(bench.problems(), ["0 sum divided_by_zero"]);
+        bench.run.stop(&mut bench.devices).unwrap();
+        assert_eq!(bench.run.next_block(), None);
     }
 }

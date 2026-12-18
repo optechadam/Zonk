@@ -260,10 +260,16 @@ impl Bench {
                     assert!(next > self.next, "stuck at {at} ms");
                     self.next = next;
                 }
-                Next::KeepingOn | Next::Finished => return last,
+                Next::Paused | Next::KeepingOn | Next::Finished => return last,
             }
         }
         last
+    }
+
+    /// Presses Step at this time, even if nothing is due then.
+    pub fn step_at(&mut self, millis: u64) {
+        self.run.step();
+        self.next = self.next.min(Duration::from_millis(millis));
     }
 
     pub fn set(&mut self, socket: &str, reading: Result<Reading, ZonkError>) {

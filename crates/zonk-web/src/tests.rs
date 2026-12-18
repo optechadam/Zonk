@@ -805,6 +805,77 @@ async fn projects_that_were_not_started_on_purpose_are_named() {
 }
 
 #[tokio::test]
+async fn a_project_can_be_stepped_through() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    let path = format!("/api/projects/{id}/run");
+    let wrong = bench.post(&path, json!({ "steps": true })).await;
+    assert_eq!(wrong.code(), "bad_request");
+    let ran = bench.post(&path, json!({ "step": true })).await;
+    let run = ran.json()["run"].clone();
+    let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    let wait_for = async |ready: &dyn Fn(&Json) -> bool| {
+        for _ in 0..500 {
+            if ready(&live()["live"]) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("still {:?}", live());
+    };
+    wait_for(&|live| live["inside"]["next_block"] == "light").await;
+    assert!(bench.board.told().is_empty());
+    // Only ZONK! decides which version the Pi starts with.
+    let checkpoints = format!("/api/projects/{id}/checkpoints");
+    assert_eq!(bench.get(&checkpoints).await.json(), json!([]));
+    assert_eq!(live()["ran_revision"], live()["revision"]);
+    let step = format!("/api/runs/{run}/step");
+    assert_eq!(bench.post(&step, json!({})).await.code(), "ok");
+    wait_for(&|live| live["phase"] == "keeping_on").await;
+    assert_eq!(bench.board.told(), ["D16 on"]);
+    assert_eq!(live()["live"]["inside"]["paused"], true);
+    let keep_going = format!("/api/runs/{run}/keep-going");
+    assert_eq!(bench.post(&keep_going, json!({})).await.code(), "ok");
+    wait_for(&|live| live["inside"]["paused"] == false).await;
+    let pause = format!("/api/runs/{run}/pause");
+    assert_eq!(bench.post(&pause, json!({})).await.code(), "ok");
+    wait_for(&|live| live["inside"]["paused"] == true).await;
+    let breakpoints = format!("/api/runs/{run}/breakpoints");
+    let set = bench
+        .post(&breakpoints, json!({ "blocks": ["light"] }))
+        .await;
+    assert_eq!(set.code(), "ok");
+    let wrong = bench.post(&breakpoints, json!({ "block": "light" })).await;
+    assert_eq!(wrong.code(), "bad_request");
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
+async fn zonk_with_breakpoints_pauses_before_them_and_shows_the_variables() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    let path = format!("/api/projects/{id}/run");
+    let ran = bench.post(&path, json!({ "breakpoints": ["light"] })).await;
+    assert_eq!(ran.code(), "ok");
+    let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    for _ in 0..500 {
+        if live()["live"]["inside"]["next_block"] == "light" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let inside = live()["live"]["inside"].take();
+    assert_eq!(inside["paused"], true, "{inside}");
+    assert_eq!(inside["variables"], json!([]));
+    assert_eq!(inside["stacks"][0]["doing"], "paused");
+    assert!(bench.board.told().is_empty());
+    // ZONK! with breakpoints is still ZONK!, so the Pi starts with this version.
+    let checkpoints = format!("/api/projects/{id}/checkpoints");
+    assert_ne!(bench.get(&checkpoints).await.json(), json!([]));
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
 async fn a_mistake_names_its_block_and_goes_in_no_log() {
     let bench = bench().await;
     let bad = light().replace("D16", "D99");

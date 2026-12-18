@@ -7,5 +7,8 @@ mod runner;
 mod thread;
 
 pub use event::{Event, EventKind, StartedBy, StoppedBy};
-pub use live::{Lease, Live, LiveProblem, Measured, Phase, ReadingNow, RunId, Running};
+pub use live::{
+    DoingNow, InsideNow, Lease, Live, LiveProblem, Measured, Phase, ReadingNow, RunId, Running,
+    StackNow, ValueNow, VariableNow,
+};
 pub use runner::{Refused, Request, Runner};

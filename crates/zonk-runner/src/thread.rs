@@ -11,12 +11,44 @@ use zonk_engine::{Device, DeviceId, Devices, Next, Report, Run};
 use zonk_errors::ZonkError;
 
 use crate::{
-    event::{Event, EventKind, StoppedBy},
-    live::{Live, LiveProblem, Measured, Phase, ReadingNow},
+    event::{Ask, Event, EventKind, StoppedBy},
+    live::{InsideNow, Live, LiveProblem, Measured, Phase, ReadingNow},
 };
 
 /// How often pages can see something new.
 const SHOW_EVERY: Duration = Duration::from_millis(100);
+/// How often a paused project looks at its sensors.
+const LOOK_EVERY: Duration = Duration::from_millis(10);
+
+/// A project's own time, which stands still while it is paused.
+struct Clock {
+    /// What had passed when it last started or stopped.
+    passed: Duration,
+    since: Option<Instant>,
+}
+
+impl Clock {
+    fn start() -> Self {
+        Self {
+            passed: Duration::ZERO,
+            since: Some(Instant::now()),
+        }
+    }
+
+    fn now(&self) -> Duration {
+        let more = self.since.map_or(Duration::ZERO, |since| since.elapsed());
+        self.passed.saturating_add(more)
+    }
+
+    fn pause(&mut self) {
+        self.passed = self.now();
+        self.since = None;
+    }
+
+    fn go_on(&mut self) {
+        self.since.get_or_insert_with(Instant::now);
+    }
+}
 
 const TOO_MANY: &str = "I left out some lines, because there were too many.";
 
@@ -28,7 +60,7 @@ pub(crate) struct Job<D> {
     /// The name of each part's module.
     pub(crate) names: Vec<String>,
     pub(crate) devices: D,
-    pub(crate) stop: Receiver<StoppedBy>,
+    pub(crate) asked: Receiver<Ask>,
 }
 
 /// Where a running project tells what happens.
@@ -66,6 +98,7 @@ impl<D: Devices> Job<D> {
         }
         audience.show(&mut |live| {
             live.phase = phase;
+            live.inside = None;
             live.blocks.clear();
             live.readings.clear();
         });
@@ -76,13 +109,23 @@ impl<D: Devices> Job<D> {
     fn drive(&mut self, began: Instant, audience: &dyn Audience) -> Option<StoppedBy> {
         let mut shown = Duration::ZERO;
         let mut before = BTreeSet::new();
+        let mut clock = Clock::start();
         loop {
-            let next = self.run.advance(began.elapsed(), &mut self.devices);
+            let next = self.run.advance(clock.now(), &mut self.devices);
             for report in self.run.reports() {
                 self.pass_on(began, audience, report);
             }
             let (due, phase) = match next {
-                Next::At(at) => (Some(at), Phase::Running),
+                Next::At(at) => {
+                    clock.go_on();
+                    let wait = at.saturating_sub(clock.now());
+                    (Some(began.elapsed().saturating_add(wait)), Phase::Running)
+                }
+                Next::Paused => {
+                    clock.pause();
+                    let look = began.elapsed().saturating_add(LOOK_EVERY);
+                    (Some(look), Phase::Running)
+                }
                 Next::KeepingOn => (None, Phase::KeepingOn),
                 Next::Finished => return None,
             };
@@ -94,8 +137,20 @@ impl<D: Devices> Job<D> {
                     before = self.show(audience, phase, before);
                 }
                 let wake = due.map_or(shown, |due| due.min(shown));
-                match self.stop.recv_timeout(wake.saturating_sub(now)) {
-                    Ok(by) => return Some(by),
+                match self.asked.recv_timeout(wake.saturating_sub(now)) {
+                    Ok(Ask::Stop(by)) => return Some(by),
+                    Ok(ask) => {
+                        match ask {
+                            Ask::Pause => self.run.pause(),
+                            Ask::Step => self.run.step(),
+                            Ask::KeepGoing => self.run.keep_going(),
+                            Ask::Breakpoints(blocks) => self.run.set_breakpoints(blocks),
+                            Ask::Stop(_) => {}
+                        }
+                        // Pages see what changed at once.
+                        shown = Duration::ZERO;
+                        break;
+                    }
                     Err(RecvTimeoutError::Disconnected) => return Some(StoppedBy::Shutdown),
                     Err(RecvTimeoutError::Timeout) => {}
                 }
@@ -118,8 +173,10 @@ impl<D: Devices> Job<D> {
         let mut blocks = before;
         blocks.extend(busy.iter().cloned());
         let readings = self.readings();
+        let inside = Some(InsideNow::from(self.run.inside()));
         audience.show(&mut |live| {
             live.phase = phase;
+            live.inside.clone_from(&inside);
             live.blocks = std::mem::take(&mut blocks);
             live.readings.clone_from(&readings);
         });
@@ -265,8 +322,23 @@ mod tests {
             ],
             names: vec!["thing".into(); parts],
             devices: Buggy,
-            stop: channel().1,
+            asked: channel().1,
         }
+    }
+
+    #[test]
+    fn time_stands_still_while_paused() {
+        let mut clock = Clock::start();
+        clock.pause();
+        let paused = clock.now();
+        std::thread::sleep(Duration::from_millis(5));
+        assert_eq!(clock.now(), paused);
+        clock.pause();
+        assert_eq!(clock.now(), paused);
+        clock.go_on();
+        std::thread::sleep(Duration::from_millis(5));
+        clock.go_on();
+        assert!(clock.now() >= paused + Duration::from_millis(5));
     }
 
     #[test]
@@ -291,7 +363,7 @@ mod tests {
         job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
         let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
         let (keep, stop) = channel();
-        job.stop = stop;
+        job.asked = stop;
         assert_eq!(job.work(&listener), Phase::Finished);
         drop(keep);
         let (live, events) = listener.0.into_inner().unwrap();

@@ -1,6 +1,6 @@
 //! What pages can ask for.
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{collections::BTreeSet, net::SocketAddr, sync::Arc};
 
 use axum::{
     Router,
@@ -12,7 +12,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{json, value::RawValue};
 use zonk_errors::ZonkError;
-use zonk_runner::{RunId, StoppedBy};
+use zonk_runner::{RunId, StartedBy, StoppedBy};
 use zonk_store::{Entry, Kind};
 
 use crate::{
@@ -54,6 +54,10 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/trash", get(trash))
         .route("/api/trash/{id}/restore", post(restore))
         .route("/api/runs/{run}/stop", post(stop))
+        .route("/api/runs/{run}/pause", post(pause))
+        .route("/api/runs/{run}/step", post(step))
+        .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
+        .route("/api/runs/{run}/keep-going", post(keep_going))
         .route("/api/stop-everything", post(stop_everything))
         .route("/api/tune/play", post(play_tune))
         .route("/api/tune/stop", post(stop_tune))
@@ -248,10 +252,53 @@ async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
     answer(&starts_json(&starts))
 }
 
-async fn run(State(app): Shared, Path(id): Path<String>) -> Answer {
-    let (run, warning) = work(app, move |app| app.run(&id)).await?;
+/// How to start a project: with ZONK!, or paused before its first block, and where to pause.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct HowToRun {
+    step: bool,
+    breakpoints: BTreeSet<String>,
+}
+
+async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
+    let by = if start.step {
+        StartedBy::Step
+    } else {
+        StartedBy::Zonk
+    };
+    let (run, warning) = work(app, move |app| app.run(&id, by, start.breakpoints)).await?;
     let (warning, clash) = warning_words(warning);
     answer(&json!({ "run": run, "warning": warning, "clash": clash }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Breakpoints {
+    blocks: BTreeSet<String>,
+}
+
+async fn set_breakpoints(
+    State(app): Shared,
+    Path(run): Path<RunId>,
+    Body(breakpoints): Body<Breakpoints>,
+) -> Answer {
+    app.runner.set_breakpoints(run, breakpoints.blocks);
+    answer(&json!({}))
+}
+
+async fn pause(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.pause(run);
+    answer(&json!({}))
+}
+
+async fn step(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.step(run);
+    answer(&json!({}))
+}
+
+async fn keep_going(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.keep_going(run);
+    answer(&json!({}))
 }
 
 async fn stop(State(app): Shared, Path(run): Path<RunId>) -> Answer {

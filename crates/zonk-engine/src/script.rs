@@ -52,6 +52,8 @@ pub(crate) enum Waiting {
     },
     /// For these runs of other scripts to finish.
     Scripts(Vec<(usize, u64)>),
+    /// To be told to do the next block, when going step by step.
+    Step,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -74,6 +76,8 @@ pub(crate) struct ScriptRun {
     pub(crate) due: Option<Duration>,
     /// The sensor that stopped it. It starts again when that answers.
     pub(crate) lost: Option<DeviceId>,
+    /// The next step belongs to a block that may be done already.
+    pub(crate) may_go: bool,
     step: usize,
     values: Vec<Value>,
     repeats: Vec<f64>,
@@ -111,6 +115,11 @@ impl ScriptRun {
         program.steps.get(step).map(|step| step.block.clone())
     }
 
+    /// The block it would pause at before its next step.
+    pub(crate) fn pause_at<'a>(&self, program: &'a Program) -> Option<&'a String> {
+        program.steps.get(self.step)?.pause_at.as_ref()
+    }
+
     /// Runs steps until something ends the turn.
     pub(crate) fn turn(
         &mut self,
@@ -146,6 +155,16 @@ impl ScriptRun {
         let Some(step) = program.steps.get(self.step) else {
             return Ok(Some(TurnEnd::Finished));
         };
+        if !self.may_go
+            && let Some(block) = &step.pause_at
+            && (world.stepping || world.breakpoints.contains(block))
+        {
+            // A breakpoint pauses every stack, the way a debugger does.
+            world.stepping = true;
+            self.waiting = Waiting::Step;
+            return Ok(None);
+        }
+        self.may_go = false;
         if let Some(taken) = world.taken.get_mut(self.step) {
             *taken = true;
         }
@@ -455,7 +474,9 @@ impl ScriptRun {
         None
     }
 
+    /// Waits to go on with the same block at the next tick.
     fn wait_for_tick(&mut self, world: &World) {
+        self.may_go = true;
         self.due = None;
         self.waiting = Waiting::Tick(world.tick);
     }

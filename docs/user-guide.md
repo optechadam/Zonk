@@ -315,6 +315,30 @@ If nothing happens at all:
 
 Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day.
 
+## Find bugs with the debugger
+
+The debugger lets you watch your project one block at a time. Press **Debugger** at the bottom to open it on the right of your blocks.
+
+- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Breakpoints go on blocks in a stack, not on event blocks or on blocks that fit into a space.
+- **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
+- **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
+- **Continue:** runs on until the next breakpoint.
+
+The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
+
+The debugger also shows:
+
+| Part | What it shows |
+|---|---|
+| Variables | The value of each variable right now, and its type |
+| Stacks | What each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
+| Timer | The project's timer, in seconds |
+| Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
+
+Zonk remembers your breakpoints on this computer. They don't change your project, and a project that starts with the Pi never pauses at them.
+
+Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
+
 ## Words to know
 
 | Word | What it means |
@@ -326,6 +350,8 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Sensor | A part that measures something, such as distance |
 | Socket | Where you plug in a part |
 | Variable | A name for something Zonk remembers |
+| Breakpoint | A block where your project pauses so you can look inside |
+| Debugger | The panel that shows what your project is doing, one block at a time |
 | Type | The kind of value: number, string or boolean |
 | Number | A value you can do math with, such as 7 or 2.5 |
 | String | Text: letters, digits, spaces and symbols in a row |

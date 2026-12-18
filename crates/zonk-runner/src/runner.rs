@@ -1,7 +1,7 @@
 //! Starts and stops projects, and hands out leases.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         mpsc::{Sender, channel},
@@ -16,7 +16,7 @@ use zonk_errors::ZonkError;
 use zonk_modules::{Connected, Modules};
 
 use crate::{
-    event::{Event, EventKind, StartedBy, StoppedBy},
+    event::{Ask, Event, EventKind, StartedBy, StoppedBy},
     live::{Lease, Live, Phase, RunId, Running},
     thread::{Audience, Job},
 };
@@ -50,6 +50,8 @@ pub struct Request<'a> {
     pub by: StartedBy,
     /// Decides its random numbers.
     pub seed: u64,
+    /// The blocks to pause before. A project that starts with the Pi has none.
+    pub breakpoints: &'a BTreeSet<String>,
 }
 
 /// Why a project didn't start.
@@ -80,7 +82,7 @@ struct Active {
     project: String,
     name: String,
     uses: Vec<Lease>,
-    stop: Sender<StoppedBy>,
+    ask: Sender<Ask>,
     live: Live,
     /// When its thread last showed something.
     heard: Instant,
@@ -133,7 +135,7 @@ impl Runner {
         }
         let parts = program.devices.clone();
         let devices = Connected::new(&parts, &self.modules, &**board).map_err(refused)?;
-        let (stop, stopped) = channel();
+        let (ask, asked) = channel();
         let id = {
             let mut state = self.shared.state();
             state.newest = state.newest.saturating_add(1);
@@ -145,7 +147,7 @@ impl Runner {
                     project: request.project.to_owned(),
                     name: request.name.to_owned(),
                     uses,
-                    stop,
+                    ask,
                     live: Live::new(id),
                     heard: Instant::now(),
                 },
@@ -160,13 +162,18 @@ impl Runner {
             detail: None,
             block: None,
         });
+        let mut run = Run::new(program, request.seed);
+        run.set_breakpoints(request.breakpoints.clone());
+        if request.by == StartedBy::Step {
+            run.pause();
+        }
         let mut job = Job {
             project: request.project.to_owned(),
-            run: Run::new(program, request.seed),
+            run,
             parts,
             names,
             devices,
-            stop: stopped,
+            asked,
         };
         let shared = Arc::clone(&self.shared);
         let spawned = thread::Builder::new()
@@ -194,16 +201,41 @@ impl Runner {
 
     /// Asks one run to stop. Does nothing if it has ended.
     pub fn stop(&self, run: RunId, by: StoppedBy) {
+        self.ask(run, Ask::Stop(by));
+    }
+
+    /// Does one block of a run and pauses before the next. Pauses a run that isn't going step by
+    /// step yet. Does nothing if it has ended.
+    pub fn step(&self, run: RunId) {
+        self.ask(run, Ask::Step);
+    }
+
+    /// Runs on until the next breakpoint. Does nothing if it has ended.
+    pub fn keep_going(&self, run: RunId) {
+        self.ask(run, Ask::KeepGoing);
+    }
+
+    /// Pauses every stack of a run before its next block. Does nothing if it has ended.
+    pub fn pause(&self, run: RunId) {
+        self.ask(run, Ask::Pause);
+    }
+
+    /// Sets the blocks a run pauses before. Does nothing if it has ended.
+    pub fn set_breakpoints(&self, run: RunId, blocks: BTreeSet<String>) {
+        self.ask(run, Ask::Breakpoints(blocks));
+    }
+
+    fn ask(&self, run: RunId, ask: Ask) {
         if let Some(active) = self.shared.state().runs.get(&run) {
             // Nobody listening means it is ending already.
-            active.stop.send(by).unwrap_or_default();
+            active.ask.send(ask).unwrap_or_default();
         }
     }
 
     /// Asks every project to stop.
     pub fn stop_everything(&self, by: StoppedBy) {
         for active in self.shared.state().runs.values() {
-            active.stop.send(by).unwrap_or_default();
+            active.ask.send(Ask::Stop(by)).unwrap_or_default();
         }
     }
 
