@@ -614,8 +614,11 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | The package, installed and installed again | The service started at boot with `Nice=-10` and served the editor |
 | The service crashing while a project kept a light on | The light went off and the project started again. After a second crash within a minute, the projects were left off and the status page said why |
 | The I2C bus, with nothing plugged in | The analog chip at 0x04 answered |
+| Turning the Pi off and on, twice, with a project set to start with it | It started by itself each time, about 11 seconds after power came on |
+| Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
+| A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
 
-Not tried yet: starting projects after a real power-off, setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, and the LCD.
+Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, and the LCD.
 
 ## Open questions
 
