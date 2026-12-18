@@ -248,6 +248,22 @@ fn press_in_row(browser: &Browser, row: &str, words: &str) {
     assert_eq!(found, true, "{words} in {row}");
 }
 
+/** Picks the project in the start order with these words, then presses a button above the list. */
+fn choose_and_press(browser: &Browser, row: &str, words: &str) {
+    let found = browser.run(&format!(
+        "const item = [...document.querySelectorAll('dialog .starts .item')].find((item) => item.textContent.includes({row}));
+         item?.click();
+         const found = [...document.querySelectorAll('dialog .starts-tools button')]
+             .find((button) => button.textContent === {words} || button.getAttribute('aria-label') === {words});
+         if (!item || !found || found.disabled) return false;
+         found.click();
+         return true;",
+        row = json!(row),
+        words = json!(words)
+    ));
+    assert_eq!(found, true, "{words} for {row}");
+}
+
 fn rows(browser: &Browser) -> Json {
     browser.run("return [...document.querySelectorAll('dialog .starts .item')].map((item) => item.innerText.replace(/\\s+/g, ' '))")
 }
@@ -292,7 +308,13 @@ fn the_start_order_can_be_changed_in_its_own_list() {
         );
         browser.wait_for_words("Other projects");
         browser.take_picture(&format!("start-order-{theme}"));
-        browser.press("Move up");
+        // The first project is picked to begin with, so it can't go up.
+        assert_eq!(
+            browser
+                .run("return document.querySelector('dialog [aria-label=\"Move up\"]').disabled"),
+            true
+        );
+        choose_and_press(&browser, "2. Doorbell", "Move up");
         browser.until("the order changed", || {
             names() == ["Doorbell", "Night light"]
         });
@@ -303,7 +325,37 @@ fn the_start_order_can_be_changed_in_its_own_list() {
                 .unwrap()
                 .contains("Won't start. Doorbell starts first")
         );
-        press_in_row(&browser, "1. Doorbell", "Don't start");
+        // Dragging moves a project too: Night light goes back to the top.
+        let handle = |at: usize| -> (i64, i64) {
+            let spot = browser.run(&format!(
+                "const box = document.querySelectorAll('dialog .starts .handle')[{at}].getBoundingClientRect();
+                 return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];"
+            ));
+            (spot[0].as_i64().unwrap(), spot[1].as_i64().unwrap())
+        };
+        let (from, to) = (handle(1), handle(0));
+        browser.drag(from, (to.0, to.1 - 20));
+        browser.until("it was dragged", || names() == ["Night light", "Doorbell"]);
+        browser.wait_for("return document.querySelector('dialog .starts .item strong').textContent === '1. Night light'");
+        // Dragging only a little leaves it where it was.
+        let (from, _) = (handle(0), ());
+        browser.drag(from, (from.0, from.1 + 5));
+        browser.run("await new Promise((done) => setTimeout(done, 500))");
+        assert_eq!(names(), ["Night light", "Doorbell"]);
+        // The handle also moves it with the arrow keys.
+        browser.run("document.querySelectorAll('dialog .starts .handle')[1].focus()");
+        browser.keys("\u{e013}");
+        browser.until("it moved up with a key", || {
+            names() == ["Doorbell", "Night light"]
+        });
+        browser.wait_for("return document.querySelector('dialog .starts .item strong').textContent === '1. Doorbell'");
+        browser.take_picture(&format!("start-order-moved-{theme}"));
+        // Doorbell is still picked after it moved, so the arrows keep moving it.
+        assert_eq!(
+            browser.run("return document.querySelector('dialog .starts .item[aria-pressed=\"true\"] strong').textContent"),
+            "1. Doorbell"
+        );
+        choose_and_press(&browser, "1. Doorbell", "Don't start");
         browser.until("Doorbell is off", || names() == ["Night light"]);
         browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
         press_in_row(&browser, "Doorbell", "Start it too");
@@ -336,7 +388,7 @@ fn the_switch_follows_a_change_made_in_the_start_order() {
             .unwrap()
             .contains("Won't start. Press ZONK! on this project once")
     );
-    press_in_row(&browser, "Night light", "Don't start");
+    choose_and_press(&browser, "Night light", "Don't start");
     browser.until("it is off", || {
         !browser.store.summary(&id).unwrap().start_with_pi
     });
@@ -355,7 +407,7 @@ fn the_switch_follows_a_change_made_in_the_start_order() {
     browser.click("#starts");
     browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 2");
     browser.store.set_start_with_pi(&other.id, false).unwrap();
-    browser.press("Move up");
+    choose_and_press(&browser, "2. Doorbell", "Move up");
     browser.wait_for_words("changed on another page");
     browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
 }
