@@ -3,7 +3,7 @@
 import { ask, get, page, post, project } from "./api.js";
 import { Live } from "./live.js";
 import { button, make } from "./page.js";
-import { chooseCheckpoint, chooseProject, showLog } from "./panels.js";
+import { chooseCheckpoint, chooseProject, chooseStarts, showLog } from "./panels.js";
 import { Saver, forget, unsent } from "./saving.js";
 import { editTune } from "./tunes.js";
 
@@ -200,7 +200,8 @@ async function run() {
   blocks.showProblems([]);
   await saveAll();
   try {
-    await post(project(open.id, "/run"));
+    const { warning, clash } = await post(project(open.id, "/run"));
+    if (warning) showStartWarning(warning, clash);
   } catch (error) {
     if (error.holder === null) throw error;
     showFailure("clash", error, [
@@ -230,11 +231,25 @@ async function until(ready) {
 async function switchStart() {
   const on = at("start-with-pi").getAttribute("aria-checked") !== "true";
   hide("start");
-  const { warning } = await post(project(open.id, "/start-with-pi"), { on });
+  const { warning, clash } = await post(project(open.id, "/start-with-pi"), { on });
   at("start-with-pi").setAttribute("aria-checked", on);
   if (!on) return;
-  notice("start", warning
-    ?? `${open.name} will start when the Pi turns on. I'll use the version you last ran with ZONK!, so press it again after you change your blocks.`);
+  if (warning) showStartWarning(warning, clash);
+  else notice("start", `${open.name} will start when the Pi turns on. I'll use the version you last ran with ZONK!, so press it again after you change your blocks.`);
+}
+
+/** Says what may keep a project from starting with the Pi. A clash can be fixed in the order. */
+function showStartWarning(warning, clash) {
+  notice("start", warning, { actions: clash ? [button("Start order", openStarts)] : [] });
+}
+
+/** Opens the projects that start with the Pi. The open project's switch may change there. */
+async function openStarts() {
+  hide("start");
+  await chooseStarts();
+  if (!open) return;
+  const found = (await get("/api/projects")).find(({ id }) => id === open.id);
+  if (found) at("start-with-pi").setAttribute("aria-checked", found.start_with_pi);
 }
 
 const isActive = (now) => ["running", "keeping_on"].includes(now?.phase);
@@ -403,6 +418,7 @@ async function start() {
   at("run").addEventListener("click", once(run));
   at("stop").addEventListener("click", once(() => post(`/api/runs/${seen.project.live.run}/stop`)));
   at("start-with-pi").addEventListener("click", once(switchStart));
+  at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();

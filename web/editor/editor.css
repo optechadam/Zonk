@@ -5,6 +5,7 @@ body{display:flex;flex-direction:column;background:var(--surface);color:var(--in
 body.is-plain{display:block}
 h1,h2{font:900 italic 28px/1.2 var(--font-display);margin:0 0 var(--space-3)}
 h2{font-size:22px}
+h3{font:800 italic 18px/1.25 var(--font-display);margin:var(--space-4) 0 0}
 a{color:inherit}
 a.z-btn{text-decoration:none}
 :focus-visible{outline:3px solid var(--focus);outline-offset:3px}
@@ -62,6 +63,9 @@ summary{min-height:44px;padding:var(--space-2) 0;cursor:pointer;font-weight:600}
 .item{flex:1;display:grid;min-height:48px;align-content:center;text-align:left;padding:var(--space-2) var(--space-3);border:2px solid transparent;border-radius:var(--radius-block);background:var(--surface-tint);color:var(--ink);font:inherit;overflow-wrap:anywhere}
 button.item{cursor:pointer;border-color:var(--line)}
 .item code{font-size:14px}
+.item .is-problem{color:var(--error);font-weight:600}
+.starts li{flex-wrap:wrap}
+.starts .item{flex:1 1 100%}
 small{font-size:15px;color:var(--ink-muted)}
 .log{max-height:50vh;overflow:auto;border:2px solid var(--line);border-radius:var(--radius-block);padding:var(--space-2)}
 .log li{display:flex;align-items:center;gap:var(--space-3);overflow-wrap:anywhere}

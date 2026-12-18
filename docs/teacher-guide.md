@@ -108,7 +108,7 @@ Some things that can surprise students:
 
 Zonk saves as students work and keeps earlier copies, so closing the page or losing the network shouldn't cost them their project. Deleted projects can be brought back: Zonk keeps the last 20. Projects are stored on the Pi's SD card, so a lost or broken card loses them.
 
-Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. **My projects** shows which ones do. Check for these before passing a Pi to another student.
+Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. **Start order**, at the bottom of the editor, lists them in the order they start, says which ones won't start and why, and lets you take them off. Check it before passing a Pi to another student.
 
 If Zonk ends by surprise twice within a minute, it starts without those projects, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
 

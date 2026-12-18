@@ -1,6 +1,6 @@
 //! ZONK!, Stop, and seeing what happens.
 
-use serde_json::json;
+use serde_json::{Value as Json, json};
 use zonk_errors::ZonkError;
 
 use crate::{browser::Browser, light, number, started, wait};
@@ -233,4 +233,129 @@ fn a_project_can_be_set_to_start_with_the_pi() {
     browser.click("#start-with-pi");
     browser.wait_for_words("Night light starts first and uses the LED button on D16.");
     browser.take_picture("start-clash");
+}
+
+/// Presses a button in the row of a list that has these words.
+fn press_in_row(browser: &Browser, row: &str, words: &str) {
+    let found = browser.run(&format!(
+        "const row = [...document.querySelectorAll('dialog li')].find((li) => li.textContent.includes({}));
+         const found = [...(row?.querySelectorAll('button') ?? [])].find((button) => button.textContent === {});
+         found?.click();
+         return !!found;",
+        json!(row),
+        json!(words)
+    ));
+    assert_eq!(found, true, "{words} in {row}");
+}
+
+fn rows(browser: &Browser) -> Json {
+    browser.run("return [...document.querySelectorAll('dialog .starts .item')].map((item) => item.innerText.replace(/\\s+/g, ' '))")
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_start_order_can_be_changed_in_its_own_list() {
+    for dark in [false, true] {
+        let theme = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let blocks = started(&[light("light", "on")]);
+        for name in ["Quiet", "Night light", "Doorbell"] {
+            browser.open_project(name, &blocks);
+            browser.click("#run");
+            browser.wait_for_words("Keeping things on");
+            browser.click("#stop");
+            browser.wait_for_words("Stopped.");
+            if name != "Quiet" {
+                browser.click("#start-with-pi");
+            }
+        }
+        let names = || -> Vec<String> {
+            browser
+                .store
+                .starting_with_pi()
+                .into_iter()
+                .map(|project| project.name)
+                .collect()
+        };
+        assert_eq!(names(), ["Night light", "Doorbell"]);
+        // Doorbell was switched on last, and hears why it won't start, with a way to fix it.
+        browser.wait_for_words("Night light starts first and uses the LED button on D16.");
+        browser.press("Start order");
+        browser.wait_for("return !!document.querySelector('dialog .starts')");
+        browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 2");
+        assert_eq!(
+            rows(&browser),
+            json!([
+                "1. Night light Starts with the version last run with ZONK!",
+                "2. Doorbell Won't start. Night light starts first and uses the LED button on D16. Only one of them can have it.",
+            ])
+        );
+        browser.wait_for_words("Other projects");
+        browser.take_picture(&format!("start-order-{theme}"));
+        browser.press("Move up");
+        browser.until("the order changed", || {
+            names() == ["Doorbell", "Night light"]
+        });
+        browser.wait_for("return document.querySelector('dialog .starts .item strong').textContent === '1. Doorbell'");
+        assert!(
+            rows(&browser)[1]
+                .as_str()
+                .unwrap()
+                .contains("Won't start. Doorbell starts first")
+        );
+        press_in_row(&browser, "1. Doorbell", "Don't start");
+        browser.until("Doorbell is off", || names() == ["Night light"]);
+        browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
+        press_in_row(&browser, "Doorbell", "Start it too");
+        browser.until("Doorbell is at the end", || {
+            names() == ["Night light", "Doorbell"]
+        });
+        browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 2");
+        browser.press("Close");
+        browser.wait_for("return !document.querySelector('dialog')");
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_switch_follows_a_change_made_in_the_start_order() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Night light", &started(&[light("light", "on")]));
+    browser.click("#start-with-pi");
+    browser.wait_for_words("Press ZONK! on this project once");
+    // Without a clash there's nothing to fix in the order, so no button for it.
+    assert_eq!(
+        browser.run("return [...document.querySelectorAll('#notices button')].map((button) => button.textContent)"),
+        json!(["Close"])
+    );
+    browser.click("#starts");
+    browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
+    assert!(
+        rows(&browser)[0]
+            .as_str()
+            .unwrap()
+            .contains("Won't start. Press ZONK! on this project once")
+    );
+    press_in_row(&browser, "Night light", "Don't start");
+    browser.until("it is off", || {
+        !browser.store.summary(&id).unwrap().start_with_pi
+    });
+    browser.wait_for_words("No projects start with the Pi yet.");
+    browser.press("Close");
+    browser.wait_for(
+        "return document.querySelector('#start-with-pi').getAttribute('aria-checked') === 'false'",
+    );
+    // Moving a project that another page took off the list says so, and shows the list again.
+    browser.click("#start-with-pi");
+    browser.wait_for(
+        "return document.querySelector('#start-with-pi').getAttribute('aria-checked') === 'true'",
+    );
+    let other = browser.store.create("Doorbell", "{}").unwrap();
+    browser.store.set_start_with_pi(&other.id, true).unwrap();
+    browser.click("#starts");
+    browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 2");
+    browser.store.set_start_with_pi(&other.id, false).unwrap();
+    browser.press("Move up");
+    browser.wait_for_words("changed on another page");
+    browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
 }

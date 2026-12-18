@@ -77,6 +77,66 @@ export function chooseProject(current) {
   });
 }
 
+/**
+ * The projects that start when the Pi turns on, from the top down. They can be moved, turned off
+ * and added.
+ */
+export function chooseStarts() {
+  return dialog("Start with the Pi", (close) => {
+    const problem = problemLine();
+    const list = make("ul", { class: "list starts" });
+    const others = make("ul", { class: "list" });
+    const othersPart = make("div", {}, make("h3", {}, "Other projects"), others);
+    let order = [];
+    const switchStart = (id, on) => post(project(id, "/start-with-pi"), { on });
+    const move = async (from, to) => {
+      const ids = [...order];
+      [ids[from], ids[to]] = [ids[to], ids[from]];
+      try {
+        await post("/api/starts", { ids });
+      } finally {
+        await fill();
+      }
+    };
+    const fill = async () => {
+      const [starts, projects] = await Promise.all([get("/api/starts"), get("/api/projects")]);
+      order = starts.map(({ id }) => id);
+      list.replaceChildren(...starts.map(({ id, name, problem: why }, at) => {
+        const up = button("Move up", trying(problem, () => move(at, at - 1)));
+        const down = button("Move down", trying(problem, () => move(at, at + 1)));
+        up.disabled = at === 0;
+        down.disabled = at === starts.length - 1;
+        return make("li", {},
+          make("span", { class: "item" },
+            make("strong", {}, `${at + 1}. ${name}`),
+            why
+              ? make("small", { class: "is-problem" }, `Won't start. ${why}`)
+              : make("small", {}, "Starts with the version last run with ZONK!")),
+          up, down,
+          button("Don't start", trying(problem, async () => {
+            await switchStart(id, false);
+            await fill();
+          })));
+      }));
+      if (starts.length === 0) list.append(make("li", {}, "No projects start with the Pi yet."));
+      const rest = projects.filter((found) => !found.start_with_pi);
+      othersPart.hidden = rest.length === 0;
+      others.replaceChildren(...rest.map(({ id, name }) =>
+        make("li", {}, make("span", { class: "item" }, name),
+          button("Start it too", trying(problem, async () => {
+            await switchStart(id, true);
+            await fill();
+          })))));
+    };
+    trying(problem, fill)();
+    return [
+      make("p", {}, "These projects start by themselves when the Pi turns on, from the top down. If two use the same socket, the higher one gets it."),
+      problem, list, othersPart,
+      make("div", { class: "row" }, button("Close", () => close(), "z-stop")),
+    ];
+  });
+}
+
 /** The list of checkpoints. Returns true if the blocks were replaced. */
 export function chooseCheckpoint(id, canChange) {
   return dialog("Checkpoints", (close) => {

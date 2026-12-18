@@ -66,6 +66,7 @@ fn status(error: &ZonkError) -> StatusCode {
         | ZonkError::OpenElsewhere
         | ZonkError::NameTaken { .. }
         | ZonkError::SocketLeased { .. }
+        | ZonkError::StartsChanged
         | ZonkError::TooManyRunning { .. } => StatusCode::CONFLICT,
         ZonkError::StorageFailed { .. } | ZonkError::StorageFull { .. } | ZonkError::RunBroke => {
             StatusCode::INTERNAL_SERVER_ERROR
