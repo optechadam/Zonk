@@ -31,6 +31,57 @@ for (const name of IN_SENTENCE_CASE) {
   Blockly.Msg[name] = words.charAt(0) + words.slice(1).toLowerCase();
 }
 
+/** The blocks a kid sees: not the numbers and words in spaces, which are part of their block. */
+const seen = (blocks) => blocks.filter((block) => !block.isShadow());
+
+const deleteWords = (count) =>
+  count === 1 ? Blockly.Msg.DELETE_BLOCK : Blockly.Msg.DELETE_X_BLOCKS.replace("%1", String(count));
+
+/**
+ * Blockly's delete items count the numbers and words in spaces as blocks of their own, so
+ * "set count to 1" said "Delete 2 blocks", and they didn't count the stack an event block takes.
+ * Count only the blocks that go, as Blockly's own delete picks them.
+ */
+function countDeletes() {
+  const registry = Blockly.ContextMenuRegistry.registry;
+  registry.getItem("blockDelete").displayText = ({ block }) => {
+    const kept = new Set(staying(block)?.getDescendants(false));
+    return deleteWords(seen(block.getDescendants(false)).filter((inside) => !kept.has(inside)).length);
+  };
+  const all = registry.getItem("workspaceDelete");
+  all.displayText = ({ workspace }) => deleteWords(goingAll(workspace).count);
+  all.callback = ({ workspace }) => {
+    workspace.cancelCurrentGesture();
+    const { stacks, count } = goingAll(workspace);
+    const go = () => {
+      Blockly.Events.setGroup(true);
+      for (const stack of stacks) stack.dispose(false, true);
+      Blockly.Events.setGroup(false);
+    };
+    if (count < 2) go();
+    else Blockly.dialog.confirm(Blockly.Msg.DELETE_ALL_BLOCKS.replace("%1", String(count)), (sure) => sure && go());
+  };
+}
+
+/**
+ * The first block under one being deleted that stays, with the blocks under it: the stack closes
+ * up over the gap. A block with nothing above it, such as an event block, keeps none, so its
+ * whole stack goes.
+ */
+function staying(block) {
+  if (!block.previousConnection) return null;
+  let next = block.getNextBlock();
+  while (next && (next.isShadow() || !next.isMovable())) next = next.getNextBlock();
+  return next;
+}
+
+/** What deleting everything takes away, as Blockly picks it: blocks that can't be deleted stay. */
+function goingAll(workspace) {
+  const deletable = (block) => (block.isDeletable() ? [block] : block.getChildren(false).flatMap(deletable));
+  const stacks = workspace.getTopBlocks(true).flatMap(deletable);
+  return { stacks, count: stacks.reduce((sum, stack) => sum + seen(stack.getDescendants(false)).length, 0) };
+}
+
 /** How big a breakpoint's sign is, in the block's own pixels. */
 const BREAKPOINT_SIZE = 22;
 /** An octagon, like a road sign that says to stop, with two bars that say "paused". */
@@ -250,6 +301,7 @@ export class Blocks {
     });
     this.#useOwnClipboard();
     this.#offerBreakpoints();
+    countDeletes();
   }
 
   /** Adds "Add breakpoint" to a block's menu, and forgets the breakpoints of deleted blocks. */

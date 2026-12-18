@@ -33,7 +33,7 @@ fn panel_says(browser: &Browser, words: &str) {
 }
 
 /// Opens a block's menu, as a right-click does.
-fn right_click(browser: &Browser, id: &str) {
+pub(crate) fn right_click(browser: &Browser, id: &str) {
     browser.run(&format!(
         "const block = Blockly.getMainWorkspace().getBlockById({});
          const box = block.pathObject.svgPath.getBoundingClientRect();

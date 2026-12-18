@@ -269,6 +269,7 @@ If the page can't reach the Pi, keep building. Your blocks are safe on your comp
 ## Copy, rename and delete
 
 - **Copy blocks:** click a block, then press Ctrl and C together. Everything below it comes too. Ctrl and V pastes it, even in another project. You can also right-click a block, or hold your finger on it, and pick **Duplicate**.
+- **Delete blocks:** right-click a block, or hold your finger on it, and pick **Delete**. You can also click it and press Delete. The block goes, with any blocks in its spaces, and the blocks under it move up to close the gap. An event block such as **when started** takes its whole stack with it. The menu says how many blocks will go. You can also drag a block onto the trash can: everything below it goes too. Undo brings blocks back.
 - **Your projects:** press the button with your project's name at the top. You can open, rename or delete projects there.
 - **Deleted the wrong one?** Look under **Deleted projects** in the same list to get it back.
 

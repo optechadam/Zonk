@@ -165,11 +165,15 @@ impl Browser {
         self.post(&format!("/element/{element}/click"), &json!({}));
     }
 
-    /// Clicks the newest button with these words on it.
+    /// Clicks the newest button with these words on it. A menu item's words leave out its
+    /// shortcut key.
     pub fn press(&self, words: &str) {
         let mark = format!(
-            "const found = [...document.querySelectorAll('button, .blocklyMenuItem')]
-                .filter((button) => button.textContent.trim() === {} && !button.disabled).at(-1);
+            "const words = (button) =>
+                 (button.querySelector('.blocklyShortcutContainer > span:first-child') ?? button)
+                     .textContent.trim();
+             const found = [...document.querySelectorAll('button, .blocklyMenuItem')]
+                .filter((button) => words(button) === {} && !button.disabled).at(-1);
              document.querySelector('[data-press]')?.removeAttribute('data-press');
              found?.setAttribute('data-press', '');
              return !!found;",
