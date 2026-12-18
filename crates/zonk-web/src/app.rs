@@ -23,6 +23,14 @@ use crate::{
     class_code::{Access, ClassCode, read_secret},
 };
 
+/// How the page that starts a run wants it: where it pauses, and how slowly it goes. A project
+/// that starts with the Pi has neither.
+#[derive(Debug, Default)]
+pub(crate) struct Watching {
+    pub(crate) breakpoints: BTreeSet<String>,
+    pub(crate) slow: Option<Duration>,
+}
+
 /// A page that hasn't been heard from for this long no longer holds its project.
 const PAGE_GONE: Duration = Duration::from_secs(10);
 /// A tune that someone tries out runs as a project with a name like this.
@@ -199,7 +207,7 @@ impl App {
             &ran.name,
             ran.workspace.get(),
             StartedBy::Pi,
-            BTreeSet::new(),
+            &Watching::default(),
         )
         .map_err(|refused| refused.problem.error)?;
         // Pages say so if the blocks have changed since.
@@ -361,17 +369,17 @@ impl App {
         self.store.save(id, revision, workspace.get())
     }
 
-    /// Runs the version that is on disk, pausing before the blocks in `breakpoints`. Also gives
-    /// what may keep it, or another project, from starting with the Pi, if it starts with the Pi.
+    /// Runs the version that is on disk, as the page watching it asks. Also gives what may keep
+    /// it, or another project, from starting with the Pi, if it starts with the Pi.
     pub(crate) fn run(
         &self,
         id: &str,
         by: StartedBy,
-        breakpoints: BTreeSet<String>,
+        watching: &Watching,
     ) -> Result<(RunId, Option<ZonkError>), Failure> {
         let project = self.store.get(id)?;
         let workspace = project.workspace.get();
-        let run = self.start(id, &project.name, workspace, by, breakpoints)?;
+        let run = self.start(id, &project.name, workspace, by, watching)?;
         self.pages().ran.insert(id.to_owned(), project.revision);
         if by == StartedBy::Step {
             // Someone looking for a mistake doesn't want the Pi to start with this version.
@@ -413,8 +421,8 @@ impl App {
         });
         let project = format!("{TUNE_PROJECT}{page}");
         let workspace = workspace.to_string();
-        let none = BTreeSet::new();
-        Ok(self.start(&project, "A tune", &workspace, StartedBy::Zonk, none)?)
+        let none = Watching::default();
+        Ok(self.start(&project, "A tune", &workspace, StartedBy::Zonk, &none)?)
     }
 
     /// Stops the tune that this page is trying out.
@@ -429,7 +437,7 @@ impl App {
         name: &str,
         workspace: &str,
         by: StartedBy,
-        breakpoints: BTreeSet<String>,
+        watching: &Watching,
     ) -> Result<RunId, Refused> {
         let mut seed = [0; 8];
         getrandom::fill(&mut seed).map_err(|error| {
@@ -445,7 +453,8 @@ impl App {
             workspace,
             by,
             seed: u64::from_be_bytes(seed),
-            breakpoints: &breakpoints,
+            breakpoints: &watching.breakpoints,
+            slow: watching.slow,
         })
     }
 

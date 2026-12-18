@@ -203,3 +203,109 @@ fn an_event_block_or_a_value_block_can_be_a_breakpoint() {
     });
     panel_says(&browser, "Not running.");
 }
+
+/// The fill of a block's own shape, as the page shows it.
+fn fill(browser: &Browser, id: &str) -> String {
+    browser
+        .run(&format!(
+            "return getComputedStyle(Blockly.getMainWorkspace().getBlockById({}).pathObject.svgPath).fill;",
+            json!(id)
+        ))
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+const RESTING: &str = "rgb(138, 127, 99)";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn slow_motion_grays_every_block_but_the_one_running() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let sum = json!({
+            "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+            "inputs": { "A": number("two", 0.2), "B": number("three", 0.3) },
+        });
+        let wait = json!({
+            "type": "zonk_wait", "id": "wait", "inputs": { "SECONDS": { "block": sum } },
+        });
+        browser.open_project("Slow", &started(&[wait, light("first", "on")]));
+        let colored = fill(&browser, "first");
+        browser.click("#debugger");
+        panel_says(&browser, "Slow motion");
+        browser.click("#debugger-panel .slow-motion .switch");
+        browser.run(
+            "const speed = document.querySelector('#slow-speed');
+             speed.value = '2';
+             speed.dispatchEvent(new Event('input'));
+             speed.dispatchEvent(new Event('change'));",
+        );
+        panel_says(&browser, "Wait before each block: 2.0 seconds");
+        browser.click("#run");
+        browser.wait_for(
+            "return document.querySelector('.injectionDiv').classList.contains('zonk-slow');",
+        );
+        // The wait is next, so it and the sum inside it keep their colors. The rest are gray.
+        browser.wait_for(
+            "const lit = (id) => Blockly.getMainWorkspace().getBlockById(id).getSvgRoot().classList.contains('zonk-lit');
+             return lit('wait') && lit('sum') && !lit('first') && !lit('top');",
+        );
+        assert_eq!(fill(&browser, "first"), RESTING);
+        assert_eq!(fill(&browser, "top"), RESTING);
+        assert_ne!(fill(&browser, "wait"), RESTING);
+        assert_ne!(fill(&browser, "sum"), RESTING);
+        assert!(
+            browser.board.told().is_empty(),
+            "it waits before each block"
+        );
+        // Words still read on gray: big, heavy words need 3 to 1.
+        let hard = browser.run(&format!(
+            "{}
+             const gray = 'rgb(138, 127, 99)';
+             return [...document.querySelectorAll('.blocklySvg .blocklyDraggable:not(.zonk-lit) > .blocklyText')]
+                 .filter((words) => contrast(getComputedStyle(words).fill, gray) < 3)
+                 .map((words) => words.textContent);",
+            crate::looks::CONTRAST
+        ));
+        assert_eq!(hard, json!([]));
+        browser.take_picture(&format!(
+            "slow-motion-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        // Once the light is next, the wait leaves a trail: it fades back to gray, slowly.
+        browser.wait_for(
+            "const lit = (id) => Blockly.getMainWorkspace().getBlockById(id).getSvgRoot().classList.contains('zonk-lit');
+             return lit('first') && !lit('wait');",
+        );
+        let trail = browser.run(
+            "const wait = Blockly.getMainWorkspace().getBlockById('wait');
+             return [wait.getSvgRoot().classList.contains('zonk-fading'),
+                     getComputedStyle(wait.pathObject.svgPath).transitionDuration];",
+        );
+        // Three blocks' worth of waits, 2 seconds each, for the color and the outline.
+        assert_eq!(trail, json!([true, "6s, 6s, 6s"]));
+        assert!(browser.board.told().is_empty());
+        // Going faster while it runs makes the trail fade faster too.
+        browser.run(
+            "const speed = document.querySelector('#slow-speed');
+             speed.value = '0.5';
+             speed.dispatchEvent(new Event('input'));
+             speed.dispatchEvent(new Event('change'));",
+        );
+        browser.wait_for(
+            "return getComputedStyle(Blockly.getMainWorkspace().getBlockById('wait').pathObject.svgPath)
+                 .transitionDuration === '1.5s, 1.5s, 1.5s';",
+        );
+        // Closing the debugger goes back to full speed, and every block to its color.
+        browser.click("#debugger");
+        browser.wait_for(
+            "return !document.querySelector('.injectionDiv').classList.contains('zonk-slow');",
+        );
+        browser.until("the light is on", || !browser.board.told().is_empty());
+        browser.wait_for(&format!(
+            "return getComputedStyle(Blockly.getMainWorkspace().getBlockById('first').pathObject.svgPath).fill === {};",
+            json!(colored)
+        ));
+    }
+}

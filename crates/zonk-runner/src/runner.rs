@@ -52,6 +52,9 @@ pub struct Request<'a> {
     pub seed: u64,
     /// The blocks to pause before. A project that starts with the Pi has none.
     pub breakpoints: &'a BTreeSet<String>,
+    /// In slow motion, the wait before each block. A project that starts with the Pi goes at full
+    /// speed.
+    pub slow: Option<Duration>,
 }
 
 /// Why a project didn't start.
@@ -164,6 +167,7 @@ impl Runner {
         });
         let mut run = Run::new(program, request.seed);
         run.set_breakpoints(request.breakpoints.clone());
+        run.set_slow(request.slow);
         if request.by == StartedBy::Step {
             run.pause();
         }
@@ -223,6 +227,12 @@ impl Runner {
     /// Sets the blocks a run pauses before. Does nothing if it has ended.
     pub fn set_breakpoints(&self, run: RunId, blocks: BTreeSet<String>) {
         self.ask(run, Ask::Breakpoints(blocks));
+    }
+
+    /// Puts a run in slow motion, waiting this long before each block, or back to full speed.
+    /// Does nothing if it has ended.
+    pub fn set_slow(&self, run: RunId, gap: Option<Duration>) {
+        self.ask(run, Ask::Slow(gap));
     }
 
     fn ask(&self, run: RunId, ask: Ask) {

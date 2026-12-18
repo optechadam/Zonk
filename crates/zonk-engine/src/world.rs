@@ -123,6 +123,8 @@ pub(crate) struct World {
     pub(crate) stepping: bool,
     /// The blocks to pause before, even when not going step by step.
     pub(crate) breakpoints: BTreeSet<String>,
+    /// In slow motion, how long each stack waits before each block in it.
+    pub(crate) slow: Option<Duration>,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -147,6 +149,7 @@ impl World {
             taken: vec![false; steps],
             stepping: false,
             breakpoints: BTreeSet::new(),
+            slow: None,
             on: BTreeMap::new(),
             uses: 0,
             lines: Allowance::new(LINES_PER_SECOND),

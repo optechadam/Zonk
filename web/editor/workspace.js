@@ -11,6 +11,8 @@ const Blockly = globalThis.Blockly;
 const CLIPBOARD = "zonk:clipboard";
 const SIZE = "zonk:size";
 const KEEP_OPEN = "zonk:keep-open";
+/** In slow motion, a trail fades over the time this many blocks take. */
+const TRAIL_BLOCKS = 3;
 const [SMALLEST, LARGEST] = [0.5, 2.5];
 /** Fields are 36 pixels high. With a finger they have to be bigger to hit. */
 const START_SCALE = matchMedia("(pointer: coarse)").matches ? 1.25 : 1;
@@ -175,6 +177,8 @@ export class Blocks {
   #last = "";
   #loading = false;
   #busy = new Set();
+  /** The blocks that keep their colors in slow motion. */
+  #lit = new Set();
   #problems = new Map();
   #breakpoints = new Set();
   #paused = null;
@@ -308,6 +312,7 @@ export class Blocks {
     this.#workspace.getBlockById(this.#paused)?.getSvgRoot().classList.remove("zonk-paused");
     this.#workspace.getBlockById(id)?.getSvgRoot().classList.add("zonk-paused");
     this.#paused = id;
+    this.#light();
   }
 
   /** A block's words, such as "turn light D16 on", or `null` if it isn't here. */
@@ -471,6 +476,46 @@ export class Blocks {
       block?.getSvgRoot().classList.toggle("zonk-busy", busy.has(id));
     }
     this.#busy = busy;
+    this.#light();
+  }
+
+  /**
+   * In slow motion, with `seconds` before each block, every block rests in gray except the ones
+   * running. One that stops running fades back over a few of those waits, so the trail is about
+   * as many blocks long at any speed. `null` is full speed.
+   */
+  showSlow(seconds) {
+    const area = this.#workspace.getInjectionDiv();
+    const on = typeof seconds === "number";
+    if (on) area.style.setProperty("--trail", `${Math.round(TRAIL_BLOCKS * seconds * 10) / 10}s`);
+    if (area.classList.contains("zonk-slow") === on) return;
+    // Going in or out of slow motion changes every block at once. Only a trail fades.
+    for (const fading of area.querySelectorAll(".zonk-fading")) fading.classList.remove("zonk-fading");
+    area.classList.toggle("zonk-slow", on);
+  }
+
+  /**
+   * Marks the blocks that keep their colors in slow motion: the ones running or paused at, and
+   * the blocks that fill their spaces, which run with them.
+   */
+  #light() {
+    const lit = new Set();
+    const add = (block) => {
+      if (!block || lit.has(block.id)) return;
+      lit.add(block.id);
+      for (const input of block.inputList) {
+        const inside = input.connection?.targetBlock();
+        if (inside?.outputConnection) add(inside);
+      }
+    };
+    for (const id of [...this.#busy, this.#paused]) add(id ? this.#workspace.getBlockById(id) : null);
+    for (const id of new Set([...lit, ...this.#lit])) {
+      const classes = this.#workspace.getBlockById(id)?.getSvgRoot().classList;
+      classes?.toggle("zonk-lit", lit.has(id));
+      // A block that stops running fades back to gray, leaving a trail.
+      classes?.toggle("zonk-fading", !lit.has(id));
+    }
+    this.#lit = lit;
   }
 
   /** Marks blocks that had a problem, with a sign that says what it was. */

@@ -876,6 +876,56 @@ async fn zonk_with_breakpoints_pauses_before_them_and_shows_the_variables() {
 }
 
 #[tokio::test]
+async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_runs() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    let path = format!("/api/projects/{id}/run");
+    for wrong in [
+        json!({ "slow": -1 }),
+        json!({ "slow": 1e30 }),
+        json!({ "slow": "fast" }),
+    ] {
+        let reply = bench.post(&path, wrong.clone()).await;
+        assert_eq!(reply.code(), "bad_request", "{wrong}");
+    }
+    let ran = bench.post(&path, json!({ "slow": 1.5 })).await;
+    assert_eq!(ran.code(), "ok");
+    let run = ran.json()["run"].clone();
+    let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    for _ in 0..500 {
+        if live()["live"]["inside"]["slow"] == 1.5 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let inside = live()["live"]["inside"].take();
+    assert_eq!(inside["slow"], 1.5, "{inside}");
+    assert_eq!(inside["stacks"][0]["block"], "light");
+    assert!(bench.board.told().is_empty(), "it waits before the light");
+    let slow = format!("/api/runs/{run}/slow");
+    assert_eq!(
+        bench.post(&slow, json!({ "seconds": -2 })).await.code(),
+        "bad_request"
+    );
+    assert_eq!(
+        bench.post(&slow, json!({ "speed": 1 })).await.code(),
+        "bad_request"
+    );
+    assert_eq!(
+        bench.post(&slow, json!({ "seconds": null })).await.code(),
+        "ok"
+    );
+    for _ in 0..500 {
+        if !bench.board.told().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(bench.board.told(), ["D16 on"]);
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
 async fn a_mistake_names_its_block_and_goes_in_no_log() {
     let bench = bench().await;
     let bad = light().replace("D16", "D99");

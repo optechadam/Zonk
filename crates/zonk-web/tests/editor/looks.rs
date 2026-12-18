@@ -18,7 +18,7 @@ const DRAWERS: [&str; 10] = [
 ];
 
 /// Works out how well one color shows on another. 3 is the least for big, heavy letters.
-const CONTRAST: &str = r#"
+pub const CONTRAST: &str = r#"
     const shine = (color) => {
         const parts = color.match(/[\d.]+/g).slice(0, 3).map((part) => {
             const share = part / 255;

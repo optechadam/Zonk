@@ -269,6 +269,12 @@ impl Bench {
     /// Presses Step at this time, even if nothing is due then.
     pub fn step_at(&mut self, millis: u64) {
         self.run.step();
+        self.wake_at(millis);
+    }
+
+    /// Runs it again at this time, even if nothing is due then, as the runner does when a page
+    /// asks it for something.
+    pub fn wake_at(&mut self, millis: u64) {
         self.next = self.next.min(Duration::from_millis(millis));
     }
 

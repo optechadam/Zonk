@@ -213,7 +213,10 @@ async function run() {
   blocks.showProblems([]);
   await saveAll();
   try {
-    const { warning, clash } = await post(project(open.id, "/run"), { breakpoints: blocks.breakpoints });
+    const { warning, clash } = await post(project(open.id, "/run"), {
+      breakpoints: blocks.breakpoints,
+      slow: debuggerPanel.slow,
+    });
     if (warning) showStartWarning(warning, clash);
   } catch (error) {
     if (error.holder === null) throw error;

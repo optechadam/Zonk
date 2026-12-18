@@ -62,6 +62,7 @@ impl Bench {
             by: StartedBy::Zonk,
             seed: 1,
             breakpoints: &BTreeSet::new(),
+            slow: None,
         })
     }
 
@@ -303,6 +304,7 @@ fn without_a_board_starting_says_why() {
         by: StartedBy::Pi,
         seed: 1,
         breakpoints: &BTreeSet::new(),
+        slow: None,
     });
     assert_eq!(refused.unwrap_err().problem.error, missing);
     assert_eq!(runner.board_problem(), Some(&missing));
@@ -375,6 +377,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
             by: StartedBy::Step,
             seed: 1,
             breakpoints: &BTreeSet::new(),
+            slow: None,
         })
         .unwrap();
     let next = |block: &'static str| move |live: &Live| next_block(live) == Some(block);
@@ -433,6 +436,7 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
             by: StartedBy::Zonk,
             seed: 1,
             breakpoints: &BTreeSet::from(["change".to_owned()]),
+            slow: None,
         })
         .unwrap();
     let live = bench.wait_for("a", |live| next_block(live) == Some("change"));
@@ -461,5 +465,32 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
     bench.runner.keep_going(run);
     let live = bench.wait_for("a", |live| !is_paused(live) && live.inside.is_some());
     assert_eq!(live.inside.unwrap().stacks[0].doing, DoingNow::Running);
+    bench.runner.stop(run, StoppedBy::Stop);
+}
+
+#[test]
+fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
+    let bench = bench();
+    let workspace = started(&light("D16"));
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace: &workspace,
+            by: StartedBy::Zonk,
+            seed: 1,
+            breakpoints: &BTreeSet::new(),
+            slow: Some(Duration::from_secs(2)),
+        })
+        .unwrap();
+    let live = bench.wait_for("a", |live| live.inside.is_some());
+    let inside = live.inside.unwrap();
+    assert_eq!(inside.slow, Some(2.0));
+    assert_eq!(inside.stacks[0].doing, DoingNow::Running);
+    assert_eq!(inside.stacks[0].block.as_deref(), Some("light-D16"));
+    assert!(bench.board.told().is_empty(), "it waits before the light");
+    bench.runner.set_slow(run, None);
+    bench.wait_for("a", |_| !bench.board.told().is_empty());
     bench.runner.stop(run, StoppedBy::Stop);
 }

@@ -1,6 +1,6 @@
 //! What happens to running projects, for their logs.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, time::Duration};
 
 use serde::Serialize;
 
@@ -93,6 +93,8 @@ pub(crate) enum Ask {
     KeepGoing,
     /// The blocks to pause before, in place of the ones before.
     Breakpoints(BTreeSet<String>),
+    /// To go in slow motion, waiting this long before each block, or at full speed.
+    Slow(Option<Duration>),
 }
 
 /// What stopped a project.

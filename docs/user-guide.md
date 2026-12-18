@@ -52,7 +52,7 @@ Every stack needs an event block on top. It tells Zonk when to run the blocks un
 
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
 
-You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline.
+You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline. When a block is done, its outline fades away over a second, so you can see the path your project took even when it runs fast.
 
 ## Measure distance
 
@@ -323,6 +323,7 @@ The debugger lets you watch your project one block at a time. Press **Debugger**
 - **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
 - **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
 - **Continue:** runs on until the next breakpoint.
+- **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
 
 The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
 
@@ -335,7 +336,7 @@ The debugger also shows:
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
 
-Zonk remembers your breakpoints on this computer. They don't change your project, and a project that starts with the Pi never pauses at them.
+Zonk remembers your breakpoints and slow motion on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
 
 Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
 

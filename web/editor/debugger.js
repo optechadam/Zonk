@@ -7,6 +7,12 @@ import { button, make } from "./page.js";
 
 const OPEN = "zonk-debugger-open";
 const BREAKPOINTS = "zonk-breakpoints:";
+const SLOW_ON = "zonk-slow-on";
+const SLOW_SECONDS = "zonk-slow-seconds";
+/** The wait before each block in slow motion, in seconds: the least, the most, and to start. */
+const SLOW_LEAST = 0.1;
+const SLOW_MOST = 2;
+const SLOW_START = 0.5;
 const TYPES = { number: "number", string: "string", boolean: "boolean" };
 const DOING = {
   not_running: "Not running",
@@ -30,6 +36,9 @@ export class DebuggerPanel {
   #stacks;
   #timer;
   #marks;
+  #slowSwitch;
+  #speed;
+  #speedWords;
   #project = null;
   #live = null;
   #wasPaused = false;
@@ -56,7 +65,7 @@ export class DebuggerPanel {
         await this.#ask("step");
       } else {
         await beforeStart();
-        await post(project(this.#project, "/run"), { step: true, breakpoints: this.#blocks.breakpoints });
+        await post(project(this.#project, "/run"), { step: true, breakpoints: this.#blocks.breakpoints, slow: this.slow });
       }
     }));
     this.#carryOn = button("Continue", act(() => this.#ask("keep-going")));
@@ -64,10 +73,35 @@ export class DebuggerPanel {
     this.#stacks = make("ol", { class: "debug-list" });
     this.#timer = make("p", { class: "debug-timer" });
     this.#marks = make("ul", { class: "debug-list" });
+    this.#slowSwitch = make("button", {
+      type: "button", class: "switch", role: "switch", "aria-checked": String(localStorage.getItem(SLOW_ON) === "true"),
+      onclick: act(() => {
+        const on = this.#slowSwitch.getAttribute("aria-checked") !== "true";
+        localStorage.setItem(SLOW_ON, String(on));
+        this.#slowSwitch.setAttribute("aria-checked", String(on));
+        return this.#tellSlow();
+      }),
+    }, checkBox(), "Slow motion");
+    const kept = Number(localStorage.getItem(SLOW_SECONDS));
+    const seconds = kept >= SLOW_LEAST && kept <= SLOW_MOST ? kept : SLOW_START;
+    this.#speedWords = make("output", { for: "slow-speed" });
+    this.#speed = make("input", {
+      type: "range", id: "slow-speed", min: SLOW_LEAST, max: SLOW_MOST, step: 0.1, value: seconds,
+      oninput: () => this.#sayHowSlow(),
+      onchange: act(() => {
+        localStorage.setItem(SLOW_SECONDS, this.#speed.value);
+        return this.#tellSlow();
+      }),
+    });
+    this.#sayHowSlow();
     this.#panel = make("section", { id: "debugger-panel", "aria-labelledby": "debugger-title", hidden: "" },
       make("h2", { id: "debugger-title" }, "Debugger"),
       this.#state,
       make("div", { class: "row" }, this.#pause, this.#step, this.#carryOn),
+      make("div", { class: "slow-motion" },
+        this.#slowSwitch,
+        make("label", { for: "slow-speed" }, "Wait before each block: ", this.#speedWords),
+        this.#speed),
       make("h3", {}, "Variables"), this.#variables,
       make("h3", {}, "Stacks"), this.#stacks,
       make("h3", {}, "Timer"), this.#timer,
@@ -83,12 +117,32 @@ export class DebuggerPanel {
     return this.#panel;
   }
 
+  /**
+   * In slow motion, the seconds to wait before each block, or null. Slow motion is part of the
+   * debugger: it is on only while the debugger is open and its switch is on.
+   */
+  get slow() {
+    const on = !this.#panel.hidden && this.#slowSwitch.getAttribute("aria-checked") === "true";
+    return on ? Number(this.#speed.value) : null;
+  }
+
+  #sayHowSlow() {
+    const seconds = Number(this.#speed.value);
+    this.#speedWords.textContent = `${seconds.toFixed(1)} ${seconds === 1 ? "second" : "seconds"}`;
+  }
+
+  /** Tells a running project how slowly to go, after a change here. */
+  async #tellSlow() {
+    if (this.#isRunning()) await post(`/api/runs/${this.#live.run}/slow`, { seconds: this.slow });
+  }
+
   /** Starts again for another project, or for none. Its breakpoints come back. */
   watch(id) {
     this.#project = id;
     this.#live = null;
     this.#wasPaused = false;
     this.#blocks.showPaused(null);
+    this.#blocks.showSlow(null);
     if (id) this.#blocks.setBreakpoints(saved(id));
     this.show(Boolean(id) && localStorage.getItem(OPEN) === "true");
   }
@@ -96,8 +150,11 @@ export class DebuggerPanel {
   /** Opens or closes it. The choice is kept in this browser. */
   show(open) {
     if (this.#project) localStorage.setItem(OPEN, String(open));
+    const wasOpen = !this.#panel.hidden;
     this.#panel.hidden = !open;
     this.#toggle.setAttribute("aria-expanded", String(open));
+    // Closing the debugger takes a running project out of slow motion, and opening it puts it back.
+    if (wasOpen !== open) this.#tellSlow().catch((error) => this.#fail(error));
     this.#draw();
   }
 
@@ -109,6 +166,7 @@ export class DebuggerPanel {
     if (paused && !this.#wasPaused && this.#panel.hidden) this.show(true);
     this.#wasPaused = paused;
     this.#blocks.showPaused(paused ? live.inside.next_block : null);
+    this.#blocks.showSlow(live?.inside?.slow ?? null);
     if (!this.#panel.hidden) this.#draw();
   }
 
@@ -200,6 +258,18 @@ export class DebuggerPanel {
   #words(id) {
     return this.#blocks.describe(id) ?? "a block that isn't here any more";
   }
+}
+
+/** The box of a switch, with a tick in it when the switch is on. */
+function checkBox() {
+  const svg = (tag, settings) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(settings)) element.setAttribute(name, value);
+    return element;
+  };
+  const box = svg("svg", { viewBox: "0 0 18 18", "aria-hidden": "true" });
+  box.append(svg("rect", { x: 2, y: 2, width: 14, height: 14, rx: 3 }), svg("path", { d: "M5 9l3 3 5-6" }));
+  return box;
 }
 
 /** The breakpoints kept for a project in this browser. */

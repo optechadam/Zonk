@@ -145,6 +145,7 @@ impl<D: Devices> Job<D> {
                             Ask::Step => self.run.step(),
                             Ask::KeepGoing => self.run.keep_going(),
                             Ask::Breakpoints(blocks) => self.run.set_breakpoints(blocks),
+                            Ask::Slow(gap) => self.run.set_slow(gap),
                             Ask::Stop(_) => {}
                         }
                         // Pages see what changed at once.

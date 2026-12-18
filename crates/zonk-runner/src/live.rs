@@ -103,6 +103,8 @@ pub struct InsideNow {
     pub stacks: Vec<StackNow>,
     /// What the timer block would give, in seconds.
     pub timer: f64,
+    /// In slow motion, the wait before each block, in seconds.
+    pub slow: Option<f64>,
 }
 
 /// A variable and what it holds now.
@@ -203,6 +205,9 @@ impl From<Inside> for InsideNow {
                 })
                 .collect(),
             timer: (inside.timer.as_secs_f64() * 100.0).round() / 100.0,
+            slow: inside
+                .slow
+                .map(|gap| (gap.as_secs_f64() * 100.0).round() / 100.0),
         }
     }
 }

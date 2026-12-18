@@ -105,6 +105,9 @@ small{font-size:15px;color:var(--ink-muted)}
 .debug-list .item{min-height:44px}
 .is-empty{color:var(--ink-muted)}
 .debug-timer{margin:0;font-family:var(--font-code)}
+.slow-motion{display:grid;gap:var(--space-1);margin:var(--space-3) 0 0}
+.slow-motion label{font-weight:600}
+.slow-motion input{width:100%;min-height:44px;padding:0;border:0;background:transparent;accent-color:var(--ink)}
 /* The run console under the blocks. Its top edge is a strip that is easy to grab. */
 #console-panel{flex:none;display:flex;flex-direction:column;min-height:0;border-top:2px solid var(--line);background:var(--surface);padding:0 var(--space-3) var(--space-2)}
 #console-panel[hidden]{display:none}
@@ -137,6 +140,15 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyFlyoutButton .blocklyText{fill:var(--surface)!important}
 .blocklyFlyoutButtonShadow{display:none}
 .zonk-busy > .blocklyPath{stroke:var(--ink);stroke-width:4px}
+/* Slow motion: every block a kid placed rests in gray, and the ones running keep their colors.
+   One that stops running fades back to gray, which leaves a trail behind each stack. The page
+   sets --trail from how slowly the project goes. */
+.injectionDiv.zonk-slow .blocklySvg .blocklyDraggable:not(.zonk-lit) > .blocklyPath{fill:var(--block-resting)}
+/* A block that stops running keeps its outline a moment, fading, so a fast project leaves a trail
+   too. In slow motion the outline fades with the color. A block picked later doesn't fade in. */
+.injectionDiv .blocklySvg .zonk-fading:not(.zonk-busy):not(.blocklySelected) > .blocklyPath{transition:stroke 1s ease-in,stroke-width 1s ease-in}
+.injectionDiv.zonk-slow .blocklySvg .zonk-fading:not(.zonk-lit):not(.blocklySelected) > .blocklyPath{transition:fill var(--trail) ease-in,stroke var(--trail) ease-in,stroke-width var(--trail) ease-in}
+@media (prefers-reduced-motion:reduce){.injectionDiv .blocklySvg .zonk-fading > .blocklyPath{transition:none!important}}
 /* The block a paused project does next: thicker than a busy one, and in dashes. */
 .zonk-paused > .blocklyPath{stroke:var(--ink);stroke-width:6px;stroke-dasharray:14 6}
 .zonk-breakpoint-sign .zonk-sign-back{fill:var(--ink)}

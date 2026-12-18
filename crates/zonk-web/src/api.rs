@@ -1,6 +1,6 @@
 //! What pages can ask for.
 
-use std::{collections::BTreeSet, net::SocketAddr, sync::Arc};
+use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -17,7 +17,7 @@ use zonk_store::{Entry, Kind};
 
 use crate::{
     answer::{Answer, Body, Failure, answer},
-    app::{App, Start},
+    app::{App, Start, Watching},
     class_code::Access,
     guard::is_allowed,
     live,
@@ -57,6 +57,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/runs/{run}/pause", post(pause))
         .route("/api/runs/{run}/step", post(step))
         .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
+        .route("/api/runs/{run}/slow", post(set_slow))
         .route("/api/runs/{run}/keep-going", post(keep_going))
         .route("/api/stop-everything", post(stop_everything))
         .route("/api/tune/play", post(play_tune))
@@ -252,12 +253,14 @@ async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
     answer(&starts_json(&starts))
 }
 
-/// How to start a project: with ZONK!, or paused before its first block, and where to pause.
+/// How to start a project: with ZONK!, or paused before its first block, where to pause, and in
+/// slow motion with this many seconds before each block.
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
 struct HowToRun {
     step: bool,
     breakpoints: BTreeSet<String>,
+    slow: Option<f64>,
 }
 
 async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
@@ -266,7 +269,11 @@ async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowTo
     } else {
         StartedBy::Zonk
     };
-    let (run, warning) = work(app, move |app| app.run(&id, by, start.breakpoints)).await?;
+    let watching = Watching {
+        breakpoints: start.breakpoints,
+        slow: gap(start.slow)?,
+    };
+    let (run, warning) = work(app, move |app| app.run(&id, by, &watching)).await?;
     let (warning, clash) = warning_words(warning);
     answer(&json!({ "run": run, "warning": warning, "clash": clash }))
 }
@@ -284,6 +291,29 @@ async fn set_breakpoints(
 ) -> Answer {
     app.runner.set_breakpoints(run, breakpoints.blocks);
     answer(&json!({}))
+}
+
+/// Slow motion: the seconds before each block, or nothing for full speed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Slow {
+    seconds: Option<f64>,
+}
+
+async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
+    app.runner.set_slow(run, gap(slow.seconds)?);
+    answer(&json!({}))
+}
+
+/// The wait before each block in slow motion. A number of seconds that isn't one is refused.
+fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
+    seconds
+        .map(|seconds| {
+            Duration::try_from_secs_f64(seconds).map_err(|error| ZonkError::BadRequest {
+                detail: format!("slow motion of {seconds} seconds: {error}"),
+            })
+        })
+        .transpose()
 }
 
 async fn pause(State(app): Shared, Path(run): Path<RunId>) -> Answer {
