@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 use serde::Deserialize;
 
 /// Each drawer's color, and the Blockly styles that use it, Blockly's own included.
-const STYLES: [(&str, &[&str]); 10] = [
+const STYLES: [(&str, &[&str]); 11] = [
     ("events", &["events_blocks", "hat_blocks"]),
     (
         "control",
@@ -27,10 +27,11 @@ const STYLES: [(&str, &[&str]); 10] = [
     ("sound", &["sound_blocks"]),
     ("sensors", &["sensors_blocks"]),
     ("motion", &["motion_blocks"]),
+    ("screen", &["screen_blocks"]),
     ("hood", &["hood_blocks"]),
 ];
 /// Drawers with bright colors, whose words are dark.
-const BRIGHT: [&str; 5] = ["events", "control", "logic", "lights", "sensors"];
+const BRIGHT: [&str; 6] = ["events", "control", "logic", "lights", "sensors", "screen"];
 
 /// Something wrong in the tokens.
 #[derive(Debug, thiserror::Error)]

@@ -1,0 +1,23 @@
+schema = 1
+id = "temp_humidity"
+name = "temperature and humidity sensor"
+sockets = "digital"
+default_socket = "D5"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# A DHT11. It measures about once every two seconds, so a quick change shows a little late.
+[signals]
+air = { type = "dht", pin = 1 }
+
+[[blocks]]
+id = "temperature"
+category = "sensors"
+text = "temperature {socket} in {scale}"
+use = "air.temperature"
+
+[[blocks]]
+id = "humidity"
+category = "sensors"
+text = "humidity {socket}"
+use = "air.humidity"

@@ -3,11 +3,11 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use zonk_board::{Pull, Wire};
+use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 3] = [
+const BUILT_IN: [(&str, &str); 14] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -17,9 +17,41 @@ const BUILT_IN: [(&str, &str); 3] = [
         "distance.toml",
         include_str!("../../../modules/distance.toml"),
     ),
+    ("led.toml", include_str!("../../../modules/led.toml")),
+    (
+        "touch_sensor.toml",
+        include_str!("../../../modules/touch_sensor.toml"),
+    ),
+    (
+        "motion_sensor.toml",
+        include_str!("../../../modules/motion_sensor.toml"),
+    ),
+    ("relay.toml", include_str!("../../../modules/relay.toml")),
+    (
+        "light_sensor.toml",
+        include_str!("../../../modules/light_sensor.toml"),
+    ),
+    (
+        "moisture_sensor.toml",
+        include_str!("../../../modules/moisture_sensor.toml"),
+    ),
+    (
+        "sound_sensor.toml",
+        include_str!("../../../modules/sound_sensor.toml"),
+    ),
+    ("knob.toml", include_str!("../../../modules/knob.toml")),
+    (
+        "temp_humidity.toml",
+        include_str!("../../../modules/temp_humidity.toml"),
+    ),
+    ("lcd.toml", include_str!("../../../modules/lcd.toml")),
+    (
+        "lcd_rgb.toml",
+        include_str!("../../../modules/lcd_rgb.toml"),
+    ),
 ];
 const SCHEMA: u32 = 1;
-const CATEGORIES: [&str; 5] = ["events", "lights", "sound", "sensors", "motion"];
+const CATEGORIES: [&str; 6] = ["events", "lights", "sound", "sensors", "motion", "screen"];
 /// What every socket on the board supplies.
 const BOARD_VOLTAGE: &str = "3.3V";
 
@@ -39,6 +71,8 @@ pub struct Module {
     pub id: String,
     /// The name people see.
     pub name: String,
+    /// The kind of socket it plugs into.
+    pub sockets: SocketKind,
     /// The socket its blocks start with.
     pub default_socket: String,
     /// Whether someone has tried it on a real board.
@@ -67,6 +101,15 @@ pub enum Signal {
     Tone(Wire),
     /// An ultrasonic distance sensor.
     PulseEcho(Wire),
+    /// A level from 0 to 100, in an analog socket.
+    Analog(Wire),
+    /// A DHT11 temperature and humidity sensor, which sends its readings as pulses on one wire.
+    Climate(Wire),
+    /// A screen that shows lines of text, on the I2C bus.
+    TextScreen {
+        /// Whether its light can change color.
+        backlight: bool,
+    },
 }
 
 /// How a block looks in the editor.
@@ -99,10 +142,44 @@ struct ModuleFile {
     blocks: Vec<BlockFile>,
 }
 
-#[derive(Deserialize)]
+/// The kind of socket a module plugs into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum SocketKind {
+pub enum SocketKind {
+    /// A digital socket, such as D5.
     Digital,
+    /// An analog socket, such as A0.
+    Analog,
+    /// The I2C bus, for a module with its own address.
+    I2c,
+}
+
+impl SocketKind {
+    /// This kind's sockets on a board.
+    #[must_use]
+    pub fn names(self, sockets: &Sockets) -> &[String] {
+        match self {
+            Self::Digital => &sockets.digital,
+            Self::Analog => &sockets.analog,
+            Self::I2c => &sockets.i2c,
+        }
+    }
+
+    const fn word(self) -> &'static str {
+        match self {
+            Self::Digital => "digital",
+            Self::Analog => "analog",
+            Self::I2c => "i2c",
+        }
+    }
+
+    const fn with_article(self) -> &'static str {
+        match self {
+            Self::Digital => "a digital",
+            Self::Analog => "an analog",
+            Self::I2c => "an I2C",
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -123,6 +200,16 @@ enum SignalFile {
     },
     PulseEcho {
         pin: u8,
+    },
+    Analog {
+        pin: u8,
+    },
+    Dht {
+        pin: u8,
+    },
+    TextScreen {
+        #[serde(default)]
+        backlight: bool,
     },
 }
 
@@ -148,7 +235,7 @@ struct BlockFile {
 impl Modules {
     /// The modules that come with Zonk, then these extra files, given as name and contents.
     #[must_use]
-    pub fn read(extra: &[(String, String)], sockets: &[String]) -> Self {
+    pub fn read(extra: &[(String, String)], sockets: &Sockets) -> Self {
         let extra = extra
             .iter()
             .map(|(file, text)| (file.as_str(), text.as_str()));
@@ -174,7 +261,7 @@ impl Modules {
 
     /// Every module's blocks, for reading projects.
     #[must_use]
-    pub fn catalog(&self, sockets: &[String]) -> Catalog {
+    pub fn catalog(&self, sockets: &Sockets) -> Catalog {
         let modules = self.modules.iter();
         modules
             .flat_map(|module| module.blocks.iter().map(move |block| (module, block)))
@@ -184,7 +271,7 @@ impl Modules {
                     name: module.name.clone(),
                     signal: block.signal.clone(),
                     action: block.action,
-                    sockets: sockets.to_vec(),
+                    sockets: module.sockets.names(sockets).to_vec(),
                 };
                 (block.kind.clone(), found)
             })
@@ -199,7 +286,7 @@ impl Modules {
 }
 
 /// Reads one file. The error says what to fix, for whoever wrote the file.
-fn read_module(text: &str, sockets: &[String]) -> Result<Module, String> {
+fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
     let file: ModuleFile = toml::from_str(text).map_err(|error| error.to_string())?;
     if file.schema != SCHEMA {
         return Err(format!("schema must be {SCHEMA}, not {}", file.schema));
@@ -213,17 +300,24 @@ fn read_module(text: &str, sockets: &[String]) -> Result<Module, String> {
             "works_at must include \"{BOARD_VOLTAGE}\", which is what the sockets supply"
         ));
     }
-    let SocketKind::Digital = file.sockets;
-    if !sockets.contains(&file.default_socket) {
+    let kind = file.sockets;
+    if !kind.names(sockets).contains(&file.default_socket) {
         return Err(format!(
-            "default_socket {} isn't a digital socket",
-            file.default_socket
+            "default_socket {} isn't {} socket",
+            file.default_socket,
+            kind.with_article()
         ));
     }
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
         let signal = read_signal(&signal).map_err(|error| format!("signal {name}: {error}"))?;
+        if signal.socket_kind() != kind {
+            return Err(format!(
+                "signal {name} needs sockets = \"{}\"",
+                signal.socket_kind().word()
+            ));
+        }
         signals.insert(name, signal);
     }
     let mut wires: Vec<Wire> = signals.values().map(|signal| signal.wire()).collect();
@@ -247,6 +341,7 @@ fn read_module(text: &str, sockets: &[String]) -> Result<Module, String> {
         name: file.name,
         default_socket: file.default_socket,
         tested: file.tested,
+        sockets: kind,
         signals,
         blocks,
     })
@@ -282,6 +377,11 @@ fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
         },
         SignalFile::Tone { pin } => Signal::Tone(wire(*pin)?),
         SignalFile::PulseEcho { pin } => Signal::PulseEcho(wire(*pin)?),
+        SignalFile::Analog { pin } => Signal::Analog(wire(*pin)?),
+        SignalFile::Dht { pin } => Signal::Climate(wire(*pin)?),
+        SignalFile::TextScreen { backlight } => Signal::TextScreen {
+            backlight: *backlight,
+        },
     })
 }
 
@@ -291,7 +391,24 @@ impl Signal {
             Self::Output(wire)
             | Self::Input { wire, .. }
             | Self::Tone(wire)
-            | Self::PulseEcho(wire) => wire,
+            | Self::PulseEcho(wire)
+            | Self::Analog(wire)
+            | Self::Climate(wire) => wire,
+            // A module on the bus is found by its address, not by a wire.
+            Self::TextScreen { .. } => Wire::First,
+        }
+    }
+
+    /// The kind of socket it needs.
+    const fn socket_kind(self) -> SocketKind {
+        match self {
+            Self::Analog(_) => SocketKind::Analog,
+            Self::TextScreen { .. } => SocketKind::I2c,
+            Self::Output(_)
+            | Self::Input { .. }
+            | Self::Tone(_)
+            | Self::PulseEcho(_)
+            | Self::Climate(_) => SocketKind::Digital,
         }
     }
 
@@ -310,6 +427,16 @@ impl Signal {
             (Self::PulseEcho(_), "distance") => (Action::Distance, &["socket", "unit"]),
             (Self::PulseEcho(_), "closer_than") => {
                 (Action::CloserThan, &["socket", "limit", "unit"])
+            }
+            (Self::Analog(_), "level") => (Action::Level, &["socket"]),
+            (Self::Analog(_), "above") => (Action::Above, &["socket", "limit"]),
+            (Self::Analog(_), "below") => (Action::Below, &["socket", "limit"]),
+            (Self::Climate(_), "temperature") => (Action::Temperature, &["socket", "scale"]),
+            (Self::Climate(_), "humidity") => (Action::Humidity, &["socket"]),
+            (Self::TextScreen { .. }, "show") => (Action::Show, &["text", "socket", "line"]),
+            (Self::TextScreen { .. }, "clear") => (Action::ClearScreen, &["socket"]),
+            (Self::TextScreen { backlight: true }, "color") => {
+                (Action::ScreenColor, &["socket", "red", "green", "blue"])
             }
             _ => return None,
         })
@@ -392,8 +519,13 @@ text = "turn lamp {socket} {on_off}"
 use = "bulb.set"
 "#;
 
-    fn sockets() -> Vec<String> {
-        ["D5", "D16", "D22"].map(String::from).to_vec()
+    fn sockets() -> Sockets {
+        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        Sockets {
+            digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
+            analog: names(&["A0", "A2", "A4", "A6"]),
+            i2c: names(&["I2C"]),
+        }
     }
 
     fn read(text: &str) -> Modules {
@@ -409,9 +541,27 @@ use = "bulb.set"
             .iter()
             .map(|module| module.id.as_str())
             .collect();
-        assert_eq!(ids, ["led_button", "buzzer", "distance"]);
+        assert_eq!(
+            ids,
+            [
+                "led_button",
+                "buzzer",
+                "distance",
+                "led",
+                "touch_sensor",
+                "motion_sensor",
+                "relay",
+                "light_sensor",
+                "moisture_sensor",
+                "sound_sensor",
+                "knob",
+                "temp_humidity",
+                "lcd",
+                "lcd_rgb"
+            ]
+        );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 11);
+        assert_eq!(catalog.len(), 36);
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
@@ -429,8 +579,24 @@ use = "bulb.set"
         assert_eq!(found.signal("car", "horn"), None);
     }
 
+    /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
+    /// this list, and gets `tested = true` in its file, once a person has tried it.
+    const STILL_TO_TRY: [&str; 11] = [
+        "led",
+        "touch_sensor",
+        "motion_sensor",
+        "relay",
+        "light_sensor",
+        "moisture_sensor",
+        "sound_sensor",
+        "knob",
+        "temp_humidity",
+        "lcd",
+        "lcd_rgb",
+    ];
+
     #[test]
-    fn the_built_in_modules_have_been_tried_on_a_pi() {
+    fn the_built_in_modules_have_been_tried_on_a_pi_or_are_named_as_still_to_try() {
         let found = Modules::read(&[], &sockets());
         let untried: Vec<_> = found
             .modules
@@ -438,7 +604,227 @@ use = "bulb.set"
             .filter(|module| !module.tested)
             .map(|module| module.id.as_str())
             .collect();
-        assert_eq!(untried, Vec::<&str>::new());
+        assert_eq!(untried, STILL_TO_TRY);
+    }
+
+    #[test]
+    fn the_new_digital_parts_use_the_first_wire_and_read_on_when_high() {
+        let found = Modules::read(&[], &sockets());
+        for (module, signal) in [("motion_sensor", "motion"), ("touch_sensor", "touch")] {
+            assert_eq!(
+                found.signal(module, signal),
+                Some(Signal::Input {
+                    wire: Wire::First,
+                    pull: Pull::Down,
+                    invert: false
+                }),
+                "{module}"
+            );
+        }
+        for (module, signal) in [("led", "light"), ("relay", "switch")] {
+            assert_eq!(
+                found.signal(module, signal),
+                Some(Signal::Output(Wire::First)),
+                "{module}"
+            );
+        }
+        let catalog = found.catalog(&sockets());
+        let actions = [
+            ("mod:motion_sensor:when_motion", Action::TurnedOn),
+            ("mod:motion_sensor:motion_seen", Action::IsOn),
+            ("mod:touch_sensor:when_touched", Action::TurnedOn),
+            ("mod:touch_sensor:is_touched", Action::IsOn),
+            ("mod:relay:set_relay", Action::Set),
+            ("mod:led:set_led", Action::Set),
+            ("mod:led:flash_morse", Action::FlashMorse),
+        ];
+        for (kind, action) in actions {
+            assert_eq!(catalog[kind].action, action, "{kind}");
+        }
+        let relay = found.modules.iter().find(|module| module.id == "relay");
+        assert_eq!(relay.unwrap().blocks[0].category, "motion");
+    }
+
+    #[test]
+    fn analog_parts_give_levels_and_offer_only_analog_sockets() {
+        let found = Modules::read(&[], &sockets());
+        for (module, signal) in [
+            ("light_sensor", "light"),
+            ("moisture_sensor", "moisture"),
+            ("sound_sensor", "sound"),
+            ("knob", "turn"),
+        ] {
+            assert_eq!(
+                found.signal(module, signal),
+                Some(Signal::Analog(Wire::First)),
+                "{module}"
+            );
+        }
+        let catalog = found.catalog(&sockets());
+        for (kind, action) in [
+            ("mod:light_sensor:level", Action::Level),
+            ("mod:light_sensor:when_above", Action::Above),
+            ("mod:light_sensor:when_below", Action::Below),
+            ("mod:moisture_sensor:level", Action::Level),
+            ("mod:sound_sensor:when_above", Action::Above),
+            ("mod:knob:position", Action::Level),
+            ("mod:knob:when_below", Action::Below),
+        ] {
+            assert_eq!(catalog[kind].action, action, "{kind}");
+        }
+        assert_eq!(
+            catalog["mod:light_sensor:level"].sockets,
+            ["A0", "A2", "A4", "A6"]
+        );
+        assert_eq!(catalog["mod:led:set_led"].sockets.len(), 6);
+    }
+
+    #[test]
+    fn the_temperature_sensor_gives_temperature_and_humidity_from_a_digital_socket() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(
+            found.signal("temp_humidity", "air"),
+            Some(Signal::Climate(Wire::First))
+        );
+        let catalog = found.catalog(&sockets());
+        let temperature = &catalog["mod:temp_humidity:temperature"];
+        assert_eq!(temperature.action, Action::Temperature);
+        assert_eq!(temperature.sockets.len(), 6);
+        let humidity = &catalog["mod:temp_humidity:humidity"];
+        assert_eq!(humidity.action, Action::Humidity);
+        let no_scale = BlockFile {
+            id: "warm".into(),
+            category: "sensors".into(),
+            text: "temperature {socket}".into(),
+            uses: "air.temperature".into(),
+        };
+        let signals = BTreeMap::from([("air".to_owned(), Signal::Climate(Wire::First))]);
+        assert_eq!(
+            read_block("weather", &no_scale, &signals).unwrap_err(),
+            "the text needs the slot {scale}"
+        );
+    }
+
+    #[test]
+    fn screens_are_on_i2c_and_only_a_backlight_can_change_color() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(
+            found.signal("lcd", "text"),
+            Some(Signal::TextScreen { backlight: false })
+        );
+        assert_eq!(
+            found.signal("lcd_rgb", "text"),
+            Some(Signal::TextScreen { backlight: true })
+        );
+        let catalog = found.catalog(&sockets());
+        for (kind, action) in [
+            ("mod:lcd:show", Action::Show),
+            ("mod:lcd:clear", Action::ClearScreen),
+            ("mod:lcd_rgb:show", Action::Show),
+            ("mod:lcd_rgb:color", Action::ScreenColor),
+            ("mod:lcd_rgb:clear", Action::ClearScreen),
+        ] {
+            assert_eq!(catalog[kind].action, action, "{kind}");
+            assert_eq!(catalog[kind].sockets, ["I2C"], "{kind}");
+        }
+        let screen = r#"
+schema = 1
+id = "panel"
+name = "Panel"
+sockets = "i2c"
+default_socket = "I2C"
+works_at = ["3.3V"]
+
+[signals]
+text = { type = "text_screen" }
+
+[[blocks]]
+id = "color"
+category = "screen"
+text = "panel {socket} red {red} green {green} blue {blue}"
+use = "text.color"
+"#;
+        let found = read(screen);
+        assert!(
+            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("text can't do \"color\"")),
+            "{:?}",
+            found.problems
+        );
+        let lit = read(&screen.replace(
+            r#"{ type = "text_screen" }"#,
+            r#"{ type = "text_screen", backlight = true }"#,
+        ));
+        assert_eq!(lit.problems, []);
+        let in_d5 = read(&screen.replace(r#"default_socket = "I2C""#, r#"default_socket = "D5""#));
+        assert!(
+            matches!(in_d5.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("D5 isn't an I2C socket")),
+            "{:?}",
+            in_d5.problems
+        );
+    }
+
+    #[test]
+    fn a_signal_must_fit_the_kind_of_socket() {
+        let analog = GOOD
+            .replace("sockets = \"digital\"", "sockets = \"analog\"")
+            .replace("default_socket = \"D5\"", "default_socket = \"A0\"");
+        let found = read(&analog);
+        assert!(
+            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("needs sockets = \"digital\"")),
+            "{:?}",
+            found.problems
+        );
+        let wrong_socket = GOOD.replace("default_socket = \"D5\"", "default_socket = \"A0\"");
+        let found = read(&wrong_socket);
+        assert!(
+            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("A0 isn't a digital socket")),
+            "{:?}",
+            found.problems
+        );
+        let level = r#"
+schema = 1
+id = "dial"
+name = "Dial"
+sockets = "analog"
+default_socket = "A2"
+works_at = ["3.3V"]
+
+[signals]
+dial = { type = "analog", pin = 1 }
+moved = { type = "digital_in", pin = 2 }
+
+[[blocks]]
+id = "level"
+category = "sensors"
+text = "dial {socket}"
+use = "dial.level"
+"#;
+        let found = read(level);
+        assert!(
+            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("signal moved needs sockets = \"digital\"")),
+            "{:?}",
+            found.problems
+        );
+        let fine = read(&level.replace("moved = { type = \"digital_in\", pin = 2 }\n", ""));
+        assert_eq!(fine.problems, []);
+        let dial = fine
+            .modules
+            .iter()
+            .find(|module| module.id == "dial")
+            .unwrap();
+        assert_eq!(dial.sockets, SocketKind::Analog);
+        let not_analog = read(&level.replace("\"A2\"", "\"D5\""));
+        assert!(
+            matches!(not_analog.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("D5 isn't an analog socket")),
+            "{:?}",
+            not_analog.problems
+        );
     }
 
     #[test]
@@ -498,7 +884,7 @@ use = "bulb.set"
         ] {
             assert!(GOOD.contains(from), "{from}");
             let found = read(&GOOD.replacen(from, to, 1));
-            assert_eq!(found.modules.len(), 3, "{to}");
+            assert_eq!(found.modules.len(), BUILT_IN.len(), "{to}");
             match found.problems.as_slice() {
                 [ZonkError::BadModule { file, detail }] => {
                     assert_eq!(file, "lamp.toml");

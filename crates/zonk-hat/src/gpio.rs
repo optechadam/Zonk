@@ -18,6 +18,9 @@ pub(crate) enum Setup {
     Listen { edges: bool },
     /// An input that rests low, so whatever is plugged in is off.
     Released,
+    /// An input that rests high, for a sensor that answers in pulses. The kernel times its edges
+    /// and keeps enough of them for a whole answer.
+    Pulses,
 }
 
 /// A change on a pin, and when the kernel saw it.

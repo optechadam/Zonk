@@ -8,9 +8,9 @@ use std::{
 };
 
 use tokio::sync::oneshot;
-use zonk_board::Board;
+use zonk_board::{Board, Sockets};
 use zonk_errors::ZonkError;
-use zonk_hat::{Hat, Socket};
+use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::Runner;
 use zonk_store::Store;
@@ -50,7 +50,7 @@ pub fn run(options: Options) -> Result<(), ZonkError> {
     })?;
     // Without its board the editor still opens, so it can say what is wrong.
     let board = Hat::open().map(|hat| Arc::new(hat) as Arc<dyn Board>);
-    let sockets = Socket::ALL.iter().map(ToString::to_string).collect();
+    let sockets = Hat::all_sockets();
     let systemd = Systemd::find();
     serve(
         &machine,
@@ -87,7 +87,7 @@ fn serve(
     machine: &Machine,
     password: Option<String>,
     board: Result<Arc<dyn Board>, ZonkError>,
-    sockets: Vec<String>,
+    sockets: Sockets,
     systemd: &Systemd,
     stopped: oneshot::Receiver<()>,
     ready: impl FnOnce(SocketAddr),
@@ -139,7 +139,7 @@ fn app(
     machine: &Machine,
     password: Option<String>,
     board: Result<Arc<dyn Board>, ZonkError>,
-    sockets: Vec<String>,
+    sockets: Sockets,
     store: Arc<Store>,
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
     let (teacher, access, settings_problem) = Teacher::read(machine);
@@ -192,7 +192,7 @@ mod tests {
             teacher_folder: card,
         };
         let board = MemoryBoard::new();
-        let sockets = board.digital_sockets();
+        let sockets = board.sockets();
         let (stop, stopped) = oneshot::channel();
         let (ready, address) = mpsc::channel();
         let password = password.map(String::from);
@@ -242,7 +242,7 @@ mod tests {
     /// Starts Zonk with one project that starts with the Pi, gives what it ran, and ends it.
     fn serve_once(machine: &Machine) -> Vec<String> {
         let board = MemoryBoard::new();
-        let (sockets, told) = (board.digital_sockets(), board.clone());
+        let (sockets, told) = (board.sockets(), board.clone());
         let (stop, stopped) = oneshot::channel();
         let mut stop = Some(stop);
         let folder = tempfile::tempdir().unwrap();
@@ -322,7 +322,7 @@ mod tests {
             &machine,
             None,
             Err(missing),
-            Vec::new(),
+            Sockets::default(),
             &systemd,
             stopped,
             |_| {},

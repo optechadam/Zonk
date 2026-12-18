@@ -39,7 +39,8 @@ pub fn project(stacks: &[String]) -> String {
     format!(r#"{{"blocks":{{"blocks":[{}]}}}}"#, stacks.join(","))
 }
 
-/// The first three modules.
+/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
+/// sensor and a screen on I2C.
 pub fn catalog() -> Catalog {
     let blocks = [
         (
@@ -102,6 +103,56 @@ pub fn catalog() -> Catalog {
             };
             (format!("mod:{module}:{id}"), block)
         })
+        .chain(
+            [
+                ("level", Action::Level),
+                ("when_above", Action::Above),
+                ("when_below", Action::Below),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "light".into(),
+                    name: "light sensor".into(),
+                    signal: "light".into(),
+                    action,
+                    sockets: ["A0", "A2"].map(String::from).to_vec(),
+                };
+                (format!("mod:light:{id}"), block)
+            }),
+        )
+        .chain(
+            [
+                ("temperature", Action::Temperature),
+                ("humidity", Action::Humidity),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "air".into(),
+                    name: "temperature and humidity sensor".into(),
+                    signal: "air".into(),
+                    action,
+                    sockets: ["D5", "D16"].map(String::from).to_vec(),
+                };
+                (format!("mod:air:{id}"), block)
+            }),
+        )
+        .chain(
+            [
+                ("show", Action::Show),
+                ("clear", Action::ClearScreen),
+                ("color", Action::ScreenColor),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "screen".into(),
+                    name: "screen".into(),
+                    signal: "text".into(),
+                    action,
+                    sockets: vec!["I2C".into()],
+                };
+                (format!("mod:screen:{id}"), block)
+            }),
+        )
         .collect()
 }
 
@@ -139,6 +190,9 @@ impl Devices for Pretend {
             Act::Light(false) => "off".into(),
             Act::Tone(hz) => format!("{hz:.0}"),
             Act::Silence => "quiet".into(),
+            Act::Show { line, text } => format!("line {line} {text}"),
+            Act::ScreenColor(red, green, blue) => format!("color {red} {green} {blue}"),
+            Act::ClearScreen => "clear".into(),
         };
         self.told
             .push(format!("{} {socket} {what}", self.now.as_millis()));

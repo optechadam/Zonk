@@ -1,0 +1,22 @@
+schema = 1
+id = "led"
+name = "LED"
+sockets = "digital"
+default_socket = "D24"
+works_at = ["3.3V", "5V"]
+tested = false
+
+[signals]
+light = { type = "digital_out", pin = 1 }
+
+[[blocks]]
+id = "set_led"
+category = "lights"
+text = "turn LED {socket} {on_off}"
+use = "light.set"
+
+[[blocks]]
+id = "flash_morse"
+category = "lights"
+text = "flash Morse {code} on LED {socket}"
+use = "light.morse"

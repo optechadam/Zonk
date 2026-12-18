@@ -4,12 +4,14 @@ use serde_json::json;
 
 use crate::{browser::Browser, light, number, started};
 
-const DRAWERS: [&str; 8] = [
+const DRAWERS: [&str; 10] = [
     "Events",
     "Control",
     "Lights",
     "Sound",
     "Sensors",
+    "Motion",
+    "Screen",
     "Operators",
     "Logic",
     "Variables",

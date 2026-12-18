@@ -22,7 +22,7 @@ const LINES_PER_SECOND: u32 = 10;
 const PRINTS_PER_SECOND: u32 = 50;
 
 /// What an output should do.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Act {
     /// Turns on or off.
     Light(bool),
@@ -30,6 +30,17 @@ pub enum Act {
     Tone(f64),
     /// Makes no sound.
     Silence,
+    /// Shows text on a screen's line, counted from 1.
+    Show {
+        /// The line.
+        line: u8,
+        /// What to show.
+        text: String,
+    },
+    /// Sets a screen's backlight color: red, green and blue, each from 0 to 255.
+    ScreenColor(u8, u8, u8),
+    /// Clears a screen and turns its color backlight off.
+    ClearScreen,
 }
 
 /// What a sensor says.
@@ -41,6 +52,15 @@ pub enum Reading {
     On(bool),
     /// A distance in centimeters.
     Distance(f64),
+    /// A level from 0 to 100, such as light or moisture.
+    Level(f64),
+    /// A temperature and humidity.
+    Air {
+        /// Degrees Celsius.
+        celsius: f64,
+        /// Relative humidity, from 0 to 100 percent.
+        humidity: f64,
+    },
 }
 
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).
@@ -73,7 +93,7 @@ pub enum Report {
 }
 
 /// An output that is on, and how to turn it off.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Output {
     use_number: u64,
     off: Act,
@@ -163,6 +183,7 @@ impl World {
         let off = match act {
             Act::Light(_) => Act::Light(false),
             Act::Tone(_) | Act::Silence => Act::Silence,
+            Act::Show { .. } | Act::ScreenColor(..) | Act::ClearScreen => Act::ClearScreen,
         };
         devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);
@@ -192,7 +213,7 @@ impl World {
     pub(crate) fn end(&mut self, devices: &mut dyn Devices, used: Use) -> Result<(), ZonkError> {
         match self.on.get(&used.device) {
             Some(output) if output.use_number == used.number => {
-                let off = output.off;
+                let off = output.off.clone();
                 self.turn_off(devices, used.device, off)
             }
             _ => Ok(()),

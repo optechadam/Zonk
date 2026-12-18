@@ -13,6 +13,9 @@ For each student:
 - A Raspberry Pi 4 with its power supply and an SD card
 - A Seeed Grove Base HAT, the board with the sockets that sits on top of the Pi
 - A Grove LED button, buzzer and ultrasonic distance sensor, with cables
+- Optional: a Grove LED, touch sensor, mini PIR motion sensor, relay and temperature and humidity sensor (DHT11), a light sensor, moisture sensor, sound sensor and rotary angle sensor for the analog sockets, and a Grove 16 x 2 LCD or LCD RGB Backlight for an I2C socket. Zonk has blocks for each. They haven't been tried on a Pi yet
+
+Only let students switch low-voltage things with the relay, such as a fan or pump on its own battery pack. Never mains power.
 - A computer with a web browser, on the same network as the Pi
 
 Zonk doesn't need the internet once it's installed. Students don't need accounts.
@@ -145,7 +148,6 @@ Removing Zonk with `sudo apt remove zonk` leaves the projects on the card, in `/
 ## Planned for later
 
 - Custom blocks: students name a group of blocks, such as "police siren" or "blink [5] times", and use it like any other block
-- Light, sound and temperature sensors, and an LCD screen
 - Messages from one Pi to another
 - A double-click installer
 

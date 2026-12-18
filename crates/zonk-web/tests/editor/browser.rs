@@ -396,7 +396,7 @@ impl Server {
         access: Access,
         port: u16,
     ) -> Self {
-        let sockets = board.digital_sockets();
+        let sockets = board.sockets();
         let (sender, events) = channel();
         drop(record(events, Arc::clone(store), || {}).unwrap());
         let modules = Modules::read(&[], &sockets);

@@ -8,16 +8,19 @@ use std::{
 
 use zonk_board::{Board, Output, Place, Pull, Tone, Wire};
 use zonk_errors::ZonkError;
-use zonk_hat::{Bus, DistanceFilter, Echo, Hat};
+use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
 use crate::say;
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
-                     analog A0 or bus";
+                     analog A0, air D5, screen, color screen or bus";
 const BETWEEN_PINGS: Duration = Duration::from_millis(60);
 const NOTE_GAP: Duration = Duration::from_millis(25);
 const PINGS: u32 = 100;
 const PINGS_PER_LINE: u32 = 5;
+const AIR_TRIES: u32 = 15;
+/// A DHT11 needs a second between readings. Two leaves it time to settle.
+const BETWEEN_TRIES: Duration = Duration::from_secs(2);
 /// The first line of the "Jingle Bells" chorus, as tone and seconds.
 const SONG: [(f64, f64); 11] = [
     (329.63, 0.3),
@@ -42,6 +45,9 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["song", socket] => song(socket),
         ["distance", socket] => distance(socket),
         ["analog", socket] => analog(socket),
+        ["air", socket] => air(socket),
+        ["screen"] => screen(false),
+        ["color", "screen"] => screen(true),
         ["bus"] => bus(),
         _ => Err(ZonkError::BadCommand {
             detail: USAGE.into(),
@@ -155,14 +161,73 @@ fn distance(socket: &str) -> Result<(), ZonkError> {
     ))
 }
 
+/// Reads a sensor the way a project does, in the background, for ten seconds.
 fn analog(socket: &str) -> Result<(), ZonkError> {
-    let socket = socket.parse()?;
-    let mut bus = Bus::default();
-    for _ in 0..20 {
-        say(&format!("  {:.1}%", bus.level(socket)?))?;
+    let hat = Hat::open()?;
+    let mut sensor = hat.analog(&place(socket, Wire::First))?;
+    say("Cover the sensor, turn the knob or clap, and watch the level change.")?;
+    for _ in 0..40 {
         thread::sleep(Duration::from_millis(250));
+        match sensor.latest()? {
+            Some(level) => say(&format!("  {level:.1}"))?,
+            None => say("  no reading yet")?,
+        }
     }
     Ok(())
+}
+
+/// Asks a temperature and humidity sensor for a reading every two seconds, and says how each went.
+fn air(socket: &str) -> Result<(), ZonkError> {
+    let mut sensor = Hat::open()?.dht(socket)?;
+    say("Breathe on the sensor, and watch the humidity go up.")?;
+    let mut good = 0_u32;
+    for _ in 0..AIR_TRIES {
+        thread::sleep(BETWEEN_TRIES);
+        let Heard { edges, air } = sensor.ask()?;
+        say(&match air {
+            Ok(air) => {
+                good = good.saturating_add(1);
+                format!(
+                    "  {:.1} °C, humidity {:.0}%  ({edges} edges)",
+                    air.celsius, air.humidity
+                )
+            }
+            Err(Garbled::TooFewPulses(pulses)) => {
+                format!("  thrown away: {pulses} pulses of 40  ({edges} edges)")
+            }
+            Err(Garbled::Checksum) => {
+                format!("  thrown away: the check didn't match  ({edges} edges)")
+            }
+            Err(Garbled::OutOfRange) => {
+                format!("  thrown away: numbers out of range  ({edges} edges)")
+            }
+        })?;
+    }
+    say(&format!("{AIR_TRIES} tries: {good} good."))
+}
+
+/// Shows text on a screen on I2C, and with `colors`, changes its light.
+fn screen(colors: bool) -> Result<(), ZonkError> {
+    let hat = Hat::open()?;
+    let mut screen = hat.screen(&place("I2C", Wire::First), colors)?;
+    screen.show(1, "Hello from Zonk")?;
+    screen.show(2, "Line 2: 21°C")?;
+    say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;
+    thread::sleep(Duration::from_secs(4));
+    if colors {
+        for (name, red, green, blue) in [
+            ("red", 255, 0, 0),
+            ("green", 0, 255, 0),
+            ("blue", 0, 0, 255),
+            ("white", 255, 255, 255),
+        ] {
+            screen.color(red, green, blue)?;
+            say(&format!("The light should be {name}."))?;
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+    screen.clear()?;
+    say("Now the screen should be empty.")
 }
 
 fn bus() -> Result<(), ZonkError> {

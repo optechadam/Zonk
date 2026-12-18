@@ -86,6 +86,11 @@ const blockStyles = {
     "colourSecondary": "#63a6a1",
     "colourTertiary": "#0b534d"
   },
+  "screen_blocks": {
+    "colourPrimary": "#9bcb3c",
+    "colourSecondary": "#bedd80",
+    "colourTertiary": "#6d8e2a"
+  },
   "hood_blocks": {
     "colourPrimary": "#3d4451",
     "colourSecondary": "#81858e",
@@ -120,6 +125,9 @@ const categoryStyles = {
   },
   "motion_category": {
     "colour": "#0f766e"
+  },
+  "screen_category": {
+    "colour": "#9bcb3c"
   },
   "hood_category": {
     "colour": "#3d4451"
@@ -184,7 +192,8 @@ export const zonkBlockTextCss = `.blocklySvg .events_blocks > g > text.blocklyTe
 .blocklySvg .procedure_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .lights_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
+.blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText,
+.blocklySvg .screen_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
 
 export function injectZonkBlockText(doc = document) {
   if (doc.getElementById("zonk-block-text")) return;

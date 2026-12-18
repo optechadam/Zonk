@@ -70,6 +70,66 @@ when started
 
 It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
+## More parts
+
+These parts plug into a digital socket, like the button. Pick the socket on the block.
+
+| Part | Blocks | What it does |
+|---|---|---|
+| Touch sensor | when touch sensor touched, touch sensor touched? | Notices a finger on its pad. Nothing needs to move |
+| Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
+| LED | turn LED on or off, flash Morse on LED | A light on its own |
+| Relay | turn relay on or off, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
+| Temperature and humidity sensor | temperature in °C or °F, humidity | How warm the air is, and how much water is in it, from 0 to 100 percent |
+
+These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
+
+| Part | Blocks | What the number means |
+|---|---|---|
+| Light sensor | light level, when light level goes above or below | 0 in the dark, higher in brighter light |
+| Moisture sensor | moisture level, when moisture level goes above or below | 0 in dry air, higher in wetter soil |
+| Sound sensor | sound level, when sound level goes above | 0 when it's quiet. A clap jumps up for a moment |
+| Knob (rotary angle sensor) | knob position, when knob goes above or below | 0 turned all the way one way, 100 all the way the other |
+
+Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "goes above" or "goes below" block.
+
+A screen plugs into an `I2C` socket. Any of the three works. It shows two lines of 16 letters.
+
+| Screen | Blocks |
+|---|---|
+| 16 x 2 LCD, white on blue | show on screen, clear screen |
+| LCD RGB Backlight | show on color screen, clear color screen, set color screen light |
+
+"show" puts text on line 1 or line 2, in place of what was there. Any type fits, so you can show a number straight from a sensor:
+
+```text
+when started
+  forever
+    show [distance [D22] in [cm]] on screen [I2C] line [1]
+    wait [0.2] seconds
+```
+
+The color screen mixes its light from red, green and blue, each from 0 to 255. Red 255, green 0, blue 0 is red. All three at 255 is white. Try others and see what you get.
+
+What you show stays on the screen while your project runs. Stop clears it.
+
+Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
+
+The temperature and humidity sensor measures once every two seconds, so give it a moment to catch up. Breathe on it and watch the humidity go up. To switch on a fan when it gets warm, use `forever` and `if`:
+
+```text
+when started
+  forever
+    if temperature [D5] in [°C] > [25]
+      turn relay [D26] [on]
+    else
+      turn relay [D26] [off]
+```
+
+The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
+
+Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+
 ## Make music
 
 There are two ways to play music.

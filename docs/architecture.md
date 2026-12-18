@@ -366,8 +366,8 @@ use = "button.turned_on"
 | `pulse_echo` | `distance`, `closer_than` | Ultrasonic ranger |
 | `analog` | `level`, `above`, `below` | Light, sound, knob, soil moisture |
 | `i2c_value` | `value`, `above`, `below` | I2C sensors with a simple reading |
-| `dht` | `temperature`, `humidity` | DHT11 and DHT22 |
-| `text_screen` | `show`, `clear`, `color` | Grove LCD RGB Backlight |
+| `dht` | `temperature`, `humidity` | DHT11. DHT22 later |
+| `text_screen` | `show`, `clear`, and `color` with `backlight = true` | Grove 16 x 2 LCD, Grove LCD RGB Backlight |
 | `led_chain` | `set_one`, `set_all`, `clear` | LED ring. Later |
 
 - `works_at` lists the module's supply voltages. A module without `3.3V` is refused, because that is what the sockets supply.
@@ -378,17 +378,18 @@ use = "button.turned_on"
 
 ### How universal is it?
 
-**Analog: one driver fits all.** Every analog sensor gives a voltage, so each needs only a short file that says how to turn it into a useful number:
+**Analog: one driver fits all.** Every analog sensor gives a voltage, which the driver turns into a level from 0 to 100, so each needs only a short file. This is the built-in light sensor, without its event blocks:
 
 ```toml
+schema = 1
 id = "light_sensor"
-name = "Light sensor"
+name = "light sensor"
 sockets = "analog"
 default_socket = "A0"
-works_at = ["3.3V"]
+works_at = ["3.3V", "5V"]
 
 [signals]
-light = { type = "analog", pin = 1, range = [0, 100] }
+light = { type = "analog", pin = 1 }
 
 [[blocks]]
 id = "level"
@@ -421,6 +422,8 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Digital in | Kernel edge events with a 20 ms debounce | Pull-up works through `gpiocdev` |
 | Tone | One thread per buzzer in use, switching the pin at absolute deadlines. It alone owns the pin | Notes stay recognizable under load |
 | Distance | One thread for all rangers, taking turns, at least 60 ms apart | Kernel timestamps catch the start of the echo after the pin switches from output to input |
+| Analog | One thread reads each analog sensor in use every 20 ms and keeps its newest level, so a block never waits for the bus. A chip that stops answering is an error for that sensor until it answers again | Levels follow the light, the knob and a clap |
+| Temperature and humidity | One thread per DHT11 in use. It holds the wire low for 20 ms to ask, then the kernel times the edges of the answer, with room kept for all of them. The last 40 high pulses are the bits: longer than 48 µs is a 1. An answer whose check byte doesn't match, or whose numbers can't be real, is thrown away and asked again a second later; five in a row is an error. A good reading comes every two seconds | Kernel timestamps on a Pi 4 are close enough to tell 27 µs from 70 µs pulses |
 | I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
 | LCD screen | Two chips on the I2C bus: one for text, one for the backlight color. Finds the version by which backlight address answers | Text and color on the version in hand |
 
@@ -438,16 +441,20 @@ Every socket on the Base HAT supplies 3.3 V, and Seeed says 5 V modules don't wo
 
 ### The LCD screen
 
-The Grove LCD RGB Backlight has 2 lines of 16 characters. From Seeed's documentation and library:
+The Grove 16 x 2 LCD (white on blue) and the Grove LCD RGB Backlight both have 2 lines of 16 characters and the same text chip. Only the RGB one has a backlight chip. From Seeed's documentation and library:
 
 | Version on the board | Power | Text address | Backlight address | On the Base HAT |
 |---|---|---|---|---|
 | V5.0 | 3.3 V or 5 V | `0x3E` | `0x30` | Supported |
 | V4.0 and earlier | 5 V only | `0x3E` | `0x62` | Not directly. The driver knows it, but it needs its own 5 V supply and a level converter on the signal wires |
 
+- One thread owns the screen. Blocks only change what it should show, so they never wait for the bus.
 - Text is sent only when it changes, and at most 5 times a second, so a tight loop can't flood the bus.
-- A line longer than 16 characters is cut off. Characters the screen can't show become "?".
-- Stop clears the text and turns the backlight off.
+- A line longer than 16 characters is cut off. Characters the screen can't show become "?". "°" becomes the screen's own degree sign.
+- Stop clears the text and turns the backlight off. Showing text after a clear turns the backlight back on, in its last color.
+- With the RGB screen's blocks and a plain screen, text still works. Only a color block says the screen has no color light.
+- Both screens answer at `0x3E`, so one is plugged in at a time, and the screen is leased like a socket.
+- The setup steps, the waits and the backlight registers come from Seeed's library. They haven't been tried on a screen yet. `zonk test screen` and `zonk test color screen` check them on the Pi.
 
 ### When the bus doesn't answer
 
@@ -633,7 +640,7 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
 
-Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, and the LCD.
+Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, the two screens, and the LED, touch sensor, motion sensor, relay, light sensor, moisture sensor, sound sensor, knob and temperature and humidity sensor. `zonk test analog A0` reads an analog socket the way a project does, and `zonk test air D5` asks a temperature sensor 15 times and says why any answer was thrown away. A test in `zonk-modules` names each built-in module that is still to try.
 
 ## Open questions
 

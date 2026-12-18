@@ -16,6 +16,9 @@ const START_COST: u32 = 10;
 const KEPT_FOR_OTHERS: u32 = 1_000;
 /// Something must move this much further away before it can come closer again.
 const REARM_CM: f64 = 2.0;
+/// A level must go back this far past its line before its event can happen again.
+const REARM_LEVEL: f64 = 2.0;
+const HIGHEST_LEVEL: f64 = 100.0;
 const FURTHEST_CM: f64 = 350.0;
 
 /// When a project needs to run next.
@@ -47,8 +50,8 @@ pub struct Run {
 struct SensorEvent {
     script: usize,
     device: DeviceId,
-    /// The distance to come closer than, for a distance sensor.
-    limit: Option<f64>,
+    /// What makes it happen.
+    trigger: Trigger,
     /// Whether the event can happen now. `None` until the first reading.
     armed: Option<bool>,
     lost: bool,
@@ -61,15 +64,17 @@ impl Run {
         let sensors = program.scripts.iter().enumerate();
         let sensors = sensors
             .filter_map(|(script, found)| {
-                let (device, limit) = match found.event {
-                    Event::TurnedOn(device) => (device, None),
-                    Event::CloserThan(device, limit) => (device, Some(limit)),
+                let (device, trigger) = match found.event {
+                    Event::TurnedOn(device) => (device, Trigger::TurnsOn),
+                    Event::CloserThan(device, limit) => (device, Trigger::CloserThan(limit)),
+                    Event::Above(device, limit) => (device, Trigger::Above(limit)),
+                    Event::Below(device, limit) => (device, Trigger::Below(limit)),
                     Event::Started | Event::Message(_) => return None,
                 };
                 Some(SensorEvent {
                     script,
                     device,
-                    limit,
+                    trigger,
                     armed: None,
                     lost: false,
                 })
@@ -370,10 +375,7 @@ impl Run {
         let mut starting = Vec::new();
         for (place, script) in self.scripts.iter().enumerate() {
             if let Some(device) = script.lost
-                && matches!(
-                    devices.read(device),
-                    Ok(Reading::On(_) | Reading::Distance(_))
-                )
+                && matches!(devices.read(device), Ok(reading) if reading != Reading::NotReady)
             {
                 self.world.sensor_back(device);
                 starting.push(place);
@@ -436,15 +438,35 @@ impl Run {
     }
 }
 
+/// What makes a sensor's event happen.
+#[derive(Debug, Clone, Copy)]
+enum Trigger {
+    /// It turns on, such as a button being pressed.
+    TurnsOn,
+    /// Something comes closer than this many centimeters.
+    CloserThan(f64),
+    /// A level goes above this.
+    Above(f64),
+    /// A level goes below this.
+    Below(f64),
+}
+
 impl SensorEvent {
     /// Whether this reading makes the event happen. It must first be seen not to be the case.
     fn happened(&mut self, reading: Reading) -> bool {
-        let (is_so, can_rearm) = match (reading, self.limit) {
-            (Reading::On(on), _) => (on, !on),
-            (Reading::Distance(cm), Some(limit)) => {
+        let (is_so, can_rearm) = match (reading, self.trigger) {
+            (Reading::On(on), Trigger::TurnsOn) => (on, !on),
+            (Reading::Distance(cm), Trigger::CloserThan(limit)) => {
                 (cm < limit, cm >= (limit + REARM_CM).min(FURTHEST_CM))
             }
-            (Reading::Distance(_), None) | (Reading::NotReady, _) => return false,
+            (Reading::Level(level), Trigger::Above(limit)) => {
+                (level > limit, level <= (limit - REARM_LEVEL).max(0.0))
+            }
+            (Reading::Level(level), Trigger::Below(limit)) => (
+                level < limit,
+                level >= (limit + REARM_LEVEL).min(HIGHEST_LEVEL),
+            ),
+            _ => return false,
         };
         let armed = self.armed.unwrap_or(!is_so);
         self.armed = Some((armed && !is_so) || can_rearm);
@@ -483,6 +505,38 @@ mod tests {
             &block("mod:ranger:when_closer", "closer", &fields, ""),
             blocks,
         )
+    }
+
+    fn when_light(above: bool, limit: f64, blocks: &[String]) -> String {
+        let kind = if above { "when_above" } else { "when_below" };
+        let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
+        with_next(
+            &block(&format!("mod:light:{kind}"), kind, &fields, ""),
+            blocks,
+        )
+    }
+
+    fn show(line: u8, value: &str) -> String {
+        let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
+        block("mod:screen:show", "show", &fields, &slot("TEXT", value))
+    }
+
+    fn clear_screen() -> String {
+        block("mod:screen:clear", "clear", r#""SOCKET":"I2C""#, "")
+    }
+
+    fn screen_color(red: f64, green: f64, blue: f64) -> String {
+        let inputs = format!(
+            "{},{},{}",
+            number("RED", red),
+            number("GREEN", green),
+            number("BLUE", blue)
+        );
+        block("mod:screen:color", "color", r#""SOCKET":"I2C""#, &inputs)
+    }
+
+    fn light_level() -> String {
+        block("mod:light:level", "level", r#""SOCKET":"A0""#, "")
     }
 
     fn broadcast(message: &str) -> String {
@@ -1220,6 +1274,176 @@ mod tests {
             bench.until(now);
             assert_eq!(bench.lines().len(), count, "at {cm} cm");
         }
+    }
+
+    #[test]
+    fn a_level_reads_as_a_whole_number_once_the_sensor_is_ready() {
+        let mut bench = Bench::new(&[when_started(&[log_value(&light_level())])]);
+        bench.until(100);
+        assert!(bench.lines().is_empty(), "it waits for the first reading");
+        bench.set("A0", Ok(Reading::Level(41.6)));
+        assert_eq!(bench.until(200), Next::Finished);
+        assert_eq!(bench.lines(), ["42"]);
+    }
+
+    fn air(kind: &str, fields: &str) -> String {
+        let fields = format!(r#""SOCKET":"D5"{fields}"#);
+        block(&format!("mod:air:{kind}"), kind, &fields, "")
+    }
+
+    #[test]
+    fn temperature_has_one_decimal_in_either_scale_and_humidity_is_whole() {
+        let mut bench = Bench::new(&[when_started(&[
+            log_value(&air("temperature", r#","SCALE":"C""#)),
+            log_value(&air("temperature", r#","SCALE":"F""#)),
+            log_value(&air("humidity", "")),
+        ])]);
+        bench.until(100);
+        assert!(bench.lines().is_empty(), "it waits for the first reading");
+        let reading = Reading::Air {
+            celsius: 21.44,
+            humidity: 45.6,
+        };
+        bench.set("D5", Ok(reading));
+        assert_eq!(bench.until(200), Next::Finished);
+        assert_eq!(bench.lines(), ["21.4", "70.6", "46"]);
+    }
+
+    #[test]
+    fn a_lost_temperature_sensor_stops_its_script_and_brings_it_back() {
+        let mut bench = Bench::new(&[when_started(&[log_value(&air("humidity", ""))])]);
+        let lost = ZonkError::ClimateNoAnswer {
+            socket: "D5".into(),
+            misses: 5,
+        };
+        bench.set("D5", Err(lost));
+        bench.until(300);
+        assert_eq!(bench.problems(), ["0 humidity climate_no_answer"]);
+        let reading = Reading::Air {
+            celsius: -3.0,
+            humidity: 80.0,
+        };
+        bench.set("D5", Ok(reading));
+        assert_eq!(bench.until(600), Next::Finished);
+        assert_eq!(bench.lines(), ["80"]);
+        assert!(
+            bench
+                .reports
+                .iter()
+                .any(|(_, report)| *report == Report::SensorBack(0))
+        );
+    }
+
+    #[test]
+    fn a_screen_shows_any_type_and_keeps_the_project_running_until_stopped() {
+        let text = block("zonk_text", "t", r#""TEXT":"Hi""#, "");
+        let truth = block("zonk_boolean", "y", r#""BOOL":"true""#, "");
+        let mut bench = Bench::new(&[when_started(&[
+            show(1, &text),
+            show(2, &block("zonk_number", "n", r#""NUM":2.5"#, "")),
+            show(2, &truth),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.devices.told,
+            ["0 I2C line 1 Hi", "0 I2C line 2 2.5", "0 I2C line 2 true"]
+        );
+    }
+
+    #[test]
+    fn clearing_the_screen_lets_the_project_end() {
+        let text = block("zonk_text", "t", r#""TEXT":"Bye""#, "");
+        let mut bench = Bench::new(&[when_started(&[show(1, &text), clear_screen()])]);
+        assert_eq!(bench.until(100), Next::Finished);
+        assert_eq!(bench.devices.told, ["0 I2C line 1 Bye", "0 I2C clear"]);
+    }
+
+    #[test]
+    fn screen_colors_are_whole_numbers_from_0_to_255() {
+        let mut bench = Bench::new(&[when_started(&[
+            screen_color(0.0, 127.6, 255.0),
+            screen_color(-20.0, 300.0, 12.4),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.devices.told,
+            ["0 I2C color 0 128 255", "0 I2C color 0 255 12"]
+        );
+    }
+
+    #[test]
+    fn going_above_happens_once_until_the_level_drops_back() {
+        let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
+        let mut now = 0;
+        for (level, count) in [
+            (40.0, 0),
+            (50.0, 0),
+            (50.5, 1),
+            (48.5, 1),
+            (60.0, 1),
+            (48.0, 1),
+            (51.0, 2),
+        ] {
+            bench.set("A0", Ok(Reading::Level(level)));
+            now += 100;
+            bench.until(now);
+            assert_eq!(bench.lines().len(), count, "at {level}");
+        }
+    }
+
+    #[test]
+    fn going_below_happens_once_until_the_level_rises_back() {
+        let mut bench = Bench::new(&[when_light(false, 30.0, &[log("dark")])]);
+        let mut now = 0;
+        for (level, count) in [
+            (20.0, 0),
+            (35.0, 0),
+            (29.5, 1),
+            (31.5, 1),
+            (10.0, 1),
+            (32.0, 1),
+            (29.0, 2),
+        ] {
+            bench.set("A0", Ok(Reading::Level(level)));
+            now += 100;
+            bench.until(now);
+            assert_eq!(bench.lines().len(), count, "at {level}");
+        }
+    }
+
+    #[test]
+    fn a_level_event_at_the_ends_can_still_happen_again() {
+        let mut bench = Bench::new(&[
+            when_light(true, 0.0, &[log("above")]),
+            when_light(false, 100.0, &[log("below")]),
+        ]);
+        for (now, level) in [(100, 0.0), (200, 100.0), (300, 0.0), (400, 100.0)] {
+            bench.set("A0", Ok(Reading::Level(level)));
+            bench.until(now);
+        }
+        assert_eq!(bench.lines(), ["above", "below", "above"]);
+    }
+
+    #[test]
+    fn a_lost_level_sensor_is_reported_and_its_event_works_again() {
+        let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
+        let lost = ZonkError::BusUnavailable {
+            detail: "the analog chip doesn't answer".into(),
+        };
+        bench.set("A0", Err(lost));
+        bench.until(300);
+        assert_eq!(bench.problems().len(), 1, "{:?}", bench.problems());
+        for (now, level) in [(400, 10.0), (500, 90.0)] {
+            bench.set("A0", Ok(Reading::Level(level)));
+            bench.until(now);
+        }
+        assert_eq!(bench.lines(), ["bright"]);
+        assert!(
+            bench
+                .reports
+                .iter()
+                .any(|(_, report)| *report == Report::SensorBack(0))
+        );
     }
 
     #[test]

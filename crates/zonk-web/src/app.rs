@@ -10,6 +10,7 @@ use std::{
 
 use serde::Serialize;
 use serde_json::value::RawValue;
+use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{
     EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
@@ -47,7 +48,7 @@ pub struct Setup {
     /// Whether other computers can reach it, for the status page.
     pub on_network: bool,
     /// The sockets on the board.
-    pub sockets: Vec<String>,
+    pub sockets: Sockets,
     /// Where projects are kept.
     pub store: Arc<Store>,
     /// What runs them.

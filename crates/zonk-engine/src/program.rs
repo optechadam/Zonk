@@ -67,6 +67,10 @@ pub(crate) enum Event {
     Message(usize),
     TurnedOn(DeviceId),
     CloserThan(DeviceId, f64),
+    /// A level goes above this.
+    Above(DeviceId, f64),
+    /// A level goes below this.
+    Below(DeviceId, f64),
 }
 
 /// One step, and the block it came from.
@@ -89,6 +93,18 @@ pub(crate) enum Does {
     Distance(DeviceId, Unit),
     /// Leaves whether something is on or pressed.
     IsOn(DeviceId),
+    /// Leaves a level from 0 to 100.
+    Level(DeviceId),
+    /// Leaves the temperature, in this scale.
+    Temperature(DeviceId, Scale),
+    /// Leaves the humidity, from 0 to 100 percent.
+    Humidity(DeviceId),
+    /// Takes a value and shows it on a screen's line.
+    Show(DeviceId, u8),
+    /// Clears a screen.
+    ClearScreen(DeviceId),
+    /// Takes three numbers, red, green and blue, and sets a screen's backlight to them.
+    ScreenColor(DeviceId),
     /// Takes two values and leaves the answer.
     Math(Math),
     /// Takes a value and leaves the nearest whole number.
@@ -177,6 +193,23 @@ impl Unit {
         match self {
             Self::Centimeters => 1.0,
             Self::Inches => 2.54,
+        }
+    }
+}
+
+/// A temperature scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scale {
+    Celsius,
+    Fahrenheit,
+}
+
+impl Scale {
+    /// The same temperature in this scale.
+    pub(crate) fn degrees(self, celsius: f64) -> f64 {
+        match self {
+            Self::Celsius => celsius,
+            Self::Fahrenheit => celsius.mul_add(1.8, 32.0),
         }
     }
 }

@@ -26,9 +26,11 @@ pub enum AnalogSocket {
 }
 
 impl AnalogSocket {
-    const ALL: [Self; 4] = [Self::A0, Self::A2, Self::A4, Self::A6];
+    /// Every analog socket, in the order they are numbered.
+    pub const ALL: [Self; 4] = [Self::A0, Self::A2, Self::A4, Self::A6];
 
-    const fn channel(self) -> u8 {
+    /// The chip's channel for the socket's first signal wire. The second wire is the next one.
+    pub(crate) const fn channel(self) -> u8 {
         match self {
             Self::A0 => 0,
             Self::A2 => 2,
@@ -66,9 +68,11 @@ pub(crate) enum Answer {
 }
 
 /// A way to ask. `BusUnavailable` if the bus is off.
-pub(crate) trait I2c: fmt::Debug {
+pub(crate) trait I2c: fmt::Debug + Send {
     fn read_byte(&mut self, address: u16) -> Result<Answer, ZonkError>;
     fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError>;
+    /// Sends bytes to an address. `Value(0)` if it took them.
+    fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError>;
 }
 
 /// The Pi's I2C bus.
@@ -106,7 +110,17 @@ impl Bus {
 
     /// A socket's level from 0 to 100.
     pub fn level(&mut self, socket: AnalogSocket) -> Result<f64, ZonkError> {
-        let register = FIRST_RAW_REGISTER | socket.channel();
+        self.channel_level(socket.channel())
+    }
+
+    /// Sends bytes to a chip. `Nobody` if no chip at that address took them.
+    pub(crate) fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
+        self.0.write(address, bytes)
+    }
+
+    /// The level of one of the analog chip's eight channels, from 0 to 100.
+    pub(crate) fn channel_level(&mut self, channel: u8) -> Result<f64, ZonkError> {
+        let register = FIRST_RAW_REGISTER | (channel & 0x07);
         for address in ANALOG_CHIPS {
             if let Answer::Value(raw) = self.0.read_word(address, register)? {
                 return Ok(percent(raw));
@@ -120,6 +134,82 @@ impl Bus {
 
 fn percent(raw: u16) -> f64 {
     (f64::from(raw) / FULL_SCALE * 100.0).min(100.0)
+}
+
+/// A pretend bus for tests elsewhere in this crate: the analog chip answers at 0x04 with the
+/// values it is given, one for each channel.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::{Answer, Bus, FIRST_RAW_REGISTER, I2c, ZonkError};
+
+    #[derive(Debug, Default)]
+    struct Chip {
+        raw: [u16; 8],
+        silent: bool,
+        /// Addresses that take what is written to them.
+        listening: Vec<u16>,
+        written: Vec<(u16, Vec<u8>)>,
+    }
+
+    /// Copies share the same chip.
+    #[derive(Debug, Clone, Default)]
+    pub(crate) struct FakeBus(Arc<Mutex<Chip>>);
+
+    impl FakeBus {
+        pub(crate) fn bus(&self) -> Bus {
+            Bus(Box::new(self.clone()))
+        }
+
+        pub(crate) fn set(&self, channel: usize, raw: u16) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).raw[channel] = raw;
+        }
+
+        /// Makes the chip stop answering, or start again.
+        pub(crate) fn silence(&self, silent: bool) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).silent = silent;
+        }
+
+        /// Makes a chip at this address take what is written to it.
+        pub(crate) fn listen(&self, address: u16) {
+            let mut chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            chip.listening.push(address);
+        }
+
+        /// What was written to each address, oldest first, and forgets it.
+        pub(crate) fn take_written(&self) -> Vec<(u16, Vec<u8>)> {
+            let mut chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut chip.written)
+        }
+    }
+
+    impl I2c for FakeBus {
+        fn read_byte(&mut self, _: u16) -> Result<Answer, ZonkError> {
+            Ok(Answer::Nobody)
+        }
+
+        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
+            let chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if address != 0x04 || chip.silent {
+                return Ok(Answer::Nobody);
+            }
+            let channel = usize::from(register.saturating_sub(FIRST_RAW_REGISTER));
+            Ok(chip
+                .raw
+                .get(channel)
+                .map_or(Answer::Nobody, |raw| Answer::Value(*raw)))
+        }
+
+        fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
+            let mut chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if chip.silent || !chip.listening.contains(&address) {
+                return Ok(Answer::Nobody);
+            }
+            chip.written.push((address, bytes.to_vec()));
+            Ok(Answer::Value(0))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +245,10 @@ mod tests {
 
         fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
             assert_eq!(register, 0x14, "channel 4");
+            self.read_byte(address)
+        }
+
+        fn write(&mut self, address: u16, _: &[u8]) -> Result<Answer, ZonkError> {
             self.read_byte(address)
         }
     }

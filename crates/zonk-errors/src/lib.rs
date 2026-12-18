@@ -53,6 +53,26 @@ pub enum ZonkError {
         /// The name printed on the board.
         socket: String,
     },
+    /// A temperature and humidity sensor gave no good reading several times in a row.
+    #[error("climate_no_answer socket={socket} misses={misses}")]
+    ClimateNoAnswer {
+        /// The name printed on the board.
+        socket: String,
+        /// Failed readings in a row.
+        misses: u32,
+    },
+    /// A screen on the I2C bus doesn't answer.
+    #[error("screen_missing socket={socket}")]
+    ScreenMissing {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// A block sets a backlight color, but the screen has no color backlight.
+    #[error("no_backlight socket={socket}")]
+    NoBacklight {
+        /// The name printed on the board.
+        socket: String,
+    },
     /// The analog and I2C sockets can't be reached.
     #[error("bus_unavailable detail={detail:?}")]
     BusUnavailable {
@@ -370,6 +390,16 @@ impl ZonkError {
             Self::SensorTooLate { socket } => format!(
                 "The Pi is too busy to measure distance on {socket}. Try stopping another project."
             ),
+            Self::ClimateNoAnswer { socket, .. } => format!(
+                "I can't hear the temperature sensor on {socket}. Check its cable is pushed in."
+            ),
+            Self::ScreenMissing { socket } => format!(
+                "I can't find the screen on {socket}. Check its cable is pushed in, then try again."
+            ),
+            Self::NoBacklight { socket } => format!(
+                "The screen on {socket} has no color light. Take out the color block, or use the \
+                 LCD RGB Backlight screen."
+            ),
             Self::BusUnavailable { .. } => {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
@@ -554,6 +584,16 @@ mod tests {
                 misses: 3,
             },
             ZonkError::SensorTooLate { socket: socket() },
+            ZonkError::ClimateNoAnswer {
+                socket: socket(),
+                misses: 5,
+            },
+            ZonkError::ScreenMissing {
+                socket: "I2C".into(),
+            },
+            ZonkError::NoBacklight {
+                socket: "I2C".into(),
+            },
             ZonkError::BusUnavailable { detail: detail() },
             ZonkError::BadCommand {
                 detail: "Try: zonk test sockets".into(),

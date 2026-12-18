@@ -97,18 +97,43 @@ Kids work out the dots and dashes. Zonk handles the timing.
 - It ends with the gap between words, so repeating it sounds right.
 - The editor has Dot, Dash, Next letter and Next word buttons. Typing works too, and the "…" and "—" that some devices type by themselves are read as three dots and two dashes.
 
+## More parts
+
+Each comes with Zonk as a module file. They work in the tests, but haven't been tried on a Pi yet.
+
+| Drawer | Block | Part |
+|---|---|---|
+| Events | when touch sensor [D5] touched | Grove touch sensor |
+| Events | when motion sensor [D18] sees movement | Grove mini PIR motion sensor |
+| Sensors | touch sensor [D5] touched? | Grove touch sensor |
+| Sensors | motion sensor [D18] sees movement? | Grove mini PIR motion sensor |
+| Lights | turn LED [D24] [on] | Grove LED |
+| Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
+| Motion | turn relay [D26] [on] | Grove relay |
+| Events | when light level [A0] goes above [50], when light level [A0] goes below [50] | Grove light sensor |
+| Events | when moisture level [A2] goes above [50], goes below [50] | Grove moisture sensor |
+| Events | when sound level [A4] goes above [50] | Grove sound sensor |
+| Events | when knob [A6] goes above [50], goes below [50] | Grove rotary angle sensor |
+| Sensors | light level [A0], moisture level [A2], sound level [A4], knob [A6] position | The same four |
+| Sensors | temperature [D5] in [°C], humidity [D5] | Grove temperature and humidity sensor (DHT11) |
+| Screen | show [hello] on screen [I2C] line [1], clear screen [I2C] | Grove 16 x 2 LCD, white on blue |
+| Screen | show [hello] on color screen [I2C] line [1], clear color screen [I2C] | Grove LCD RGB Backlight |
+| Screen | set color screen [I2C] light to red [0] green [128] blue [255] | Grove LCD RGB Backlight |
+
+The relay is in Motion because in class it mostly switches a fan, a pump or a motor.
+
+A screen shows two lines of 16 letters. "show" takes any type, like "print", so a number or true or false fits without a conversion block. Text longer than the line is cut off, and letters the screen doesn't have show as "?", except "°", which it has. Each color number runs from 0 to 255, so kids mix red, green and blue the way a real screen does. The plain screen's light is always on, so it has no color block. The two screens have different words on their blocks, so a block always says which screen it is for. Only one screen can be plugged in at a time, because both answer at the same I2C address.
+
+The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. "Goes above" and "goes below" happen when the level crosses the number, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over. The sound sensor has no "goes below", because quiet is what it says most of the time.
+
+The temperature and humidity sensor goes in a D socket. "temperature" offers °C or °F and gives one decimal place; "humidity" gives a whole number from 0 to 100, in percent. The sensor measures about once every two seconds, so a reading can be up to two seconds old. It has no event blocks yet: a "forever" with an "if" does the same job, and shows kids how an event works inside.
+
 ## Sensor and output blocks to follow
 
 | Module | Blocks | Needs |
 |---|---|---|
-| LED, relay | turn on or off | A module file |
-| Button, touch, motion | is it on?, when it turns on | A module file |
-| Light, sound, knob, soil moisture | level, when above, when below | The analog driver, then a module file each |
-| DHT temperature and humidity | temperature, humidity | The DHT driver |
 | Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |
 | LED ring | set one light, set all, turn off | The LED chain driver |
-| LCD screen | show [text] on line [1], clear screen, set screen color | The LCD driver |
-| Text, alongside the LCD | [string] + [string], [number] as a string | Built already. Shows "Distance: 42" on the screen |
 | Thermal camera | hottest, coldest and middle temperature | Its own driver. Later |
 
 ## Later, without sprites

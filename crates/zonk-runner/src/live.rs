@@ -64,6 +64,15 @@ pub enum Measured {
     On(bool),
     /// A distance in centimeters.
     Centimeters(f64),
+    /// A level from 0 to 100.
+    Level(f64),
+    /// A temperature in degrees Celsius, and the humidity from 0 to 100 percent.
+    Air {
+        /// Degrees Celsius.
+        celsius: f64,
+        /// Relative humidity.
+        humidity: f64,
+    },
 }
 
 impl Measured {
@@ -72,6 +81,8 @@ impl Measured {
             Reading::NotReady => None,
             Reading::On(on) => Some(Self::On(on)),
             Reading::Distance(centimeters) => Some(Self::Centimeters(centimeters)),
+            Reading::Level(level) => Some(Self::Level(level)),
+            Reading::Air { celsius, humidity } => Some(Self::Air { celsius, humidity }),
         }
     }
 }

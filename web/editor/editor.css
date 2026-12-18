@@ -112,9 +112,9 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox{min-width:140px;padding-bottom:60px!important}
 #keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:52px;border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}
 .is-bright .blocklyToolboxSelected .blocklyToolboxCategoryLabel,.is-bright.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-bright)!important}
 .blocklyFlyoutButton .blocklyFlyoutButtonBackground{fill:var(--ink)!important;rx:12px;ry:12px}

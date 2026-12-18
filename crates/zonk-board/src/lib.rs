@@ -36,11 +36,22 @@ pub enum Pull {
     None,
 }
 
+/// The names of a board's sockets, by the kind of module that fits each.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sockets {
+    /// For modules that turn a pin on and off or read one, such as a button.
+    pub digital: Vec<String>,
+    /// For modules that give a level, such as a light sensor.
+    pub analog: Vec<String>,
+    /// For modules on the I2C bus, such as a screen.
+    pub i2c: Vec<String>,
+}
+
 /// A board with sockets. Taking a wire that is in use is a `SocketBusy` error. Dropping what a
 /// method returns turns it off and gives the wire back. Every project's thread uses the same one.
 pub trait Board: Send + Sync {
-    /// The names of the sockets for digital modules.
-    fn digital_sockets(&self) -> Vec<String>;
+    /// The names of its sockets.
+    fn sockets(&self) -> Sockets;
     /// Something to turn on and off. Starts off.
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError>;
     /// Something that is on or off. `invert` is for modules that are low when on.
@@ -49,6 +60,13 @@ pub trait Board: Send + Sync {
     fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, ZonkError>;
     /// An ultrasonic distance sensor.
     fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError>;
+    /// Something that gives a level, in an analog socket.
+    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, ZonkError>;
+    /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
+    /// change color.
+    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError>;
+    /// A temperature and humidity sensor, read in the background.
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError>;
 }
 
 /// A light or relay.
@@ -77,4 +95,35 @@ pub trait Tone: Send {
 pub trait Distance: Send {
     /// The newest distance in centimeters. `None` before the first one.
     fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
+}
+
+/// A sensor that gives a level, such as light or moisture, read in the background.
+pub trait Analog: Send {
+    /// The newest level, from 0 to 100. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
+}
+
+/// What a temperature and humidity sensor measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Air {
+    /// The temperature in degrees Celsius.
+    pub celsius: f64,
+    /// The relative humidity, from 0 to 100 percent.
+    pub humidity: f64,
+}
+
+/// A temperature and humidity sensor that measures by itself in the background.
+pub trait Climate: Send {
+    /// The newest measurement. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<Air>, ZonkError>;
+}
+
+/// A screen that shows lines of text.
+pub trait Screen: Send {
+    /// Shows text on a line, counted from 1, in place of what was there. Doesn't wait.
+    fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError>;
+    /// Sets the backlight's color, each from 0 to 255. Doesn't wait.
+    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError>;
+    /// Clears the text and turns a color backlight off, and waits until that is certain.
+    fn clear(&mut self) -> Result<(), ZonkError>;
 }

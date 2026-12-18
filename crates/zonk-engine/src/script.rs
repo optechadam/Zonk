@@ -156,7 +156,11 @@ impl ScriptRun {
             Does::Broadcast { message, wait } => {
                 return Ok(Some(TurnEnd::Broadcast { message, wait }));
             }
-            Does::Distance(device, _) | Does::IsOn(device) => {
+            Does::Distance(device, _)
+            | Does::IsOn(device)
+            | Does::Level(device)
+            | Does::Temperature(device, _)
+            | Does::Humidity(device) => {
                 return Ok(self.read_sensor(&step.does, device, world, devices));
             }
 
@@ -318,6 +322,17 @@ impl ScriptRun {
                 world.turn_on(devices, device, Act::Tone(hz))?;
             }
             Does::StopTone(device) => world.turn_off(devices, device, Act::Silence)?,
+            Does::Show(device, line) => {
+                let text = self.take().to_string();
+                world.turn_on(devices, device, Act::Show { line, text })?;
+            }
+            Does::ClearScreen(device) => world.turn_off(devices, device, Act::ClearScreen)?,
+            Does::ScreenColor(device) => {
+                let blue = self.take_color();
+                let green = self.take_color();
+                let red = self.take_color();
+                world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
+            }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE);
                 let note = Some((device, Act::Tone(hz)));
@@ -427,6 +442,14 @@ impl ScriptRun {
                 };
                 self.give_number(to_places(centimeters / unit, 10.0));
             }
+            // A whole number, so a level that wobbles a little doesn't fill the console.
+            Ok(Reading::Level(level)) => self.give_number(level.round()),
+            Ok(Reading::Air { celsius, humidity }) => match does {
+                Does::Temperature(_, scale) => {
+                    self.give_number(to_places(scale.degrees(celsius), 10.0));
+                }
+                _ => self.give_number(humidity.round()),
+            },
             Err(error) => return Some(TurnEnd::SensorLost(device, error)),
         }
         None
@@ -457,6 +480,15 @@ impl ScriptRun {
 
     fn take_number(&mut self, least: f64, most: f64) -> f64 {
         self.take().as_number().clamp(least, most)
+    }
+
+    /// A number from 0 to 255, for one part of a color.
+    fn take_color(&mut self) -> u8 {
+        let number = self.take_number(0.0, 255.0).round();
+        // The workspace allows no `as` casts, and there are only 256 to try.
+        (0..=255_u8)
+            .find(|whole| f64::from(*whole) >= number)
+            .unwrap_or(u8::MAX)
     }
 }
 

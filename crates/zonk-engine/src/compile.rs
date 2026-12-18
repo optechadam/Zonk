@@ -7,13 +7,16 @@ use zonk_errors::ZonkError;
 use crate::{
     music::{note_hz, read_morse, read_tune},
     program::{
-        Comparison, Device, DeviceId, Does, Event, Math, Problem, Program, Script, Step, Stop, Unit,
+        Comparison, Device, DeviceId, Does, Event, Math, Problem, Program, Scale, Script, Step,
+        Stop, Unit,
     },
     project::{Block, Field, Project, with_room},
     value::{Type, Value},
 };
 
 const FURTHEST_CM: f64 = 350.0;
+/// Levels, such as light or moisture, run from 0 to this.
+const HIGHEST_LEVEL: f64 = 100.0;
 const MOST_SCRIPTS: usize = 200;
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
@@ -58,6 +61,22 @@ pub enum Action {
     Distance,
     /// Starts a stack when something comes closer.
     CloserThan,
+    /// Gives a level from 0 to 100.
+    Level,
+    /// Gives the temperature.
+    Temperature,
+    /// Gives the humidity.
+    Humidity,
+    /// Starts a stack when a level goes above a number.
+    Above,
+    /// Starts a stack when a level goes below a number.
+    Below,
+    /// Shows text on a screen's line.
+    Show,
+    /// Clears a screen.
+    ClearScreen,
+    /// Sets a screen's backlight color.
+    ScreenColor,
 }
 
 /// The module blocks that are available, by block type.
@@ -141,6 +160,14 @@ impl<'a> Compiler<'a> {
                 Some((found, Action::CloserThan)) => {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
                     Event::CloserThan(self.device(block, found)?, limit.clamp(0.0, FURTHEST_CM))
+                }
+                Some((found, Action::Above)) => {
+                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
+                    Event::Above(self.device(block, found)?, limit)
+                }
+                Some((found, Action::Below)) => {
+                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
+                    Event::Below(self.device(block, found)?, limit)
                 }
                 _ => return Ok(None),
             },
@@ -296,7 +323,33 @@ impl<'a> Compiler<'a> {
             Action::StartTone => return self.with_number(block, "HZ", Does::StartTone(device)),
             Action::StopTone => Does::StopTone(device),
             Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
-            Action::IsOn | Action::TurnedOn | Action::Distance | Action::CloserThan => {
+            Action::Show => {
+                let line = match choice(block, "LINE")? {
+                    "1" => 1,
+                    "2" => 2,
+                    other => return Err(unknown_choice(block, other)),
+                };
+                self.any_value(block, "TEXT")?;
+                Does::Show(device, line)
+            }
+            Action::ClearScreen => Does::ClearScreen(device),
+            Action::ScreenColor => {
+                use Type::Number;
+                self.takes(
+                    block,
+                    &[("RED", Number), ("GREEN", Number), ("BLUE", Number)],
+                )?;
+                Does::ScreenColor(device)
+            }
+            Action::IsOn
+            | Action::TurnedOn
+            | Action::Distance
+            | Action::CloserThan
+            | Action::Level
+            | Action::Temperature
+            | Action::Humidity
+            | Action::Above
+            | Action::Below => {
                 return Err(unknown_block(block));
             }
         };
@@ -432,6 +485,14 @@ impl<'a> Compiler<'a> {
                     Does::Distance(self.device(block, found)?, unit(block)?),
                     Number,
                 ),
+                Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
+                Some((found, Action::Temperature)) => (
+                    Does::Temperature(self.device(block, found)?, scale(block)?),
+                    Number,
+                ),
+                Some((found, Action::Humidity)) => {
+                    (Does::Humidity(self.device(block, found)?), Number)
+                }
                 _ => return Err(unknown_block(block)),
             },
         };
@@ -665,6 +726,14 @@ fn unit(block: &Block) -> Outcome<Unit> {
     }
 }
 
+fn scale(block: &Block) -> Outcome<Scale> {
+    match choice(block, "SCALE")? {
+        "C" => Ok(Scale::Celsius),
+        "F" => Ok(Scale::Fahrenheit),
+        other => Err(unknown_choice(block, other)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,6 +961,98 @@ mod tests {
             let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();
             assert_eq!(program.scripts[0].event, Event::CloserThan(0, expected));
         }
+    }
+
+    #[test]
+    fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
+        for (kind, limit, expected) in [
+            ("when_above", 40.0, Event::Above(0, 40.0)),
+            ("when_above", 150.0, Event::Above(0, 100.0)),
+            ("when_below", -5.0, Event::Below(0, 0.0)),
+            ("when_below", 12.5, Event::Below(0, 12.5)),
+        ] {
+            let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
+            let program = read(&[block(&format!("mod:light:{kind}"), "l", &fields, "")]).unwrap();
+            assert_eq!(program.scripts[0].event, expected, "{kind} {limit}");
+        }
+        let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
+        let log = block("zonk_log", "w", "", &slot("TEXT", &level));
+        let found = read(&[started(&[log])]).unwrap_err();
+        assert_eq!(
+            found.error,
+            ZonkError::WrongSocket {
+                module: "light sensor".into(),
+                socket: "D16".into()
+            }
+        );
+    }
+
+    #[test]
+    fn temperature_is_in_celsius_or_fahrenheit_and_gives_a_number() {
+        let temperature = |scale: &str| {
+            let fields = format!(r#""SOCKET":"D5","SCALE":"{scale}""#);
+            let reading = block("mod:air:temperature", "t", &fields, "");
+            read(&[started(&[block(
+                "zonk_log",
+                "w",
+                "",
+                &slot("TEXT", &reading),
+            )])])
+        };
+        for (scale, expected) in [("C", Scale::Celsius), ("F", Scale::Fahrenheit)] {
+            let program = temperature(scale).unwrap();
+            let wanted = Does::Temperature(0, expected);
+            assert!(program.steps.iter().any(|step| step.does == wanted));
+        }
+        assert!(matches!(
+            temperature("K").unwrap_err().error,
+            ZonkError::UnknownChoice { .. }
+        ));
+        let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
+        let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
+        let program = read(&[started(&[wait])]).unwrap();
+        assert!(
+            program
+                .steps
+                .iter()
+                .any(|step| step.does == Does::Humidity(0))
+        );
+        let as_text = block("zonk_print", "p", "", &slot("TEXT", &humidity));
+        assert!(
+            read(&[started(&[as_text])]).is_ok(),
+            "print takes any value"
+        );
+    }
+
+    #[test]
+    fn a_screen_has_two_lines_and_colors_take_numbers() {
+        let text = block("zonk_text", "t", r#""TEXT":"Hi""#, "");
+        let show = |line: &str| {
+            let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
+            block("mod:screen:show", "s", &fields, &slot("TEXT", &text))
+        };
+        let program = read(&[started(&[show("2")])]).unwrap();
+        assert!(
+            program
+                .steps
+                .iter()
+                .any(|step| step.does == Does::Show(0, 2))
+        );
+        assert!(matches!(
+            read(&[started(&[show("3")])]).unwrap_err().error,
+            ZonkError::UnknownChoice { .. }
+        ));
+        let inputs = format!(
+            "{},{},{}",
+            number("RED", 1.0),
+            slot("GREEN", &text),
+            number("BLUE", 3.0)
+        );
+        let color = block("mod:screen:color", "c", r#""SOCKET":"I2C""#, &inputs);
+        assert!(matches!(
+            read(&[started(&[color])]).unwrap_err().error,
+            ZonkError::WrongType { .. }
+        ));
     }
 
     #[test]
