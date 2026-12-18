@@ -21,25 +21,25 @@ Status: second draft, revised after an adversarial review.
 | Control | forever | same |
 | Control | if, if/else | same |
 | Control | stop [this script, other scripts, all] | same ("other scripts" **added**) |
-| Math | + − × ÷ | same |
-| Math | remainder of [ ] ÷ [ ] | mod (**added**) |
-| Math | round [ ] | same (**added**) |
-| Math | random number from [1] to [10] | pick random |
-| Math | [number] as a string | none (**added**) |
-| Math | format [2.675] with [2] decimal places | none (**added**) |
-| Math, under "Strings" | [string] + [string] | join |
-| Math, under "Strings" | [string] × [number] | none (**added**) |
-| Math, under "Strings" | [string] contains [string] | same |
-| Math, under "Strings" | length of [string] | same |
-| Math, under "Strings" | [string] in lowercase | none (**added**) |
-| Math, under "Strings" | [string] as a number | none (**added**) |
-| Math, under "Strings" | is [string] a number? | none (**added**) |
+| Operators | + − × ÷ | same |
+| Operators | remainder of [ ] ÷ [ ] | mod (**added**) |
+| Operators | round [ ] | same (**added**) |
+| Operators | random number from [1] to [10] | pick random |
+| Operators | [number] as a string | none (**added**) |
+| Operators | format [2.675] with [2] decimal places | none (**added**) |
+| Operators, under "Strings" | [string] + [string] | join |
+| Operators, under "Strings" | [string] × [number] | none (**added**) |
+| Operators, under "Strings" | length of [string] | same |
+| Operators, under "Strings" | [string] in lowercase | none (**added**) |
+| Operators, under "Strings" | [string] as a number | none (**added**) |
 | Logic | true, false | none (**added**) |
 | Logic | < ≤ = ≠ ≥ > | < = > ("≤", "≠" and "≥" **added**) |
 | Logic | and, or, not | same |
+| Logic | [string] contains [string] | same |
+| Logic | is [string] a number? | none (**added**) |
 | Logic | [boolean] as a string | none (**added**) |
+| Variables, under "Log" | write [ ] in the log | say (**added**) |
 | Variables | set, change, read | same |
-| Variables | write [ ] in the log | say (**added**) |
 | Sensors | timer, reset timer | same (**added**) |
 | Sensors | button [D16] pressed? | key pressed? |
 | Sensors | distance [D22] in [cm, inches] | distance to |
@@ -53,6 +53,8 @@ Status: second draft, revised after an adversarial review.
 | Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "Write in the log" lets kids see what their code was doing, even when no one was watching.
+
+The Operators drawer is Scratch's name for it too. Logic holds the blocks that give true or false. "write in the log" is at the top of the Variables drawer, so a long list of variables never pushes it out of sight.
 
 Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 

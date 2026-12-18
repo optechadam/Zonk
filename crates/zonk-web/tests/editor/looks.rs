@@ -10,7 +10,7 @@ const DRAWERS: [&str; 8] = [
     "Lights",
     "Sound",
     "Sensors",
-    "Math",
+    "Operators",
     "Logic",
     "Variables",
 ];

@@ -12,7 +12,7 @@ const DRAWERS: [(&str, &str); 9] = [
     ("sound", "Sound"),
     ("sensors", "Sensors"),
     ("motion", "Motion"),
-    ("math", "Math"),
+    ("math", "Operators"),
     ("logic", "Logic"),
     ("variables", "Variables"),
 ];
@@ -370,7 +370,8 @@ fn math() -> Vec<Offer> {
     offers
 }
 
-/// The string blocks. They go in the Math drawer, under their own heading.
+/// The string blocks that work like math. They go in the Operators drawer, under their own
+/// heading. The ones that give true or false are in [`logic`].
 fn strings() -> Vec<Offer> {
     let gives = |kind, gives, words, slots, tip| {
         offer(kind, "math", Shape::Gives(gives), words, slots, tip)
@@ -401,16 +402,6 @@ fn strings() -> Vec<Offer> {
         ),
         with_strings(
             gives(
-                "zonk_contains",
-                Kind::Boolean,
-                "%1 contains %2",
-                vec![string("TEXT"), string("PART")],
-                "True if the second string is inside the first. Capitals count.",
-            ),
-            &[("TEXT", "butterfly"), ("PART", "fly")],
-        ),
-        with_strings(
-            gives(
                 "zonk_length",
                 Kind::Number,
                 "length of %1",
@@ -436,16 +427,6 @@ fn strings() -> Vec<Offer> {
                 "%1 as a number",
                 vec![string("TEXT")],
                 "The number written in this string. Stops if it isn't a number.",
-            ),
-            &[("TEXT", "42")],
-        ),
-        with_strings(
-            gives(
-                "zonk_is_number",
-                Kind::Boolean,
-                "is %1 a number?",
-                vec![string("TEXT")],
-                "True if this string is a number that \"as a number\" can read.",
             ),
             &[("TEXT", "42")],
         ),
@@ -524,6 +505,24 @@ fn logic() -> Vec<Offer> {
         "not %1",
         vec![boolean("A")],
         "True if this is false.",
+    ));
+    offers.push(with_strings(
+        gives(
+            "zonk_contains",
+            "%1 contains %2",
+            vec![string("TEXT"), string("PART")],
+            "True if the second string is inside the first. Capitals count.",
+        ),
+        &[("TEXT", "butterfly"), ("PART", "fly")],
+    ));
+    offers.push(with_strings(
+        gives(
+            "zonk_is_number",
+            "is %1 a number?",
+            vec![string("TEXT")],
+            "True if this string is a number that \"as a number\" can read.",
+        ),
+        &[("TEXT", "42")],
     ));
     offers.push(with_shadow(
         offer(
@@ -921,7 +920,7 @@ mod tests {
             "Lights",
             "Sound",
             "Sensors",
-            "Math",
+            "Operators",
             "Logic",
             "Variables",
         ];
@@ -1032,7 +1031,7 @@ mod tests {
     }
 
     #[test]
-    fn the_math_drawer_has_a_heading_for_strings_and_logic_has_its_own_drawer() {
+    fn operators_has_a_heading_for_strings_and_logic_has_the_true_or_false_blocks() {
         let (_, blocks) = everything();
         let drawers = array(&blocks["toolbox"], "contents");
         let drawer = |name: &str| {
@@ -1048,7 +1047,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let math = drawer("Math");
+        let math = drawer("Operators");
         let label = math
             .iter()
             .position(|item| item == "label Strings")
@@ -1060,7 +1059,10 @@ mod tests {
             1
         );
         assert!(math[..label].contains(&"zonk_format".to_owned()));
-        assert!(math[label..].contains(&"zonk_is_number".to_owned()));
+        assert!(math[label..].contains(&"zonk_as_number".to_owned()));
+        for moved in ["zonk_contains", "zonk_is_number"] {
+            assert!(!math.contains(&moved.to_owned()), "{moved}");
+        }
         let logic = drawer("Logic");
         assert_eq!(
             logic,
@@ -1076,6 +1078,8 @@ mod tests {
                 "zonk_and",
                 "zonk_or",
                 "zonk_not",
+                "zonk_contains",
+                "zonk_is_number",
                 "zonk_boolean_as_string"
             ]
         );

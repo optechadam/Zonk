@@ -271,15 +271,17 @@ export function variablesDrawer(templates) {
   return (workspace) => {
     const variables = variablesOf(workspace);
     const using = (template, variable) => ({ ...template, fields: { VAR: { id: variable.getId() } } });
-    const items = [newVariable, ...variables.map((variable) => using(get, variable))];
+    // The log block goes first, so it is never pushed out of sight by a long list of variables.
+    const items = [newVariable, { kind: "label", text: "Log" }, log];
     const first = variables[0];
     if (first) {
+      items.push({ kind: "label", text: "Your variables" });
+      items.push(...variables.map((variable) => using(get, variable)));
       const shadow = SHADOWS[typeOfVariable(first)];
       items.push({ ...using(set, first), inputs: { VALUE: { shadow } } });
     }
     const number = variables.find((variable) => typeOfVariable(variable) === "Number");
     if (number) items.push(using(change, number));
-    items.push(log);
     return items.filter(Boolean);
   };
 }

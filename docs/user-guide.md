@@ -165,7 +165,7 @@ when button [D16] pressed
 
 One + block joins two strings, so put one inside the other to join three.
 
-`+` with two strings joins them, and `×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Math drawer, under **Strings**.
+`+` with two strings joins them, and `×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Operators drawer, under **Strings**. "contains" and "is it a number?" give true or false, so they're in the Logic drawer.
 
 The compare block in the Logic drawer has < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) and > (more than). Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
 
@@ -173,7 +173,7 @@ Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, u
 
 You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
 
-The **log** is your project's diary. Look there to see what your project did, even when you weren't watching.
+The **log** is your project's diary. Look there to see what your project did, even when you weren't watching. "write in the log" is at the top of the Variables drawer, and it takes any type. Programmers do the same thing with `print` in Python or `console.log` in JavaScript.
 
 ## Set up your building space
 

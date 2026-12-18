@@ -77,7 +77,7 @@ Sockets, notes, tunes and messages stay as lists to pick from, not values.
 
 - `"ice" + "cream"` gives `"icecream"`. This is the join block, under its real name.
 - `"ha" × 3` gives `"hahaha"`. A fraction is rounded down, and 0 or less gives an empty string.
-- **Decided:** these are their own blocks, with the string shape, under "Strings" in the Math drawer. One + block that changes shape depending on what's put in it would be harder for Blockly and harder to read. The symbol is the same, so students still learn that + joins strings.
+- **Decided:** these are their own blocks, with the string shape, under "Strings" in the Operators drawer. One + block that changes shape depending on what's put in it would be harder for Blockly and harder to read. The symbol is the same, so students still learn that + joins strings.
 - `"ice" + 5` can't be built, as in Python. Students write `"ice" + (5 as a string)`.
 - **Decided:** a string can be at most 10,000 letters long. Making a longer one stops the script with a message, so `"ha" × 1000000000` can't fill the Pi's memory.
 
@@ -101,13 +101,13 @@ Nothing is ever turned into another type without a block. **Decided.**
 
 ## Drawers
 
-**Decided:** with booleans of their own, the Math drawer splits in two: Math and Logic. The string blocks stay in Math, under a "Strings" label inside the drawer, so students still see which blocks are for strings.
+**Decided:** with booleans of their own, the Math drawer splits in two: Operators and Logic. Operators is the real name, and Scratch's. The string blocks that work like math stay in Operators, under a "Strings" label inside the drawer. The string blocks that give true or false go in Logic with the others.
 
 | Drawer | Blocks |
 |---|---|
-| Math | + − × ÷, remainder, round, random number, number as a string, format |
-| Math, under "Strings" | string + string, string × number, contains, length, in lowercase, as a number, is it a number? |
-| Logic | true, false, < ≤ = ≠ ≥ >, and, or, not, boolean as a string |
+| Operators | + − × ÷, remainder, round, random number, number as a string, format |
+| Operators, under "Strings" | string + string, string × number, length, in lowercase, as a number |
+| Logic | true, false, < ≤ = ≠ ≥ >, and, or, not, contains, is it a number?, boolean as a string |
 
 The Logic drawer has its own block color, sky blue `#6cc0f5` with dark words, in the brand's `tokens.json`. The brand files were made by a Node script, which Zonk doesn't use, so that script was ported to Rust first, as the brand rules say: `just tokens` runs it.
 
