@@ -259,7 +259,7 @@ Zonk saves while you work. It also keeps earlier copies, called checkpoints, and
 
 If you change your mind:
 
-- **Undo** takes back your last change. Press it again to go back further.
+- **Undo**, the arrow that bends to the left at the top, takes back your last change. Press it again to go back further. **Redo**, the arrow that bends to the right, puts it back.
 - **Checkpoints** take you back to an earlier copy of your project. Your newest blocks are kept too, so you can't lose them by looking back.
 
 You can also save a checkpoint yourself and give it a name, such as "works great".

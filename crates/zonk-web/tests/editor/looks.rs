@@ -230,3 +230,29 @@ fn everything_is_big_enough_to_tap() {
     browser.take_picture("status");
     assert_eq!(browser.run(TOO_SMALL), json!([]));
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn undo_and_redo_are_bendy_arrows_that_still_say_their_names() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Arrows", &started(&[light("light", "on")]));
+        // Each shows an arrow. Its words are still there for screen readers, but take no room.
+        let buttons = browser.run(
+            "return ['undo', 'redo'].map((id) => {
+                 const button = document.querySelector('#' + id);
+                 const box = button.querySelector('.z-unseen')?.getBoundingClientRect();
+                 return [button.textContent.trim(), button.title, !!button.querySelector('svg'),
+                         !!box && box.width <= 1 && box.height <= 1];
+             });",
+        );
+        assert_eq!(
+            buttons,
+            json!([["Undo", "Undo", true, true], ["Redo", "Redo", true, true]])
+        );
+        browser.take_picture(&format!(
+            "undo-redo-{}",
+            if dark { "dark" } else { "light" }
+        ));
+    }
+}
