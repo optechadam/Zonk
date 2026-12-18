@@ -6,6 +6,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     program::{Comparison, DeviceId, Does, Math, Program, Stop},
+    run::Call,
     value::Value,
     world::{Act, Devices, Reading, Use, World},
 };
@@ -18,6 +19,8 @@ const NOTE_GAP: f64 = 0.025;
 const LONGEST_NOTE: f64 = 60.0;
 const LONGEST_WAIT: f64 = 86_400.0;
 const MORSE_HZ: f64 = 600.0;
+/// The most functions that can run inside each other in one stack.
+pub(crate) const DEEPEST: usize = 100;
 
 /// How a turn ended.
 #[derive(Debug, PartialEq)]
@@ -65,6 +68,17 @@ enum Playing {
     LightMorse(DeviceId, usize),
 }
 
+/// A function a script is in: where it goes back to, and its own copy of the inputs.
+#[derive(Debug)]
+struct Frame {
+    function: usize,
+    /// The step that went into it. The script goes on after it.
+    call_step: usize,
+    inputs: Vec<Value>,
+    /// How many repeats were counting when it began. A return inside a repeat ends those.
+    repeats: usize,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct ScriptRun {
     pub(crate) running: bool,
@@ -81,15 +95,21 @@ pub(crate) struct ScriptRun {
     /// How many of its next step's blocks, from the outside in, it has gone past without pausing.
     /// While it is paused, the block it is paused at is the next one.
     pub(crate) passed: usize,
-    /// While a "wait until" looks again, the step where that look ends. Nothing before it pauses
-    /// the script, or a breakpoint in the condition would hold it at every tick.
-    looking_again: Option<usize>,
+    /// While a "wait until" looks again, the step where that look ends, and how deep in functions
+    /// it is. Nothing before it pauses the script, or a breakpoint in the condition would hold it
+    /// at every tick. A function the condition uses is part of the look.
+    looking_again: Option<(usize, usize)>,
+    /// Going step by step, it doesn't pause in functions deeper than this: Step over and Step
+    /// out run them whole. Breakpoints still pause it.
+    over: Option<usize>,
     /// In slow motion, it has waited before the block its next step begins.
     waited_slowly: bool,
     step: usize,
     values: Vec<Value>,
     repeats: Vec<f64>,
     playing: Option<(Playing, usize)>,
+    /// The functions it is in, the innermost last.
+    frames: Vec<Frame>,
 }
 
 impl ScriptRun {
@@ -111,6 +131,8 @@ impl ScriptRun {
         self.start_asked = false;
         self.lost = None;
         self.playing = None;
+        self.over = None;
+        self.frames.clear();
         match std::mem::take(&mut self.waiting) {
             Waiting::Sound { used, .. } => used,
             _ => None,
@@ -136,6 +158,41 @@ impl ScriptRun {
     pub(crate) fn go_on(&mut self) {
         self.waiting = Waiting::No;
         self.passed = self.passed.saturating_add(1);
+    }
+
+    /// Goes on past the block it is paused at, and runs any function that block uses whole. With
+    /// `out`, it also runs the rest of the function it is in.
+    pub(crate) fn go_over(&mut self, out: bool) {
+        let depth = self.frames.len();
+        self.over = Some(if out { depth.saturating_sub(1) } else { depth });
+        self.go_on();
+    }
+
+    /// Goes step by step again everywhere, as after Pause.
+    pub(crate) fn stop_going_over(&mut self) {
+        self.over = None;
+    }
+
+    /// Whether it is inside a function.
+    pub(crate) fn in_function(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    /// The functions it is in, the innermost first.
+    pub(crate) fn calls(&self, program: &Program) -> Vec<Call> {
+        self.frames
+            .iter()
+            .rev()
+            .filter_map(|frame| {
+                let function = program.functions.get(frame.function)?;
+                let inputs = function.inputs.iter().cloned();
+                Some(Call {
+                    function: function.name.clone(),
+                    block: program.steps.get(frame.call_step)?.block.clone(),
+                    inputs: inputs.zip(frame.inputs.iter().cloned()).collect(),
+                })
+            })
+            .collect()
     }
 
     /// Runs steps until something ends the turn.
@@ -173,7 +230,11 @@ impl ScriptRun {
         let Some(step) = program.steps.get(self.step) else {
             return Ok(Some(TurnEnd::Finished));
         };
-        if self.looking_again.is_some_and(|end| self.step > end) {
+        let depth = self.frames.len();
+        if self
+            .looking_again
+            .is_some_and(|(end, deep)| deep == depth && self.step > end)
+        {
             self.looking_again = None;
         }
         if let Some(gap) = world.slow
@@ -193,13 +254,14 @@ impl ScriptRun {
             self.passed
         };
         let blocks = step.begins.iter().enumerate().skip(quiet);
+        let stepping = world.stepping && self.over.is_none_or(|limit| depth <= limit);
         let mut pauses = blocks.filter(|&(_, block)| {
-            world.breakpoints.contains(block)
-                || (world.stepping && step.pause_at.as_ref() == Some(block))
+            world.breakpoints.contains(block) || (stepping && step.pause_at.as_ref() == Some(block))
         });
         if let Some((place, _)) = pauses.next() {
             // A breakpoint pauses every stack, the way a debugger does.
             world.stepping = true;
+            self.over = None;
             self.waiting = Waiting::Step;
             self.passed = place;
             return Ok(None);
@@ -332,6 +394,42 @@ impl ScriptRun {
                 let line = self.take().to_string();
                 world.print(&line);
             }
+            Does::Forget => {
+                self.take();
+            }
+            Does::Call(function) => self.call(program, function)?,
+            Does::Input(place) => {
+                let value = self.frame_input(place).cloned();
+                self.values.push(value.unwrap_or(Value::Number(0.0)));
+            }
+            Does::SetInput(place) => {
+                let value = self.take();
+                if let Some(input) = self.frame_input_mut(place) {
+                    *input = value;
+                }
+            }
+            Does::ChangeInput(place) => {
+                let change = self.take();
+                if let Some(input) = self.frame_input_mut(place) {
+                    *input = input.plus(&change);
+                }
+            }
+            Does::Return { value } => {
+                let answer = value.then(|| self.take());
+                let Some(frame) = self.frames.pop() else {
+                    return Ok(Some(TurnEnd::Finished));
+                };
+                self.repeats.truncate(frame.repeats);
+                self.step = frame.call_step.saturating_add(1);
+                let gives = program
+                    .functions
+                    .get(frame.function)
+                    .and_then(|found| found.gives);
+                if let Some(kind) = gives {
+                    self.values
+                        .push(answer.unwrap_or_else(|| Value::starting(kind)));
+                }
+            }
             Does::ResetTimer => world.timer_start = world.now,
             Does::SetTempo => world.beats_per_minute = self.take_number(20.0, 500.0),
             Does::SetMorseDot => world.morse_dot = self.take_number(0.05, 1.0),
@@ -352,7 +450,7 @@ impl ScriptRun {
             }
             Does::LookAgain(place) => {
                 // This step, which has already moved `step` on, is where the look ends.
-                self.looking_again = Some(self.step.saturating_sub(1));
+                self.looking_again = Some((self.step.saturating_sub(1), depth));
                 self.step = place;
                 self.wait_for_tick(world);
             }
@@ -409,6 +507,35 @@ impl ScriptRun {
             }
         }
         Ok(None)
+    }
+
+    /// Goes into a function, with its inputs. `TooDeep` if too many are running inside each other.
+    fn call(&mut self, program: &Program, function: usize) -> Result<(), ZonkError> {
+        let Some(found) = program.functions.get(function) else {
+            return Ok(());
+        };
+        if self.frames.len() >= DEEPEST {
+            return Err(ZonkError::TooDeep { most: DEEPEST });
+        }
+        let inputs = self
+            .values
+            .split_off(self.values.len().saturating_sub(found.inputs.len()));
+        self.frames.push(Frame {
+            function,
+            call_step: self.step.saturating_sub(1),
+            inputs,
+            repeats: self.repeats.len(),
+        });
+        self.step = found.first_step;
+        Ok(())
+    }
+
+    fn frame_input(&self, place: usize) -> Option<&Value> {
+        self.frames.last()?.inputs.get(place)
+    }
+
+    fn frame_input_mut(&mut self, place: usize) -> Option<&mut Value> {
+        self.frames.last_mut()?.inputs.get_mut(place)
     }
 
     /// Plays the next note of a tune, or the next part of some Morse code.

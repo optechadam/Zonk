@@ -4,7 +4,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     music::{MorseStep, TuneNote},
-    value::Value,
+    value::{Type, Value},
 };
 
 /// A device's place in [`Program::devices`].
@@ -25,6 +25,20 @@ pub struct Program {
     pub(crate) variable_names: Vec<String>,
     pub(crate) tunes: Vec<Vec<TuneNote>>,
     pub(crate) morse: Vec<Vec<MorseStep>>,
+    /// The functions that something uses, in the order they were first used.
+    pub(crate) functions: Vec<FunctionCode>,
+}
+
+/// A function, ready to run.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct FunctionCode {
+    /// Its name, as the kid wrote it.
+    pub(crate) name: String,
+    /// Each input's name, in the order they go in.
+    pub(crate) inputs: Vec<String>,
+    /// The type it gives back, if any.
+    pub(crate) gives: Option<Type>,
+    pub(crate) first_step: usize,
 }
 
 /// One part of a module, on one socket.
@@ -152,6 +166,20 @@ pub(crate) enum Does {
     Log,
     /// Takes what to print.
     Print,
+    /// Takes a value and does nothing with it.
+    Forget,
+    /// Takes the function's inputs, oldest first, and goes into it.
+    Call(usize),
+    /// Leaves the value of an input of the function it is in.
+    Input(usize),
+    /// Takes a value for an input of the function it is in.
+    SetInput(usize),
+    /// Takes a number to add to an input of the function it is in.
+    ChangeInput(usize),
+    /// Ends the function it is in and goes back. With `value`, takes the value to give back.
+    Return {
+        value: bool,
+    },
     ResetTimer,
     /// Takes beats per minute.
     SetTempo,

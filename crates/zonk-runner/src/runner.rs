@@ -214,6 +214,18 @@ impl Runner {
         self.ask(run, Ask::Step);
     }
 
+    /// Like [`Runner::step`], but a function the next block uses runs whole. Does nothing if it
+    /// has ended.
+    pub fn step_over(&self, run: RunId) {
+        self.ask(run, Ask::StepOver);
+    }
+
+    /// Runs to the end of the function the next block is in, and pauses after the block that
+    /// used it. Does nothing if it has ended.
+    pub fn step_out(&self, run: RunId) {
+        self.ask(run, Ask::StepOut);
+    }
+
     /// Runs on until the next breakpoint. Does nothing if it has ended.
     pub fn keep_going(&self, run: RunId) {
         self.ask(run, Ask::KeepGoing);

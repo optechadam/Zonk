@@ -7,10 +7,10 @@ use zonk_errors::ZonkError;
 use crate::{
     music::{note_hz, read_morse, read_tune},
     program::{
-        Comparison, Device, DeviceId, Does, Event, Math, Problem, Program, Scale, Script, Step,
-        Stop, Unit,
+        Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program, Scale,
+        Script, Step, Stop, Unit,
     },
-    project::{Block, Field, Project, with_room},
+    project::{Block, Field, Function, Project, with_room},
     value::{Type, Value},
 };
 
@@ -20,6 +20,8 @@ const HIGHEST_LEVEL: f64 = 100.0;
 const MOST_SCRIPTS: usize = 200;
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
+/// The block that makes a function. Students build its blocks under it.
+const FUNCTION_BLOCK: &str = "zonk_function";
 
 /// A block that a module file describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +105,21 @@ struct Compiler<'a> {
     tunes: BTreeMap<String, usize>,
     /// The module on each socket: its ID and name.
     sockets: BTreeMap<String, (String, String)>,
+    /// The function blocks, by the ID of the function each one makes.
+    definitions: BTreeMap<&'a str, Vec<&'a Block>>,
+    /// Each function's number in the program, by its ID.
+    function_numbers: BTreeMap<String, usize>,
+    /// The functions used, in the order of their numbers, and the first block that used each.
+    used: Vec<(&'a Function, &'a Block)>,
+    /// The function whose blocks are being read, and its number.
+    current: Option<(usize, &'a Function)>,
+}
+
+/// One of a function's inputs, found for a block that uses it.
+struct InputUse<'a> {
+    place: usize,
+    kind: Type,
+    name: &'a str,
 }
 
 impl<'a> Compiler<'a> {
@@ -116,10 +133,22 @@ impl<'a> Compiler<'a> {
             messages: BTreeMap::new(),
             tunes: BTreeMap::new(),
             sockets: BTreeMap::new(),
+            definitions: BTreeMap::new(),
+            function_numbers: BTreeMap::new(),
+            used: Vec::new(),
+            current: None,
         }
     }
 
     fn compile(mut self) -> Outcome<Program> {
+        for &top in &self.project.tops {
+            let block = self.block(top)?;
+            if block.kind == FUNCTION_BLOCK
+                && let Ok(id) = choice(block, "FUNCTION")
+            {
+                self.definitions.entry(id).or_default().push(block);
+            }
+        }
         for &top in &self.project.tops {
             let block = self.block(top)?;
             let Some(event) = self.event(block)? else {
@@ -143,12 +172,176 @@ impl<'a> Compiler<'a> {
         if !self.program.scripts.iter().any(can_start) {
             return Err(ZonkError::NothingToStart.into());
         }
+        // A function's blocks can use more functions, which join the end of the list.
+        let mut place = 0;
+        while place < self.used.len() {
+            self.function_body(place)?;
+            place = place.saturating_add(1);
+        }
         self.program.variables = self
             .variable_kinds
             .iter()
             .map(|&kind| Value::starting(kind))
             .collect();
         Ok(self.program)
+    }
+
+    /// Adds the steps of a function that something uses.
+    fn function_body(&mut self, place: usize) -> Outcome {
+        let Some(&(function, first_use)) = self.used.get(place) else {
+            return Ok(());
+        };
+        let define = match self
+            .definitions
+            .get(function.id.as_str())
+            .map(Vec::as_slice)
+        {
+            Some([one]) => *one,
+            Some([_, second, ..]) => {
+                let name = function.name.clone();
+                return Err(at(second, ZonkError::FunctionTwice { function: name }));
+            }
+            _ => {
+                let name = function.name.clone();
+                return Err(at(
+                    first_use,
+                    ZonkError::FunctionHasNoBlocks { function: name },
+                ));
+            }
+        };
+        let first_step = self.here();
+        self.current = Some((place, function));
+        self.stack(define.next)?;
+        self.current = None;
+        self.step(define, Does::Return { value: false });
+        self.begins(first_step, define);
+        if let Some(code) = self.program.functions.get_mut(place) {
+            code.first_step = first_step;
+        }
+        match function.gives {
+            Some(kind) if !self.always_returns(define.next)? => Err(at(
+                define,
+                ZonkError::MissingReturn {
+                    function: function.name.clone(),
+                    kind: kind.name().into(),
+                },
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether a stack never reaches its end without a return: it returns, stops or loops for
+    /// ever on every path.
+    fn always_returns(&self, first: Option<usize>) -> Outcome<bool> {
+        let mut next = first;
+        while let Some(place) = next {
+            let block = self.block(place)?;
+            let ends = match block.kind.as_str() {
+                "zonk_return" | "zonk_return_value" | "zonk_forever" => true,
+                "zonk_stop" => matches!(choice(block, "WHAT"), Ok("this" | "all")),
+                "zonk_if_else" => {
+                    self.always_returns(block.inputs.get("DO").copied())?
+                        && self.always_returns(block.inputs.get("ELSE").copied())?
+                }
+                _ => false,
+            };
+            if ends {
+                return Ok(true);
+            }
+            next = block.next;
+        }
+        Ok(false)
+    }
+
+    /// The function a block uses, and its number. The first use puts it on the list to read.
+    fn function(&mut self, block: &'a Block) -> Outcome<(usize, &'a Function)> {
+        let id = choice(block, "FUNCTION")?;
+        let project = self.project;
+        let found = project.functions.iter().find(|found| found.id == id);
+        let found = found.ok_or_else(|| at(block, ZonkError::UnknownFunction))?;
+        let place = number_of(&mut self.function_numbers, id);
+        if place == self.used.len() {
+            self.used.push((found, block));
+            self.program.functions.push(FunctionCode {
+                name: found.name.clone(),
+                inputs: found
+                    .inputs
+                    .iter()
+                    .map(|input| input.name.clone())
+                    .collect(),
+                gives: found.gives,
+                first_step: 0,
+            });
+        }
+        Ok((place, found))
+    }
+
+    /// Adds the steps that leave each input a block puts in a function, oldest first.
+    fn arguments(&mut self, block: &'a Block, function: &Function) -> Outcome {
+        for input in &function.inputs {
+            self.value(block, &format!("IN_{}", input.id), input.kind)?;
+        }
+        Ok(())
+    }
+
+    /// The input of the function being read that a block names. `InputOutside` if the input is
+    /// another function's, or the block isn't in a function.
+    fn input(&self, block: &Block) -> Outcome<InputUse<'a>> {
+        let id = choice(block, "INPUT")?;
+        let project = self.project;
+        let current = self.current.map(|(_, function)| function);
+        // The function being read comes first, in case two have an input with the same ID.
+        let owner = current
+            .into_iter()
+            .chain(&project.functions)
+            .find_map(|function| {
+                let place = function.inputs.iter().position(|input| input.id == id)?;
+                Some((function, place, function.inputs.get(place)?))
+            });
+        let Some((owner, place, input)) = owner else {
+            return Err(unknown_choice(block, id));
+        };
+        match self.current {
+            Some((_, current)) if current.id == owner.id => Ok(InputUse {
+                place,
+                kind: input.kind,
+                name: &input.name,
+            }),
+            _ => Err(at(
+                block,
+                ZonkError::InputOutside {
+                    input: input.name.clone(),
+                    function: owner.name.clone(),
+                },
+            )),
+        }
+    }
+
+    /// A return block, which has to match what its function gives back.
+    fn return_steps(&mut self, block: &'a Block) -> Outcome {
+        let Some((_, function)) = self.current else {
+            return Err(at(block, ZonkError::ReturnOutside));
+        };
+        let name = || function.name.clone();
+        match (block.kind == "zonk_return_value", function.gives) {
+            (true, Some(kind)) => {
+                self.value(block, "VALUE", kind)?;
+                self.step(block, Does::Return { value: true });
+                Ok(())
+            }
+            (false, None) => {
+                self.step(block, Does::Return { value: false });
+                Ok(())
+            }
+            (true, None) => Err(at(block, ZonkError::ReturnHasValue { function: name() })),
+            (false, Some(kind)) => Err(at(
+                block,
+                ZonkError::ReturnNeedsValue {
+                    function: name(),
+                    kind: kind.name().into(),
+                },
+            )),
+        }
     }
 
     /// The event a block waits for. `None` if it isn't an event block.
@@ -302,6 +495,34 @@ impl<'a> Compiler<'a> {
             }
             "zonk_set_tempo" => self.with_number(block, "TEMPO", Does::SetTempo),
             "zonk_set_morse_dot" => self.with_number(block, "SECONDS", Does::SetMorseDot),
+            "zonk_call" => {
+                let (place, function) = self.function(block)?;
+                self.arguments(block, function)?;
+                self.step(block, Does::Call(place));
+                if function.gives.is_some() {
+                    // Using a function only for what it does throws its answer away.
+                    self.step(block, Does::Forget);
+                }
+                Ok(())
+            }
+            "zonk_return" | "zonk_return_value" => self.return_steps(block),
+            "zonk_set_input" => {
+                let input = self.input(block)?;
+                self.value(block, "VALUE", input.kind)?;
+                self.step(block, Does::SetInput(input.place));
+                Ok(())
+            }
+            "zonk_change_input" => {
+                let input = self.input(block)?;
+                if input.kind != Type::Number {
+                    let error = ZonkError::ChangeNotNumber {
+                        variable: input.name.to_owned(),
+                        kind: input.kind.name().into(),
+                    };
+                    return Err(at(block, error));
+                }
+                self.with_number(block, "DELTA", Does::ChangeInput(input.place))
+            }
             _ => self.module_statement(block),
         }
     }
@@ -397,6 +618,19 @@ impl<'a> Compiler<'a> {
                 (Does::Variable(variable), kind)
             }
             "zonk_timer" => (Does::Timer, Number),
+            "zonk_call_value" => {
+                let (place, function) = self.function(block)?;
+                let Some(gives) = function.gives else {
+                    let name = function.name.clone();
+                    return Err(at(block, ZonkError::GivesNothing { function: name }));
+                };
+                self.arguments(block, function)?;
+                (Does::Call(place), gives)
+            }
+            "zonk_input" => {
+                let input = self.input(block)?;
+                (Does::Input(input.place), input.kind)
+            }
             "zonk_math" => {
                 let math = match choice(block, "OP")? {
                     "plus" => Math::Plus,

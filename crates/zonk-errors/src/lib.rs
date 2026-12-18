@@ -192,6 +192,66 @@ pub enum ZonkError {
         /// The most letters a string can have.
         most: usize,
     },
+    /// A block uses a function that the project doesn't have.
+    #[error("unknown_function")]
+    UnknownFunction,
+    /// A function is used, but nothing is built under its function block.
+    #[error("function_has_no_blocks function={function:?}")]
+    FunctionHasNoBlocks {
+        /// The function's name.
+        function: String,
+    },
+    /// Two function blocks make the same function.
+    #[error("function_twice function={function:?}")]
+    FunctionTwice {
+        /// The function's name.
+        function: String,
+    },
+    /// A function that gives nothing back, used in a space.
+    #[error("gives_nothing function={function:?}")]
+    GivesNothing {
+        /// The function's name.
+        function: String,
+    },
+    /// An input's block outside its own function.
+    #[error("input_outside input={input:?} function={function:?}")]
+    InputOutside {
+        /// The input's name.
+        input: String,
+        /// The function it belongs to.
+        function: String,
+    },
+    /// A return block that isn't inside a function.
+    #[error("return_outside")]
+    ReturnOutside,
+    /// A function that should give something back can reach its end without a return.
+    #[error("missing_return function={function:?} kind={kind}")]
+    MissingReturn {
+        /// The function's name.
+        function: String,
+        /// The type it gives back.
+        kind: String,
+    },
+    /// A return without a value, in a function that gives one back.
+    #[error("return_needs_value function={function:?} kind={kind}")]
+    ReturnNeedsValue {
+        /// The function's name.
+        function: String,
+        /// The type it gives back.
+        kind: String,
+    },
+    /// A return with a value, in a function that gives nothing back.
+    #[error("return_has_value function={function:?}")]
+    ReturnHasValue {
+        /// The function's name.
+        function: String,
+    },
+    /// Functions running inside each other, deeper than Zonk allows.
+    #[error("too_deep most={most}")]
+    TooDeep {
+        /// The most functions that can run inside each other.
+        most: usize,
+    },
     /// No project has this ID.
     #[error("project_missing")]
     ProjectMissing,
@@ -458,6 +518,37 @@ impl ZonkError {
             Self::StringTooLong { most } => format!(
                 "That string would be longer than {most} letters, which is too long for me. Make it shorter."
             ),
+            Self::UnknownFunction => {
+                "This block uses a function this project doesn't have. Delete the block, or make the function again."
+                    .into()
+            }
+            Self::FunctionHasNoBlocks { function } => format!(
+                "{function} has no function block. Drag it out of the Functions drawer and build under it."
+            ),
+            Self::FunctionTwice { function } => {
+                format!("There are two function blocks for {function}. Delete one of them.")
+            }
+            Self::GivesNothing { function } => {
+                format!("{function} gives nothing back, so it can't go in a space. Put it in a stack.")
+            }
+            Self::InputOutside { input, function } => format!(
+                "{input} is an input of {function}, so it only works inside {function}'s blocks."
+            ),
+            Self::ReturnOutside => {
+                "return only works inside a function. Move it under a function block.".into()
+            }
+            Self::MissingReturn { function, kind } => format!(
+                "{function} can reach its end without a return. Put a return with a {kind} at its end."
+            ),
+            Self::ReturnNeedsValue { function, kind } => format!(
+                "{function} gives back a {kind}. Use the return block that has a space for it."
+            ),
+            Self::ReturnHasValue { function } => format!(
+                "{function} gives nothing back. Use the return block without a space."
+            ),
+            Self::TooDeep { most } => format!(
+                "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
+            ),
             Self::ProjectMissing => "I can't find this project. It may have been deleted.".into(),
             Self::CheckpointMissing => {
                 "That checkpoint is gone, because newer ones took its place. Pick another one."
@@ -643,6 +734,33 @@ mod tests {
                 text: "twenty letters long…".into(),
             },
             ZonkError::StringTooLong { most: 10_000 },
+            ZonkError::UnknownFunction,
+            ZonkError::FunctionHasNoBlocks {
+                function: "blink the light slowly".into(),
+            },
+            ZonkError::FunctionTwice {
+                function: "blink the light slowly".into(),
+            },
+            ZonkError::GivesNothing {
+                function: "blink the light slowly".into(),
+            },
+            ZonkError::InputOutside {
+                input: "times".into(),
+                function: "blink the light".into(),
+            },
+            ZonkError::ReturnOutside,
+            ZonkError::MissingReturn {
+                function: "average of two numbers".into(),
+                kind: "boolean".into(),
+            },
+            ZonkError::ReturnNeedsValue {
+                function: "average of two numbers".into(),
+                kind: "boolean".into(),
+            },
+            ZonkError::ReturnHasValue {
+                function: "blink the light slowly".into(),
+            },
+            ZonkError::TooDeep { most: 100 },
             ZonkError::ProjectMissing,
             ZonkError::CheckpointMissing,
             ZonkError::NameTaken {

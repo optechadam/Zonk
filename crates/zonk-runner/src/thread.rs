@@ -143,6 +143,8 @@ impl<D: Devices> Job<D> {
                         match ask {
                             Ask::Pause => self.run.pause(),
                             Ask::Step => self.run.step(),
+                            Ask::StepOver => self.run.step_over(),
+                            Ask::StepOut => self.run.step_out(),
                             Ask::KeepGoing => self.run.keep_going(),
                             Ask::Breakpoints(blocks) => self.run.set_breakpoints(blocks),
                             Ask::Slow(gap) => self.run.set_slow(gap),

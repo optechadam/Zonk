@@ -69,10 +69,12 @@ pub struct Inside {
     pub timer: Duration,
     /// In slow motion, how long each stack waits before each block.
     pub slow: Option<Duration>,
+    /// Whether the stack that does the next block is inside a function.
+    pub can_step_out: bool,
 }
 
 /// One stack, as a debugger shows it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Stack {
     /// Its event block.
     pub top: String,
@@ -80,6 +82,19 @@ pub struct Stack {
     pub doing: Doing,
     /// The block it is on, if it is running.
     pub block: Option<String>,
+    /// The functions it is in, the innermost first: its call stack.
+    pub calls: Vec<Call>,
+}
+
+/// A function that a stack is in, as a debugger shows it: one frame of the call stack.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    /// The function's name.
+    pub function: String,
+    /// The block that used it.
+    pub block: String,
+    /// Each input's name, and the value of the function's own copy.
+    pub inputs: Vec<(String, Value)>,
 }
 
 /// What a stack is doing.
@@ -184,15 +199,45 @@ impl Run {
         }
     }
 
+    /// Does one block, running any function it uses whole, then pauses again. Like
+    /// [`Run::step`] for a block that uses no function.
+    pub fn step_over(&mut self) {
+        self.go_over(false);
+    }
+
+    /// Runs to the end of the function the next block is in, and pauses after the block that
+    /// used it. Like [`Run::step_over`] outside a function.
+    pub fn step_out(&mut self) {
+        self.go_over(true);
+    }
+
+    fn go_over(&mut self, out: bool) {
+        if !self.world.stepping {
+            self.world.stepping = true;
+            return;
+        }
+        self.world.renew_limits();
+        if let Some(place) = self.next_to_step()
+            && let Some(script) = self.scripts.get_mut(place)
+        {
+            script.go_over(out);
+            self.step_turn = place;
+        }
+    }
+
     /// Pauses every stack before its next block. Does nothing if it is paused already.
     pub fn pause(&mut self) {
         self.world.stepping = true;
+        for script in &mut self.scripts {
+            script.stop_going_over();
+        }
     }
 
     /// Stops going step by step. It pauses again at the next breakpoint.
     pub fn keep_going(&mut self) {
         self.world.stepping = false;
         for script in &mut self.scripts {
+            script.stop_going_over();
             if script.waiting == Waiting::Step {
                 // Not the breakpoint it is paused at, but the next one.
                 script.go_on();
@@ -248,10 +293,16 @@ impl Run {
                 } else {
                     run.running.then(|| run.block(&self.program)).flatten()
                 };
+                let calls = if run.running {
+                    run.calls(&self.program)
+                } else {
+                    Vec::new()
+                };
                 Stack {
                     top: script.block.clone(),
                     doing,
                     block,
+                    calls,
                 }
             })
             .collect();
@@ -263,6 +314,7 @@ impl Run {
             stacks,
             timer,
             slow: self.world.slow,
+            can_step_out: self.can_step_out(),
         }
     }
 
@@ -277,6 +329,14 @@ impl Run {
     pub fn next_block(&self) -> Option<String> {
         let script = self.scripts.get(self.next_to_step()?)?;
         script.pause_at(&self.program).cloned()
+    }
+
+    /// Whether the stack that does the next block is inside a function, so Step out can leave it.
+    #[must_use]
+    pub fn can_step_out(&self) -> bool {
+        self.next_to_step()
+            .and_then(|place| self.scripts.get(place))
+            .is_some_and(ScriptRun::in_function)
     }
 
     /// The script that does the next block. One script keeps its turn until it waits or ends a
@@ -321,6 +381,15 @@ impl Run {
         let mut busy: BTreeSet<String> = waiting
             .filter_map(|script| script.block(&self.program))
             .collect();
+        // A block that used a function is busy until the function ends.
+        for script in self.scripts.iter().filter(|script| script.running) {
+            busy.extend(
+                script
+                    .calls(&self.program)
+                    .into_iter()
+                    .map(|call| call.block),
+            );
+        }
         for (step, taken) in self.program.steps.iter().zip(&mut self.world.taken) {
             if std::mem::take(taken) && !busy.contains(&step.block) {
                 busy.insert(step.block.clone());

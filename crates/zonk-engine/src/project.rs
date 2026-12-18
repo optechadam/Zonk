@@ -26,6 +26,8 @@ pub struct Project {
     pub variables: Vec<Variable>,
     /// The tunes the project has.
     pub tunes: Vec<Tune>,
+    /// The functions the project has.
+    pub functions: Vec<Function>,
 }
 
 /// One block.
@@ -67,6 +69,56 @@ pub struct Variable {
     pub name: String,
     /// What it holds. Variables saved before types are numbers.
     pub kind: Type,
+}
+
+/// A function: its name, its inputs, and what it gives back.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Function {
+    /// The ID that blocks use.
+    pub id: String,
+    /// The name the kid chose.
+    pub name: String,
+    /// Its inputs, in the order they go in.
+    #[serde(default)]
+    pub inputs: Vec<Input>,
+    /// The type it gives back, or `None` for nothing.
+    #[serde(default, deserialize_with = "gives")]
+    pub gives: Option<Type>,
+}
+
+/// One of a function's inputs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Input {
+    /// The ID that blocks use.
+    pub id: String,
+    /// The name the kid chose.
+    pub name: String,
+    /// Its type.
+    #[serde(rename = "type", deserialize_with = "value_type")]
+    pub kind: Type,
+}
+
+/// A type, by the name that Blockly's checks use.
+fn checked_type(name: &str) -> Option<Type> {
+    match name {
+        "Number" => Some(Type::Number),
+        "String" => Some(Type::String),
+        "Boolean" => Some(Type::Boolean),
+        _ => None,
+    }
+}
+
+fn value_type<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Type, D::Error> {
+    let name = String::deserialize(saved)?;
+    checked_type(&name).ok_or_else(|| D::Error::custom(format!("input type {name:?}")))
+}
+
+fn gives<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Option<Type>, D::Error> {
+    Option::<String>::deserialize(saved)?
+        .map(|name| {
+            checked_type(&name).ok_or_else(|| D::Error::custom(format!("function type {name:?}")))
+        })
+        .transpose()
 }
 
 /// What Blockly keeps in its list of variables. Broadcast messages are kept there too.
@@ -156,6 +208,8 @@ struct SavedWorkspace {
     variables: Vec<SavedVariable>,
     #[serde(rename = "zonk_tunes")]
     tunes: Vec<Tune>,
+    #[serde(rename = "zonk_functions")]
+    functions: Vec<Function>,
 }
 
 #[derive(Deserialize, Default)]
@@ -236,6 +290,7 @@ fn read_blocks(text: &str) -> Result<Project, ZonkError> {
             .filter_map(SavedVariable::variable)
             .collect(),
         tunes: saved.tunes,
+        functions: saved.functions,
         ..Project::default()
     };
     let mut real_blocks = 0;
@@ -369,6 +424,52 @@ mod tests {
         assert_eq!(value.fields["NUM"], Field::Number(2.5));
         assert_eq!(project.variables[0].name, "score");
         assert_eq!(project.blocks.len(), 3, "the covered shadow is left out");
+    }
+
+    #[test]
+    fn functions_keep_their_inputs_and_what_they_give_back() {
+        let project = Project::read(
+            r#"{"zonk_functions":[
+                {"id":"f1","name":"average","inputs":[{"id":"a","name":"first","type":"Number"},
+                    {"id":"b","name":"second","type":"String"}],"gives":"Boolean"},
+                {"id":"f2","name":"blink","gives":null},
+                {"id":"f3","name":"beep"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            project.functions[0],
+            Function {
+                id: "f1".into(),
+                name: "average".into(),
+                inputs: vec![
+                    Input {
+                        id: "a".into(),
+                        name: "first".into(),
+                        kind: Type::Number
+                    },
+                    Input {
+                        id: "b".into(),
+                        name: "second".into(),
+                        kind: Type::String
+                    },
+                ],
+                gives: Some(Type::Boolean),
+            }
+        );
+        for nothing in &project.functions[1..] {
+            assert_eq!((nothing.inputs.len(), nothing.gives), (0, None));
+        }
+        let detail = unreadable_detail(
+            r#"{"zonk_functions":[{"id":"f","name":"x","inputs":[{"id":"a","name":"a","type":"List"}]}]}"#,
+        );
+        assert!(detail.contains("input type \"List\""), "{detail}");
+        let detail = unreadable_detail(
+            r#"{"zonk_functions":[{"id":"f","name":"x","inputs":[{"id":"a","name":"a","type":""}]}]}"#,
+        );
+        assert!(detail.contains("input type \"\""), "{detail}");
+        let detail =
+            unreadable_detail(r#"{"zonk_functions":[{"id":"f","name":"x","gives":"message"}]}"#);
+        assert!(detail.contains("function type \"message\""), "{detail}");
     }
 
     #[test]

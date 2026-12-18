@@ -6,7 +6,7 @@ use std::{
 use zonk_board::{Board, MemoryBoard, Sockets};
 
 use super::*;
-use crate::live::{DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
+use crate::live::{CallNow, DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
 
 const FOREVER: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
     {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
@@ -67,6 +67,20 @@ impl Bench {
     }
 
     /// Waits until a project is seen to be a certain way.
+    fn start_stepping(&self, project: &str, workspace: &str) -> RunId {
+        self.runner
+            .start(Request {
+                project,
+                name: "Project",
+                workspace,
+                by: StartedBy::Step,
+                seed: 1,
+                breakpoints: &BTreeSet::new(),
+                slow: None,
+            })
+            .unwrap()
+    }
+
     fn wait_for(&self, project: &str, wanted: impl Fn(&Live) -> bool) -> Live {
         let began = Instant::now();
         loop {
@@ -409,6 +423,72 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
     bench.runner.set_breakpoints(run, BTreeSet::new());
     let first = bench.events.try_iter().next().unwrap();
     assert_eq!(first.text, "Started, one step at a time.");
+}
+
+#[test]
+fn step_over_and_step_out_run_functions_whole_and_pages_see_the_call_stack() {
+    let bench = bench();
+    // when started: blink times 2, then turn the light on. blink: wait, then log its input.
+    let workspace = r#"{"zonk_functions":[{"id":"f","name":"blink",
+            "inputs":[{"id":"t","name":"times","type":"Number"}],"gives":null}],
+        "blocks":{"blocks":[
+        {"type":"zonk_when_started","id":"top","next":{"block":
+            {"type":"zonk_call","id":"call","fields":{"FUNCTION":"f"},"inputs":{"IN_t":{"shadow":
+                {"type":"zonk_number","id":"n","fields":{"NUM":2}}}},"next":{"block":
+            {"type":"mod:led_button:set_light","id":"light","fields":{"SOCKET":"D16","STATE":"on"}}}}}},
+        {"type":"zonk_function","id":"def","fields":{"FUNCTION":"f"},"next":{"block":
+            {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
+                {"type":"zonk_number","id":"s","fields":{"NUM":0}}}},"next":{"block":
+            {"type":"zonk_log","id":"log","inputs":{"TEXT":{"block":
+                {"type":"zonk_input","id":"input","fields":{"INPUT":"t"}}}}}}}}}]}}"#;
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace,
+            by: StartedBy::Step,
+            seed: 1,
+            breakpoints: &BTreeSet::new(),
+            slow: None,
+        })
+        .unwrap();
+    let next = |block: &'static str| move |live: &Live| next_block(live) == Some(block);
+    let live = bench.wait_for("a", next("call"));
+    assert!(!live.inside.unwrap().can_step_out);
+    // Step goes in, and the page sees the function and its input.
+    bench.runner.step(run);
+    let live = bench.wait_for("a", next("wait"));
+    let inside = live.inside.unwrap();
+    assert!(inside.can_step_out);
+    assert_eq!(
+        inside.stacks[0].calls,
+        [CallNow {
+            function: "blink".into(),
+            block: "call".into(),
+            inputs: vec![VariableNow {
+                name: "times".into(),
+                value: ValueNow::Number(2.0)
+            }],
+        }]
+    );
+    // Step out runs the rest of it.
+    bench.runner.step_out(run);
+    let live = bench.wait_for("a", next("light"));
+    assert!(live.inside.unwrap().stacks[0].calls.is_empty());
+    bench.runner.stop(run, StoppedBy::Stop);
+    bench.wait_for("a", |live| live.phase == Phase::Stopped);
+    // Step over runs it whole.
+    let run = bench.start_stepping("a", workspace);
+    bench.wait_for("a", next("call"));
+    bench.runner.step_over(run);
+    bench.wait_for("a", next("light"));
+    assert!(!bench.board.told().contains(&"D16 on".to_owned()));
+    bench.runner.stop(run, StoppedBy::Stop);
+    // An old page can't do anything to a run that has ended.
+    bench.wait_for("a", |live| live.phase == Phase::Stopped);
+    bench.runner.step_over(run);
+    bench.runner.step_out(run);
 }
 
 fn next_block(live: &Live) -> Option<&str> {
