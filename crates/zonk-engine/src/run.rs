@@ -831,6 +831,24 @@ mod tests {
         assert_eq!(bench.lines(), ["1", "2"]);
     }
 
+    #[test]
+    fn a_project_with_messages_in_its_variable_list_runs() {
+        // As Blockly saves it: the message "go" is kept beside the variable.
+        let stacks = project(&[
+            when_started(&[broadcast("go")]),
+            when_received("go", &[change("n", 1.0), log_value(&variable("n"))]),
+        ]);
+        let text = stacks.replacen(
+            '{',
+            r#"{"variables":[{"name":"go","id":"go","type":"message"},{"name":"num","id":"n","type":"Number"}],"#,
+            1,
+        );
+        let mut bench = Bench::from_text(&text);
+        bench.until(1_000);
+        assert_eq!(bench.lines(), ["1"]);
+        assert_eq!(bench.problems(), Vec::<String>::new());
+    }
+
     /// A string block.
     fn text(id: &str, words: &str) -> String {
         block("zonk_text", id, &format!(r#""TEXT":"{words}""#), "")
