@@ -82,7 +82,7 @@ impl Run {
                 .map(|_| ScriptRun::default())
                 .collect(),
             sensors,
-            world: World::new(program.variables, program.steps.len(), seed),
+            world: World::new(program.variables.clone(), program.steps.len(), seed),
             program: Arc::new(program),
             turn: 0,
             began: false,
@@ -768,14 +768,193 @@ mod tests {
         assert_eq!(bench.lines(), ["1", "2"]);
     }
 
-    #[test]
-    fn a_variable_holds_anything_and_adding_treats_words_as_zero() {
-        let word = block("zonk_text", "t", r#""TEXT":"cat""#, "");
-        let value = || log_value(&variable("n"));
-        assert_eq!(
-            written(&[set("n", &word), value(), change("n", 2.0), value()]),
-            ["cat", "2"]
+    /// A string block.
+    fn text(id: &str, words: &str) -> String {
+        block("zonk_text", id, &format!(r#""TEXT":"{words}""#), "")
+    }
+
+    /// A block with its slots filled by other blocks.
+    fn with(kind: &str, id: &str, fields: &str, slots: &[(&str, &str)]) -> String {
+        let slots: Vec<_> = slots
+            .iter()
+            .map(|(name, inside)| slot(name, inside))
+            .collect();
+        block(kind, id, fields, &slots.join(","))
+    }
+
+    /// A number block.
+    fn num(value: f64) -> String {
+        block("zonk_number", "n", &format!(r#""NUM":{value}"#), "")
+    }
+
+    /// A started stack in a project with these variables and their types.
+    fn with_variables(variables: &[(&str, &str)], blocks: &[String]) -> Bench {
+        let variables: Vec<_> = variables
+            .iter()
+            .map(|(id, kind)| format!(r#"{{"id":"{id}","name":"{id}","type":"{kind}"}}"#))
+            .collect();
+        let text = project(&[when_started(blocks)]).replacen(
+            '{',
+            &format!(r#"{{"variables":[{}],"#, variables.join(",")),
+            1,
         );
+        Bench::from_text(&text)
+    }
+
+    #[test]
+    fn each_variable_starts_with_the_value_of_its_type() {
+        let mut bench = with_variables(
+            &[
+                ("n", "Number"),
+                ("s", "String"),
+                ("b", "Boolean"),
+                ("old", ""),
+            ],
+            &[
+                log_value(&variable("n")),
+                log_value(&variable("s")),
+                log_value(&variable("b")),
+                log_value(&variable("old")),
+            ],
+        );
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.lines(), ["0", "", "false", "0"]);
+    }
+
+    #[test]
+    fn a_variable_keeps_what_is_put_in_it() {
+        let mut bench = with_variables(
+            &[("n", "Number"), ("s", "String")],
+            &[
+                set("s", &text("t", "cat")),
+                log_value(&variable("s")),
+                change("n", 2.0),
+                change("n", 0.5),
+                log_value(&variable("n")),
+            ],
+        );
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.problems(), Vec::<String>::new());
+        assert_eq!(bench.lines(), ["cat", "2.5"]);
+    }
+
+    #[test]
+    fn strings_join_repeat_and_compare_exactly() {
+        let same = |left: &str, right: &str| {
+            with(
+                "zonk_compare",
+                "c",
+                r#""OP":"equal""#,
+                &[("A", left), ("B", right)],
+            )
+        };
+        let lowercase = with("zonk_lowercase", "l", "", &[("TEXT", &text("t", "Yes"))]);
+        assert_eq!(
+            written(&[
+                log_value(&with(
+                    "zonk_join",
+                    "j",
+                    "",
+                    &[("A", &text("a", "ice")), ("B", &text("b", "cream"))]
+                )),
+                log_value(&with(
+                    "zonk_string_times",
+                    "x",
+                    "",
+                    &[("TEXT", &text("t", "ha")), ("TIMES", &num(3.0))]
+                )),
+                log_value(&same(&text("a", "Yes"), &text("b", "yes"))),
+                log_value(&same(&lowercase, &text("b", "yes"))),
+                log_value(&with(
+                    "zonk_contains",
+                    "c",
+                    "",
+                    &[
+                        ("TEXT", &text("t", "butterfly")),
+                        ("PART", &text("p", "fly"))
+                    ]
+                )),
+                log_value(&with(
+                    "zonk_length",
+                    "l",
+                    "",
+                    &[("TEXT", &text("t", "héllo"))]
+                )),
+                log_value(&two("zonk_compare", "not_equal", 1.0, 2.0)),
+                log_value(&with(
+                    "zonk_compare",
+                    "c",
+                    r#""OP":"less""#,
+                    &[("A", &text("a", "apple")), ("B", &text("b", "banana"))]
+                )),
+            ]),
+            [
+                "icecream", "hahaha", "false", "true", "true", "5", "true", "true"
+            ]
+        );
+    }
+
+    #[test]
+    fn blocks_turn_one_type_into_another() {
+        let sum = with(
+            "zonk_math",
+            "s",
+            r#""OP":"plus""#,
+            &[("A", &num(0.1)), ("B", &num(0.2))],
+        );
+        let as_number = with("zonk_as_number", "a", "", &[("TEXT", &text("t", " 42 "))]);
+        let yes = block("zonk_boolean", "y", r#""BOOL":"true""#, "");
+        assert_eq!(
+            written(&[
+                log_value(&with(
+                    "zonk_math",
+                    "m",
+                    r#""OP":"plus""#,
+                    &[("A", &as_number), ("B", &num(1.0))]
+                )),
+                log_value(&with(
+                    "zonk_is_number",
+                    "i",
+                    "",
+                    &[("TEXT", &text("t", "4x"))]
+                )),
+                log_value(&with("zonk_number_as_string", "w", "", &[("NUMBER", &sum)])),
+                log_value(&with(
+                    "zonk_format",
+                    "f",
+                    "",
+                    &[("NUMBER", &num(2.675)), ("PLACES", &num(2.0))]
+                )),
+                log_value(&with("zonk_boolean_as_string", "b", "", &[("VALUE", &yes)])),
+            ]),
+            ["43", "false", "0.30000000000000004", "2.68", "true"]
+        );
+    }
+
+    #[test]
+    fn a_string_that_isnt_a_number_stops_only_that_script() {
+        let as_number = with("zonk_as_number", "a", "", &[("TEXT", &text("t", "4x"))]);
+        let mut bench = Bench::new(&[
+            when_started(&[log_value(&as_number), log("never")]),
+            when_started(&[wait(0.1), log("still going")]),
+        ]);
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.problems(), ["0 a not_a_number"]);
+        assert_eq!(bench.lines(), ["still going"]);
+    }
+
+    #[test]
+    fn a_string_too_long_to_hold_stops_the_script() {
+        let huge = with(
+            "zonk_string_times",
+            "x",
+            "",
+            &[("TEXT", &text("t", "ha")), ("TIMES", &num(1e9))],
+        );
+        let mut bench = Bench::new(&[when_started(&[log_value(&huge), log("never")])]);
+        assert_eq!(bench.until(1_000), Next::Finished);
+        assert_eq!(bench.problems(), ["0 x string_too_long"]);
+        assert_eq!(bench.lines(), Vec::<&str>::new());
     }
 
     #[test]

@@ -19,8 +19,8 @@ pub struct Program {
     pub(crate) scripts: Vec<Script>,
     /// Everything plugged in that the project uses.
     pub devices: Vec<Device>,
-    /// How many variables there are.
-    pub(crate) variables: usize,
+    /// What each variable holds when the project starts.
+    pub(crate) variables: Vec<Value>,
     pub(crate) tunes: Vec<Vec<TuneNote>>,
     pub(crate) morse: Vec<Vec<MorseStep>>,
 }
@@ -101,6 +101,24 @@ pub(crate) enum Does {
     Or,
     /// Takes a value and leaves the opposite.
     Not,
+    /// Takes two strings and leaves them joined.
+    Join,
+    /// Takes a string and a number, and leaves the string that many times.
+    RepeatString,
+    /// Takes two strings and leaves whether the second is in the first.
+    Contains,
+    /// Takes a string and leaves how many letters it has.
+    Length,
+    /// Takes a string and leaves it with no capitals.
+    Lowercase,
+    /// Takes a string and leaves the number written in it.
+    ToNumber,
+    /// Takes a string and leaves whether it is a number.
+    IsNumber,
+    /// Takes a value and leaves it written as a string.
+    Written,
+    /// Takes a number and how many decimal places, and leaves a string.
+    Format,
     /// Takes a value.
     SetVariable(usize),
     /// Takes a number to add.
@@ -175,6 +193,7 @@ pub(crate) enum Math {
 pub(crate) enum Comparison {
     Less,
     Equal,
+    NotEqual,
     More,
 }
 

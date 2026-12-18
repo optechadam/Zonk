@@ -2,9 +2,11 @@
 
 use std::{collections::BTreeMap, thread};
 
-use serde::Deserialize;
+use serde::{Deserialize, de::Error as _};
 use serde_json::{Deserializer, Map, Value as Json};
 use zonk_errors::ZonkError;
+
+use crate::value::Type;
 
 const MOST_BYTES: usize = 1_000_000;
 const MOST_LEVELS: usize = 2_000;
@@ -56,13 +58,29 @@ pub enum Field {
     Empty,
 }
 
-/// A variable's name, and the ID that stays the same when it is renamed.
+/// A variable's name, its type, and the ID that stays the same when it is renamed.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Variable {
     /// The ID that blocks use.
     pub id: String,
     /// The name the kid chose.
     pub name: String,
+    /// What it holds. Variables saved before types are numbers.
+    #[serde(
+        rename = "type",
+        default = "number",
+        deserialize_with = "variable_type"
+    )]
+    pub kind: Type,
+}
+
+const fn number() -> Type {
+    Type::Number
+}
+
+fn variable_type<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Type, D::Error> {
+    let name = String::deserialize(saved)?;
+    Type::of_variable(&name).ok_or_else(|| D::Error::custom(format!("variable type {name:?}")))
 }
 
 /// A tune, written as notes such as `E4:1 R:0.5`.
@@ -314,6 +332,35 @@ mod tests {
         assert_eq!(value.fields["NUM"], Field::Number(2.5));
         assert_eq!(project.variables[0].name, "score");
         assert_eq!(project.blocks.len(), 3, "the covered shadow is left out");
+    }
+
+    #[test]
+    fn each_variable_has_a_type_and_old_ones_are_numbers() {
+        let project = Project::read(
+            r#"{"variables":[{"name":"old","id":"a"},{"name":"blank","id":"b","type":""},
+                {"name":"num","id":"c","type":"Number"},{"name":"str","id":"d","type":"String"},
+                {"name":"bool","id":"e","type":"Boolean"}]}"#,
+        )
+        .unwrap();
+        let kinds: Vec<_> = project
+            .variables
+            .iter()
+            .map(|variable| variable.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Type::Number,
+                Type::Number,
+                Type::Number,
+                Type::String,
+                Type::Boolean
+            ]
+        );
+        let detail = unreadable_detail(r#"{"variables":[{"name":"x","id":"a","type":"List"}]}"#);
+        assert!(detail.contains("variable type \"List\""), "{detail}");
+        let detail = unreadable_detail(r#"{"variables":[{"name":"x","id":"a","type":7}]}"#);
+        assert!(detail.contains("integer"), "{detail}");
     }
 
     #[test]

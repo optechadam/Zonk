@@ -10,7 +10,7 @@ use crate::{
         Comparison, Device, DeviceId, Does, Event, Math, Problem, Program, Script, Step, Stop, Unit,
     },
     project::{Block, Field, Project, with_room},
-    value::Value,
+    value::{Type, Value},
 };
 
 const FURTHEST_CM: f64 = 350.0;
@@ -78,6 +78,8 @@ struct Compiler<'a> {
     catalog: &'a Catalog,
     program: Program,
     variables: BTreeMap<String, usize>,
+    /// The type of each variable, in the order of their numbers.
+    variable_kinds: Vec<Type>,
     messages: BTreeMap<String, usize>,
     tunes: BTreeMap<String, usize>,
     /// The module on each socket: its ID and name.
@@ -91,6 +93,7 @@ impl<'a> Compiler<'a> {
             catalog,
             program: Program::default(),
             variables: BTreeMap::new(),
+            variable_kinds: Vec::new(),
             messages: BTreeMap::new(),
             tunes: BTreeMap::new(),
             sockets: BTreeMap::new(),
@@ -120,7 +123,11 @@ impl<'a> Compiler<'a> {
         if !self.program.scripts.iter().any(can_start) {
             return Err(ZonkError::NothingToStart.into());
         }
-        self.program.variables = self.variables.len();
+        self.program.variables = self
+            .variable_kinds
+            .iter()
+            .map(|&kind| Value::starting(kind))
+            .collect();
         Ok(self.program)
     }
 
@@ -152,7 +159,7 @@ impl<'a> Compiler<'a> {
 
     fn statement(&mut self, block: &'a Block) -> Outcome {
         match block.kind.as_str() {
-            "zonk_wait" => self.with_value(block, "SECONDS", Does::Wait),
+            "zonk_wait" => self.with_number(block, "SECONDS", Does::Wait),
             "zonk_wait_until" => {
                 let look = self.here();
                 self.condition(block)?;
@@ -164,7 +171,7 @@ impl<'a> Compiler<'a> {
                 Ok(())
             }
             "zonk_repeat" => {
-                self.value(block, "TIMES")?;
+                self.value(block, "TIMES", Type::Number)?;
                 let start = self.step(block, Does::Repeat(0));
                 let body = self.here();
                 self.inside(block, "DO")?;
@@ -222,20 +229,35 @@ impl<'a> Compiler<'a> {
                 Ok(())
             }
             "variables_set" => {
-                let variable = self.variable(block)?;
-                self.with_value(block, "VALUE", Does::SetVariable(variable))
+                let (variable, kind) = self.variable(block)?;
+                self.value(block, "VALUE", kind)?;
+                self.step(block, Does::SetVariable(variable));
+                Ok(())
             }
             "math_change" => {
-                let variable = self.variable(block)?;
-                self.with_value(block, "DELTA", Does::ChangeVariable(variable))
+                let (variable, kind) = self.variable(block)?;
+                if kind != Type::Number {
+                    let id = named(block, "VAR")?;
+                    let saved = self.project.variables.iter().find(|saved| saved.id == id);
+                    let error = ZonkError::ChangeNotNumber {
+                        variable: saved.map_or(id, |saved| &saved.name).to_owned(),
+                        kind: kind.name().into(),
+                    };
+                    return Err(at(block, error));
+                }
+                self.with_number(block, "DELTA", Does::ChangeVariable(variable))
             }
-            "zonk_log" => self.with_value(block, "TEXT", Does::Log),
+            "zonk_log" => {
+                self.any_value(block, "TEXT")?;
+                self.step(block, Does::Log);
+                Ok(())
+            }
             "zonk_reset_timer" => {
                 self.step(block, Does::ResetTimer);
                 Ok(())
             }
-            "zonk_set_tempo" => self.with_value(block, "TEMPO", Does::SetTempo),
-            "zonk_set_morse_dot" => self.with_value(block, "SECONDS", Does::SetMorseDot),
+            "zonk_set_tempo" => self.with_number(block, "TEMPO", Does::SetTempo),
+            "zonk_set_morse_dot" => self.with_number(block, "SECONDS", Does::SetMorseDot),
             _ => self.module_statement(block),
         }
     }
@@ -264,9 +286,9 @@ impl<'a> Compiler<'a> {
             Action::PlayNote => {
                 let name = choice(block, "NOTE")?;
                 let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
-                return self.with_value(block, "SECONDS", Does::PlayNote(device, hz));
+                return self.with_number(block, "SECONDS", Does::PlayNote(device, hz));
             }
-            Action::StartTone => return self.with_value(block, "HZ", Does::StartTone(device)),
+            Action::StartTone => return self.with_number(block, "HZ", Does::StartTone(device)),
             Action::StopTone => Does::StopTone(device),
             Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
             Action::IsOn | Action::TurnedOn | Action::Distance | Action::CloserThan => {
@@ -277,15 +299,33 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// Adds the steps that leave the value of a block in a slot.
-    fn expression(&mut self, block: &'a Block) -> Outcome {
-        let does = match block.kind.as_str() {
-            "zonk_number" => Does::Give(Value::number(number_field(block, "NUM")?)),
-            "zonk_text" => Does::Give(Value::Text(
-                choice(block, "TEXT")?.chars().take(LONGEST_TEXT).collect(),
-            )),
-            "variables_get" => Does::Variable(self.variable(block)?),
-            "zonk_timer" => Does::Timer,
+    /// Adds the steps that leave the value of a block in a slot, and returns its type.
+    fn expression(&mut self, block: &'a Block) -> Outcome<Type> {
+        use Type::{Boolean, Number, String};
+        let (does, gives) = match block.kind.as_str() {
+            "zonk_number" => (
+                Does::Give(Value::number(number_field(block, "NUM")?)),
+                Number,
+            ),
+            "zonk_text" => (
+                Does::Give(Value::String(
+                    choice(block, "TEXT")?.chars().take(LONGEST_TEXT).collect(),
+                )),
+                String,
+            ),
+            "zonk_boolean" => {
+                let boolean = match choice(block, "BOOL")? {
+                    "true" => true,
+                    "false" => false,
+                    other => return Err(unknown_choice(block, other)),
+                };
+                (Does::Give(Value::Boolean(boolean)), Boolean)
+            }
+            "variables_get" => {
+                let (variable, kind) = self.variable(block)?;
+                (Does::Variable(variable), kind)
+            }
+            "zonk_timer" => (Does::Timer, Number),
             "zonk_math" => {
                 let math = match choice(block, "OP")? {
                     "plus" => Math::Plus,
@@ -294,78 +334,153 @@ impl<'a> Compiler<'a> {
                     "divide" => Math::Divide,
                     other => return Err(unknown_choice(block, other)),
                 };
-                return self.with_two(block, ["A", "B"], Does::Math(math));
+                self.takes(block, &[("A", Number), ("B", Number)])?;
+                (Does::Math(math), Number)
             }
             "zonk_remainder" => {
-                return self.with_two(block, ["A", "B"], Does::Math(Math::Remainder));
+                self.takes(block, &[("A", Number), ("B", Number)])?;
+                (Does::Math(Math::Remainder), Number)
             }
             "zonk_random" => {
-                return self.with_two(block, ["FROM", "TO"], Does::Math(Math::Random));
+                self.takes(block, &[("FROM", Number), ("TO", Number)])?;
+                (Does::Math(Math::Random), Number)
             }
-            "zonk_round" => return self.with_value(block, "NUMBER", Does::Round),
+            "zonk_round" => {
+                self.takes(block, &[("NUMBER", Number)])?;
+                (Does::Round, Number)
+            }
             "zonk_compare" => {
                 let comparison = match choice(block, "OP")? {
                     "less" => Comparison::Less,
                     "equal" => Comparison::Equal,
+                    "not_equal" => Comparison::NotEqual,
                     "more" => Comparison::More,
                     other => return Err(unknown_choice(block, other)),
                 };
-                return self.with_two(block, ["A", "B"], Does::Compare(comparison));
+                let left = self.any_value(block, "A")?;
+                let in_order = matches!(comparison, Comparison::Less | Comparison::More);
+                if in_order && left == Boolean {
+                    return Err(at(block, ZonkError::CannotOrder));
+                }
+                self.value(block, "B", left)?;
+                (Does::Compare(comparison), Boolean)
             }
             "zonk_and" | "zonk_or" => {
                 self.truth(block, "A")?;
                 self.truth(block, "B")?;
-                if block.kind == "zonk_and" {
+                let does = if block.kind == "zonk_and" {
                     Does::And
                 } else {
                     Does::Or
-                }
+                };
+                (does, Boolean)
             }
             "zonk_not" => {
                 self.truth(block, "A")?;
-                Does::Not
+                (Does::Not, Boolean)
+            }
+            "zonk_join" => {
+                self.takes(block, &[("A", String), ("B", String)])?;
+                (Does::Join, String)
+            }
+            "zonk_string_times" => {
+                self.takes(block, &[("TEXT", String), ("TIMES", Number)])?;
+                (Does::RepeatString, String)
+            }
+            "zonk_contains" => {
+                self.takes(block, &[("TEXT", String), ("PART", String)])?;
+                (Does::Contains, Boolean)
+            }
+            "zonk_length" => {
+                self.takes(block, &[("TEXT", String)])?;
+                (Does::Length, Number)
+            }
+            "zonk_lowercase" => {
+                self.takes(block, &[("TEXT", String)])?;
+                (Does::Lowercase, String)
+            }
+            "zonk_as_number" => {
+                self.takes(block, &[("TEXT", String)])?;
+                (Does::ToNumber, Number)
+            }
+            "zonk_is_number" => {
+                self.takes(block, &[("TEXT", String)])?;
+                (Does::IsNumber, Boolean)
+            }
+            "zonk_number_as_string" => {
+                self.takes(block, &[("NUMBER", Number)])?;
+                (Does::Written, String)
+            }
+            "zonk_boolean_as_string" => {
+                self.takes(block, &[("VALUE", Boolean)])?;
+                (Does::Written, String)
+            }
+            "zonk_format" => {
+                self.takes(block, &[("NUMBER", Number), ("PLACES", Number)])?;
+                (Does::Format, String)
             }
             kind => match self.catalog.get(kind).map(|found| (found, found.action)) {
-                Some((found, Action::IsOn)) => Does::IsOn(self.device(block, found)?),
-                Some((found, Action::Distance)) => {
-                    Does::Distance(self.device(block, found)?, unit(block)?)
-                }
+                Some((found, Action::IsOn)) => (Does::IsOn(self.device(block, found)?), Boolean),
+                Some((found, Action::Distance)) => (
+                    Does::Distance(self.device(block, found)?, unit(block)?),
+                    Number,
+                ),
                 _ => return Err(unknown_block(block)),
             },
         };
         self.step(block, does);
-        Ok(())
+        Ok(gives)
     }
 
-    fn with_two(&mut self, block: &'a Block, slots: [&str; 2], does: Does) -> Outcome {
-        for slot in slots {
-            self.value(block, slot)?;
+    /// Fills slots that must each hold a value of a type.
+    fn takes(&mut self, block: &'a Block, slots: &[(&str, Type)]) -> Outcome {
+        for &(slot, wanted) in slots {
+            self.value(block, slot, wanted)?;
         }
+        Ok(())
+    }
+
+    fn with_number(&mut self, block: &'a Block, slot: &str, does: Does) -> Outcome {
+        self.value(block, slot, Type::Number)?;
         self.step(block, does);
         Ok(())
     }
 
-    fn with_value(&mut self, block: &'a Block, slot: &str, does: Does) -> Outcome {
-        self.value(block, slot)?;
-        self.step(block, does);
-        Ok(())
+    /// A slot that must hold a value of this type.
+    fn value(&mut self, block: &'a Block, slot: &str, wanted: Type) -> Outcome {
+        let inside = self.inside_slot(block, slot)?;
+        let found = self.expression(inside)?;
+        if found == wanted {
+            Ok(())
+        } else {
+            let error = ZonkError::WrongType {
+                needs: wanted.name().into(),
+                found: found.name().into(),
+            };
+            Err(at(inside, error))
+        }
     }
 
-    /// A slot that must be filled.
-    fn value(&mut self, block: &'a Block, slot: &str) -> Outcome {
+    /// A slot that must hold a value of any type. Returns the type.
+    fn any_value(&mut self, block: &'a Block, slot: &str) -> Outcome<Type> {
+        let inside = self.inside_slot(block, slot)?;
+        self.expression(inside)
+    }
+
+    fn inside_slot(&self, block: &'a Block, slot: &str) -> Outcome<&'a Block> {
         let inside = block
             .inputs
             .get(slot)
             .ok_or_else(|| at(block, ZonkError::EmptySlot))?;
-        self.expression(self.block(*inside)?)
+        self.block(*inside)
     }
 
-    /// A slot for something true or false. Empty counts as false, as in Scratch.
+    /// A slot for a boolean. Empty counts as false, as in Scratch.
     fn truth(&mut self, block: &'a Block, slot: &str) -> Outcome {
         if block.inputs.contains_key(slot) {
-            self.value(block, slot)
+            self.value(block, slot, Type::Boolean)
         } else {
-            self.step(block, Does::Give(Value::Truth(false)));
+            self.step(block, Does::Give(Value::Boolean(false)));
             Ok(())
         }
     }
@@ -418,8 +533,21 @@ impl<'a> Compiler<'a> {
             }))
     }
 
-    fn variable(&mut self, block: &Block) -> Outcome<usize> {
-        Ok(number_of(&mut self.variables, named(block, "VAR")?))
+    /// A variable's number and type. One the project doesn't list is a number, as before types.
+    fn variable(&mut self, block: &Block) -> Outcome<(usize, Type)> {
+        let id = named(block, "VAR")?;
+        let place = number_of(&mut self.variables, id);
+        if place == self.variable_kinds.len() {
+            let saved = self.project.variables.iter().find(|saved| saved.id == id);
+            let kind = saved.map_or(Type::Number, |saved| saved.kind);
+            self.variable_kinds.push(kind);
+        }
+        let kind = self
+            .variable_kinds
+            .get(place)
+            .copied()
+            .unwrap_or(Type::Number);
+        Ok((place, kind))
     }
 
     fn message(&mut self, block: &Block) -> Outcome<usize> {
@@ -533,7 +661,7 @@ fn unit(block: &Block) -> Outcome<Unit> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{block, catalog, number, project, with_next};
+    use crate::testing::{block, catalog, number, project, slot, with_next};
 
     fn read(stacks: &[String]) -> Outcome<Program> {
         Program::read(&project(stacks), &catalog())
@@ -584,7 +712,7 @@ mod tests {
 
     #[test]
     fn loops_and_choices_jump_to_the_right_steps() {
-        let no = Does::Give(Value::Truth(false));
+        let no = Does::Give(Value::Boolean(false));
         let body = format!(r#""DO":{{"block":{}}}"#, log("l"));
         let both = format!(r#"{body},"ELSE":{{"block":{}}}"#, log("m"));
         assert_eq!(
@@ -770,7 +898,7 @@ mod tests {
             )
         };
         let program = read(&[started(&[set("x"), set("y"), set("x")])]).unwrap();
-        assert_eq!(program.variables, 2);
+        assert_eq!(program.variables, [Value::Number(0.0), Value::Number(0.0)]);
         assert_eq!(program.steps[5].does, Does::SetVariable(0));
     }
 
@@ -840,10 +968,372 @@ mod tests {
         let inputs = format!(
             r#""TEXT":{{"shadow":{{"type":"zonk_text","id":"t","fields":{{"TEXT":"{text}"}}}}}}"#
         );
-        let cut = Value::Text("é".repeat(LONGEST_TEXT));
+        let cut = Value::String("é".repeat(LONGEST_TEXT));
         assert_eq!(
             steps(&[block("zonk_log", "l", "", &inputs)])[0],
             Does::Give(cut)
+        );
+    }
+
+    fn text(id: &str, words: &str) -> String {
+        block("zonk_text", id, &format!(r#""TEXT":"{words}""#), "")
+    }
+
+    fn boolean(id: &str, value: &str) -> String {
+        block("zonk_boolean", id, &format!(r#""BOOL":"{value}""#), "")
+    }
+
+    fn num(id: &str, value: f64) -> String {
+        block("zonk_number", id, &format!(r#""NUM":{value}"#), "")
+    }
+
+    fn with(kind: &str, id: &str, fields: &str, slots: &[(&str, &str)]) -> String {
+        let slots: Vec<_> = slots
+            .iter()
+            .map(|(name, inside)| slot(name, inside))
+            .collect();
+        block(kind, id, fields, &slots.join(","))
+    }
+
+    fn compare(op: &str, left: &str, right: &str) -> String {
+        with(
+            "zonk_compare",
+            "c",
+            &format!(r#""OP":"{op}""#),
+            &[("A", left), ("B", right)],
+        )
+    }
+
+    fn log_of(value: &str) -> String {
+        with("zonk_log", "l", "", &[("TEXT", value)])
+    }
+
+    fn wrong(needs: &str, found: &str) -> ZonkError {
+        ZonkError::WrongType {
+            needs: needs.into(),
+            found: found.into(),
+        }
+    }
+
+    /// Reads a started stack in a project with these variables and their types.
+    fn with_variables(variables: &str, blocks: &[String]) -> Outcome<Program> {
+        let text = project(&[started(blocks)]).replacen(
+            '{',
+            &format!(r#"{{"variables":[{variables}],"#),
+            1,
+        );
+        Program::read(&text, &catalog())
+    }
+
+    #[test]
+    fn each_block_gives_a_value_of_its_type() {
+        let string = text("t", "hi");
+        let number = num("n", 2.0);
+        let truth = boolean("b", "true");
+        let pressed = block("mod:led_button:is_pressed", "p", r#""SOCKET":"D16""#, "");
+        let distance = block(
+            "mod:ranger:distance",
+            "d",
+            r#""SOCKET":"D22","UNIT":"cm""#,
+            "",
+        );
+        for (value, does) in [
+            (
+                with("zonk_join", "j", "", &[("A", &string), ("B", &string)]),
+                Does::Join,
+            ),
+            (
+                with(
+                    "zonk_string_times",
+                    "x",
+                    "",
+                    &[("TEXT", &string), ("TIMES", &number)],
+                ),
+                Does::RepeatString,
+            ),
+            (
+                with(
+                    "zonk_contains",
+                    "c",
+                    "",
+                    &[("TEXT", &string), ("PART", &string)],
+                ),
+                Does::Contains,
+            ),
+            (
+                with("zonk_length", "l", "", &[("TEXT", &string)]),
+                Does::Length,
+            ),
+            (
+                with("zonk_lowercase", "l", "", &[("TEXT", &string)]),
+                Does::Lowercase,
+            ),
+            (
+                with("zonk_as_number", "a", "", &[("TEXT", &string)]),
+                Does::ToNumber,
+            ),
+            (
+                with("zonk_is_number", "i", "", &[("TEXT", &string)]),
+                Does::IsNumber,
+            ),
+            (
+                with("zonk_number_as_string", "w", "", &[("NUMBER", &number)]),
+                Does::Written,
+            ),
+            (
+                with("zonk_boolean_as_string", "w", "", &[("VALUE", &truth)]),
+                Does::Written,
+            ),
+            (
+                with(
+                    "zonk_format",
+                    "f",
+                    "",
+                    &[("NUMBER", &number), ("PLACES", &number)],
+                ),
+                Does::Format,
+            ),
+            (
+                compare("not_equal", &truth, &truth),
+                Does::Compare(Comparison::NotEqual),
+            ),
+            (
+                compare("equal", &string, &string),
+                Does::Compare(Comparison::Equal),
+            ),
+            (
+                compare("less", &string, &string),
+                Does::Compare(Comparison::Less),
+            ),
+            (truth.clone(), Does::Give(Value::Boolean(true))),
+            (boolean("f", "false"), Does::Give(Value::Boolean(false))),
+            (pressed.clone(), Does::IsOn(0)),
+            (distance, Does::Distance(0, Unit::Centimeters)),
+        ] {
+            let steps = steps(&[log_of(&value)]);
+            assert_eq!(steps[steps.len() - 3], does, "{value}");
+            assert_eq!(steps[steps.len() - 2], Does::Log);
+        }
+        assert!(
+            read(&[started(&[with(
+                "zonk_wait",
+                "w",
+                "",
+                &[("SECONDS", &number)]
+            )])])
+            .is_ok()
+        );
+        for (value, kind, id) in [
+            (string, "string", "t"),
+            (truth, "boolean", "b"),
+            (pressed, "boolean", "p"),
+        ] {
+            let inside = with("zonk_wait", "w", "", &[("SECONDS", &value)]);
+            assert_eq!(problem(inside), (wrong("number", kind), id.into()));
+        }
+    }
+
+    #[test]
+    fn a_block_of_the_wrong_type_is_a_mistake_on_that_block() {
+        let string = text("s", "4");
+        let number = num("n", 4.0);
+        for (body, needs, found, id) in [
+            (
+                with(
+                    "zonk_log",
+                    "l",
+                    "",
+                    &[(
+                        "TEXT",
+                        &with("zonk_length", "len", "", &[("TEXT", &number)]),
+                    )],
+                ),
+                "string",
+                "number",
+                "n",
+            ),
+            (
+                with("zonk_if", "i", "", &[("CONDITION", &number)]),
+                "boolean",
+                "number",
+                "n",
+            ),
+            (
+                with("zonk_repeat_until", "u", "", &[("CONDITION", &string)]),
+                "boolean",
+                "string",
+                "s",
+            ),
+            (
+                with("zonk_repeat", "r", "", &[("TIMES", &string)]),
+                "number",
+                "string",
+                "s",
+            ),
+            (
+                log_of(&with(
+                    "zonk_math",
+                    "m",
+                    r#""OP":"plus""#,
+                    &[("A", &number), ("B", &string)],
+                )),
+                "number",
+                "string",
+                "s",
+            ),
+            (
+                log_of(&with("zonk_not", "x", "", &[("A", &number)])),
+                "boolean",
+                "number",
+                "n",
+            ),
+            (
+                log_of(&compare("equal", &number, &string)),
+                "number",
+                "string",
+                "s",
+            ),
+            (
+                log_of(&compare("more", &string, &number)),
+                "string",
+                "number",
+                "n",
+            ),
+            (
+                log_of(&with(
+                    "zonk_join",
+                    "j",
+                    "",
+                    &[("A", &string), ("B", &number)],
+                )),
+                "string",
+                "number",
+                "n",
+            ),
+            (
+                log_of(&with(
+                    "zonk_boolean_as_string",
+                    "w",
+                    "",
+                    &[("VALUE", &string)],
+                )),
+                "boolean",
+                "string",
+                "s",
+            ),
+        ] {
+            assert_eq!(problem(body), (wrong(needs, found), id.into()));
+        }
+    }
+
+    #[test]
+    fn booleans_can_be_equal_but_not_in_order() {
+        let yes = boolean("y", "true");
+        for op in ["less", "more"] {
+            assert_eq!(
+                problem(log_of(&compare(op, &yes, &yes))),
+                (ZonkError::CannotOrder, "c".into())
+            );
+        }
+        assert!(read(&[started(&[log_of(&compare("equal", &yes, &yes))])]).is_ok());
+        let odd = block("zonk_boolean", "b", r#""BOOL":"maybe""#, "");
+        assert_eq!(
+            problem(log_of(&odd)).0,
+            ZonkError::UnknownChoice {
+                choice: "maybe".into()
+            }
+        );
+    }
+
+    #[test]
+    fn the_log_takes_any_type() {
+        for value in [text("s", "hi"), num("n", 1.0), boolean("b", "false")] {
+            assert!(read(&[started(&[log_of(&value)])]).is_ok());
+        }
+    }
+
+    #[test]
+    fn a_variable_only_holds_its_own_type() {
+        let variables = r#"{"id":"s","name":"greeting","type":"String"},
+                           {"id":"b","name":"done","type":"Boolean"}"#;
+        let set = |id: &str, value: &str| {
+            with(
+                "variables_set",
+                "set",
+                &format!(r#""VAR":{{"id":"{id}"}}"#),
+                &[("VALUE", value)],
+            )
+        };
+        let get = |id: &str| {
+            block(
+                "variables_get",
+                "get",
+                &format!(r#""VAR":{{"id":"{id}"}}"#),
+                "",
+            )
+        };
+        let program = with_variables(
+            variables,
+            &[
+                set("s", &text("t", "hi")),
+                set("b", &boolean("y", "true")),
+                set("n", &num("n", 1.0)),
+                log_of(&with("zonk_length", "len", "", &[("TEXT", &get("s"))])),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            program.variables,
+            [
+                Value::String(String::new()),
+                Value::Boolean(false),
+                Value::Number(0.0)
+            ]
+        );
+        let problem = with_variables(variables, &[set("s", &num("n", 1.0))]).unwrap_err();
+        assert_eq!(problem.error, wrong("string", "number"));
+        assert_eq!(problem.block, Some("n".into()));
+        let problem = with_variables(
+            variables,
+            &[log_of(&with(
+                "zonk_math",
+                "m",
+                r#""OP":"plus""#,
+                &[("A", &get("b")), ("B", &num("n", 1.0))],
+            ))],
+        )
+        .unwrap_err();
+        assert_eq!(
+            (problem.error, problem.block),
+            (wrong("number", "boolean"), Some("get".into()))
+        );
+    }
+
+    #[test]
+    fn only_a_number_variable_changes_by_an_amount() {
+        let variables = r#"{"id":"s","name":"greeting","type":"String"}"#;
+        let change = |id: &str| {
+            block(
+                "math_change",
+                "ch",
+                &format!(r#""VAR":{{"id":"{id}"}}"#),
+                &number("DELTA", 1.0),
+            )
+        };
+        assert!(with_variables(variables, &[change("n")]).is_ok());
+        let problem = with_variables(variables, &[change("s")]).unwrap_err();
+        assert_eq!(problem.block, Some("ch".into()));
+        assert_eq!(
+            problem.error,
+            ZonkError::ChangeNotNumber {
+                variable: "greeting".into(),
+                kind: "string".into()
+            }
+        );
+        let both = format!(r#"{variables},{{"id":"b","name":"done","type":"Boolean"}}"#);
+        let problem = with_variables(&both, &[change("b")]).unwrap_err();
+        assert!(
+            matches!(problem.error, ZonkError::ChangeNotNumber { kind, .. } if kind == "boolean")
         );
     }
 
