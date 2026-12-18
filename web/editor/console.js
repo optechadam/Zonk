@@ -1,7 +1,7 @@
 // The run console, pinned under the blocks. It shows what the project prints while it runs, and
 // stays open while you work. Nothing in it is saved: that is what the log is for.
 
-import { button, make } from "./page.js";
+import { make } from "./page.js";
 
 const SIZE = "zonk-console-size";
 const OPEN = "zonk-console-open";
@@ -23,7 +23,7 @@ export class ConsolePanel {
   #run = null;
   #printed = 0;
 
-  /** `toggle` is the button that opens and closes it. */
+  /** `toggle` is the button that opens and closes it. It is the only one, so the console keeps its room for lines. */
   constructor(toggle) {
     this.#toggle = toggle;
     this.#edge = make("div", {
@@ -38,12 +38,11 @@ export class ConsolePanel {
     });
     this.#list = make("ol", { class: "console", role: "log" });
     this.#panel = make("section", { id: "console-panel", "aria-labelledby": "console-title", hidden: "" },
-      this.#edge,
+      // The strip lies under the title, so the title takes no room of its own and grabbing it works too.
       make("div", { class: "row console-head" },
+        this.#edge,
         make("h2", { id: "console-title" }, "Console"),
-        make("p", {}, "What your project prints while it runs. It isn't saved."),
-        make("span", { class: "gap" }),
-        button("Close", () => this.show(false))),
+        make("p", {}, "What your project prints while it runs. It isn't saved.")),
       this.#list);
     toggle.setAttribute("aria-expanded", "false");
     toggle.setAttribute("aria-controls", "console-panel");

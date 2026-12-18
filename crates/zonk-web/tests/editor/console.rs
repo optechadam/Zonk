@@ -97,7 +97,12 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
         assert_eq!(printed(&browser), json!(["hello", "again"]));
         browser.click("#stop");
         browser.wait_for("return !document.body.classList.contains('is-running')");
-        browser.press("Close");
+        // The Console button closes it too: the panel has no buttons of its own, to keep its room for lines.
+        assert_eq!(
+            browser.run("return document.querySelectorAll('#console-panel button').length"),
+            0
+        );
+        browser.press("Console");
         browser.wait_for(HIDDEN);
         assert_eq!(
             browser.run("return document.querySelector('#console').getAttribute('aria-expanded')"),
@@ -214,6 +219,21 @@ fn the_console_can_be_made_bigger_or_smaller_and_keeps_its_size() {
     let dragged = height(&browser, "#console-panel");
     assert!(
         (dragged - smallest - 150.0).abs() < 10.0,
+        "{dragged} after {smallest}"
+    );
+    // The title shares the strip, so it takes no room of its own, and it can be grabbed too.
+    let title = browser.run(
+        "const title = document.querySelector('#console-title').getBoundingClientRect();
+         const edge = document.querySelector('#console-edge').getBoundingClientRect();
+         return [title.top >= edge.top && title.bottom <= edge.bottom,
+                 Math.round(title.left + title.width / 2), Math.round(title.top + title.height / 2)];",
+    );
+    assert_eq!(title[0], json!(true), "the title is in the strip");
+    let grab = (title[1].as_i64().unwrap(), title[2].as_i64().unwrap());
+    browser.drag(grab, (grab.0, grab.1 + 100));
+    let dragged = height(&browser, "#console-panel");
+    assert!(
+        (dragged - smallest - 50.0).abs() < 10.0,
         "{dragged} after {smallest}"
     );
     // The size and whether it's open are kept in this browser.
