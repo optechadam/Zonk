@@ -1,4 +1,4 @@
-/* Zonk — generated from tokens.json by build-tokens.mjs. Do not edit by hand. */
+/* Zonk — generated from tokens.json by zonk-brand. Do not edit by hand. */
 @font-face{font-family:"Rubik";src:url("./fonts/Rubik.woff2") format("woff2");font-weight:300 900;font-style:normal;font-display:swap}
 @font-face{font-family:"Rubik";src:url("./fonts/Rubik-Italic.woff2") format("woff2");font-weight:300 900;font-style:italic;font-display:swap}
 @font-face{font-family:"Atkinson Hyperlegible Next";src:url("./fonts/AtkinsonHyperlegibleNext.woff2") format("woff2");font-weight:200 800;font-style:normal;font-display:swap}
@@ -23,6 +23,7 @@
   --cat-sound: #1d4ed8;
   --cat-motion: #0f766e;
   --cat-math: #1f4d14;
+  --cat-logic: #6cc0f5;
   --cat-variables: #b54a1a;
   --cat-hood: #3d4451;
   --socket: #ffffff;
@@ -58,6 +59,7 @@
   --cat-sound: #1d4ed8;
   --cat-motion: #0f766e;
   --cat-math: #1f4d14;
+  --cat-logic: #6cc0f5;
   --cat-variables: #b54a1a;
   --cat-hood: #3d4451;
   --socket: #ffffff;
@@ -83,6 +85,7 @@
     --cat-sound: #1d4ed8;
     --cat-motion: #0f766e;
     --cat-math: #1f4d14;
+    --cat-logic: #6cc0f5;
     --cat-variables: #b54a1a;
     --cat-hood: #3d4451;
     --socket: #ffffff;

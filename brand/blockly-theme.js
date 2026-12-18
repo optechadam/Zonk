@@ -1,4 +1,4 @@
-// Zonk Blockly theme — generated from tokens.json by build-tokens.mjs. Do not edit by hand.
+// Zonk Blockly theme — generated from tokens.json by zonk-brand. Do not edit by hand.
 // Written for Blockly's Theme API (Blockly 13). Category names in the toolbox use
 // categorystyle="<name>_category"; custom blocks use style "<name>_blocks".
 import * as Blockly from "blockly/core";
@@ -26,11 +26,6 @@ const blockStyles = {
     "colourSecondary": "#ffb66d",
     "colourTertiary": "#b36416"
   },
-  "logic_blocks": {
-    "colourPrimary": "#ff8f1f",
-    "colourSecondary": "#ffb66d",
-    "colourTertiary": "#b36416"
-  },
   "procedure_blocks": {
     "colourPrimary": "#ff8f1f",
     "colourSecondary": "#ffb66d",
@@ -45,6 +40,11 @@ const blockStyles = {
     "colourPrimary": "#1f4d14",
     "colourSecondary": "#6d8b66",
     "colourTertiary": "#16360e"
+  },
+  "logic_blocks": {
+    "colourPrimary": "#6cc0f5",
+    "colourSecondary": "#9fd6f9",
+    "colourTertiary": "#4c86ac"
   },
   "variables_blocks": {
     "colourPrimary": "#b54a1a",
@@ -102,6 +102,9 @@ const categoryStyles = {
   },
   "math_category": {
     "colour": "#1f4d14"
+  },
+  "logic_category": {
+    "colour": "#6cc0f5"
   },
   "variables_category": {
     "colour": "#b54a1a"
@@ -178,8 +181,8 @@ export const zonkBlockTextCss = `.blocklySvg .events_blocks > g > text.blocklyTe
 .blocklySvg .hat_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .control_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .loop_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .procedure_blocks > g > text.blocklyText.blocklyFieldText,
+.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .lights_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
 
