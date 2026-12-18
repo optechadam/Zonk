@@ -567,6 +567,7 @@ Who can open the editor is two separate choices:
 - `/etc/zonk/zonk.toml` holds everything else: port, network address, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
 - Only the Pi itself can open the editor until `address` is changed. Students on other computers need `address = "0.0.0.0"`.
 - The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
+- `zonk serve` takes `--config` (`-c`) with another file to use in place of `/etc/zonk/zonk.toml`, `--listen` (`-l`) with an address, a port or both, and `--password` (`-p`), which asks for a password twice without showing it. They count for that run only, and the last two come before both files. The service uses none of them. A password typed as part of the command is refused, because it would stay in the terminal's history and show in the list of running programs.
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access, `zonk set-name`, applies the name before the network starts. The main service has no root access.
 - A name that a network can't use is left out, and the status page says so.

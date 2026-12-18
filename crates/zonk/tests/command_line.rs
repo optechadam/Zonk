@@ -50,7 +50,7 @@ fn serve_opens_the_editor_until_it_is_stopped() {
         );
         fs::write(&settings, text).unwrap();
         let mut program = Command::new(env!("CARGO_BIN_EXE_zonk"))
-            .arg("serve")
+            .args(["serve", "--config"])
             .arg(&settings)
             .stdout(Stdio::piped())
             .spawn()
@@ -90,7 +90,7 @@ fn serve_says_that_only_this_computer_can_open_the_editor() {
     );
     fs::write(&settings, text).unwrap();
     let mut program = Command::new(env!("CARGO_BIN_EXE_zonk"))
-        .arg("serve")
+        .args(["serve", "--config"])
         .arg(&settings)
         .stdout(Stdio::piped())
         .spawn()
@@ -106,7 +106,7 @@ fn serve_says_that_only_this_computer_can_open_the_editor() {
 
 #[test]
 fn serve_explains_settings_it_cannot_read() {
-    let output = zonk(&["serve", "no-such-settings.toml"]).unwrap();
+    let output = zonk(&["serve", "--config", "no-such-settings.toml"]).unwrap();
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("no-such-settings.toml"), "{text}");
