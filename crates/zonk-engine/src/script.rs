@@ -318,6 +318,17 @@ impl ScriptRun {
                 world.turn_on(devices, device, Act::Tone(hz))?;
             }
             Does::StopTone(device) => world.turn_off(devices, device, Act::Silence)?,
+            Does::Show(device, line) => {
+                let text = self.take().to_string();
+                world.turn_on(devices, device, Act::Show { line, text })?;
+            }
+            Does::ClearScreen(device) => world.turn_off(devices, device, Act::ClearScreen)?,
+            Does::ScreenColor(device) => {
+                let blue = self.take_color();
+                let green = self.take_color();
+                let red = self.take_color();
+                world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
+            }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE);
                 let note = Some((device, Act::Tone(hz)));
@@ -459,6 +470,15 @@ impl ScriptRun {
 
     fn take_number(&mut self, least: f64, most: f64) -> f64 {
         self.take().as_number().clamp(least, most)
+    }
+
+    /// A number from 0 to 255, for one part of a color.
+    fn take_color(&mut self) -> u8 {
+        let number = self.take_number(0.0, 255.0).round();
+        // The workspace allows no `as` casts, and there are only 256 to try.
+        (0..=255_u8)
+            .find(|whole| f64::from(*whole) >= number)
+            .unwrap_or(u8::MAX)
     }
 }
 

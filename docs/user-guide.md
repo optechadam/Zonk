@@ -92,6 +92,26 @@ These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number 
 
 Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "goes above" or "goes below" block.
 
+A screen plugs into an `I2C` socket. Any of the three works. It shows two lines of 16 letters.
+
+| Screen | Blocks |
+|---|---|
+| 16 x 2 LCD, white on blue | show on screen, clear screen |
+| LCD RGB Backlight | show on color screen, clear color screen, set color screen light |
+
+"show" puts text on line 1 or line 2, in place of what was there. Any type fits, so you can show a number straight from a sensor:
+
+```text
+when started
+  forever
+    show [distance [D22] in [cm]] on screen [I2C] line [1]
+    wait [0.2] seconds
+```
+
+The color screen mixes its light from red, green and blue, each from 0 to 255. Red 255, green 0, blue 0 is red. All three at 255 is white. Try others and see what you get.
+
+What you show stays on the screen while your project runs. Stop clears it.
+
 Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
 
 The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.

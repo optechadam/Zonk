@@ -6,13 +6,14 @@ use zonk_engine::Action;
 use zonk_modules::{BlockText, Module, Modules};
 
 /// The drawers, in order: the name in the theme, and the name people see.
-const DRAWERS: [(&str, &str); 9] = [
+const DRAWERS: [(&str, &str); 10] = [
     ("events", "Events"),
     ("control", "Control"),
     ("lights", "Lights"),
     ("sound", "Sound"),
     ("sensors", "Sensors"),
     ("motion", "Motion"),
+    ("screen", "Screen"),
     ("math", "Operators"),
     ("logic", "Logic"),
     ("variables", "Variables"),
@@ -626,11 +627,15 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         | Action::StartTone
         | Action::StopTone
         | Action::PlayTune
-        | Action::PlayMorse => Shape::Step,
+        | Action::PlayMorse
+        | Action::Show
+        | Action::ClearScreen
+        | Action::ScreenColor => Shape::Step,
     };
     let mut words = String::new();
     let mut slots = Vec::new();
     let mut numbers = Vec::new();
+    let mut strings = Vec::new();
     let mut fields = Map::new();
     for (place, part) in block.text.split('{').enumerate() {
         let Some((slot, after)) = part.split_once('}').filter(|_| place > 0) else {
@@ -667,6 +672,24 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 numbers.push(("HZ", 440.0));
                 number("HZ")
             }
+            "text" => {
+                strings.push(("TEXT", "hello"));
+                any("TEXT")
+            }
+            "line" => choices("LINE", &[("1", "1"), ("2", "2")]),
+            // A blue, so the first try shows that the numbers mix.
+            "red" => {
+                numbers.push(("RED", 0.0));
+                number("RED")
+            }
+            "green" => {
+                numbers.push(("GREEN", 128.0));
+                number("GREEN")
+            }
+            "blue" => {
+                numbers.push(("BLUE", 255.0));
+                number("BLUE")
+            }
             // Module files with any other slot are refused when they are read.
             _ => continue,
         });
@@ -678,7 +701,7 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let tip = format!("For the {}.", module.name);
     let mut made = offer(&block.kind, drawer, shape, &words, slots, &tip);
     set(&mut made.start, "fields", Json::Object(fields));
-    with_numbers(made, &numbers)
+    with_strings(with_numbers(made, &numbers), &strings)
 }
 
 /// A percent sign has a meaning to Blockly, so a real one is written twice.
@@ -942,6 +965,7 @@ mod tests {
             "Sound",
             "Sensors",
             "Motion",
+            "Screen",
             "Operators",
             "Logic",
             "Variables",
@@ -1180,6 +1204,37 @@ mod tests {
             .find(|found| found["type"] == "mod:lamp:set");
         assert_eq!(lamp.unwrap()["message0"], "100%% lamp %1 %2");
         assert_eq!(array(&blocks["toolbox"], "contents")[5]["name"], "Motion");
+    }
+
+    #[test]
+    fn screen_blocks_take_any_value_a_line_and_three_color_numbers() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
+        let (show, definition) = find("mod:lcd:show");
+        assert_eq!(definition["message0"], "show %1 on screen %2 line %3");
+        assert_eq!(definition["style"], "screen_blocks");
+        assert_eq!(definition["args0"][0]["check"], Json::Null, "any type fits");
+        assert_eq!(
+            definition["args0"][2]["options"],
+            json!([["1", "1"], ["2", "2"]])
+        );
+        assert_eq!(show["fields"]["SOCKET"], "I2C");
+        assert_eq!(show["inputs"]["TEXT"]["shadow"]["fields"]["TEXT"], "hello");
+        let (color, definition) = find("mod:lcd_rgb:color");
+        assert_eq!(
+            definition["message0"],
+            "set color screen %1 light to red %2 green %3 blue %4"
+        );
+        let shade = |slot: &str| color["inputs"][slot]["shadow"]["fields"]["NUM"].clone();
+        assert_eq!(
+            [shade("RED"), shade("GREEN"), shade("BLUE")],
+            [json!(0.0), json!(128.0), json!(255.0)]
+        );
+        assert!(
+            all.iter()
+                .all(|(block, _)| block["type"] != "mod:lcd:color")
+        );
     }
 
     #[test]

@@ -66,6 +66,12 @@ pub enum Action {
     Above,
     /// Starts a stack when a level goes below a number.
     Below,
+    /// Shows text on a screen's line.
+    Show,
+    /// Clears a screen.
+    ClearScreen,
+    /// Sets a screen's backlight color.
+    ScreenColor,
 }
 
 /// The module blocks that are available, by block type.
@@ -312,6 +318,24 @@ impl<'a> Compiler<'a> {
             Action::StartTone => return self.with_number(block, "HZ", Does::StartTone(device)),
             Action::StopTone => Does::StopTone(device),
             Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
+            Action::Show => {
+                let line = match choice(block, "LINE")? {
+                    "1" => 1,
+                    "2" => 2,
+                    other => return Err(unknown_choice(block, other)),
+                };
+                self.any_value(block, "TEXT")?;
+                Does::Show(device, line)
+            }
+            Action::ClearScreen => Does::ClearScreen(device),
+            Action::ScreenColor => {
+                use Type::Number;
+                self.takes(
+                    block,
+                    &[("RED", Number), ("GREEN", Number), ("BLUE", Number)],
+                )?;
+                Does::ScreenColor(device)
+            }
             Action::IsOn
             | Action::TurnedOn
             | Action::Distance
@@ -939,6 +963,37 @@ mod tests {
                 socket: "D16".into()
             }
         );
+    }
+
+    #[test]
+    fn a_screen_has_two_lines_and_colors_take_numbers() {
+        let text = block("zonk_text", "t", r#""TEXT":"Hi""#, "");
+        let show = |line: &str| {
+            let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
+            block("mod:screen:show", "s", &fields, &slot("TEXT", &text))
+        };
+        let program = read(&[started(&[show("2")])]).unwrap();
+        assert!(
+            program
+                .steps
+                .iter()
+                .any(|step| step.does == Does::Show(0, 2))
+        );
+        assert!(matches!(
+            read(&[started(&[show("3")])]).unwrap_err().error,
+            ZonkError::UnknownChoice { .. }
+        ));
+        let inputs = format!(
+            "{},{},{}",
+            number("RED", 1.0),
+            slot("GREEN", &text),
+            number("BLUE", 3.0)
+        );
+        let color = block("mod:screen:color", "c", r#""SOCKET":"I2C""#, &inputs);
+        assert!(matches!(
+            read(&[started(&[color])]).unwrap_err().error,
+            ZonkError::WrongType { .. }
+        ));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use std::{
 
 use zonk_errors::ZonkError;
 
-use crate::{Analog, Board, Distance, Input, Output, Place, Pull, Sockets, Tone, Wire};
+use crate::{Analog, Board, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire};
 
 /// The board. Copies share the same sockets.
 #[derive(Debug, Clone, Default)]
@@ -103,6 +103,7 @@ impl Board for MemoryBoard {
         Sockets {
             digital: names(&["D5", "D16", "D18", "D22", "D24", "D26", "PWM"]),
             analog: names(&["A0", "A2", "A4", "A6"]),
+            i2c: names(&["I2C"]),
         }
     }
 
@@ -124,6 +125,35 @@ impl Board for MemoryBoard {
 
     fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, ZonkError> {
         Ok(self.take(place)?)
+    }
+
+    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError> {
+        let taken = self.take(place)?;
+        Ok(Box::new(MemoryScreen { taken, backlight }))
+    }
+}
+
+/// A screen, which says what it shows. Setting a color without a backlight is an error.
+struct MemoryScreen {
+    taken: Box<Taken>,
+    backlight: bool,
+}
+
+impl Screen for MemoryScreen {
+    fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError> {
+        self.taken.tell(&format!("line {line} {text}"))
+    }
+
+    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError> {
+        if !self.backlight {
+            let socket = self.taken.place.socket.clone();
+            return Err(ZonkError::NoBacklight { socket });
+        }
+        self.taken.tell(&format!("color {red} {green} {blue}"))
+    }
+
+    fn clear(&mut self) -> Result<(), ZonkError> {
+        self.taken.tell("clear")
     }
 }
 
@@ -256,6 +286,29 @@ mod tests {
         let sockets = MemoryBoard::new().sockets();
         assert_eq!(sockets.digital.len(), 7);
         assert_eq!(sockets.analog, ["A0", "A2", "A4", "A6"]);
+        assert_eq!(sockets.i2c, ["I2C"]);
+    }
+
+    #[test]
+    fn a_screen_says_what_it_shows_and_needs_a_backlight_for_color() {
+        let board = MemoryBoard::new();
+        let mut plain = board.screen(&place("I2C", Wire::First), false).unwrap();
+        assert!(board.screen(&place("I2C", Wire::First), true).is_err());
+        plain.show(1, "hello").unwrap();
+        assert_eq!(
+            plain.color(0, 0, 255),
+            Err(ZonkError::NoBacklight {
+                socket: "I2C".into()
+            })
+        );
+        plain.clear().unwrap();
+        drop(plain);
+        let mut colored = board.screen(&place("I2C", Wire::First), true).unwrap();
+        colored.color(0, 128, 255).unwrap();
+        assert_eq!(
+            board.told(),
+            ["I2C line 1 hello", "I2C clear", "I2C color 0 128 255"]
+        );
     }
 
     #[test]

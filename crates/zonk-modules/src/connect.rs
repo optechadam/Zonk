@@ -1,6 +1,6 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
-use zonk_board::{Analog, Board, Distance, Input, Output, Place, Tone};
+use zonk_board::{Analog, Board, Distance, Input, Output, Place, Screen, Tone, Wire};
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
 
@@ -20,6 +20,7 @@ enum Kind {
     Tone(Box<dyn Tone>),
     Distance(Box<dyn Distance>),
     Analog(Box<dyn Analog>),
+    Screen(Box<dyn Screen>),
 }
 
 impl Connected {
@@ -47,6 +48,9 @@ impl Connected {
                     Signal::Tone(wire) => Kind::Tone(board.tone(&place(wire))?),
                     Signal::PulseEcho(wire) => Kind::Distance(board.distance(&place(wire))?),
                     Signal::Analog(wire) => Kind::Analog(board.analog(&place(wire))?),
+                    Signal::TextScreen { backlight } => {
+                        Kind::Screen(board.screen(&place(Wire::First), backlight)?)
+                    }
                 },
             })
         });
@@ -65,6 +69,11 @@ impl Devices for Connected {
             (Kind::Output(output), Act::Light(on)) => output.set(on),
             (Kind::Tone(tone), Act::Tone(hz)) => tone.start(hz),
             (Kind::Tone(tone), Act::Silence) => tone.quiet(),
+            (Kind::Screen(screen), Act::Show { line, text }) => screen.show(line, &text),
+            (Kind::Screen(screen), Act::ScreenColor(red, green, blue)) => {
+                screen.color(red, green, blue)
+            }
+            (Kind::Screen(screen), Act::ClearScreen) => screen.clear(),
             _ => Err(wrong_part(&part.socket)),
         }
     }
@@ -77,7 +86,7 @@ impl Devices for Connected {
                 .latest()?
                 .map_or(Reading::NotReady, Reading::Distance)),
             Kind::Analog(analog) => Ok(analog.latest()?.map_or(Reading::NotReady, Reading::Level)),
-            Kind::Output(_) | Kind::Tone(_) => Err(wrong_part(&part.socket)),
+            Kind::Output(_) | Kind::Tone(_) | Kind::Screen(_) => Err(wrong_part(&part.socket)),
         }
     }
 
@@ -97,6 +106,7 @@ impl Devices for Connected {
             let done = match &mut part.kind {
                 Kind::Output(output) => output.set(false),
                 Kind::Tone(tone) => tone.stop(),
+                Kind::Screen(screen) => screen.clear(),
                 Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) => Ok(()),
             };
             let socket = &part.socket;
@@ -199,6 +209,46 @@ mod tests {
         assert!(
             board.taken().is_empty(),
             "the ones before D22 were given back"
+        );
+    }
+
+    #[test]
+    fn a_screen_shows_text_sets_its_color_and_clears_when_made_safe() {
+        let board = MemoryBoard::new();
+        let modules = Modules::read(&[], &board.sockets());
+        let screen = |module: &str| Device {
+            module: module.into(),
+            signal: "text".into(),
+            socket: "I2C".into(),
+        };
+        let mut plain = Connected::new(&[screen("lcd")], &modules, &board).unwrap();
+        let hello = Act::Show {
+            line: 2,
+            text: "hello".into(),
+        };
+        plain.act(0, hello).unwrap();
+        assert_eq!(
+            plain.act(0, Act::ScreenColor(1, 2, 3)),
+            Err(ZonkError::NoBacklight {
+                socket: "I2C".into()
+            })
+        );
+        assert!(plain.read(0).is_err());
+        assert!(!plain.is_sensor(0));
+        plain.all_safe().unwrap();
+        drop(plain);
+        let mut colored = Connected::new(&[screen("lcd_rgb")], &modules, &board).unwrap();
+        colored.act(0, Act::ScreenColor(1, 2, 3)).unwrap();
+        colored.act(0, Act::ClearScreen).unwrap();
+        assert!(colored.act(0, Act::Light(true)).is_err());
+        assert_eq!(
+            board.told(),
+            [
+                "I2C line 2 hello",
+                "I2C clear",
+                "I2C color 1 2 3",
+                "I2C clear"
+            ]
         );
     }
 

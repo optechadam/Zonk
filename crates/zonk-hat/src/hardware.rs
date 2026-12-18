@@ -149,6 +149,10 @@ impl I2c for I2cBus {
     fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
         Ok(answer(device(address)?.smbus_read_word_data(register)))
     }
+
+    fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
+        Ok(answer(device(address)?.write(bytes).map(|()| 0)))
+    }
 }
 
 fn device(address: u16) -> Result<LinuxI2CDevice, ZonkError> {

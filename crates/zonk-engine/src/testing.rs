@@ -39,7 +39,7 @@ pub fn project(stacks: &[String]) -> String {
     format!(r#"{{"blocks":{{"blocks":[{}]}}}}"#, stacks.join(","))
 }
 
-/// The first three modules, and a light sensor in the analog sockets.
+/// The first three modules, a light sensor in the analog sockets and a screen on I2C.
 pub fn catalog() -> Catalog {
     let blocks = [
         (
@@ -119,6 +119,23 @@ pub fn catalog() -> Catalog {
                 (format!("mod:light:{id}"), block)
             }),
         )
+        .chain(
+            [
+                ("show", Action::Show),
+                ("clear", Action::ClearScreen),
+                ("color", Action::ScreenColor),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "screen".into(),
+                    name: "screen".into(),
+                    signal: "text".into(),
+                    action,
+                    sockets: vec!["I2C".into()],
+                };
+                (format!("mod:screen:{id}"), block)
+            }),
+        )
         .collect()
 }
 
@@ -156,6 +173,9 @@ impl Devices for Pretend {
             Act::Light(false) => "off".into(),
             Act::Tone(hz) => format!("{hz:.0}"),
             Act::Silence => "quiet".into(),
+            Act::Show { line, text } => format!("line {line} {text}"),
+            Act::ScreenColor(red, green, blue) => format!("color {red} {green} {blue}"),
+            Act::ClearScreen => "clear".into(),
         };
         self.told
             .push(format!("{} {socket} {what}", self.now.as_millis()));

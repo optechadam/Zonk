@@ -519,6 +519,25 @@ mod tests {
         )
     }
 
+    fn show(line: u8, value: &str) -> String {
+        let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
+        block("mod:screen:show", "show", &fields, &slot("TEXT", value))
+    }
+
+    fn clear_screen() -> String {
+        block("mod:screen:clear", "clear", r#""SOCKET":"I2C""#, "")
+    }
+
+    fn screen_color(red: f64, green: f64, blue: f64) -> String {
+        let inputs = format!(
+            "{},{},{}",
+            number("RED", red),
+            number("GREEN", green),
+            number("BLUE", blue)
+        );
+        block("mod:screen:color", "color", r#""SOCKET":"I2C""#, &inputs)
+    }
+
     fn light_level() -> String {
         block("mod:light:level", "level", r#""SOCKET":"A0""#, "")
     }
@@ -1268,6 +1287,43 @@ mod tests {
         bench.set("A0", Ok(Reading::Level(41.6)));
         assert_eq!(bench.until(200), Next::Finished);
         assert_eq!(bench.lines(), ["42"]);
+    }
+
+    #[test]
+    fn a_screen_shows_any_type_and_keeps_the_project_running_until_stopped() {
+        let text = block("zonk_text", "t", r#""TEXT":"Hi""#, "");
+        let truth = block("zonk_boolean", "y", r#""BOOL":"true""#, "");
+        let mut bench = Bench::new(&[when_started(&[
+            show(1, &text),
+            show(2, &block("zonk_number", "n", r#""NUM":2.5"#, "")),
+            show(2, &truth),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.devices.told,
+            ["0 I2C line 1 Hi", "0 I2C line 2 2.5", "0 I2C line 2 true"]
+        );
+    }
+
+    #[test]
+    fn clearing_the_screen_lets_the_project_end() {
+        let text = block("zonk_text", "t", r#""TEXT":"Bye""#, "");
+        let mut bench = Bench::new(&[when_started(&[show(1, &text), clear_screen()])]);
+        assert_eq!(bench.until(100), Next::Finished);
+        assert_eq!(bench.devices.told, ["0 I2C line 1 Bye", "0 I2C clear"]);
+    }
+
+    #[test]
+    fn screen_colors_are_whole_numbers_from_0_to_255() {
+        let mut bench = Bench::new(&[when_started(&[
+            screen_color(0.0, 127.6, 255.0),
+            screen_color(-20.0, 300.0, 12.4),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.devices.told,
+            ["0 I2C color 0 128 255", "0 I2C color 0 255 12"]
+        );
     }
 
     #[test]

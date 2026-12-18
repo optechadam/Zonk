@@ -1,0 +1,24 @@
+schema = 1
+id = "lcd"
+name = "16 x 2 LCD"
+sockets = "i2c"
+default_socket = "I2C"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# The Grove 16 x 2 LCD, white on blue: two lines of 16 letters. Its light is always on and can't
+# change color.
+[signals]
+text = { type = "text_screen" }
+
+[[blocks]]
+id = "show"
+category = "screen"
+text = "show {text} on screen {socket} line {line}"
+use = "text.show"
+
+[[blocks]]
+id = "clear"
+category = "screen"
+text = "clear screen {socket}"
+use = "text.clear"

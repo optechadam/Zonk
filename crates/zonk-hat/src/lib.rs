@@ -5,6 +5,7 @@ mod buzzer;
 mod gpio;
 mod hardware;
 mod hat;
+mod lcd;
 mod levels;
 mod ranger;
 mod rangers;

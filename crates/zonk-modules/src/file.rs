@@ -7,7 +7,7 @@ use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 11] = [
+const BUILT_IN: [(&str, &str); 13] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -40,9 +40,14 @@ const BUILT_IN: [(&str, &str); 11] = [
         include_str!("../../../modules/sound_sensor.toml"),
     ),
     ("knob.toml", include_str!("../../../modules/knob.toml")),
+    ("lcd.toml", include_str!("../../../modules/lcd.toml")),
+    (
+        "lcd_rgb.toml",
+        include_str!("../../../modules/lcd_rgb.toml"),
+    ),
 ];
 const SCHEMA: u32 = 1;
-const CATEGORIES: [&str; 5] = ["events", "lights", "sound", "sensors", "motion"];
+const CATEGORIES: [&str; 6] = ["events", "lights", "sound", "sensors", "motion", "screen"];
 /// What every socket on the board supplies.
 const BOARD_VOLTAGE: &str = "3.3V";
 
@@ -94,6 +99,11 @@ pub enum Signal {
     PulseEcho(Wire),
     /// A level from 0 to 100, in an analog socket.
     Analog(Wire),
+    /// A screen that shows lines of text, on the I2C bus.
+    TextScreen {
+        /// Whether its light can change color.
+        backlight: bool,
+    },
 }
 
 /// How a block looks in the editor.
@@ -134,6 +144,8 @@ pub enum SocketKind {
     Digital,
     /// An analog socket, such as A0.
     Analog,
+    /// The I2C bus, for a module with its own address.
+    I2c,
 }
 
 impl SocketKind {
@@ -143,6 +155,7 @@ impl SocketKind {
         match self {
             Self::Digital => &sockets.digital,
             Self::Analog => &sockets.analog,
+            Self::I2c => &sockets.i2c,
         }
     }
 
@@ -150,6 +163,7 @@ impl SocketKind {
         match self {
             Self::Digital => "digital",
             Self::Analog => "analog",
+            Self::I2c => "i2c",
         }
     }
 
@@ -157,6 +171,7 @@ impl SocketKind {
         match self {
             Self::Digital => "a digital",
             Self::Analog => "an analog",
+            Self::I2c => "an I2C",
         }
     }
 }
@@ -182,6 +197,10 @@ enum SignalFile {
     },
     Analog {
         pin: u8,
+    },
+    TextScreen {
+        #[serde(default)]
+        backlight: bool,
     },
 }
 
@@ -350,6 +369,9 @@ fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
         SignalFile::Tone { pin } => Signal::Tone(wire(*pin)?),
         SignalFile::PulseEcho { pin } => Signal::PulseEcho(wire(*pin)?),
         SignalFile::Analog { pin } => Signal::Analog(wire(*pin)?),
+        SignalFile::TextScreen { backlight } => Signal::TextScreen {
+            backlight: *backlight,
+        },
     })
 }
 
@@ -361,6 +383,8 @@ impl Signal {
             | Self::Tone(wire)
             | Self::PulseEcho(wire)
             | Self::Analog(wire) => wire,
+            // A module on the bus is found by its address, not by a wire.
+            Self::TextScreen { .. } => Wire::First,
         }
     }
 
@@ -368,6 +392,7 @@ impl Signal {
     const fn socket_kind(self) -> SocketKind {
         match self {
             Self::Analog(_) => SocketKind::Analog,
+            Self::TextScreen { .. } => SocketKind::I2c,
             Self::Output(_) | Self::Input { .. } | Self::Tone(_) | Self::PulseEcho(_) => {
                 SocketKind::Digital
             }
@@ -393,6 +418,11 @@ impl Signal {
             (Self::Analog(_), "level") => (Action::Level, &["socket"]),
             (Self::Analog(_), "above") => (Action::Above, &["socket", "limit"]),
             (Self::Analog(_), "below") => (Action::Below, &["socket", "limit"]),
+            (Self::TextScreen { .. }, "show") => (Action::Show, &["text", "socket", "line"]),
+            (Self::TextScreen { .. }, "clear") => (Action::ClearScreen, &["socket"]),
+            (Self::TextScreen { backlight: true }, "color") => {
+                (Action::ScreenColor, &["socket", "red", "green", "blue"])
+            }
             _ => return None,
         })
     }
@@ -479,6 +509,7 @@ use = "bulb.set"
         Sockets {
             digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
             analog: names(&["A0", "A2", "A4", "A6"]),
+            i2c: names(&["I2C"]),
         }
     }
 
@@ -508,11 +539,13 @@ use = "bulb.set"
                 "light_sensor",
                 "moisture_sensor",
                 "sound_sensor",
-                "knob"
+                "knob",
+                "lcd",
+                "lcd_rgb"
             ]
         );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 29);
+        assert_eq!(catalog.len(), 34);
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
@@ -532,7 +565,7 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 8] = [
+    const STILL_TO_TRY: [&str; 10] = [
         "led",
         "touch_sensor",
         "motion_sensor",
@@ -541,6 +574,8 @@ use = "bulb.set"
         "moisture_sensor",
         "sound_sensor",
         "knob",
+        "lcd",
+        "lcd_rgb",
     ];
 
     #[test]
@@ -625,6 +660,66 @@ use = "bulb.set"
             ["A0", "A2", "A4", "A6"]
         );
         assert_eq!(catalog["mod:led:set_led"].sockets.len(), 6);
+    }
+
+    #[test]
+    fn screens_are_on_i2c_and_only_a_backlight_can_change_color() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(
+            found.signal("lcd", "text"),
+            Some(Signal::TextScreen { backlight: false })
+        );
+        assert_eq!(
+            found.signal("lcd_rgb", "text"),
+            Some(Signal::TextScreen { backlight: true })
+        );
+        let catalog = found.catalog(&sockets());
+        for (kind, action) in [
+            ("mod:lcd:show", Action::Show),
+            ("mod:lcd:clear", Action::ClearScreen),
+            ("mod:lcd_rgb:show", Action::Show),
+            ("mod:lcd_rgb:color", Action::ScreenColor),
+            ("mod:lcd_rgb:clear", Action::ClearScreen),
+        ] {
+            assert_eq!(catalog[kind].action, action, "{kind}");
+            assert_eq!(catalog[kind].sockets, ["I2C"], "{kind}");
+        }
+        let screen = r#"
+schema = 1
+id = "panel"
+name = "Panel"
+sockets = "i2c"
+default_socket = "I2C"
+works_at = ["3.3V"]
+
+[signals]
+text = { type = "text_screen" }
+
+[[blocks]]
+id = "color"
+category = "screen"
+text = "panel {socket} red {red} green {green} blue {blue}"
+use = "text.color"
+"#;
+        let found = read(screen);
+        assert!(
+            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("text can't do \"color\"")),
+            "{:?}",
+            found.problems
+        );
+        let lit = read(&screen.replace(
+            r#"{ type = "text_screen" }"#,
+            r#"{ type = "text_screen", backlight = true }"#,
+        ));
+        assert_eq!(lit.problems, []);
+        let in_d5 = read(&screen.replace(r#"default_socket = "I2C""#, r#"default_socket = "D5""#));
+        assert!(
+            matches!(in_d5.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
+                if detail.contains("D5 isn't an I2C socket")),
+            "{:?}",
+            in_d5.problems
+        );
     }
 
     #[test]

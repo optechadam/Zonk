@@ -13,7 +13,7 @@ use zonk_hat::{Bus, DistanceFilter, Echo, Hat};
 use crate::say;
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
-                     analog A0 or bus";
+                     analog A0, screen, color screen or bus";
 const BETWEEN_PINGS: Duration = Duration::from_millis(60);
 const NOTE_GAP: Duration = Duration::from_millis(25);
 const PINGS: u32 = 100;
@@ -42,6 +42,8 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["song", socket] => song(socket),
         ["distance", socket] => distance(socket),
         ["analog", socket] => analog(socket),
+        ["screen"] => screen(false),
+        ["color", "screen"] => screen(true),
         ["bus"] => bus(),
         _ => Err(ZonkError::BadCommand {
             detail: USAGE.into(),
@@ -168,6 +170,30 @@ fn analog(socket: &str) -> Result<(), ZonkError> {
         }
     }
     Ok(())
+}
+
+/// Shows text on a screen on I2C, and with `colors`, changes its light.
+fn screen(colors: bool) -> Result<(), ZonkError> {
+    let hat = Hat::open()?;
+    let mut screen = hat.screen(&place("I2C", Wire::First), colors)?;
+    screen.show(1, "Hello from Zonk")?;
+    screen.show(2, "Line 2: 21°C")?;
+    say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;
+    thread::sleep(Duration::from_secs(4));
+    if colors {
+        for (name, red, green, blue) in [
+            ("red", 255, 0, 0),
+            ("green", 0, 255, 0),
+            ("blue", 0, 0, 255),
+            ("white", 255, 255, 255),
+        ] {
+            screen.color(red, green, blue)?;
+            say(&format!("The light should be {name}."))?;
+            thread::sleep(Duration::from_secs(2));
+        }
+    }
+    screen.clear()?;
+    say("Now the screen should be empty.")
 }
 
 fn bus() -> Result<(), ZonkError> {

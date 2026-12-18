@@ -95,6 +95,12 @@ pub(crate) enum Does {
     IsOn(DeviceId),
     /// Leaves a level from 0 to 100.
     Level(DeviceId),
+    /// Takes a value and shows it on a screen's line.
+    Show(DeviceId, u8),
+    /// Clears a screen.
+    ClearScreen(DeviceId),
+    /// Takes three numbers, red, green and blue, and sets a screen's backlight to them.
+    ScreenColor(DeviceId),
     /// Takes two values and leaves the answer.
     Math(Math),
     /// Takes a value and leaves the nearest whole number.
