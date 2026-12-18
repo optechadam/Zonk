@@ -122,9 +122,11 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox,.blocklyToolboxCategoryLabel,.blocklyFlyoutLabelText,.blocklyFlyoutButton text{font-family:var(--font-display)!important}
 .blocklyToolboxCategoryLabel{font-weight:600;font-size:16px!important}
 .blocklyToolboxCategory{min-height:44px!important;display:flex;align-items:center}
-/* The switch lies over the end of the list of drawers. */
-.blocklyToolbox{min-width:140px;padding-bottom:60px!important}
-#keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:52px;border-top:2px solid var(--line);background:var(--surface-tint)}
+/* The switch sits under the list of drawers. The list ends above it and scrolls, so the switch
+   never covers a drawer, however little room the blocks have. Blockly sets the list's height. */
+.building{--keep-open:52px}
+.blocklyToolbox{min-width:140px;height:calc(100% - var(--keep-open))!important}
+#keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:var(--keep-open);border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
