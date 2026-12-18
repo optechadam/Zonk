@@ -430,6 +430,18 @@ use = "bulb.set"
     }
 
     #[test]
+    fn the_built_in_modules_have_been_tried_on_a_pi() {
+        let found = Modules::read(&[], &sockets());
+        let untried: Vec<_> = found
+            .modules
+            .iter()
+            .filter(|module| !module.tested)
+            .map(|module| module.id.as_str())
+            .collect();
+        assert_eq!(untried, Vec::<&str>::new());
+    }
+
+    #[test]
     fn an_extra_module_is_added() {
         let found = read(GOOD);
         assert_eq!(found.problems, []);

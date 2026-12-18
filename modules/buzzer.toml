@@ -4,7 +4,7 @@ name = "buzzer"
 sockets = "digital"
 default_socket = "D5"
 works_at = ["3.3V", "5V"]
-tested = false
+tested = true
 
 [signals]
 sound = { type = "tone", pin = 1 }

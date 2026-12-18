@@ -609,8 +609,17 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | Opening a stack of 400 blocks from the Pi | 0.9 seconds |
 | Killed with `kill -9` 0.3 seconds after a change, then started again | The change was kept. The open page came back by itself after 2 seconds |
 | Killed with `kill -9` while a tone plays | The pin can stay high. `zonk all-off` then turns it off |
+| LED button on D16, with `zonk test` and a person | Each press was seen, and the light went on and off |
+| Buzzer on D5, with `zonk test` and a person | A 440 Hz tone and a song played, and stopped |
+| Projects from the editor: a doorbell, and a tone that rises and falls on a press | They worked as built |
+| The package, installed and installed again | The service started at boot with `Nice=-10` and served the editor |
+| The service crashing while a project kept a light on | The light went off and the project started again. After a second crash within a minute, the projects were left off and the status page said why |
+| The I2C bus, with nothing plugged in | The analog chip at 0x04 answered |
+| Turning the Pi off and on, twice, with a project set to start with it | It started by itself each time, about 11 seconds after power came on |
+| Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
+| A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
 
-Not tried yet, because someone has to press, look or listen: button presses, the light as seen, and all sound. The I2C bus and analog sockets haven't been tried either.
+Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, and the LCD.
 
 ## Open questions
 

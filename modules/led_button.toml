@@ -4,7 +4,7 @@ name = "LED button"
 sockets = "digital"
 default_socket = "D16"
 works_at = ["3.3V", "5V"]
-tested = false
+tested = true
 
 [signals]
 light = { type = "digital_out", pin = 1 }
