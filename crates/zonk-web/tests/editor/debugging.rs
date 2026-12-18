@@ -55,6 +55,25 @@ fn offers_breakpoint(browser: &Browser, id: &str) -> bool {
     offered.as_bool().unwrap()
 }
 
+/// Checks that each entry of a list in the debugger has the list's width to itself for its words,
+/// with its buttons under them, so long words don't wrap into a narrow column.
+fn entries_are_stacked(browser: &Browser, list: &str, count: usize) {
+    let marks = browser.run(&format!(
+        "return [...document.querySelectorAll('#debugger-panel {list} li:not(.is-empty)')].map((mark) => {{
+             const words = mark.querySelector('.item').getBoundingClientRect();
+             const whole = mark.getBoundingClientRect();
+             const under = [...mark.querySelectorAll('button')]
+                 .every((button) => button.getBoundingClientRect().top >= words.bottom);
+             return [mark.querySelector('.item').textContent, under, whole.width - words.width < 1];
+         }});"
+    ));
+    let marks = marks.as_array().unwrap();
+    assert_eq!(marks.len(), count, "{marks:?}");
+    for mark in marks {
+        assert_eq!((&mark[1], &mark[2]), (&json!(true), &json!(true)), "{mark}");
+    }
+}
+
 fn signs(browser: &Browser) -> i64 {
     browser
         .run("return document.querySelectorAll('.zonk-breakpoint-sign').length;")
@@ -102,6 +121,12 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
     browser.reopen(&id);
     browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 1;");
     panel_says(&browser, "turn button light D16 off");
+    right_click(&browser, "set");
+    browser.press("Add breakpoint");
+    panel_says(&browser, "set count to");
+    entries_are_stacked(&browser, ".debug-marks", 2);
+    browser.run("const body = document.querySelector('#debugger-panel .debug-body'); body.scrollTop = body.scrollHeight;");
+    browser.take_picture("debugger-breakpoints");
 }
 
 #[test]
@@ -124,6 +149,8 @@ fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
     paused_on(&browser, "loop");
     browser.press("Step");
     paused_on(&browser, "change");
+    panel_says(&browser, "Blockswhen started");
+    entries_are_stacked(&browser, ".debug-now", 1);
     browser.press("Continue");
     panel_says(&browser, "Running.");
     browser.wait_for(
@@ -308,4 +335,96 @@ fn slow_motion_grays_every_block_but_the_one_running() {
             json!(colored)
         ));
     }
+}
+
+fn panel_width(browser: &Browser) -> f64 {
+    browser
+        .run("return document.querySelector('#debugger-panel').getBoundingClientRect().width;")
+        .as_f64()
+        .unwrap()
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_can_be_made_wider_scrolled_and_minimized() {
+    const LEFT: &str = "\u{e012}";
+    const HOME: &str = "\u{e011}";
+    const END: &str = "\u{e010}";
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Panel", &with_count(1.0, &[light("first", "on")]));
+    browser.click("#debugger");
+    panel_says(&browser, "Breakpoints");
+    let edge = browser.run(
+        "const edge = document.querySelector('#debugger-edge');
+         return [edge.getAttribute('role'), edge.getAttribute('aria-orientation')];",
+    );
+    assert_eq!(edge, json!(["separator", "vertical"]));
+    let started = panel_width(&browser);
+    // The arrow keys make it wider or narrower, and Home and End go to the ends.
+    browser.run("document.querySelector('#debugger-edge').focus();");
+    browser.keys(LEFT);
+    assert!((panel_width(&browser) - started - 40.0).abs() < 1.0);
+    browser.keys(HOME);
+    assert!((panel_width(&browser) - 260.0).abs() < 1.0);
+    browser.keys(END);
+    let room = browser
+        .run("return document.querySelector('.building').clientWidth;")
+        .as_f64()
+        .unwrap();
+    assert!((panel_width(&browser) - (room * 0.7).round()).abs() < 1.0);
+    // Dragging its title sideways makes it wider or narrower too.
+    browser.keys(HOME);
+    let grip = browser.run(
+        "const box = document.querySelector('#debugger-edge').getBoundingClientRect();
+         return [Math.round(box.left + 6), Math.round(box.top + box.height / 2)];",
+    );
+    let grip = (grip[0].as_i64().unwrap(), grip[1].as_i64().unwrap());
+    browser.drag(grip, (grip.0 - 100, grip.1));
+    let dragged = panel_width(&browser);
+    assert!((dragged - 360.0).abs() < 3.0, "{dragged}");
+    // The blocks get the rest of the room.
+    let blocks = browser
+        .run("return document.querySelector('#blocks').getBoundingClientRect().right;")
+        .as_f64()
+        .unwrap();
+    let panel = browser
+        .run("return document.querySelector('#debugger-panel').getBoundingClientRect().left;")
+        .as_f64()
+        .unwrap();
+    assert!((blocks - panel).abs() < 1.0);
+    // What doesn't fit scrolls, under a title that stays put.
+    let scrolled = browser.run(
+        "const body = document.querySelector('#debugger-panel .debug-body');
+         const title = document.querySelector('#debugger-title').getBoundingClientRect().top;
+         body.scrollTop = body.scrollHeight;
+         return [getComputedStyle(body).overflowY, body.scrollTop > 0,
+                 document.querySelector('#debugger-title').getBoundingClientRect().top === title];",
+    );
+    assert_eq!(scrolled, json!(["auto", true, true]));
+    // Minimized, it is a thin strip. Expanded, it has the width it had.
+    browser.press("Minimize");
+    assert!(panel_width(&browser) < 80.0);
+    assert_eq!(
+        browser
+            .run("return document.querySelector('#debugger-panel .debug-body').checkVisibility();"),
+        json!(false)
+    );
+    browser.take_picture("debugger-minimized");
+    // It stays small when the project opens again, and reaching a breakpoint opens it out.
+    right_click(&browser, "first");
+    browser.press("Add breakpoint");
+    browser.reopen(&id);
+    browser.wait_for(
+        "return document.querySelector('#debugger-panel').classList.contains('is-small');",
+    );
+    browser.click("#run");
+    paused_on(&browser, "first");
+    browser.wait_for(
+        "return !document.querySelector('#debugger-panel').classList.contains('is-small');",
+    );
+    assert!((panel_width(&browser) - dragged).abs() < 1.0);
+    browser.press("Minimize");
+    browser.press("Expand");
+    assert!((panel_width(&browser) - dragged).abs() < 1.0);
+    browser.press("Continue");
 }

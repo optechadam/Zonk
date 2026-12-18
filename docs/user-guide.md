@@ -332,11 +332,13 @@ The debugger also shows:
 | Part | What it shows |
 |---|---|
 | Variables | The value of each variable right now, and its type |
-| Stacks | What each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
+| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
 
-Zonk remembers your breakpoints and slow motion on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
+Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. The arrow button beside the title shrinks the debugger to a thin strip so your blocks get the room, and opens it out again. When your project reaches a breakpoint, the debugger opens out by itself.
+
+Zonk remembers your breakpoints, slow motion and the debugger's size on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
 
 Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
 
