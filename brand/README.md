@@ -36,7 +36,7 @@ The palette is Arcade: cabinet yellow, blaze orange and near-black.
 - `night` is the ink on yellow, and the dark half of a banner.
 - `blaze` is for the Run button and the dot of the !. In the block palette it also marks lights. Use it small.
 - Set text in `ink` on `surface` or `surface-tint`. Use `ink-muted` for captions only.
-- Bright fills (`yellow`, `blaze`, `cat-events`, `cat-control`, `cat-lights`, `cat-sensors`) take `on-bright` words. Deep fills (`cat-sound`, `cat-motion`, `cat-math`, `cat-variables`, `cat-hood`) take `on-deep` words. Never swap them.
+- Bright fills (`yellow`, `blaze`, `cat-events`, `cat-control`, `cat-logic`, `cat-lights`, `cat-sensors`) take `on-bright` words. Deep fills (`cat-sound`, `cat-motion`, `cat-math`, `cat-variables`, `cat-hood`) take `on-deep` words. Never swap them.
 - Every block says what it does in words. Never ask a kid to tell blocks apart by color alone.
 - Stop is never red and Run is never green. They differ by word, shape and lightness, so color-blind kids can use them.
 - No pink or purple anywhere in the brand.
@@ -44,11 +44,11 @@ The palette is Arcade: cabinet yellow, blaze orange and near-black.
 
 ## Blocks
 
-Blocks are grouped by what they do, not by which wire they use. There are nine categories.
+Blocks are grouped by what they do, not by which wire they use. There are ten categories.
 
 | Tier | Categories |
 |---|---|
-| Logic | `cat-events`, `cat-control`, `cat-math`, `cat-variables` |
+| Coding | `cat-events`, `cat-control`, `cat-math`, `cat-logic`, `cat-variables` |
 | Devices | `cat-lights`, `cat-sound`, `cat-sensors`, `cat-motion` |
 | Under the hood | `cat-hood`: raw pins, PWM, analog, I2C and UART |
 

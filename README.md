@@ -32,6 +32,7 @@ when button [D16] pressed
 
 - **Real parts:** a button with a light, a buzzer and a distance sensor first. More sensors and an LCD screen come after.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
+- **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
 - **Music and Morse code:** draw a tune on a grid, or work out the dots and dashes while Zonk handles the timing.
 - **Distance in cm or inches.**
 - **No lost work:** projects save themselves, even if the network drops out, and earlier copies are kept.

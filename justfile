@@ -33,6 +33,10 @@ test-package:
 deny:
     cargo deny --locked check
 
+# Rebuilds brand/tokens.css and brand/blockly-theme.js from brand/tokens.json.
+tokens:
+    cargo run -q -p zonk-brand
+
 # Fails under 90% of lines. Leaves out the code that only works with a real Pi: the pin and I2C
 # calls, and `zonk test`
 coverage:

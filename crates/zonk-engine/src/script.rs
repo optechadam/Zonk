@@ -189,24 +189,63 @@ impl ScriptRun {
             }
             Does::Compare(comparison) => {
                 let (left, right) = self.take_two();
-                let wanted = match comparison {
-                    Comparison::Less => Ordering::Less,
-                    Comparison::Equal => Ordering::Equal,
-                    Comparison::More => Ordering::Greater,
-                };
-                self.give_truth(left.compare(&right) == wanted);
+                let order = left.compare(&right);
+                self.give_truth(match comparison {
+                    Comparison::Less => order == Some(Ordering::Less),
+                    Comparison::LessOrEqual => order.is_some_and(Ordering::is_le),
+                    Comparison::Equal => order == Some(Ordering::Equal),
+                    Comparison::NotEqual => order != Some(Ordering::Equal),
+                    Comparison::MoreOrEqual => order.is_some_and(Ordering::is_ge),
+                    Comparison::More => order == Some(Ordering::Greater),
+                });
             }
             Does::And => {
                 let (left, right) = self.take_two();
-                self.give_truth(left.as_truth() && right.as_truth());
+                self.give_truth(left.as_boolean() && right.as_boolean());
             }
             Does::Or => {
                 let (left, right) = self.take_two();
-                self.give_truth(left.as_truth() || right.as_truth());
+                self.give_truth(left.as_boolean() || right.as_boolean());
             }
             Does::Not => {
-                let opposite = !self.take().as_truth();
+                let opposite = !self.take().as_boolean();
                 self.give_truth(opposite);
+            }
+            Does::Join => {
+                let (left, right) = self.take_two();
+                self.values.push(left.joined(&right)?);
+            }
+            Does::RepeatString => {
+                let (text, times) = self.take_two();
+                self.values.push(text.repeated(&times)?);
+            }
+            Does::Contains => {
+                let (text, part) = self.take_two();
+                self.values.push(text.contains(&part));
+            }
+            Does::Length => {
+                let length = self.take().length();
+                self.values.push(length);
+            }
+            Does::Lowercase => {
+                let lowercase = self.take().lowercase()?;
+                self.values.push(lowercase);
+            }
+            Does::ToNumber => {
+                let number = self.take().to_number()?;
+                self.values.push(number);
+            }
+            Does::IsNumber => {
+                let is_number = self.take().is_number();
+                self.values.push(is_number);
+            }
+            Does::Written => {
+                let written = self.take().written();
+                self.values.push(written);
+            }
+            Does::Format => {
+                let (number, places) = self.take_two();
+                self.values.push(number.formatted(&places));
             }
 
             Does::SetVariable(place) => {
@@ -235,7 +274,7 @@ impl ScriptRun {
             }
             Does::Jump(place) => self.step = place,
             Does::JumpIfFalse(place) => {
-                if !self.take().as_truth() {
+                if !self.take().as_boolean() {
                     self.step = place;
                 }
             }
@@ -399,7 +438,7 @@ impl ScriptRun {
     }
 
     fn give_truth(&mut self, truth: bool) {
-        self.values.push(Value::Truth(truth));
+        self.values.push(Value::Boolean(truth));
     }
 
     fn take(&mut self) -> Value {

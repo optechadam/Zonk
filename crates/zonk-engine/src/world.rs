@@ -103,12 +103,12 @@ pub(crate) struct World {
 }
 
 impl World {
-    pub(crate) fn new(variables: usize, steps: usize, seed: u64) -> Self {
+    pub(crate) fn new(variables: Vec<Value>, steps: usize, seed: u64) -> Self {
         Self {
             now: Duration::ZERO,
             tick: 0,
             steps_left: STEPS_PER_TICK,
-            variables: vec![Value::Number(0.0); variables],
+            variables,
             timer_start: Duration::ZERO,
             beats_per_minute: 120.0,
             morse_dot: 0.15,

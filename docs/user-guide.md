@@ -121,9 +121,59 @@ when button [D16] pressed
   write [score] in the log
 ```
 
-Every variable goes back to 0 each time your project starts. If you want to start from another number, use a "set" block under "when started".
+### Shapes and types
 
-The **log** is your project's diary. Look there to see what your project did, even when you weren't watching.
+Look at the ends of a block that gives a value. Its shape tells you what kind of value it gives, and it only fits a space with the same shape.
+
+| Shape | Type | What it holds | Examples |
+|---|---|---|---|
+| Round ends | **number** | Any number, whole or with decimals | `7`, `-2.5`, distance, timer |
+| Square ends | **string** | Text: letters, digits, spaces and symbols in a row | `"hello"`, `"D5"`, `"42"` |
+| Pointed ends | **boolean** | `true` or `false` | button pressed?, distance < 20 |
+
+The kind of value is called its **type**. Real programming languages have types too, with the same names.
+
+If you drop a block near a space that doesn't fit, Zonk tells you why, such as "That space needs a number, and this block gives a string."
+
+### Make a variable
+
+Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. A variable keeps its type for good. If you need another type, make another variable.
+
+Each time your project starts, number variables go back to 0, strings go back to empty, and booleans go back to false. If you want to start from something else, use a "set" block under "when started".
+
+Only number variables have a "change by" block. For the others, use "set".
+
+### Turn one type into another
+
+Zonk never changes a value's type by itself. You use a block for it, so you can see it happen.
+
+| Block | Gives | Example |
+|---|---|---|
+| [number] as a string | string | `3 as a string` gives `"3"` |
+| format [number] with [2] decimal places | string | `format 2.675 with 2 decimal places` gives `"2.68"` |
+| [string] as a number | number | `"42" as a number` gives 42 |
+| is [string] a number? | boolean | `is "4x" a number?` gives false |
+| [boolean] as a string | string | `true as a string` gives `"true"` |
+
+**Try this:** make the doorbell count. Make a number variable called `presses`, and write a string in the log that says how many:
+
+```text
+when button [D16] pressed
+  change [presses] by [1]
+  write ["Pressed " + ((presses as a string) + " times")] in the log
+```
+
+One + block joins two strings, so put one inside the other to join three.
+
+`+` with two strings joins them, and `×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Operators drawer, under **Strings**. "contains" and "is it a number?" give true or false, so they're in the Logic drawer.
+
+The compare block in the Logic drawer has < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) and > (more than). Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
+
+Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
+
+You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
+
+The **log** is your project's diary. Look there to see what your project did, even when you weren't watching. "write in the log" is at the top of the Variables drawer, and it takes any type. Programmers do the same thing with `print` in Python or `console.log` in JavaScript.
 
 ## Set up your building space
 
@@ -175,6 +225,12 @@ Zonk marks the block that had the problem and tells you what happened. Press **S
 | This project is open somewhere else. | Another page has it open. You can look at it, or press **Take over** to change it here. |
 | This Pi doesn't know some of these blocks. | The project was made on a Pi with other parts. Your blocks are kept. Ask your teacher about the missing part. |
 | I can't divide by zero. | Look at the number after ÷. If it's a variable, it may still be 0. |
+| This space needs a number, but that block gives a string. | Swap in a block of the right shape, or use a block that turns one type into another. |
+| I can't turn "4x" into a number. | Check the string with "is it a number?" before you use "as a number". |
+| <, ≤, ≥ and > only put numbers or strings in order. | Use = or ≠ to compare booleans. |
+| score is a string, so it can't change by an amount. | Use a "set" block instead. |
+| That string would be longer than 10,000 letters. | Make it shorter. Check the number after ×. |
+| I moved some blocks that didn't fit where they were. | Zonk checks types now, and this project was made before that. Each moved block has a note beside its old place. Put a block of the right shape in each empty space, then press ZONK! again. |
 | Add a "when started" block so I know where to begin. | Put an event block on top of your stack. |
 
 If nothing happens at all:
@@ -197,6 +253,10 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Sensor | A part that measures something, such as distance |
 | Socket | Where you plug in a part |
 | Variable | A name for something Zonk remembers |
+| Type | The kind of value: number, string or boolean |
+| Number | A value you can do math with, such as 7 or 2.5 |
+| String | Text: letters, digits, spaces and symbols in a row |
+| Boolean | A value that is either true or false |
 | Broadcast | A message from one stack to the others |
 
 ---

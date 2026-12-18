@@ -1587,6 +1587,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "zonk-brand"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "zonk-engine"
 version = "0.1.0"
 dependencies = [

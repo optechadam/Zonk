@@ -440,6 +440,28 @@ async fn only_one_page_edits_until_another_takes_over() {
 }
 
 #[tokio::test]
+async fn a_project_with_a_message_runs() {
+    let bench = bench().await;
+    // Blockly keeps broadcast messages in the list of variables.
+    let mut saved: Json = serde_json::from_str(&light()).unwrap();
+    saved["variables"] = json!([
+        { "name": "go", "id": "m", "type": "message" },
+        { "name": "num", "id": "n", "type": "Number" },
+    ]);
+    let id = bench.project("Doorbell", &saved.to_string()).await;
+    let ran = bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    assert_eq!(ran.code(), "ok", "{}", ran.json());
+    bench
+        .app
+        .runner
+        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .unwrap();
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
+}
+
+#[tokio::test]
 async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
     let bench = bench().await;
     let id = bench.project("Alarm", &light()).await;

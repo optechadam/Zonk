@@ -2,9 +2,11 @@
 
 use std::{collections::BTreeMap, thread};
 
-use serde::Deserialize;
+use serde::{Deserialize, de::Error as _};
 use serde_json::{Deserializer, Map, Value as Json};
 use zonk_errors::ZonkError;
+
+use crate::value::Type;
 
 const MOST_BYTES: usize = 1_000_000;
 const MOST_LEVELS: usize = 2_000;
@@ -56,13 +58,62 @@ pub enum Field {
     Empty,
 }
 
-/// A variable's name, and the ID that stays the same when it is renamed.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+/// A variable's name, its type, and the ID that stays the same when it is renamed.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variable {
     /// The ID that blocks use.
     pub id: String,
     /// The name the kid chose.
     pub name: String,
+    /// What it holds. Variables saved before types are numbers.
+    pub kind: Type,
+}
+
+/// What Blockly keeps in its list of variables. Broadcast messages are kept there too.
+#[derive(Deserialize)]
+struct SavedVariable {
+    id: String,
+    name: String,
+    #[serde(rename = "type", default, deserialize_with = "variable_type")]
+    holds: Holds,
+}
+
+#[derive(Default)]
+enum Holds {
+    /// Variables saved before types are numbers.
+    #[default]
+    Number,
+    Value(Type),
+    Message,
+}
+
+/// The type Blockly saves for a broadcast message.
+const MESSAGE: &str = "message";
+
+fn variable_type<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Holds, D::Error> {
+    let name = String::deserialize(saved)?;
+    if name == MESSAGE {
+        return Ok(Holds::Message);
+    }
+    Type::of_variable(&name)
+        .map(Holds::Value)
+        .ok_or_else(|| D::Error::custom(format!("variable type {name:?}")))
+}
+
+impl SavedVariable {
+    /// The variable, or nothing for a message.
+    fn variable(self) -> Option<Variable> {
+        let kind = match self.holds {
+            Holds::Number => Type::Number,
+            Holds::Value(kind) => kind,
+            Holds::Message => return None,
+        };
+        Some(Variable {
+            id: self.id,
+            name: self.name,
+            kind,
+        })
+    }
 }
 
 /// A tune, written as notes such as `E4:1 R:0.5`.
@@ -102,7 +153,7 @@ pub(crate) fn with_room<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, Z
 #[serde(default)]
 struct SavedWorkspace {
     blocks: SavedBlocks,
-    variables: Vec<Variable>,
+    variables: Vec<SavedVariable>,
     #[serde(rename = "zonk_tunes")]
     tunes: Vec<Tune>,
 }
@@ -179,7 +230,11 @@ fn read_blocks(text: &str) -> Result<Project, ZonkError> {
     let saved = SavedWorkspace::deserialize(&mut json).map_err(|error| unreadable(&error))?;
     json.end().map_err(|error| unreadable(&error))?;
     let mut project = Project {
-        variables: saved.variables,
+        variables: saved
+            .variables
+            .into_iter()
+            .filter_map(SavedVariable::variable)
+            .collect(),
         tunes: saved.tunes,
         ..Project::default()
     };
@@ -314,6 +369,55 @@ mod tests {
         assert_eq!(value.fields["NUM"], Field::Number(2.5));
         assert_eq!(project.variables[0].name, "score");
         assert_eq!(project.blocks.len(), 3, "the covered shadow is left out");
+    }
+
+    #[test]
+    fn messages_kept_with_the_variables_are_not_variables() {
+        // Blockly keeps broadcast messages in the same list, with the type "message".
+        let project = Project::read(
+            r#"{"variables":[{"name":"go","id":"m","type":"message"},
+                {"name":"score","id":"v","type":"Number"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            project.variables,
+            [Variable {
+                id: "v".into(),
+                name: "score".into(),
+                kind: Type::Number
+            }]
+        );
+    }
+
+    #[test]
+    fn each_variable_has_a_type_and_old_ones_are_numbers() {
+        let project = Project::read(
+            r#"{"variables":[{"name":"old","id":"a"},{"name":"blank","id":"b","type":""},
+                {"name":"num","id":"c","type":"Number"},{"name":"str","id":"d","type":"String"},
+                {"name":"bool","id":"e","type":"Boolean"}]}"#,
+        )
+        .unwrap();
+        let kinds: Vec<_> = project
+            .variables
+            .iter()
+            .map(|variable| variable.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                Type::Number,
+                Type::Number,
+                Type::Number,
+                Type::String,
+                Type::Boolean
+            ]
+        );
+        let detail = unreadable_detail(r#"{"variables":[{"name":"x","id":"a","type":"List"}]}"#);
+        assert!(detail.contains("variable type \"List\""), "{detail}");
+        let detail = unreadable_detail(r#"{"variables":[{"name":"x","id":"a","type":"Message"}]}"#);
+        assert!(detail.contains("variable type \"Message\""), "{detail}");
+        let detail = unreadable_detail(r#"{"variables":[{"name":"x","id":"a","type":7}]}"#);
+        assert!(detail.contains("integer"), "{detail}");
     }
 
     #[test]

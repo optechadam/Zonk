@@ -4,13 +4,14 @@ use serde_json::json;
 
 use crate::{browser::Browser, light, number, started};
 
-const DRAWERS: [&str; 7] = [
+const DRAWERS: [&str; 8] = [
     "Events",
     "Control",
     "Lights",
     "Sound",
     "Sensors",
-    "Math",
+    "Operators",
+    "Logic",
     "Variables",
 ];
 
@@ -76,8 +77,17 @@ fn words_can_be_read(dark: bool) {
     let send = json!({
         "type": "zonk_broadcast", "id": "send", "fields": { "MESSAGE": { "id": "m" } },
     });
-    let mut made = started(&[light("light", "on"), note, send]);
-    made["variables"] = json!([{ "name": "go", "id": "m", "type": "message" }]);
+    let set = json!({
+        "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "v" } },
+        "inputs": { "VALUE": number("value", 1.0) },
+    });
+    let mut made = started(&[light("light", "on"), note, send, set]);
+    made["variables"] = json!([
+        { "name": "go", "id": "m", "type": "message" },
+        { "name": "score", "id": "v", "type": "Number" },
+        { "name": "greeting", "id": "g", "type": "String" },
+        { "name": "done", "id": "d", "type": "Boolean" },
+    ]);
     browser.open_project("Looks", &made);
     for drawer in DRAWERS {
         browser.open_drawer(drawer);
@@ -119,6 +129,7 @@ fn words_can_be_read(dark: bool) {
     menu("state", &field("light", "STATE"));
     menu("note", &field("note", "NOTE"));
     menu("message", &field("send", "MESSAGE"));
+    menu("variable", &field("set", "VAR"));
     menu(
         "block",
         "
@@ -160,6 +171,17 @@ fn everything_is_big_enough_to_tap() {
         assert_eq!(browser.run(TOO_SMALL), json!([]), "{button}");
         browser.run("document.querySelector('dialog').close()");
     }
+    browser.open_drawer("Variables");
+    let button = browser.run(
+        "const box = document.querySelector('.blocklyFlyoutButton').getBoundingClientRect();
+         return [Math.round(box.left + 20), Math.round(box.top + 20)];",
+    );
+    let button = (button[0].as_i64().unwrap(), button[1].as_i64().unwrap());
+    browser.drag(button, button);
+    browser.wait_for("return !!document.querySelector('#variable-name')");
+    browser.take_picture("dialog-new-variable");
+    assert_eq!(browser.run(TOO_SMALL), json!([]), "new variable");
+    browser.run("document.querySelector('dialog').close()");
     browser.go("/status");
     browser.wait_for_words("Nothing is running.");
     browser.take_picture("status");

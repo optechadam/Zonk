@@ -147,9 +147,12 @@ fn variables_and_messages_get_names() {
     );
     let button = (button[0].as_i64().unwrap(), button[1].as_i64().unwrap());
     browser.drag(button, button);
-    browser.type_in("#answer", "points\u{e007}");
+    browser.wait_for("return document.querySelector('#variable-name')?.value === 'num'");
+    browser.run("document.querySelector('#variable-name').value = ''");
+    browser.type_in("#variable-name", "points\u{e007}");
     browser.until("the variable is saved", || {
-        browser.saved(&id)["variables"][0]["name"] == "points"
+        let saved = browser.saved(&id);
+        saved["variables"][0]["name"] == "points" && saved["variables"][0]["type"] == "Number"
     });
     browser.open_drawer("Events");
     browser.drag_out("zonk_broadcast", (800, 300));

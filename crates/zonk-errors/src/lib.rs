@@ -141,6 +141,37 @@ pub enum ZonkError {
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
+    /// A block in a space for another type.
+    #[error("wrong_type needs={needs} found={found}")]
+    WrongType {
+        /// The type the space needs: number, string or boolean.
+        needs: String,
+        /// The type of the block in it.
+        found: String,
+    },
+    /// Booleans put in order with <, ≤, ≥ or >.
+    #[error("cannot_order")]
+    CannotOrder,
+    /// A variable that isn't a number, changed by an amount.
+    #[error("change_not_number variable={variable:?} kind={kind}")]
+    ChangeNotNumber {
+        /// The variable's name.
+        variable: String,
+        /// Its type.
+        kind: String,
+    },
+    /// A string that isn't a number, turned into one.
+    #[error("not_a_number text={text:?}")]
+    NotANumber {
+        /// The start of the string.
+        text: String,
+    },
+    /// A string longer than Zonk can hold.
+    #[error("string_too_long most={most}")]
+    StringTooLong {
+        /// The most letters a string can have.
+        most: usize,
+    },
     /// No project has this ID.
     #[error("project_missing")]
     ProjectMissing,
@@ -381,6 +412,22 @@ impl ZonkError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
+            Self::WrongType { needs, found } => format!(
+                "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
+            ),
+            Self::CannotOrder => {
+                "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare booleans."
+                    .into()
+            }
+            Self::ChangeNotNumber { variable, kind } => format!(
+                "{variable} is a {kind}, so it can't change by an amount. Use a set block instead."
+            ),
+            Self::NotANumber { text } => format!(
+                "I can't turn \"{text}\" into a number. Use \"is it a number?\" to check first."
+            ),
+            Self::StringTooLong { most } => format!(
+                "That string would be longer than {most} letters, which is too long for me. Make it shorter."
+            ),
             Self::ProjectMissing => "I can't find this project. It may have been deleted.".into(),
             Self::CheckpointMissing => {
                 "That checkpoint is gone, because newer ones took its place. Pick another one."
@@ -543,6 +590,19 @@ mod tests {
             },
             ZonkError::BadMorse { found: "S".into() },
             ZonkError::DividedByZero,
+            ZonkError::WrongType {
+                needs: "boolean".into(),
+                found: "number".into(),
+            },
+            ZonkError::CannotOrder,
+            ZonkError::ChangeNotNumber {
+                variable: "my greeting".into(),
+                kind: "string".into(),
+            },
+            ZonkError::NotANumber {
+                text: "twenty letters long…".into(),
+            },
+            ZonkError::StringTooLong { most: 10_000 },
             ZonkError::ProjectMissing,
             ZonkError::CheckpointMissing,
             ZonkError::NameTaken {
