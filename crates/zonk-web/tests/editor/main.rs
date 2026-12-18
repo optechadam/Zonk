@@ -9,6 +9,7 @@
 
 mod browser;
 mod building;
+mod log;
 mod looks;
 mod opening;
 mod running;

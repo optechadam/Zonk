@@ -308,11 +308,12 @@ It sits behind its own trait, like the network, so tests use made-up answers.
 
 ## Project logs
 
-Each project has its own log, readable and downloadable from the editor after the fact.
+Each project has its own log, readable and downloadable from the editor after the fact. In the editor it opens as a panel under the blocks, which can stay open while the project runs.
 
 - It records: started, and whether by ZONK! or by the Pi turning on; stopped, and why; every error with its code, detail, block and socket; sensors lost and found; and text from the "write in the log" block.
 - Each line has the time since the project started, plus the date and time, marked if the clock hasn't been set. The Pi 4 has no clock battery.
-- Errors are written at once, everything else within 5 seconds, to spare the SD card.
+- Errors are written at once, everything else within 5 seconds, to spare the SD card. Until then the lines are kept in memory, and the editor's log shows them already.
+- Live updates carry how many lines each project's log has had, so an open log panel asks for the log again when that changes, at most four times a second.
 - A log is at most 1 MB, plus one older file. The "write in the log" block is limited to 10 lines a second.
 - Zonk's own messages go to the system log.
 

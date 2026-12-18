@@ -104,6 +104,8 @@ struct SeenProject {
     editor: Editor,
     ran_revision: Option<u64>,
     live: Option<Live>,
+    /// How many lines its log has had, so a page showing the log knows to look again.
+    log_lines: u64,
 }
 
 impl App {
@@ -447,6 +449,7 @@ impl App {
                 editor: self.editor(id, page),
                 ran_revision: self.pages().ran.get(id).copied(),
                 live: self.runner.live(id),
+                log_lines: self.store.lines_added(id),
                 id: summary.id,
             })
         });

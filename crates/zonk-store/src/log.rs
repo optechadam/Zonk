@@ -70,20 +70,26 @@ impl Log {
     /// The newest lines, oldest first. Lines cut short by a power cut are left out.
     pub fn newest(&self, most: usize) -> Result<Vec<Entry>, ZonkError> {
         let mut entries: Vec<Entry> = Vec::new();
-        for file in self.files() {
-            let text = match fs::read(&file) {
+        // Pages ask often, so only the end is read: newest file first, newest line first.
+        for file in self.files().iter().rev() {
+            if entries.len() >= most {
+                break;
+            }
+            let text = match fs::read(file) {
                 Ok(text) => text,
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(&file, &error)),
+                Err(error) => return Err(failed(file, &error)),
             };
             let text = String::from_utf8_lossy(&text);
+            let wanted = most.saturating_sub(entries.len());
+            let lines = text.lines().rev();
             entries.extend(
-                text.lines()
-                    .filter_map(|line| serde_json::from_str(line).ok()),
+                lines
+                    .filter_map(|line| serde_json::from_str(line).ok())
+                    .take(wanted),
             );
         }
-        let extra = entries.len().saturating_sub(most);
-        entries.drain(..extra);
+        entries.reverse();
         Ok(entries)
     }
 }

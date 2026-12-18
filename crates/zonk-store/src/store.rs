@@ -13,7 +13,7 @@ use zonk_errors::ZonkError;
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
     files::{failed, names_in, read, sync_folder, write_whole},
-    log::Log,
+    log::{Entry, Log},
     project::{FORMAT, Project, Summary, read_name, read_workspace},
     stamp::Stamp,
 };
@@ -28,6 +28,15 @@ const PROJECT_FILE: &str = "project.json";
 pub struct Store {
     folder: PathBuf,
     known: Mutex<Known>,
+    unsaved: Mutex<Unsaved>,
+}
+
+/// Log lines that are waiting to be saved, so that pages can see them at once.
+#[derive(Debug, Default)]
+struct Unsaved {
+    held: BTreeMap<String, Vec<Entry>>,
+    /// How many lines each project has had since Zonk started.
+    added: BTreeMap<String, u64>,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +54,7 @@ impl Store {
         let store = Self {
             folder: folder.to_owned(),
             known: Mutex::default(),
+            unsaved: Mutex::default(),
         };
         for part in [store.projects(), store.trash()] {
             fs::create_dir_all(&part).map_err(|error| failed(&part, &error))?;
@@ -339,8 +349,50 @@ impl Store {
         Ok(Log::in_folder(self.folder_of(id)))
     }
 
+    /// Keeps a log line until [`Store::save_held`] saves it. It is in the log at once.
+    pub fn hold(&self, id: &str, entry: Entry) {
+        let mut unsaved = self.unsaved();
+        unsaved.held.entry(id.to_owned()).or_default().push(entry);
+        *unsaved.added.entry(id.to_owned()).or_default() += 1;
+    }
+
+    /// Saves every line that is held. Gives back the projects whose log couldn't be written.
+    /// Lines for a project that is gone, or for a tune being tried out, are dropped.
+    pub fn save_held(&self) -> Vec<(String, ZonkError)> {
+        // Pages wait while the lines go to disk, so they never see them in neither place.
+        let mut unsaved = self.unsaved();
+        let mut failed = Vec::new();
+        for (id, entries) in std::mem::take(&mut unsaved.held) {
+            match self.log(&id).and_then(|log| log.add(&entries)) {
+                Ok(()) | Err(ZonkError::ProjectMissing) => {}
+                Err(error) => failed.push((id, error)),
+            }
+        }
+        failed
+    }
+
+    /// The newest lines of a project's log, oldest first, with the ones still held.
+    /// `ProjectMissing` if there is no such project.
+    pub fn newest_lines(&self, id: &str, most: usize) -> Result<Vec<Entry>, ZonkError> {
+        let unsaved = self.unsaved();
+        let mut lines = self.log(id)?.newest(most)?;
+        lines.extend(unsaved.held.get(id).into_iter().flatten().cloned());
+        let extra = lines.len().saturating_sub(most);
+        lines.drain(..extra);
+        Ok(lines)
+    }
+
+    /// How many lines a project's log has had since Zonk started, so a page knows to look again.
+    pub fn lines_added(&self, id: &str) -> u64 {
+        self.unsaved().added.get(id).copied().unwrap_or_default()
+    }
+
     fn known(&self) -> MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn unsaved(&self) -> MutexGuard<'_, Unsaved> {
+        self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn projects(&self) -> PathBuf {
@@ -527,6 +579,72 @@ mod tests {
 
     fn names(list: &[Summary]) -> Vec<&str> {
         list.iter().map(|project| project.name.as_str()).collect()
+    }
+
+    fn line(text: &str) -> Entry {
+        Entry {
+            seconds: 0.5,
+            when: Stamp::default(),
+            kind: "wrote".into(),
+            text: text.into(),
+            detail: None,
+            block: None,
+        }
+    }
+
+    fn texts(lines: &[Entry]) -> Vec<&str> {
+        lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    #[test]
+    fn lines_waiting_to_be_saved_are_in_the_log_at_once() {
+        let (_folder, store) = store();
+        let made = store.create("Doorbell", EMPTY).unwrap();
+        let other = store.create("Alarm", EMPTY).unwrap();
+        assert_eq!(store.lines_added(&made.id), 0);
+        store.hold(&made.id, line("one"));
+        store.hold(&made.id, line("two"));
+        store.hold(&other.id, line("ring"));
+        assert_eq!(store.lines_added(&made.id), 2);
+        assert_eq!(
+            texts(&store.newest_lines(&made.id, 10).unwrap()),
+            ["one", "two"]
+        );
+        assert!(store.log(&made.id).unwrap().newest(10).unwrap().is_empty());
+        assert_eq!(store.save_held(), []);
+        assert_eq!(
+            texts(&store.log(&made.id).unwrap().newest(10).unwrap()),
+            ["one", "two"]
+        );
+        store.hold(&made.id, line("three"));
+        assert_eq!(
+            texts(&store.newest_lines(&made.id, 2).unwrap()),
+            ["two", "three"]
+        );
+        assert_eq!(store.lines_added(&made.id), 3);
+        assert_eq!(texts(&store.newest_lines(&other.id, 10).unwrap()), ["ring"]);
+        assert_eq!(store.lines_added(&other.id), 1);
+    }
+
+    #[test]
+    fn lines_for_a_project_that_is_gone_are_dropped() {
+        let (_folder, store) = store();
+        let made = store.create("Doorbell", EMPTY).unwrap();
+        store.hold(&made.id, line("one"));
+        store.hold("tune", line("tried out"));
+        store.delete(&made.id).unwrap();
+        assert_eq!(store.save_held(), []);
+        assert_eq!(
+            store.newest_lines(&made.id, 10),
+            Err(ZonkError::ProjectMissing)
+        );
+        let broken = store.create("Broken", EMPTY).unwrap();
+        fs::create_dir_all(store.folder_of(&broken.id).join("log.jsonl")).unwrap();
+        store.hold(&broken.id, line("lost"));
+        let failed = store.save_held();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, broken.id);
+        assert!(store.newest_lines(&broken.id, 10).is_err());
     }
 
     #[test]

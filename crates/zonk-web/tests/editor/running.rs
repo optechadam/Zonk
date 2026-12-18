@@ -98,14 +98,44 @@ fn a_problem_is_shown_on_its_block_and_in_the_log() {
     browser.take_picture("problem");
     browser.press("Show the block");
     browser.press("Log");
-    browser.wait_for("return document.querySelector('dialog .is-problem')?.textContent.includes('divide by zero')");
+    browser.wait_for("return document.querySelector('#log-panel .is-problem')?.textContent.includes('divide by zero')");
     browser.take_picture("log");
-    browser.run("document.querySelector('dialog').close()");
+    browser.press("Close");
     // Running it again takes the mark away until it happens again.
     browser.run("Blockly.getMainWorkspace().getBlockById('b').setFieldValue(2, 'NUM')");
     browser.click("#run");
     browser.wait_for("return !document.querySelector('.zonk-problem')");
     browser.wait_for("return !document.querySelector('#notices').textContent.includes('divide')");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn what_a_project_writes_shows_in_the_log() {
+    let browser = Browser::logged_in();
+    let var = json!({ "VAR": { "id": "n" } });
+    let blocks = [
+        json!({ "type": "variables_set", "id": "set", "fields": var,
+            "inputs": { "VALUE": number("zero", 0.0) } }),
+        json!({ "type": "math_change", "id": "add", "fields": var,
+            "inputs": { "DELTA": number("one", 1.0) } }),
+        json!({ "type": "zonk_log", "id": "write", "inputs": { "TEXT": {
+            "shadow": { "type": "zonk_text", "id": "hello", "fields": { "TEXT": "hello" } },
+            "block": { "type": "zonk_format", "id": "format", "inputs": {
+                "NUMBER": { "shadow": { "type": "zonk_number", "id": "f", "fields": { "NUM": 2.675 } },
+                    "block": { "type": "variables_get", "id": "get", "fields": var } },
+                "PLACES": number("places", 2.0),
+            } },
+        } } }),
+    ];
+    let mut whole = started(&blocks);
+    whole["variables"] = json!([
+        { "name": "go", "id": "m", "type": "message" },
+        { "name": "num", "id": "n", "type": "Number" },
+    ]);
+    browser.open_project("Counter", &whole);
+    browser.click("#run");
+    browser.press("Log");
+    browser.wait_for("return [...document.querySelectorAll('#log-panel .is-wrote')].some((line) => line.textContent.includes('1.00'))");
 }
 
 #[test]

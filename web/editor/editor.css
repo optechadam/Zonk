@@ -91,6 +91,15 @@ small{font-size:15px;color:var(--ink-muted)}
 .log span{flex:1}
 .log time{min-width:5.5em;text-align:right;font-family:var(--font-code)}
 .log .is-problem span,.log .is-not_safe span{color:var(--error);font-weight:600}
+/* The log panel under the blocks. Its top edge is a strip that is easy to grab. */
+#log-panel{flex:none;display:flex;flex-direction:column;min-height:0;border-top:2px solid var(--line);background:var(--surface);padding:0 var(--space-3) var(--space-2)}
+#log-panel[hidden]{display:none}
+#log-edge{flex:none;height:44px;margin:0 calc(-1 * var(--space-3));display:flex;align-items:center;justify-content:center;cursor:ns-resize;touch-action:none}
+#log-edge::after{content:"";width:64px;height:6px;border-radius:3px;background:var(--line)}
+#log-edge:focus-visible{outline-offset:-3px}
+.log-head{flex:none}
+.log-head h2,.log-head p{margin:0}
+#log-panel .log{flex:1;min-height:0;max-height:none;margin:var(--space-2) 0 0}
 .status h2{margin-top:var(--space-4)}
 .status{max-width:50em;margin:0 auto;padding:var(--space-4) var(--space-3)}
 

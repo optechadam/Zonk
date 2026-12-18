@@ -173,7 +173,7 @@ Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, u
 
 You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
 
-The **log** is your project's diary. Look there to see what your project did, even when you weren't watching. "write in the log" is at the top of the Variables drawer, and it takes any type. Programmers do the same thing with `print` in Python or `console.log` in JavaScript.
+The **log** is your project's diary. Look there to see what your project did, even when you weren't watching. Press **Log** at the top to open it under your blocks. It stays open while you work, and new lines appear by themselves while your project runs. Drag its top edge to make it bigger or smaller. "write in the log" is at the top of the Variables drawer, and it takes any type. Programmers do the same thing with `print` in Python or `console.log` in JavaScript.
 
 ## Set up your building space
 
