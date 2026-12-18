@@ -125,6 +125,8 @@ pub(crate) enum Does {
     ChangeVariable(usize),
     /// Takes what to write.
     Log,
+    /// Takes what to print.
+    Print,
     ResetTimer,
     /// Takes beats per minute.
     SetTempo,

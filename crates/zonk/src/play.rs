@@ -77,8 +77,12 @@ fn play(
 
 fn report_line<'a>(report: &Report, socket: impl Fn(usize) -> &'a str) -> String {
     match report {
+        // Printing is the project's own output. Lines for the log are set in a little.
+        Report::Printed(line) => line.clone(),
         Report::Wrote(line) => format!("  {line}"),
-        Report::LinesSkipped => "I left out some lines, because there were too many.".into(),
+        Report::LinesSkipped | Report::PrintsSkipped => {
+            "I left out some lines, because there were too many.".into()
+        }
         Report::SensorBack(device) => format!("The sensor on {} answers again.", socket(*device)),
         Report::Problem(problem) => {
             format!("{}\n{}", problem.error.message(), block_line(problem))
@@ -223,6 +227,9 @@ mod tests {
             "The sensor on D22 answers again."
         );
         assert!(line(Report::LinesSkipped).starts_with("I left out"));
+        assert!(line(Report::PrintsSkipped).starts_with("I left out"));
+        assert_eq!(line(Report::Printed("hello".into())), "hello");
+        assert_eq!(line(Report::Wrote("note".into())), "  note");
         let problem = Problem {
             error: ZonkError::DividedByZero,
             block: None,

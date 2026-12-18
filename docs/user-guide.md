@@ -118,7 +118,7 @@ A **variable** is a name for something you want Zonk to remember, such as a scor
 ```text
 when button [D16] pressed
   change [score] by [1]
-  write [score] in the log
+  print [score]
 ```
 
 ### Shapes and types
@@ -155,12 +155,12 @@ Zonk never changes a value's type by itself. You use a block for it, so you can 
 | is [string] a number? | boolean | `is "4x" a number?` gives false |
 | [boolean] as a string | string | `true as a string` gives `"true"` |
 
-**Try this:** make the doorbell count. Make a number variable called `presses`, and write a string in the log that says how many:
+**Try this:** make the doorbell count. Make a number variable called `presses`, and print a string that says how many:
 
 ```text
 when button [D16] pressed
   change [presses] by [1]
-  write ["Pressed " + ((presses as a string) + " times")] in the log
+  print ["Pressed " + ((presses as a string) + " times")]
 ```
 
 One + block joins two strings, so put one inside the other to join three.
@@ -173,7 +173,20 @@ Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, u
 
 You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
 
-The **log** is your project's diary. Look there to see what your project did, even when you weren't watching. Press **Log** at the top to open it under your blocks. It stays open while you work, and new lines appear by themselves while your project runs. Drag its top edge to make it bigger or smaller. "write in the log" is at the top of the Variables drawer, and it takes any type. Programmers do the same thing with `print` in Python or `console.log` in JavaScript.
+### Print and log
+
+Two blocks at the top of the Variables drawer show what your project is doing. Both take any type.
+
+| Block | Where it goes | Kept? |
+|---|---|---|
+| **print [ ]** | The **console**, under your blocks | No. Each run starts with an empty console |
+| **log [ ]** | The **log**, on the Pi, with the time | Yes, so you can look back later |
+
+Print what someone using your project should see, such as a score. Log what you'd want to know later if something went wrong. Real programmers do the same: Python has `print` for one and `logging` for the other.
+
+The console opens under your blocks the first time your project prints, and stays open while you work. Press **Console** at the bottom to open or close it, and drag its top edge to make it bigger or smaller.
+
+The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
 
 ## Set up your building space
 

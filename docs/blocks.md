@@ -38,7 +38,8 @@ Status: second draft, revised after an adversarial review.
 | Logic | [string] contains [string] | same |
 | Logic | is [string] a number? | none (**added**) |
 | Logic | [boolean] as a string | none (**added**) |
-| Variables, under "Log" | write [ ] in the log | say (**added**) |
+| Variables, under "Print and log" | print [ ] | say (**added**) |
+| Variables, under "Print and log" | log [ ] | none (**added**) |
 | Variables | set, change, read | same |
 | Sensors | timer, reset timer | same (**added**) |
 | Sensors | button [D16] pressed? | key pressed? |
@@ -52,9 +53,9 @@ Status: second draft, revised after an adversarial review.
 | Sound | set Morse dot to [0.15] seconds | none (**added**) |
 | Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
 
-The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "Write in the log" lets kids see what their code was doing, even when no one was watching.
+The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
 
-The Operators drawer is Scratch's name for it too. Logic holds the blocks that give true or false. "write in the log" is at the top of the Variables drawer, so a long list of variables never pushes it out of sight.
+The Operators drawer is Scratch's name for it too. Logic holds the blocks that give true or false. "print" and "log" are at the top of the Variables drawer, so a long list of variables never pushes them out of sight.
 
 Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 
@@ -182,7 +183,7 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Morse dot | 0.05 to 1 second |
 | Morse text | 200 characters |
 | Distance to compare with | 0 to 350 cm, or the same in inches |
-| Log text | 200 characters |
+| Log text and printed text | 200 characters a line |
 | Decimal places in "format" | 0 to 10 |
 
 One limit stops the script instead: a string longer than 10,000 letters, such as `"ha" × 1000000000`, stops it with a message, so it can't fill the Pi's memory.

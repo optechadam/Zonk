@@ -512,6 +512,11 @@ mod tests {
         block("zonk_log", "log", "", &slot("TEXT", &shadow))
     }
 
+    fn print(text: &str) -> String {
+        let shadow = block("zonk_text", "t", &format!(r#""TEXT":"{text}""#), "");
+        block("zonk_print", "print", "", &slot("TEXT", &shadow))
+    }
+
     fn log_value(value: &str) -> String {
         block("zonk_log", "log", "", &slot("TEXT", value))
     }
@@ -1614,6 +1619,33 @@ mod tests {
         let mut bench = Bench::new(&stacks);
         bench.until(600);
         assert_eq!(bench.reports[0], (500, Report::Wrote("on time".into())));
+    }
+
+    #[test]
+    fn print_goes_to_the_console_and_log_goes_to_the_log() {
+        let mut bench = Bench::new(&[when_started(&[print("for you"), log("for later")])]);
+        bench.until(1_000);
+        assert_eq!(bench.printed(), ["for you"]);
+        assert_eq!(bench.lines(), ["for later"]);
+    }
+
+    #[test]
+    fn too_many_prints_in_a_second_are_left_out() {
+        let mut bench = Bench::new(&[when_started(&[around(
+            "zonk_forever",
+            &[print("x"), wait(0.01)],
+        )])]);
+        bench.until(1_995);
+        assert_eq!(bench.printed().len(), 100, "50 a second");
+        let skipped = bench
+            .reports
+            .iter()
+            .filter(|(_, report)| *report == Report::PrintsSkipped);
+        assert_eq!(skipped.count(), 2);
+        assert!(bench.lines().is_empty(), "nothing goes in the log");
+        let mut long = Bench::new(&[when_started(&[print(&"é".repeat(300))])]);
+        long.until(100);
+        assert_eq!(long.printed()[0].chars().count(), 200);
     }
 
     #[test]

@@ -164,17 +164,17 @@ fn everything_is_big_enough_to_tap() {
     let browser = Browser::logged_in();
     browser.open_project("Looks", &started(&[light("light", "on")]));
     assert_eq!(browser.run(TOO_SMALL), json!([]));
-    for button in ["Looks", "Checkpoints", "Start order"] {
+    for button in ["Looks", "Checkpoints", "Log", "Start order"] {
         browser.press(button);
         browser.wait_for("return !!document.querySelector('dialog')");
         browser.take_picture(&format!("dialog-{button}"));
         assert_eq!(browser.run(TOO_SMALL), json!([]), "{button}");
         browser.run("document.querySelector('dialog').close()");
     }
-    browser.press("Log");
-    browser.wait_for("return !document.querySelector('#log-panel').hidden");
-    browser.take_picture("log-panel-open");
-    assert_eq!(browser.run(TOO_SMALL), json!([]), "log panel");
+    browser.press("Console");
+    browser.wait_for("return !document.querySelector('#console-panel').hidden");
+    browser.take_picture("console-open");
+    assert_eq!(browser.run(TOO_SMALL), json!([]), "console");
     browser.press("Close");
     browser.open_drawer("Variables");
     let button = browser.run(

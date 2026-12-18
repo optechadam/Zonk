@@ -52,7 +52,7 @@ Every block has its types. **Decided.**
 | (string) contains (string) | two strings | boolean |
 | length of (string) | a string | number |
 | (string) in lowercase | a string | string |
-| write [ ] in the log | any type | nothing |
+| print [ ], log [ ] | any type | nothing |
 | if, repeat until, wait until | a boolean | nothing |
 | repeat [ ] times, wait [ ] seconds, play note for [ ] seconds, start tone [ ] Hz, set tempo | a number | nothing |
 | show [ ] on line [ ] (LCD, later) | any type, and a number for the line | nothing |
@@ -96,7 +96,7 @@ Nothing is ever turned into another type without a block. **Decided.**
 - "as a number" with a string that isn't a number stops that script and says which string it was: I can't turn "4x" into a number. Use "is it a number?" to check first. It never turns into 0. **Decided.**
 - "as a number" accepts what students would type: `42`, `-2.5`, `.5`, `1e3`, and spaces around it. Commas, such as `1,000`, aren't numbers.
 - **Decided:** a separate block sets how many decimal places a number gets. It's called "format", the real word in Python and other languages, and takes the number of places as a value, from 0 to 10. It rounds the way students learn in school, so 2.675 to 2 places gives `"2.68"`. That's the same idea as a format specifier such as `%.2f` in C or `{:.2f}` in Python, with the number of places as its own input instead of letters to remember.
-- **Decided:** "as a string" with no format writes the number the way Python does: the shortest form that reads back as the same number. Whole numbers have no `.0`. So `1 ÷ 3` gives `"0.3333333333333333"`, and `0.1 + 0.2` gives `"0.30000000000000004"`. That last one is a real lesson about how computers store decimals, and "format" is the fix. "write in the log" writes numbers the same way.
+- **Decided:** "as a string" with no format writes the number the way Python does: the shortest form that reads back as the same number. Whole numbers have no `.0`. So `1 ÷ 3` gives `"0.3333333333333333"`, and `0.1 + 0.2` gives `"0.30000000000000004"`. That last one is a real lesson about how computers store decimals, and "format" is the fix. "print" and "log" write numbers the same way.
 - What a block gives back when it can't give anything, such as reading a sensor that isn't plugged in, doesn't change: the script stops with a message that names the socket.
 
 ## Drawers

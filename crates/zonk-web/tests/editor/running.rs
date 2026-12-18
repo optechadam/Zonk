@@ -98,9 +98,9 @@ fn a_problem_is_shown_on_its_block_and_in_the_log() {
     browser.take_picture("problem");
     browser.press("Show the block");
     browser.press("Log");
-    browser.wait_for("return document.querySelector('#log-panel .is-problem')?.textContent.includes('divide by zero')");
+    browser.wait_for("return document.querySelector('dialog .is-problem')?.textContent.includes('divide by zero')");
     browser.take_picture("log");
-    browser.press("Close");
+    browser.run("document.querySelector('dialog').close()");
     // Running it again takes the mark away until it happens again.
     browser.run("Blockly.getMainWorkspace().getBlockById('b').setFieldValue(2, 'NUM')");
     browser.click("#run");
@@ -135,7 +135,7 @@ fn what_a_project_writes_shows_in_the_log() {
     browser.open_project("Counter", &whole);
     browser.click("#run");
     browser.press("Log");
-    browser.wait_for("return [...document.querySelectorAll('#log-panel .is-wrote')].some((line) => line.textContent.includes('1.00'))");
+    browser.wait_for("return [...document.querySelectorAll('dialog .is-wrote')].some((line) => line.textContent.includes('1.00'))");
 }
 
 #[test]

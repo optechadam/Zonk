@@ -18,6 +18,8 @@ pub(crate) const TICK: Duration = Duration::from_millis(10);
 const STEPS_PER_TICK: u32 = 2_000;
 const LONGEST_LINE: usize = 200;
 const LINES_PER_SECOND: u32 = 10;
+/// Printing isn't saved on the SD card, so it may be faster than the log.
+const PRINTS_PER_SECOND: u32 = 50;
 
 /// What an output should do.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,10 +58,14 @@ pub trait Devices {
 /// Something to tell the kid or write in the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
-    /// A "write in the log" block.
+    /// A "log" block, for the log on disk.
     Wrote(String),
     /// Lines were left out, because there were too many in one second.
     LinesSkipped,
+    /// A "print" block, for the console. It isn't saved.
+    Printed(String),
+    /// Printed lines were left out, because there were too many in one second.
+    PrintsSkipped,
     /// A script stopped, or a sensor event stopped working.
     Problem(Problem),
     /// A lost sensor answers again.
@@ -95,8 +101,8 @@ pub(crate) struct World {
     pub(crate) taken: Vec<bool>,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
-    lines_second: u64,
-    lines: u32,
+    lines: Allowance,
+    prints: Allowance,
     problems_second: u64,
     /// The blocks and errors already reported in that second.
     problems: BTreeSet<(Option<String>, String)>,
@@ -117,8 +123,8 @@ impl World {
             taken: vec![false; steps],
             on: BTreeMap::new(),
             uses: 0,
-            lines_second: 0,
-            lines: 0,
+            lines: Allowance::new(LINES_PER_SECOND),
+            prints: Allowance::new(PRINTS_PER_SECOND),
             problems_second: 0,
             problems: BTreeSet::new(),
         }
@@ -223,16 +229,61 @@ impl World {
 
     /// Keeps a line for the log, up to a few each second.
     pub(crate) fn write(&mut self, text: &str) {
-        if self.lines_second != self.now.as_secs() {
-            self.lines_second = self.now.as_secs();
-            self.lines = 0;
+        let report = match self.lines.take(self.now.as_secs()) {
+            Allowed::Yes => Report::Wrote(text.chars().take(LONGEST_LINE).collect()),
+            Allowed::NoMore => Report::LinesSkipped,
+            Allowed::No => return,
+        };
+        self.reports.push(report);
+    }
+
+    /// Prints a line in the console, up to a few dozen each second.
+    pub(crate) fn print(&mut self, text: &str) {
+        let report = match self.prints.take(self.now.as_secs()) {
+            Allowed::Yes => Report::Printed(text.chars().take(LONGEST_LINE).collect()),
+            Allowed::NoMore => Report::PrintsSkipped,
+            Allowed::No => return,
+        };
+        self.reports.push(report);
+    }
+}
+
+/// How many of something are allowed each second.
+#[derive(Debug, Clone, Copy)]
+struct Allowance {
+    most: u32,
+    second: u64,
+    used: u32,
+}
+
+enum Allowed {
+    Yes,
+    /// The first one too many, so that it can be said once that some were left out.
+    NoMore,
+    No,
+}
+
+impl Allowance {
+    const fn new(most: u32) -> Self {
+        Self {
+            most,
+            second: 0,
+            used: 0,
         }
-        self.lines = self.lines.saturating_add(1);
-        if self.lines <= LINES_PER_SECOND {
-            let line = text.chars().take(LONGEST_LINE).collect();
-            self.reports.push(Report::Wrote(line));
-        } else if self.lines == LINES_PER_SECOND + 1 {
-            self.reports.push(Report::LinesSkipped);
+    }
+
+    fn take(&mut self, second: u64) -> Allowed {
+        if self.second != second {
+            self.second = second;
+            self.used = 0;
+        }
+        self.used = self.used.saturating_add(1);
+        if self.used <= self.most {
+            Allowed::Yes
+        } else if self.used == self.most.saturating_add(1) {
+            Allowed::NoMore
+        } else {
+            Allowed::No
         }
     }
 }

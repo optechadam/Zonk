@@ -69,6 +69,7 @@ Zonk works like Scratch wherever it can. There are no sprites or stage; the part
 | "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
 | Every value has a type: number, string or boolean | Values change type without a word |
 | Strings are compared exactly, so capitals count | Comparing ignores capitals |
+| "print" shows text in the console under the blocks, and "log" keeps it on the Pi with the time | "say" shows a speech bubble |
 
 ### Why Zonk has types
 

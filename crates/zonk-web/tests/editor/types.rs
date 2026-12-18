@@ -240,8 +240,14 @@ fn a_new_variable_gets_a_type_and_the_drawer_shows_its_shape() {
         let browser = Browser::logged_in_with(dark);
         let id = browser.open_project("Greeter", &json!({}));
         browser.open_drawer("Variables");
-        assert_eq!(drawer(&browser), json!([["zonk_log", null, null, null]]));
-        assert_eq!(headings(&browser), json!(["Log"]));
+        assert_eq!(
+            drawer(&browser),
+            json!([
+                ["zonk_print", null, null, null],
+                ["zonk_log", null, null, null]
+            ])
+        );
+        assert_eq!(headings(&browser), json!(["Print and log"]));
         press_new_variable(&browser);
         assert_eq!(
             browser.run("return document.querySelector('#variable-name').value"),
@@ -264,16 +270,20 @@ fn a_new_variable_gets_a_type_and_the_drawer_shows_its_shape() {
             let saved = browser.saved(&id);
             saved["variables"][0]["name"] == "greeting" && saved["variables"][0]["type"] == "String"
         });
-        browser.wait_for("return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks().length === 3");
+        browser.wait_for("return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks().length === 4");
         assert_eq!(
             drawer(&browser),
             json!([
+                ["zonk_print", null, null, null],
                 ["zonk_log", null, null, null],
                 ["variables_get", "greeting", "String", null],
                 ["variables_set", "greeting", "String", "zonk_text"],
             ])
         );
-        assert_eq!(headings(&browser), json!(["Log", "Your variables"]));
+        assert_eq!(
+            headings(&browser),
+            json!(["Print and log", "Your variables"])
+        );
         if !dark {
             press_new_variable(&browser);
             browser.keys("\u{e007}");
@@ -286,15 +296,16 @@ fn a_new_variable_gets_a_type_and_the_drawer_shows_its_shape() {
             browser
                 .wait_for_words("You already have a variable called GREETING. Try another name.");
             browser.press("Cancel");
-            browser.wait_for("return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks().length === 5");
+            browser.wait_for("return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks().length === 6");
             let offered = drawer(&browser);
-            assert_eq!(offered[0], json!(["zonk_log", null, null, null]));
+            assert_eq!(offered[0], json!(["zonk_print", null, null, null]));
+            assert_eq!(offered[1], json!(["zonk_log", null, null, null]));
             assert_eq!(
-                offered[1],
+                offered[2],
                 json!(["variables_get", "greeting", "String", null])
             );
-            assert_eq!(offered[2], json!(["variables_get", "num", "Number", null]));
-            assert_eq!(offered[4], json!(["math_change", "num", null, null]));
+            assert_eq!(offered[3], json!(["variables_get", "num", "Number", null]));
+            assert_eq!(offered[5], json!(["math_change", "num", null, null]));
             browser.take_picture("variables-drawer");
         }
     }

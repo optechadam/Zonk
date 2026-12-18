@@ -2,7 +2,8 @@
 
 import { ask, get, page, post, project } from "./api.js";
 import { Live } from "./live.js";
-import { LogPanel } from "./log.js";
+import { ConsolePanel } from "./console.js";
+import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
 import { Saver, forget, unsent } from "./saving.js";
@@ -19,7 +20,7 @@ const SAVED_WORDS = {
 
 let blocks;
 let live;
-let logPanel;
+let consolePanel;
 let saver = null;
 /** The open project: its ID, name, and whether this page may change it and why not. */
 let open = null;
@@ -142,7 +143,7 @@ async function openProject(id, takeOver = false) {
     });
   }
   live.watch(id);
-  logPanel.watch(id);
+  consolePanel.watch(id);
 }
 
 function explainElsewhere() {
@@ -174,7 +175,7 @@ function leave(words) {
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = true;
   at("start-with-pi").setAttribute("aria-checked", false);
   live.watch(null);
-  logPanel.watch(null);
+  consolePanel.watch(null);
   blocks.load({}).then(() => blocks.setReadOnly(true));
   choose();
 }
@@ -276,7 +277,8 @@ function show(now) {
     at("readings").replaceChildren();
     return;
   }
-  logPanel.heard(current.log_lines);
+  logHeard(current.log_lines);
+  consolePanel.heard(current.live);
   const running = isActive(current.live);
   at("stop").disabled = !running;
   document.body.classList.toggle("is-running", running);
@@ -429,8 +431,9 @@ async function start() {
   at("stop").addEventListener("click", once(() => post(`/api/runs/${seen.project.live.run}/stop`)));
   at("start-with-pi").addEventListener("click", once(switchStart));
   at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
-  logPanel = new LogPanel(at("log"), (id) => blocks.find(id));
-  document.querySelector(".middle").append(logPanel.element);
+  at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
+  consolePanel = new ConsolePanel(at("console"));
+  document.querySelector(".middle").append(consolePanel.element);
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();
     if (await chooseCheckpoint(open.id, open.canChange)) await openProject(open.id);

@@ -7,6 +7,8 @@ use zonk_engine::Reading;
 
 const MOST_PROBLEMS: usize = 20;
 const MOST_LINES: usize = 50;
+/// What a page can show of the console without asking for more. Older lines it already has.
+const MOST_PRINTED: usize = 100;
 
 /// Names one run, so an old page can't stop a newer one.
 pub type RunId = u64;
@@ -89,6 +91,10 @@ pub struct Live {
     pub problems: VecDeque<LiveProblem>,
     /// The newest lines it wrote in its log, oldest first.
     pub lines: VecDeque<String>,
+    /// The newest lines it printed in the console, oldest first.
+    pub console: VecDeque<String>,
+    /// How many lines it has printed, so a page can tell which are new.
+    pub printed: u64,
 }
 
 impl Live {
@@ -100,6 +106,8 @@ impl Live {
             readings: Vec::new(),
             problems: VecDeque::new(),
             lines: VecDeque::new(),
+            console: VecDeque::new(),
+            printed: 0,
         }
     }
 
@@ -116,6 +124,14 @@ impl Live {
         self.lines.push_back(line);
         if self.lines.len() > MOST_LINES {
             self.lines.pop_front();
+        }
+    }
+
+    pub(crate) fn add_printed(&mut self, line: String) {
+        self.printed = self.printed.saturating_add(1);
+        self.console.push_back(line);
+        if self.console.len() > MOST_PRINTED {
+            self.console.pop_front();
         }
     }
 }
@@ -155,5 +171,16 @@ mod tests {
         assert_eq!(live.problems.len(), 20);
         assert_eq!(live.problems[19], problem(45));
         assert_eq!(live.lines[49], "59");
+    }
+
+    #[test]
+    fn the_console_keeps_the_newest_lines_and_counts_them_all() {
+        let mut live = Live::new(1);
+        for number in 0..150 {
+            live.add_printed(number.to_string());
+        }
+        assert_eq!(live.console.len(), 100);
+        assert_eq!(live.console[0], "50");
+        assert_eq!(live.printed, 150);
     }
 }
