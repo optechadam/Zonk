@@ -477,8 +477,10 @@ fn logic() -> Vec<Offer> {
         "OP",
         &[
             ("<", "less"),
+            ("≤", "less_or_equal"),
             ("=", "equal"),
             ("≠", "not_equal"),
+            ("≥", "more_or_equal"),
             (">", "more"),
         ],
     );
@@ -496,7 +498,14 @@ fn logic() -> Vec<Offer> {
     offers.extend(one_for_each(
         &with_numbers(compare, &[("A", 0.0), ("B", 0.0)]),
         "OP",
-        &["less", "equal", "not_equal", "more"],
+        &[
+            "less",
+            "less_or_equal",
+            "equal",
+            "not_equal",
+            "more_or_equal",
+            "more",
+        ],
     ));
     offers.push(gives(
         "zonk_and",
@@ -1062,6 +1071,8 @@ mod tests {
                 "zonk_compare",
                 "zonk_compare",
                 "zonk_compare",
+                "zonk_compare",
+                "zonk_compare",
                 "zonk_and",
                 "zonk_or",
                 "zonk_not",
@@ -1073,6 +1084,34 @@ mod tests {
             .find(|drawer| drawer["name"] == "Logic")
             .unwrap();
         assert_eq!(found["categorystyle"], "logic_category");
+        let signs = &definition(&blocks, "zonk_compare")["args0"][1]["options"];
+        assert_eq!(
+            signs,
+            &json!([
+                ["<", "less"],
+                ["≤", "less_or_equal"],
+                ["=", "equal"],
+                ["≠", "not_equal"],
+                ["≥", "more_or_equal"],
+                [">", "more"]
+            ])
+        );
+        let shown: Vec<&Json> = array(found, "contents")
+            .iter()
+            .filter(|item| item["type"] == "zonk_compare")
+            .map(|item| &item["fields"]["OP"])
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "less",
+                "less_or_equal",
+                "equal",
+                "not_equal",
+                "more_or_equal",
+                "more"
+            ]
+        );
         assert_eq!(definition(&blocks, "zonk_and")["style"], "logic_blocks");
     }
 

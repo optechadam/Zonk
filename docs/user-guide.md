@@ -167,6 +167,8 @@ One + block joins two strings, so put one inside the other to join three.
 
 `+` with two strings joins them, and `×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Math drawer, under **Strings**.
 
+The compare block in the Logic drawer has < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) and > (more than). Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
+
 Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
 
 You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
@@ -225,7 +227,7 @@ Zonk marks the block that had the problem and tells you what happened. Press **S
 | I can't divide by zero. | Look at the number after ÷. If it's a variable, it may still be 0. |
 | This space needs a number, but that block gives a string. | Swap in a block of the right shape, or use a block that turns one type into another. |
 | I can't turn "4x" into a number. | Check the string with "is it a number?" before you use "as a number". |
-| < and > only put numbers or strings in order. | Use = or ≠ to compare booleans. |
+| <, ≤, ≥ and > only put numbers or strings in order. | Use = or ≠ to compare booleans. |
 | score is a string, so it can't change by an amount. | Use a "set" block instead. |
 | That string would be longer than 10,000 letters. | Make it shorter. Check the number after ×. |
 | I moved some blocks that didn't fit where they were. | Zonk checks types now, and this project was made before that. Each moved block has a note beside its old place. Put a block of the right shape in each empty space, then press ZONK! again. |

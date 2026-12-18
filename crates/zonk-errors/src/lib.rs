@@ -149,7 +149,7 @@ pub enum ZonkError {
         /// The type of the block in it.
         found: String,
     },
-    /// Booleans put in order with < or >.
+    /// Booleans put in order with <, ≤, ≥ or >.
     #[error("cannot_order")]
     CannotOrder,
     /// A variable that isn't a number, changed by an amount.
@@ -416,7 +416,7 @@ impl ZonkError {
                 "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
             ),
             Self::CannotOrder => {
-                "< and > only put numbers or strings in order. Use = or ≠ to compare booleans."
+                "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare booleans."
                     .into()
             }
             Self::ChangeNotNumber { variable, kind } => format!(

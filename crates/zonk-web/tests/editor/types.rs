@@ -79,6 +79,8 @@ fn old_projects_are_upgraded_before_blockly_sees_them() {
                  compare('mixed', 'equal', { block: num('na', 1) }, { block: text('tb', 'one') }) } } },
                { type: 'zonk_log', id: 'l4', x: 10, y: 600, inputs: { TEXT: { block:
                  compare('order', 'less', { block: pressed('p2') }, { shadow: num('nc', 0) }) } } },
+               { type: 'zonk_log', id: 'l7', x: 10, y: 900, inputs: { TEXT: { block:
+                 compare('at_least', 'more_or_equal', { shadow: num('nd', 0) }, { block: pressed('p3') }) } } },
                { type: 'zonk_log', id: 'l5', x: 10, y: 700, inputs: { TEXT: { block:
                  { type: 'mod:camera:snap', id: 'gone' } } } },
                { type: 'zonk_log', id: 'l6', x: 10, y: 800, fields: {}, inputs: { TEXT: { block:
@@ -95,7 +97,7 @@ fn old_projects_are_upgraded_before_blockly_sees_them() {
              moved,
              wait: project.blocks.blocks[0].next.block.inputs.SECONDS ?? null,
              spot: [top('t').x, top('t').y, top('cat').x, top('cat').y],
-             notes: ['t', 'p', 'tb', 'p2'].map((id) => top(id).icons.comment.text),
+             notes: ['t', 'p', 'tb', 'p2', 'p3'].map((id) => top(id).icons.comment.text),
              pinned: top('t').icons.comment.pinned,
              shadow: tops.find((b) => b.id === 'l2').inputs.TEXT.block.inputs.B,
              kept: tops.find((b) => b.id === 'l5').inputs.TEXT.block.type,
@@ -126,6 +128,7 @@ fn old_projects_are_upgraded_before_blockly_sees_them() {
             "cat from s",
             "p from sum",
             "p2 from order",
+            "p3 from at_least",
             "t from w",
             "tb from mixed"
         ]
@@ -162,6 +165,7 @@ fn old_projects_are_upgraded_before_blockly_sees_them() {
             .unwrap()
             .contains("needs a number or a string")
     );
+    assert_eq!(notes[4], notes[3]);
     assert_eq!(found["pinned"], true);
     assert_eq!(
         found["shadow"],
@@ -373,7 +377,7 @@ fn both_sides_of_a_comparison_have_the_same_type() {
     let log = |id: &str, inside: Json| json!({ "type": "zonk_log", "id": id, "inputs": { "TEXT": { "block": inside } } });
     let mut whole = started(&[log("l1", compare("same", "equal"))]);
     // On its own, so the nearest space that would take a boolean is the comparison's own.
-    let mut order = compare("order", "less");
+    let mut order = compare("order", "less_or_equal");
     order["x"] = json!(400);
     order["y"] = json!(300);
     let loose = [
@@ -402,7 +406,7 @@ fn both_sides_of_a_comparison_have_the_same_type() {
     assert_eq!(parent_of(&browser, "seven"), Json::Null);
     drop_into(&browser, "yes", "order", "A");
     browser.wait_for_words(
-        "< and > only put numbers or strings in order. Use = or ≠ to compare booleans.",
+        "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare booleans.",
     );
     assert_eq!(parent_of(&browser, "yes"), Json::Null);
     browser.until("the string's typing box is saved", || {

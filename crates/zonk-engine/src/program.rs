@@ -192,8 +192,10 @@ pub(crate) enum Math {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Comparison {
     Less,
+    LessOrEqual,
     Equal,
     NotEqual,
+    MoreOrEqual,
     More,
 }
 

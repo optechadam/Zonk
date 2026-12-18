@@ -718,6 +718,69 @@ mod tests {
     }
 
     #[test]
+    fn every_comparison_gives_the_right_answer_for_numbers_and_strings() {
+        let ops = [
+            "less",
+            "less_or_equal",
+            "equal",
+            "not_equal",
+            "more_or_equal",
+            "more",
+        ];
+        let strings = |op: &str, left: &str, right: &str| {
+            log_value(&with(
+                "zonk_compare",
+                "c",
+                &format!(r#""OP":"{op}""#),
+                &[("A", &text("a", left)), ("B", &text("b", right))],
+            ))
+        };
+        for (left, right, answers) in [
+            (
+                1.0,
+                2.0,
+                ["true", "true", "false", "true", "false", "false"],
+            ),
+            (
+                2.0,
+                2.0,
+                ["false", "true", "true", "false", "true", "false"],
+            ),
+            (
+                3.0,
+                2.0,
+                ["false", "false", "false", "true", "true", "true"],
+            ),
+        ] {
+            let blocks: Vec<String> = ops
+                .iter()
+                .map(|op| log_value(&two("zonk_compare", op, left, right)))
+                .collect();
+            assert_eq!(written(&blocks), answers, "{left} and {right}");
+        }
+        for (left, right, answers) in [
+            (
+                "apple",
+                "banana",
+                ["true", "true", "false", "true", "false", "false"],
+            ),
+            (
+                "fly",
+                "fly",
+                ["false", "true", "true", "false", "true", "false"],
+            ),
+            (
+                "apple",
+                "Zebra",
+                ["false", "false", "false", "true", "true", "true"],
+            ),
+        ] {
+            let blocks: Vec<String> = ops.iter().map(|op| strings(op, left, right)).collect();
+            assert_eq!(written(&blocks), answers, "{left} and {right}");
+        }
+    }
+
+    #[test]
     fn sums_give_the_right_answers() {
         for (op, answer) in [
             ("plus", "9"),

@@ -43,7 +43,7 @@ Every block has its types. **Decided.**
 | Block | Takes | Gives |
 |---|---|---|
 | + − × ÷, remainder, round, random number | numbers | number |
-| < > | two numbers, or two strings | boolean |
+| < ≤ ≥ > | two numbers, or two strings | boolean |
 | = ≠ | two values of the same type | boolean |
 | and, or, not | booleans | boolean |
 | true, false | nothing | boolean |
@@ -65,9 +65,10 @@ Sockets, notes, tunes and messages stay as lists to pick from, not values.
 
 - **Decided:** = compares strings too.
 - **Decided:** "contains" checks whether one string is inside another: `"butterfly" contains "fly"` is true.
-- **Decided:** < and > compare strings by their letters' codes, as Python does, so `"apple" < "banana"` is true. Every capital comes before every small letter, so `"Zebra" < "apple"` is true too.
+- **Decided:** ≤ ("at most") and ≥ ("at least") are there too, as in Python, where they're written `<=` and `>=`.
+- **Decided:** <, ≤, ≥ and > compare strings by their letters' codes, as Python does, so `"apple" < "banana"` is true. Every capital comes before every small letter, so `"Zebra" < "apple"` is true too.
 - **Decided:** comparing strings is exact, so `"Yes" = "yes"` is false, as in Python and nearly every language. "(string) in lowercase" lets students compare without capitals: `(answer) in lowercase = "yes"`. Zonk ignored capitals before types, so students who used it then should hear about this.
-- < and > don't take booleans. = and ≠ do.
+- <, ≤, ≥ and > don't take booleans. = and ≠ do.
 - = with two different types doesn't snap together: `5 = "5"` can't be built. Students turn one into the other first.
 
 ### Math with strings
@@ -106,7 +107,7 @@ Nothing is ever turned into another type without a block. **Decided.**
 |---|---|
 | Math | + − × ÷, remainder, round, random number, number as a string, format |
 | Math, under "Strings" | string + string, string × number, contains, length, in lowercase, as a number, is it a number? |
-| Logic | true, false, < = ≠ >, and, or, not, boolean as a string |
+| Logic | true, false, < ≤ = ≠ ≥ >, and, or, not, boolean as a string |
 
 The Logic drawer has its own block color, sky blue `#6cc0f5` with dark words, in the brand's `tokens.json`. The brand files were made by a Node script, which Zonk doesn't use, so that script was ported to Rust first, as the brand rules say: `just tokens` runs it.
 

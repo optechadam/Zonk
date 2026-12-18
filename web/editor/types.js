@@ -20,7 +20,8 @@ const SHADOWS = {
   Boolean: { type: "zonk_boolean", fields: { BOOL: "true" } },
 };
 const SHADOW_TYPES = { zonk_number: "Number", zonk_text: "String", zonk_boolean: "Boolean" };
-const IN_ORDER = ["less", "more"];
+/** Only = and ≠ take booleans. The others put two values in order. */
+const inOrder = (op) => op !== "equal" && op !== "not_equal";
 
 /** Registers something with Blockly once, even if this file is run again. */
 function once(type, name, register) {
@@ -135,8 +136,8 @@ function whyNot(input, output) {
     return `That space needs a ${nameOf(needs[0])}, and this block gives a ${nameOf(found)}.`;
   }
   if (parent.type !== "zonk_compare" || !found) return null;
-  if (found === "Boolean" && IN_ORDER.includes(parent.getFieldValue("OP"))) {
-    return "< and > only put numbers or strings in order. Use = or ≠ to compare booleans.";
+  if (found === "Boolean" && inOrder(parent.getFieldValue("OP"))) {
+    return "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare booleans.";
   }
   const other = parent.inputList.find((slot) => slot.connection && slot.connection !== input)?.connection;
   const otherType = typeOfBlock(other?.targetBlock()?.isShadow() ? null : other?.targetBlock());

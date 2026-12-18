@@ -192,8 +192,10 @@ impl ScriptRun {
                 let order = left.compare(&right);
                 self.give_truth(match comparison {
                     Comparison::Less => order == Some(Ordering::Less),
+                    Comparison::LessOrEqual => order.is_some_and(Ordering::is_le),
                     Comparison::Equal => order == Some(Ordering::Equal),
                     Comparison::NotEqual => order != Some(Ordering::Equal),
+                    Comparison::MoreOrEqual => order.is_some_and(Ordering::is_ge),
                     Comparison::More => order == Some(Ordering::Greater),
                 });
             }

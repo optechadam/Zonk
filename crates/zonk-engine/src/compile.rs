@@ -352,13 +352,15 @@ impl<'a> Compiler<'a> {
             "zonk_compare" => {
                 let comparison = match choice(block, "OP")? {
                     "less" => Comparison::Less,
+                    "less_or_equal" => Comparison::LessOrEqual,
                     "equal" => Comparison::Equal,
                     "not_equal" => Comparison::NotEqual,
+                    "more_or_equal" => Comparison::MoreOrEqual,
                     "more" => Comparison::More,
                     other => return Err(unknown_choice(block, other)),
                 };
                 let left = self.any_value(block, "A")?;
-                let in_order = matches!(comparison, Comparison::Less | Comparison::More);
+                let in_order = !matches!(comparison, Comparison::Equal | Comparison::NotEqual);
                 if in_order && left == Boolean {
                     return Err(at(block, ZonkError::CannotOrder));
                 }
@@ -1105,6 +1107,14 @@ mod tests {
                 compare("less", &string, &string),
                 Does::Compare(Comparison::Less),
             ),
+            (
+                compare("less_or_equal", &string, &string),
+                Does::Compare(Comparison::LessOrEqual),
+            ),
+            (
+                compare("more_or_equal", &string, &string),
+                Does::Compare(Comparison::MoreOrEqual),
+            ),
             (truth.clone(), Does::Give(Value::Boolean(true))),
             (boolean("f", "false"), Does::Give(Value::Boolean(false))),
             (pressed.clone(), Does::IsOn(0)),
@@ -1229,13 +1239,15 @@ mod tests {
     #[test]
     fn booleans_can_be_equal_but_not_in_order() {
         let yes = boolean("y", "true");
-        for op in ["less", "more"] {
+        for op in ["less", "less_or_equal", "more_or_equal", "more"] {
             assert_eq!(
                 problem(log_of(&compare(op, &yes, &yes))),
                 (ZonkError::CannotOrder, "c".into())
             );
         }
-        assert!(read(&[started(&[log_of(&compare("equal", &yes, &yes))])]).is_ok());
+        for op in ["equal", "not_equal"] {
+            assert!(read(&[started(&[log_of(&compare(op, &yes, &yes))])]).is_ok());
+        }
         let odd = block("zonk_boolean", "b", r#""BOOL":"maybe""#, "");
         assert_eq!(
             problem(log_of(&odd)).0,

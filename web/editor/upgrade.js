@@ -10,7 +10,8 @@ const SHADOWS = {
   String: { type: "zonk_text", fields: { TEXT: "" } },
   Boolean: { type: "zonk_boolean", fields: { BOOL: "true" } },
 };
-const IN_ORDER = ["less", "more"];
+/** Only = and ≠ take booleans. The others put two values in order. */
+const inOrder = (op) => op !== "equal" && op !== "not_equal";
 
 /** What the note on a moved block says. */
 export function noteFor(needs, found) {
@@ -69,7 +70,7 @@ export function upgrade(saved, definitions) {
       return { name, slot, real: Boolean(slot?.block), type: inside ? gives(inside) : null };
     };
     const [left, right] = [side("A"), side("B")];
-    if (IN_ORDER.includes(block.fields?.OP)) {
+    if (inOrder(block.fields?.OP)) {
       for (const one of [left, right]) {
         if (one.real && one.type === "Boolean") {
           misfits.push({ parent: block, place: one.name, block: one.slot.block, needs: ["Number", "String"], found: "Boolean" });

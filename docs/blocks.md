@@ -35,7 +35,7 @@ Status: second draft, revised after an adversarial review.
 | Math, under "Strings" | [string] as a number | none (**added**) |
 | Math, under "Strings" | is [string] a number? | none (**added**) |
 | Logic | true, false | none (**added**) |
-| Logic | < = ≠ > | < = > ("≠" **added**) |
+| Logic | < ≤ = ≠ ≥ > | < = > ("≤", "≠" and "≥" **added**) |
 | Logic | and, or, not | same |
 | Logic | [boolean] as a string | none (**added**) |
 | Variables | set, change, read | same |
@@ -149,8 +149,8 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | A button is already held down when the project starts | Doesn't fire until it is released and pressed again |
 | A value of the wrong type | **Differs.** It doesn't fit, so it can't be built. Scratch changes it without a word |
 | A string used as a number | **Differs.** Only "as a number" does it, and a string that isn't a number stops the script with a message. Scratch counts it as 0 |
-| Comparing | **Differs.** Both sides have the same type. Strings are compared exactly, so capitals count, and < and > put them in the order of their letters' codes, as Python does: every capital comes before every small letter. Scratch ignores capitals |
-| < or > with booleans | Not allowed. = and ≠ work |
+| Comparing | **Differs.** Both sides have the same type. Strings are compared exactly, so capitals count, and <, ≤, ≥ and > put them in the order of their letters' codes, as Python does: every capital comes before every small letter. Scratch ignores capitals |
+| <, ≤, ≥ or > with booleans | Not allowed. = and ≠ work |
 | A number written as a string | The way Python writes it: `3`, `2.5`, `0.30000000000000004`, `1e+16`. "format" sets the decimal places |
 | format | Rounds halves away from zero, as taught in school, so 2.675 to 2 places is "2.68" |
 | A string × a fraction | Rounded down. 0 or less gives an empty string |
