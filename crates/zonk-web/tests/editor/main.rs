@@ -14,6 +14,7 @@ mod opening;
 mod running;
 mod scripts;
 mod tunes;
+mod types;
 
 use serde_json::{Value as Json, json};
 

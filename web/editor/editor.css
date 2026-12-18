@@ -54,6 +54,18 @@ textarea,code{font-family:var(--font-code)}
 form{display:grid;gap:var(--space-2)}
 label{font-weight:600}
 summary{min-height:44px;padding:var(--space-2) 0;cursor:pointer;font-weight:600}
+.types{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:0;padding:0;border:0}
+.types legend{padding:0;margin-bottom:var(--space-2);font-weight:600}
+.type-choice{position:relative;display:flex;align-items:center;min-height:44px;padding:0 var(--space-3);border:2px solid var(--line);border-radius:var(--radius-block);background:var(--surface-tint);cursor:pointer}
+.type-choice input{position:absolute;inset:-3px;width:calc(100% + 6px);height:calc(100% + 6px);min-height:0;margin:0;opacity:0;cursor:pointer}
+.type-choice:has(input:checked){border:3px solid var(--ink);padding:0 calc(var(--space-3) - 1px)}
+.type-choice:has(input:focus-visible){outline:3px solid var(--focus);outline-offset:3px}
+/* Each type's block shape, so the choice matches what the blocks look like. */
+.type-choice span::before{content:"";display:inline-block;width:1.6em;height:1em;margin-right:var(--space-2);vertical-align:-.15em;background:currentColor;border-radius:999px}
+.type-choice input[value=String]+span::before{border-radius:2px}
+.type-choice input[value=Boolean]+span::before{border-radius:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
+.hint{margin:0;color:var(--ink-muted)}
+#variable-name{width:100%}
 
 .box{width:min(36em,calc(100vw - 32px));max-height:calc(100vh - 32px);padding:var(--space-4);border:3px solid var(--ink);border-radius:var(--radius-card);background:var(--surface);color:var(--ink)}
 .box.is-wide{width:min(70em,calc(100vw - 32px))}
@@ -90,9 +102,9 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox{min-width:140px;padding-bottom:60px!important}
 #keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:52px;border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.lights_blocks,.sensors_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}
 .is-bright .blocklyToolboxSelected .blocklyToolboxCategoryLabel,.is-bright.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-bright)!important}
 .blocklyFlyoutButton .blocklyFlyoutButtonBackground{fill:var(--ink)!important;rx:12px;ry:12px}

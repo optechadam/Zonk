@@ -90,7 +90,7 @@ async function openProject(id, takeOver = false) {
       notice("changed", error.message);
     }
   }
-  const { damaged, missing, long } = await blocks.load(saved);
+  const { damaged, missing, long, moved } = await blocks.load(saved);
   const canChange = mine && !about.read_only && !damaged;
   open = { id, name: about.name, revision, canChange, elsewhere: !mine };
   seen = null;
@@ -119,6 +119,10 @@ async function openProject(id, takeOver = false) {
       "This Pi doesn't know some of these blocks, so this project can't run yet. I kept them just as they were.");
   }
   if (long) notice("long", "One stack is very long. Try splitting it, and join the parts with a message.");
+  if (moved > 0) {
+    notice("moved",
+      "Zonk checks types now, and some blocks didn't fit where they were. I moved them out beside their old place, each with a note. Fix them, then press ZONK!");
+  }
   if (canChange) {
     saver = new Saver({
       id,
@@ -399,6 +403,7 @@ async function start() {
   blocks = new Blocks(at("blocks"), list, {
     changed: (workspace) => saver?.changed(workspace),
     openTune: (field, id) => openTune(field, id),
+    refused: (words) => notice("refused", words),
   });
   blocks.setReadOnly(true);
   const keepOpen = at("keep-open");

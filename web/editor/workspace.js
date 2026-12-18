@@ -4,6 +4,8 @@ import { zonkBlockTextCss, zonkDark, zonkLight, injectZonkBlockText } from "/bra
 import { defineBlocks, definePlaceholder, shapeOf, useTunes } from "./fields.js";
 import { findMissing, longestStack, summarize } from "./opening.js";
 import { askFor, confirmWith, dialog, button, make } from "./page.js";
+import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./types.js";
+import { upgrade } from "./upgrade.js";
 
 const Blockly = globalThis.Blockly;
 const CLIPBOARD = "zonk:clipboard";
@@ -94,17 +96,29 @@ function withQuickFonts(work) {
 export class Blocks {
   #workspace;
   #element;
+  #definitions;
   #changed;
   #last = "";
   #loading = false;
   #busy = new Set();
   #problems = new Map();
 
-  /** `changed(workspace)` is called after each real change. `openTune` opens the tune grid. */
-  constructor(element, { blocks, toolbox }, { changed, openTune }) {
+  /**
+   * `changed(workspace)` is called after each real change. `openTune` opens the tune grid, and
+   * `refused(words)` says why a block didn't fit where it was dropped.
+   */
+  constructor(element, { blocks, toolbox }, { changed, openTune, refused }) {
     this.#element = element;
+    this.#definitions = blocks;
     this.#changed = changed;
     defineBlocks(blocks);
+    // The Variables drawer shows the variables there are, so it is made each time it opens.
+    const variables = toolbox.contents.find((drawer) => drawer.categorystyle === "variables_category");
+    const drawVariables = variablesDrawer(variables?.contents ?? []);
+    if (variables) {
+      variables.custom = "ZONK_VARIABLES";
+      delete variables.contents;
+    }
     useTunes(tunesIn, openTune);
     useOwnDialogs();
     injectZonkBlockText();
@@ -115,7 +129,8 @@ export class Blocks {
     this.#workspace = Blockly.inject(element, {
       toolbox,
       theme: dark.matches ? zonkDark : zonkLight,
-      renderer: "zelos",
+      renderer: "zonk",
+      plugins: { connectionChecker: "zonk" },
       media: "/blockly/media/",
       trashcan: true,
       collapse: false,
@@ -132,9 +147,16 @@ export class Blocks {
     dark.addEventListener("change", () => {
       this.#workspace.setTheme(dark.matches ? zonkDark : zonkLight);
     });
-    this.#workspace.registerButtonCallback("zonk_new_variable", () => {
-      Blockly.Variables.createVariableButtonHandler(this.#workspace, undefined, "");
+    this.#workspace.registerToolboxCategoryCallback("ZONK_VARIABLES", drawVariables);
+    this.#workspace.registerButtonCallback("zonk_new_variable", async () => {
+      if (!(await makeVariable(this.#workspace))) return;
+      // The drawer shows the new variable at once, in its type's shape.
+      const toolbox = this.#workspace.getToolbox();
+      const drawer = toolbox.getToolboxItems().find((item) => item.getName?.() === "Variables");
+      if (toolbox.getSelectedItem() === drawer) toolbox.refreshSelection();
+      else toolbox.setSelectedItem(drawer);
     });
+    explainRefusals(this.#workspace, (words) => refused?.(words));
     let asked = false;
     this.#workspace.addChangeListener((event) => {
       if (event.isUiEvent || asked || this.#loading) return;
@@ -208,19 +230,23 @@ export class Blocks {
    */
   async load(saved) {
     this.#loading = true;
+    whileOpening(true);
     this.showBusy([]);
     this.showProblems([]);
-    for (const [type, shape] of findMissing(saved, shapeOf)) definePlaceholder(type, shape);
+    // Projects saved before types are upgraded first. The damage check compares with the upgrade.
+    const { project, moved } = upgrade(saved, this.#definitions);
+    for (const [type, shape] of findMissing(project, shapeOf)) definePlaceholder(type, shape);
     let damaged = false;
     // Hidden blocks still get the right size, and the browser draws them only once.
     this.#element.classList.add("is-loading");
     try {
       await withQuickFonts(async () => {
         this.#workspace.setIsReadOnly(false);
-        Blockly.serialization.workspaces.load(saved, this.#workspace);
+        Blockly.serialization.workspaces.load(project, this.#workspace);
         await Blockly.renderManagement.finishQueuedRenders();
       });
-      damaged = summarize(saved) !== summarize(this.save());
+      damaged = summarize(project) !== summarize(this.save());
+      this.#putBeside(moved);
     } catch (error) {
       console.error(error);
       damaged = true;
@@ -234,12 +260,38 @@ export class Blocks {
     await new Promise((done) => setTimeout(done));
     this.#workspace.clearUndo();
     this.#loading = false;
+    whileOpening(false);
     const kinds = this.#workspace.getAllBlocks(false).map((block) => block.type);
     return {
       damaged,
       missing: kinds.some((kind) => Blockly.Blocks[kind]?.zonkMissing),
-      long: longestStack(saved) >= SUGGEST_SPLIT_AT,
+      long: longestStack(project) >= SUGGEST_SPLIT_AT,
+      moved: moved.length,
     };
+  }
+
+  /** Moves blocks that the upgrade took out to just beside the block they came out of. */
+  #putBeside(moved) {
+    const below = new Map();
+    Blockly.Events.disable();
+    try {
+      for (const { id, from } of moved) {
+        const block = this.#workspace.getBlockById(id);
+        const parent = this.#workspace.getBlockById(from);
+        if (!block || !parent) continue;
+        const { x, y } = parent.getRelativeToSurfaceXY();
+        const down = below.get(from) ?? 0;
+        const spot = new Blockly.utils.Coordinate(x + parent.getHeightWidth().width + 40, y + down);
+        block.moveTo(spot);
+        // Its note goes just below it, not over the stack it came from.
+        const note = block.getIcon(Blockly.icons.IconType.COMMENT);
+        const height = block.getHeightWidth().height;
+        note?.setBubbleLocation(new Blockly.utils.Coordinate(spot.x, spot.y + height + 12));
+        below.set(from, down + height + 12 + (note?.getBubbleSize().height ?? 0) + 32);
+      }
+    } finally {
+      Blockly.Events.enable();
+    }
   }
 
   setReadOnly(on) {
@@ -374,20 +426,23 @@ export class Blocks {
 
   #paste(copied) {
     if (!copied?.state || this.#workspace.isReadOnly()) return false;
-    for (const [type, shape] of findMissing({ blocks: { blocks: [copied.state] } }, shapeOf)) {
-      definePlaceholder(type, shape);
-    }
+    // A copy made before types is upgraded like a saved project.
+    const { project } = upgrade({ blocks: { blocks: [copied.state] } }, this.#definitions);
+    const [state, ...moved] = project.blocks.blocks;
+    for (const [type, shape] of findMissing(project, shapeOf)) definePlaceholder(type, shape);
     Blockly.Events.setGroup(true);
     try {
       const have = new Set(this.tunes.map((tune) => tune.id));
       const extra = copied.tunes.filter((tune) => !have.has(tune.id));
       if (extra.length > 0) this.changeTunes([...this.tunes, ...extra]);
       Blockly.Events.setGroup(true);
-      const block = Blockly.serialization.blocks.append(
-        { ...copied.state, ...this.#freeSpot(copied.state) },
-        this.#workspace,
-        { recordUndo: true },
-      );
+      const spot = this.#freeSpot(state);
+      const block = Blockly.serialization.blocks.append({ ...state, ...spot }, this.#workspace, { recordUndo: true });
+      for (const out of moved) {
+        const x = spot.x + (out.x ?? 0) - (state.x ?? 0);
+        const y = spot.y + (out.y ?? 0) - (state.y ?? 0);
+        Blockly.serialization.blocks.append({ ...out, x, y }, this.#workspace, { recordUndo: true });
+      }
       Blockly.common.setSelected(block);
     } finally {
       Blockly.Events.setGroup(false);
