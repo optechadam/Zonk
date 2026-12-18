@@ -3,13 +3,14 @@
 use std::sync::{Arc, Mutex};
 
 use zonk_board::{
-    Analog, Board, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire,
+    Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire,
 };
 use zonk_errors::ZonkError;
 
 use crate::{
     bus::{AnalogSocket, Bus},
     buzzer::Buzzer,
+    dht::{Dht, Measuring, Pace},
     gpio::{Button, Gpio, Light, Setup},
     hardware::Header,
     lcd::Lcds,
@@ -68,6 +69,18 @@ impl Hat {
         })
     }
 
+    /// A temperature and humidity sensor that reads only when asked, for testing one.
+    pub fn dht(&self, socket: &str) -> Result<Dht, ZonkError> {
+        self.take_dht(&Place {
+            socket: socket.to_owned(),
+            wire: Wire::First,
+        })
+    }
+
+    fn take_dht(&self, place: &Place) -> Result<Dht, ZonkError> {
+        Ok(Dht::new(self.gpio.open(place, Setup::Pulses)?))
+    }
+
     fn take_ranger(&self, place: &Place) -> Result<Ranger, ZonkError> {
         Ok(Ranger::new(self.gpio.open(place, Setup::Output)?))
     }
@@ -102,6 +115,13 @@ impl Board for Hat {
 
     fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError> {
         Ok(Box::new(self.screens.add(place, backlight)?))
+    }
+
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError> {
+        Ok(Box::new(Measuring::start(
+            self.take_dht(place)?,
+            Pace::DHT11,
+        )?))
     }
 }
 
@@ -138,12 +158,15 @@ mod tests {
             assert!(hat.screen(&first("I2C"), false).is_err());
             assert!(hat.analog(&first("A0")).is_err());
             assert!(hat.analog(&first("D5")).is_err(), "not an analog socket");
+            let air = hat.climate(&first("D18")).unwrap();
+            assert!(hat.dht("D18").is_err());
             light.set(true).unwrap();
             buzzer.start(440.0).unwrap();
-            drop((light, button, buzzer, ranger, light_sensor, screen));
+            drop((light, button, buzzer, ranger, light_sensor, screen, air));
             assert!(!pins.level(16) && !pins.level(12));
         }
         assert!(hat.ranger("D22").is_ok());
+        assert!(hat.dht("D18").is_ok());
         hat.all_off().unwrap();
     }
 }

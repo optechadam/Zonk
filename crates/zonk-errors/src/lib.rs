@@ -53,6 +53,14 @@ pub enum ZonkError {
         /// The name printed on the board.
         socket: String,
     },
+    /// A temperature and humidity sensor gave no good reading several times in a row.
+    #[error("climate_no_answer socket={socket} misses={misses}")]
+    ClimateNoAnswer {
+        /// The name printed on the board.
+        socket: String,
+        /// Failed readings in a row.
+        misses: u32,
+    },
     /// A screen on the I2C bus doesn't answer.
     #[error("screen_missing socket={socket}")]
     ScreenMissing {
@@ -382,6 +390,9 @@ impl ZonkError {
             Self::SensorTooLate { socket } => format!(
                 "The Pi is too busy to measure distance on {socket}. Try stopping another project."
             ),
+            Self::ClimateNoAnswer { socket, .. } => format!(
+                "I can't hear the temperature sensor on {socket}. Check its cable is pushed in."
+            ),
             Self::ScreenMissing { socket } => format!(
                 "I can't find the screen on {socket}. Check its cable is pushed in, then try again."
             ),
@@ -573,6 +584,10 @@ mod tests {
                 misses: 3,
             },
             ZonkError::SensorTooLate { socket: socket() },
+            ZonkError::ClimateNoAnswer {
+                socket: socket(),
+                misses: 5,
+            },
             ZonkError::ScreenMissing {
                 socket: "I2C".into(),
             },

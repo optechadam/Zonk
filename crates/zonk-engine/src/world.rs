@@ -54,6 +54,13 @@ pub enum Reading {
     Distance(f64),
     /// A level from 0 to 100, such as light or moisture.
     Level(f64),
+    /// A temperature and humidity.
+    Air {
+        /// Degrees Celsius.
+        celsius: f64,
+        /// Relative humidity, from 0 to 100 percent.
+        humidity: f64,
+    },
 }
 
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).

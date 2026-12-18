@@ -184,6 +184,29 @@ fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
 }
 
 #[test]
+fn a_temperature_sensor_shows_temperature_and_humidity() {
+    let bench = bench();
+    let air = zonk_board::Air {
+        celsius: 22.5,
+        humidity: 41.0,
+    };
+    bench.board.set_air("D5", Ok(Some(air)));
+    let humidity = r#"{"type":"mod:temp_humidity:humidity","id":"h","fields":{"SOCKET":"D5"}}"#;
+    let both = started(&log(humidity).replacen(
+        r#""id":"log","#,
+        &format!(r#""id":"log","next":{{"block":{FOREVER}}},"#),
+        1,
+    ));
+    bench.start("a", &both).unwrap();
+    let live = bench.wait_for("a", |live| live.blocks.contains("wait"));
+    let measured = Measured::Air {
+        celsius: 22.5,
+        humidity: 41.0,
+    };
+    assert_eq!(live.readings[0].value, Some(measured));
+}
+
+#[test]
 fn pages_see_busy_blocks_readings_and_problems() {
     let bench = bench();
     bench.board.set_distance("D22", Ok(Some(42.0)));

@@ -375,10 +375,7 @@ impl Run {
         let mut starting = Vec::new();
         for (place, script) in self.scripts.iter().enumerate() {
             if let Some(device) = script.lost
-                && matches!(
-                    devices.read(device),
-                    Ok(Reading::On(_) | Reading::Distance(_) | Reading::Level(_))
-                )
+                && matches!(devices.read(device), Ok(reading) if reading != Reading::NotReady)
             {
                 self.world.sensor_back(device);
                 starting.push(place);
@@ -1287,6 +1284,54 @@ mod tests {
         bench.set("A0", Ok(Reading::Level(41.6)));
         assert_eq!(bench.until(200), Next::Finished);
         assert_eq!(bench.lines(), ["42"]);
+    }
+
+    fn air(kind: &str, fields: &str) -> String {
+        let fields = format!(r#""SOCKET":"D5"{fields}"#);
+        block(&format!("mod:air:{kind}"), kind, &fields, "")
+    }
+
+    #[test]
+    fn temperature_has_one_decimal_in_either_scale_and_humidity_is_whole() {
+        let mut bench = Bench::new(&[when_started(&[
+            log_value(&air("temperature", r#","SCALE":"C""#)),
+            log_value(&air("temperature", r#","SCALE":"F""#)),
+            log_value(&air("humidity", "")),
+        ])]);
+        bench.until(100);
+        assert!(bench.lines().is_empty(), "it waits for the first reading");
+        let reading = Reading::Air {
+            celsius: 21.44,
+            humidity: 45.6,
+        };
+        bench.set("D5", Ok(reading));
+        assert_eq!(bench.until(200), Next::Finished);
+        assert_eq!(bench.lines(), ["21.4", "70.6", "46"]);
+    }
+
+    #[test]
+    fn a_lost_temperature_sensor_stops_its_script_and_brings_it_back() {
+        let mut bench = Bench::new(&[when_started(&[log_value(&air("humidity", ""))])]);
+        let lost = ZonkError::ClimateNoAnswer {
+            socket: "D5".into(),
+            misses: 5,
+        };
+        bench.set("D5", Err(lost));
+        bench.until(300);
+        assert_eq!(bench.problems(), ["0 humidity climate_no_answer"]);
+        let reading = Reading::Air {
+            celsius: -3.0,
+            humidity: 80.0,
+        };
+        bench.set("D5", Ok(reading));
+        assert_eq!(bench.until(600), Next::Finished);
+        assert_eq!(bench.lines(), ["80"]);
+        assert!(
+            bench
+                .reports
+                .iter()
+                .any(|(_, report)| *report == Report::SensorBack(0))
+        );
     }
 
     #[test]

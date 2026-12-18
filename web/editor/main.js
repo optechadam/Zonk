@@ -341,6 +341,11 @@ function showReadings(readings) {
     if (value?.centimeters !== undefined) {
       words = `${value.centimeters.toFixed(1)} cm, ${inches(value.centimeters)} inches`;
     }
+    if (value?.air !== undefined) {
+      const { celsius, humidity } = value.air;
+      const fahrenheit = (celsius * 1.8 + 32).toFixed(1);
+      words = `${celsius.toFixed(1)}°C, ${fahrenheit}°F, humidity ${Math.round(humidity)}%`;
+    }
     return make("span", { class: "reading" }, `${module} `, make("span", { class: "z-socket" }, socket), ` ${words}`);
   }));
 }

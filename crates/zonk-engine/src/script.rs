@@ -156,7 +156,11 @@ impl ScriptRun {
             Does::Broadcast { message, wait } => {
                 return Ok(Some(TurnEnd::Broadcast { message, wait }));
             }
-            Does::Distance(device, _) | Does::IsOn(device) | Does::Level(device) => {
+            Does::Distance(device, _)
+            | Does::IsOn(device)
+            | Does::Level(device)
+            | Does::Temperature(device, _)
+            | Does::Humidity(device) => {
                 return Ok(self.read_sensor(&step.does, device, world, devices));
             }
 
@@ -440,6 +444,12 @@ impl ScriptRun {
             }
             // A whole number, so a level that wobbles a little doesn't fill the console.
             Ok(Reading::Level(level)) => self.give_number(level.round()),
+            Ok(Reading::Air { celsius, humidity }) => match does {
+                Does::Temperature(_, scale) => {
+                    self.give_number(to_places(scale.degrees(celsius), 10.0));
+                }
+                _ => self.give_number(humidity.round()),
+            },
             Err(error) => return Some(TurnEnd::SensorLost(device, error)),
         }
         None

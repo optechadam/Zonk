@@ -8,7 +8,9 @@ use std::{
 
 use zonk_errors::ZonkError;
 
-use crate::{Analog, Board, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire};
+use crate::{
+    Air, Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire,
+};
 
 /// The board. Copies share the same sockets.
 #[derive(Debug, Clone, Default)]
@@ -21,6 +23,7 @@ struct State {
     on: BTreeMap<String, bool>,
     distances: BTreeMap<String, Result<Option<f64>, ZonkError>>,
     levels: BTreeMap<String, Result<Option<f64>, ZonkError>>,
+    air: BTreeMap<String, Result<Option<Air>, ZonkError>>,
     broken: BTreeSet<String>,
 }
 
@@ -61,6 +64,11 @@ impl MemoryBoard {
     /// Sets what an analog sensor says.
     pub fn set_level(&self, socket: &str, reading: Result<Option<f64>, ZonkError>) {
         self.state().levels.insert(socket.into(), reading);
+    }
+
+    /// Sets what a temperature and humidity sensor says.
+    pub fn set_air(&self, socket: &str, reading: Result<Option<Air>, ZonkError>) {
+        self.state().air.insert(socket.into(), reading);
     }
 
     /// Makes everything on a socket fail from now on.
@@ -130,6 +138,10 @@ impl Board for MemoryBoard {
     fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError> {
         let taken = self.take(place)?;
         Ok(Box::new(MemoryScreen { taken, backlight }))
+    }
+
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError> {
+        Ok(self.take(place)?)
     }
 }
 
@@ -228,6 +240,15 @@ impl Analog for Taken {
     }
 }
 
+impl Climate for Taken {
+    fn latest(&mut self) -> Result<Option<Air>, ZonkError> {
+        self.board.check(&self.place.socket)?;
+        let state = self.board.state();
+        let reading = state.air.get(&self.place.socket).cloned();
+        reading.unwrap_or(Ok(None))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,8 +298,18 @@ mod tests {
         assert_eq!(light.latest(), Ok(None));
         board.set_level("A0", Ok(Some(55.0)));
         assert_eq!(light.latest(), Ok(Some(55.0)));
+        let mut air = board.climate(&place("D5", Wire::First)).unwrap();
+        assert_eq!(air.latest(), Ok(None));
+        let warm = Air {
+            celsius: 24.0,
+            humidity: 40.0,
+        };
+        board.set_air("D5", Ok(Some(warm)));
+        assert_eq!(air.latest(), Ok(Some(warm)));
         board.break_socket("A0");
         assert!(light.latest().is_err());
+        board.break_socket("D5");
+        assert!(air.latest().is_err());
     }
 
     #[test]

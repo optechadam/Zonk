@@ -65,6 +65,8 @@ pub trait Board: Send + Sync {
     /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
     /// change color.
     fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError>;
+    /// A temperature and humidity sensor, read in the background.
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError>;
 }
 
 /// A light or relay.
@@ -99,6 +101,21 @@ pub trait Distance: Send {
 pub trait Analog: Send {
     /// The newest level, from 0 to 100. `None` before the first one.
     fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
+}
+
+/// What a temperature and humidity sensor measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Air {
+    /// The temperature in degrees Celsius.
+    pub celsius: f64,
+    /// The relative humidity, from 0 to 100 percent.
+    pub humidity: f64,
+}
+
+/// A temperature and humidity sensor that measures by itself in the background.
+pub trait Climate: Send {
+    /// The newest measurement. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<Air>, ZonkError>;
 }
 
 /// A screen that shows lines of text.

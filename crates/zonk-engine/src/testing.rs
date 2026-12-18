@@ -39,7 +39,8 @@ pub fn project(stacks: &[String]) -> String {
     format!(r#"{{"blocks":{{"blocks":[{}]}}}}"#, stacks.join(","))
 }
 
-/// The first three modules, a light sensor in the analog sockets and a screen on I2C.
+/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
+/// sensor and a screen on I2C.
 pub fn catalog() -> Catalog {
     let blocks = [
         (
@@ -117,6 +118,22 @@ pub fn catalog() -> Catalog {
                     sockets: ["A0", "A2"].map(String::from).to_vec(),
                 };
                 (format!("mod:light:{id}"), block)
+            }),
+        )
+        .chain(
+            [
+                ("temperature", Action::Temperature),
+                ("humidity", Action::Humidity),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "air".into(),
+                    name: "temperature and humidity sensor".into(),
+                    signal: "air".into(),
+                    action,
+                    sockets: ["D5", "D16"].map(String::from).to_vec(),
+                };
+                (format!("mod:air:{id}"), block)
             }),
         )
         .chain(

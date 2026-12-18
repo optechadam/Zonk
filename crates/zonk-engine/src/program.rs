@@ -95,6 +95,10 @@ pub(crate) enum Does {
     IsOn(DeviceId),
     /// Leaves a level from 0 to 100.
     Level(DeviceId),
+    /// Leaves the temperature, in this scale.
+    Temperature(DeviceId, Scale),
+    /// Leaves the humidity, from 0 to 100 percent.
+    Humidity(DeviceId),
     /// Takes a value and shows it on a screen's line.
     Show(DeviceId, u8),
     /// Clears a screen.
@@ -189,6 +193,23 @@ impl Unit {
         match self {
             Self::Centimeters => 1.0,
             Self::Inches => 2.54,
+        }
+    }
+}
+
+/// A temperature scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scale {
+    Celsius,
+    Fahrenheit,
+}
+
+impl Scale {
+    /// The same temperature in this scale.
+    pub(crate) fn degrees(self, celsius: f64) -> f64 {
+        match self {
+            Self::Celsius => celsius,
+            Self::Fahrenheit => celsius.mul_add(1.8, 32.0),
         }
     }
 }

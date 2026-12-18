@@ -620,7 +620,9 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let shape = match block.action {
         Action::TurnedOn | Action::CloserThan | Action::Above | Action::Below => Shape::Event,
         Action::IsOn => Shape::Gives(Kind::Boolean),
-        Action::Distance | Action::Level => Shape::Gives(Kind::Number),
+        Action::Distance | Action::Level | Action::Temperature | Action::Humidity => {
+            Shape::Gives(Kind::Number)
+        }
         Action::Set
         | Action::FlashMorse
         | Action::PlayNote
@@ -649,6 +651,7 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
             }
             "on_off" => choices("STATE", &[("on", "on"), ("off", "off")]),
             "unit" => choices("UNIT", &[("cm", "cm"), ("inches", "in")]),
+            "scale" => choices("SCALE", &[("°C", "C"), ("°F", "F")]),
             "note" => {
                 fields.insert("NOTE".into(), json!("C4"));
                 notes()
@@ -1264,5 +1267,24 @@ mod tests {
         let (_, button) = find("mod:led_button:is_pressed");
         let digital = button["args0"][0]["options"].as_array().unwrap();
         assert!(digital.iter().all(|option| option[0] != "A0"));
+    }
+
+    #[test]
+    fn temperature_offers_both_scales_and_humidity_gives_a_number() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
+        let (temperature, definition) = find("mod:temp_humidity:temperature");
+        assert_eq!(temperature["fields"]["SOCKET"], "D5");
+        assert_eq!(definition["message0"], "temperature %1 in %2");
+        assert_eq!(definition["output"], "Number");
+        assert_eq!(definition["style"], "sensors_blocks");
+        assert_eq!(
+            definition["args0"][1],
+            json!({ "type": "field_dropdown", "name": "SCALE", "options": [["°C", "C"], ["°F", "F"]] })
+        );
+        let (_, humidity) = find("mod:temp_humidity:humidity");
+        assert_eq!(humidity["message0"], "humidity %1");
+        assert_eq!(humidity["output"], "Number");
     }
 }

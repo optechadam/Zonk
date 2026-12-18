@@ -7,7 +7,7 @@ use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 13] = [
+const BUILT_IN: [(&str, &str); 14] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -40,6 +40,10 @@ const BUILT_IN: [(&str, &str); 13] = [
         include_str!("../../../modules/sound_sensor.toml"),
     ),
     ("knob.toml", include_str!("../../../modules/knob.toml")),
+    (
+        "temp_humidity.toml",
+        include_str!("../../../modules/temp_humidity.toml"),
+    ),
     ("lcd.toml", include_str!("../../../modules/lcd.toml")),
     (
         "lcd_rgb.toml",
@@ -99,6 +103,8 @@ pub enum Signal {
     PulseEcho(Wire),
     /// A level from 0 to 100, in an analog socket.
     Analog(Wire),
+    /// A DHT11 temperature and humidity sensor, which sends its readings as pulses on one wire.
+    Climate(Wire),
     /// A screen that shows lines of text, on the I2C bus.
     TextScreen {
         /// Whether its light can change color.
@@ -196,6 +202,9 @@ enum SignalFile {
         pin: u8,
     },
     Analog {
+        pin: u8,
+    },
+    Dht {
         pin: u8,
     },
     TextScreen {
@@ -369,6 +378,7 @@ fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
         SignalFile::Tone { pin } => Signal::Tone(wire(*pin)?),
         SignalFile::PulseEcho { pin } => Signal::PulseEcho(wire(*pin)?),
         SignalFile::Analog { pin } => Signal::Analog(wire(*pin)?),
+        SignalFile::Dht { pin } => Signal::Climate(wire(*pin)?),
         SignalFile::TextScreen { backlight } => Signal::TextScreen {
             backlight: *backlight,
         },
@@ -382,7 +392,8 @@ impl Signal {
             | Self::Input { wire, .. }
             | Self::Tone(wire)
             | Self::PulseEcho(wire)
-            | Self::Analog(wire) => wire,
+            | Self::Analog(wire)
+            | Self::Climate(wire) => wire,
             // A module on the bus is found by its address, not by a wire.
             Self::TextScreen { .. } => Wire::First,
         }
@@ -393,9 +404,11 @@ impl Signal {
         match self {
             Self::Analog(_) => SocketKind::Analog,
             Self::TextScreen { .. } => SocketKind::I2c,
-            Self::Output(_) | Self::Input { .. } | Self::Tone(_) | Self::PulseEcho(_) => {
-                SocketKind::Digital
-            }
+            Self::Output(_)
+            | Self::Input { .. }
+            | Self::Tone(_)
+            | Self::PulseEcho(_)
+            | Self::Climate(_) => SocketKind::Digital,
         }
     }
 
@@ -418,6 +431,8 @@ impl Signal {
             (Self::Analog(_), "level") => (Action::Level, &["socket"]),
             (Self::Analog(_), "above") => (Action::Above, &["socket", "limit"]),
             (Self::Analog(_), "below") => (Action::Below, &["socket", "limit"]),
+            (Self::Climate(_), "temperature") => (Action::Temperature, &["socket", "scale"]),
+            (Self::Climate(_), "humidity") => (Action::Humidity, &["socket"]),
             (Self::TextScreen { .. }, "show") => (Action::Show, &["text", "socket", "line"]),
             (Self::TextScreen { .. }, "clear") => (Action::ClearScreen, &["socket"]),
             (Self::TextScreen { backlight: true }, "color") => {
@@ -540,12 +555,13 @@ use = "bulb.set"
                 "moisture_sensor",
                 "sound_sensor",
                 "knob",
+                "temp_humidity",
                 "lcd",
                 "lcd_rgb"
             ]
         );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 34);
+        assert_eq!(catalog.len(), 36);
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
@@ -565,7 +581,7 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 10] = [
+    const STILL_TO_TRY: [&str; 11] = [
         "led",
         "touch_sensor",
         "motion_sensor",
@@ -574,6 +590,7 @@ use = "bulb.set"
         "moisture_sensor",
         "sound_sensor",
         "knob",
+        "temp_humidity",
         "lcd",
         "lcd_rgb",
     ];
@@ -660,6 +677,32 @@ use = "bulb.set"
             ["A0", "A2", "A4", "A6"]
         );
         assert_eq!(catalog["mod:led:set_led"].sockets.len(), 6);
+    }
+
+    #[test]
+    fn the_temperature_sensor_gives_temperature_and_humidity_from_a_digital_socket() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(
+            found.signal("temp_humidity", "air"),
+            Some(Signal::Climate(Wire::First))
+        );
+        let catalog = found.catalog(&sockets());
+        let temperature = &catalog["mod:temp_humidity:temperature"];
+        assert_eq!(temperature.action, Action::Temperature);
+        assert_eq!(temperature.sockets.len(), 6);
+        let humidity = &catalog["mod:temp_humidity:humidity"];
+        assert_eq!(humidity.action, Action::Humidity);
+        let no_scale = BlockFile {
+            id: "warm".into(),
+            category: "sensors".into(),
+            text: "temperature {socket}".into(),
+            uses: "air.temperature".into(),
+        };
+        let signals = BTreeMap::from([("air".to_owned(), Signal::Climate(Wire::First))]);
+        assert_eq!(
+            read_block("weather", &no_scale, &signals).unwrap_err(),
+            "the text needs the slot {scale}"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
-use zonk_board::{Analog, Board, Distance, Input, Output, Place, Screen, Tone, Wire};
+use zonk_board::{Air, Analog, Board, Climate, Distance, Input, Output, Place, Screen, Tone, Wire};
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
 
@@ -20,6 +20,7 @@ enum Kind {
     Tone(Box<dyn Tone>),
     Distance(Box<dyn Distance>),
     Analog(Box<dyn Analog>),
+    Climate(Box<dyn Climate>),
     Screen(Box<dyn Screen>),
 }
 
@@ -48,6 +49,7 @@ impl Connected {
                     Signal::Tone(wire) => Kind::Tone(board.tone(&place(wire))?),
                     Signal::PulseEcho(wire) => Kind::Distance(board.distance(&place(wire))?),
                     Signal::Analog(wire) => Kind::Analog(board.analog(&place(wire))?),
+                    Signal::Climate(wire) => Kind::Climate(board.climate(&place(wire))?),
                     Signal::TextScreen { backlight } => {
                         Kind::Screen(board.screen(&place(Wire::First), backlight)?)
                     }
@@ -86,6 +88,11 @@ impl Devices for Connected {
                 .latest()?
                 .map_or(Reading::NotReady, Reading::Distance)),
             Kind::Analog(analog) => Ok(analog.latest()?.map_or(Reading::NotReady, Reading::Level)),
+            Kind::Climate(climate) => Ok(climate
+                .latest()?
+                .map_or(Reading::NotReady, |Air { celsius, humidity }| {
+                    Reading::Air { celsius, humidity }
+                })),
             Kind::Output(_) | Kind::Tone(_) | Kind::Screen(_) => Err(wrong_part(&part.socket)),
         }
     }
@@ -95,7 +102,7 @@ impl Devices for Connected {
         part.is_some_and(|part| {
             matches!(
                 part.kind,
-                Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_)
+                Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) | Kind::Climate(_)
             )
         })
     }
@@ -107,7 +114,7 @@ impl Devices for Connected {
                 Kind::Output(output) => output.set(false),
                 Kind::Tone(tone) => tone.stop(),
                 Kind::Screen(screen) => screen.clear(),
-                Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) => Ok(()),
+                Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) | Kind::Climate(_) => Ok(()),
             };
             let socket = &part.socket;
             result = result.and(done.map_err(|_cause| ZonkError::OutputNotSafe {
@@ -137,6 +144,7 @@ mod tests {
     const BUZZER: DeviceId = 2;
     const RANGER: DeviceId = 3;
     const LIGHT_SENSOR: DeviceId = 4;
+    const AIR: DeviceId = 5;
 
     fn devices() -> Vec<Device> {
         [
@@ -145,6 +153,7 @@ mod tests {
             ("buzzer", "sound", "D5"),
             ("distance", "echo", "D22"),
             ("light_sensor", "light", "A0"),
+            ("temp_humidity", "air", "D18"),
         ]
         .map(|(module, signal, socket)| Device {
             module: module.into(),
@@ -170,15 +179,29 @@ mod tests {
         assert_eq!(connected.read(BUTTON), Ok(Reading::On(false)));
         assert_eq!(connected.read(RANGER), Ok(Reading::NotReady));
         assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::NotReady));
+        assert_eq!(connected.read(AIR), Ok(Reading::NotReady));
         board.press("D16", true);
         board.set_distance("D22", Ok(Some(42.0)));
         board.set_level("A0", Ok(Some(63.0)));
+        let air = Air {
+            celsius: 19.5,
+            humidity: 52.0,
+        };
+        board.set_air("D18", Ok(Some(air)));
+        assert_eq!(
+            connected.read(AIR),
+            Ok(Reading::Air {
+                celsius: 19.5,
+                humidity: 52.0
+            })
+        );
+        assert!(connected.act(AIR, Act::Light(true)).is_err());
         assert_eq!(connected.read(BUTTON), Ok(Reading::On(true)));
         assert_eq!(connected.read(RANGER), Ok(Reading::Distance(42.0)));
         assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::Level(63.0)));
         assert!(connected.act(LIGHT_SENSOR, Act::Light(true)).is_err());
         let sensors = (0..9).filter(|device| connected.is_sensor(*device));
-        assert_eq!(Vec::from_iter(sensors), [BUTTON, RANGER, LIGHT_SENSOR]);
+        assert_eq!(Vec::from_iter(sensors), [BUTTON, RANGER, LIGHT_SENSOR, AIR]);
     }
 
     #[test]
@@ -200,9 +223,9 @@ mod tests {
     fn it_is_all_or_nothing_and_frees_its_sockets() {
         let board = MemoryBoard::new();
         let first = connect(&board).unwrap();
-        assert_eq!(board.taken().len(), 5);
+        assert_eq!(board.taken().len(), 6);
         assert!(matches!(connect(&board), Err(ZonkError::SocketBusy { .. })));
-        assert_eq!(board.taken().len(), 5);
+        assert_eq!(board.taken().len(), 6);
         drop(first);
         board.break_socket("D22");
         assert!(connect(&board).is_err());

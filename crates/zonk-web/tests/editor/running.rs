@@ -158,6 +158,30 @@ fn a_clash_names_the_other_project_and_offers_to_stop_it() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn temperature_and_humidity_are_shown_in_both_scales() {
+    let browser = Browser::logged_in();
+    let air = zonk_board::Air {
+        celsius: 22.5,
+        humidity: 41.4,
+    };
+    browser.board.set_air("D5", Ok(Some(air)));
+    let weather = json!({
+        "type": "zonk_forever", "id": "forever", "inputs": { "DO": { "block": {
+            "type": "zonk_log", "id": "write", "inputs": { "TEXT": { "block": {
+                "type": "mod:temp_humidity:temperature", "id": "warm",
+                "fields": { "SOCKET": "D5", "SCALE": "F" },
+            } } },
+            "next": { "block": wait("wait", 0.1) },
+        } } },
+    });
+    browser.open_project("Weather", &started(&[weather]));
+    browser.click("#run");
+    browser.wait_for_words("22.5°C, 72.5°F, humidity 41%");
+    browser.take_picture("air-readings");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn sensors_are_shown_while_a_project_runs() {
     let browser = Browser::logged_in();
     browser.board.set_distance("D22", Ok(Some(25.4)));

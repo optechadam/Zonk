@@ -2,6 +2,7 @@
 
 mod bus;
 mod buzzer;
+mod dht;
 mod gpio;
 mod hardware;
 mod hat;
@@ -14,6 +15,7 @@ mod socket;
 mod testing;
 
 pub use bus::{AnalogSocket, Bus};
+pub use dht::{Dht, Garbled, Heard};
 pub use hat::Hat;
 pub use ranger::{DistanceFilter, Echo, Ranger};
 pub use socket::Socket;

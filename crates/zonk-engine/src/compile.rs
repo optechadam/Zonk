@@ -7,7 +7,8 @@ use zonk_errors::ZonkError;
 use crate::{
     music::{note_hz, read_morse, read_tune},
     program::{
-        Comparison, Device, DeviceId, Does, Event, Math, Problem, Program, Script, Step, Stop, Unit,
+        Comparison, Device, DeviceId, Does, Event, Math, Problem, Program, Scale, Script, Step,
+        Stop, Unit,
     },
     project::{Block, Field, Project, with_room},
     value::{Type, Value},
@@ -62,6 +63,10 @@ pub enum Action {
     CloserThan,
     /// Gives a level from 0 to 100.
     Level,
+    /// Gives the temperature.
+    Temperature,
+    /// Gives the humidity.
+    Humidity,
     /// Starts a stack when a level goes above a number.
     Above,
     /// Starts a stack when a level goes below a number.
@@ -341,6 +346,8 @@ impl<'a> Compiler<'a> {
             | Action::Distance
             | Action::CloserThan
             | Action::Level
+            | Action::Temperature
+            | Action::Humidity
             | Action::Above
             | Action::Below => {
                 return Err(unknown_block(block));
@@ -479,6 +486,13 @@ impl<'a> Compiler<'a> {
                     Number,
                 ),
                 Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
+                Some((found, Action::Temperature)) => (
+                    Does::Temperature(self.device(block, found)?, scale(block)?),
+                    Number,
+                ),
+                Some((found, Action::Humidity)) => {
+                    (Does::Humidity(self.device(block, found)?), Number)
+                }
                 _ => return Err(unknown_block(block)),
             },
         };
@@ -708,6 +722,14 @@ fn unit(block: &Block) -> Outcome<Unit> {
     match choice(block, "UNIT")? {
         "cm" => Ok(Unit::Centimeters),
         "in" => Ok(Unit::Inches),
+        other => Err(unknown_choice(block, other)),
+    }
+}
+
+fn scale(block: &Block) -> Outcome<Scale> {
+    match choice(block, "SCALE")? {
+        "C" => Ok(Scale::Celsius),
+        "F" => Ok(Scale::Fahrenheit),
         other => Err(unknown_choice(block, other)),
     }
 }
@@ -962,6 +984,43 @@ mod tests {
                 module: "light sensor".into(),
                 socket: "D16".into()
             }
+        );
+    }
+
+    #[test]
+    fn temperature_is_in_celsius_or_fahrenheit_and_gives_a_number() {
+        let temperature = |scale: &str| {
+            let fields = format!(r#""SOCKET":"D5","SCALE":"{scale}""#);
+            let reading = block("mod:air:temperature", "t", &fields, "");
+            read(&[started(&[block(
+                "zonk_log",
+                "w",
+                "",
+                &slot("TEXT", &reading),
+            )])])
+        };
+        for (scale, expected) in [("C", Scale::Celsius), ("F", Scale::Fahrenheit)] {
+            let program = temperature(scale).unwrap();
+            let wanted = Does::Temperature(0, expected);
+            assert!(program.steps.iter().any(|step| step.does == wanted));
+        }
+        assert!(matches!(
+            temperature("K").unwrap_err().error,
+            ZonkError::UnknownChoice { .. }
+        ));
+        let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
+        let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
+        let program = read(&[started(&[wait])]).unwrap();
+        assert!(
+            program
+                .steps
+                .iter()
+                .any(|step| step.does == Does::Humidity(0))
+        );
+        let as_text = block("zonk_print", "p", "", &slot("TEXT", &humidity));
+        assert!(
+            read(&[started(&[as_text])]).is_ok(),
+            "print takes any value"
         );
     }
 

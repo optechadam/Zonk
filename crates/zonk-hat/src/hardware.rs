@@ -26,6 +26,8 @@ const HEADER_CHIPS: [&str; 2] = ["pinctrl-bcm2711", "pinctrl-bcm2835"];
 const CONSUMER: &str = "zonk";
 const DEBOUNCE: Duration = Duration::from_millis(20);
 const BUS: &str = "/dev/i2c-1";
+/// Edges the kernel keeps for a line that answers in pulses: a DHT11 sends about 85.
+const PULSE_EDGES: u32 = 128;
 const TIMED_OUT: i32 = 110;
 
 /// The Pi's 40-pin header.
@@ -54,9 +56,16 @@ impl Header {
 
 impl Pins for Header {
     fn open(&self, pin: u32, setup: Setup) -> Result<Box<dyn Line>, PinFault> {
+        // 0 is the kernel's own size, 16 edges.
+        let edges = if setup == Setup::Pulses {
+            PULSE_EDGES
+        } else {
+            0
+        };
         let request = Request::from_config(config(pin, setup))
             .on_chip(&self.0)
             .with_consumer(CONSUMER)
+            .with_kernel_event_buffer_size(edges)
             .request()?;
         Ok(Box::new(Requested { request, pin }))
     }
@@ -126,6 +135,12 @@ fn config(pin: u32, setup: Setup) -> Config {
         }
         Setup::Released => {
             config.as_input().with_bias(Bias::PullDown);
+        }
+        Setup::Pulses => {
+            config
+                .as_input()
+                .with_bias(Bias::PullUp)
+                .with_edge_detection(EdgeDetection::BothEdges);
         }
     }
     config

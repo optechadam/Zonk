@@ -80,6 +80,7 @@ These parts plug into a digital socket, like the button. Pick the socket on the 
 | Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
 | LED | turn LED on or off, flash Morse on LED | A light on its own |
 | Relay | turn relay on or off, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
+| Temperature and humidity sensor | temperature in °C or °F, humidity | How warm the air is, and how much water is in it, from 0 to 100 percent |
 
 These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
 
@@ -113,6 +114,17 @@ The color screen mixes its light from red, green and blue, each from 0 to 255. R
 What you show stays on the screen while your project runs. Stop clears it.
 
 Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
+
+The temperature and humidity sensor measures once every two seconds, so give it a moment to catch up. Breathe on it and watch the humidity go up. To switch on a fan when it gets warm, use `forever` and `if`:
+
+```text
+when started
+  forever
+    if temperature [D5] in [°C] > [25]
+      turn relay [D26] [on]
+    else
+      turn relay [D26] [off]
+```
 
 The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
 
