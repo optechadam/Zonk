@@ -97,8 +97,11 @@ function ownWords(block) {
   return words.length > MOST_WORDS ? `${words.slice(0, MOST_WORDS - 1)}…` : words;
 }
 
-/** Only a block that stands on its own in a stack is a place a project can pause before. */
-const canPauseAt = (block) => Boolean(block?.previousConnection) && !block.isInFlyout && !block.isShadow();
+/**
+ * Any block a kid placed can be a breakpoint: an event block pauses its stack as it starts, and a
+ * value block pauses before it is worked out. Not one in a drawer, or the shadow that fills a slot.
+ */
+const canPauseAt = (block) => Boolean(block) && !block.isInFlyout && !block.isShadow();
 
 const tunes = new WeakMap();
 const tunesIn = (workspace) => tunes.get(workspace?.targetWorkspace ?? workspace) ?? [];

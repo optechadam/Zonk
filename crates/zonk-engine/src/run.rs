@@ -174,8 +174,7 @@ impl Run {
         if let Some(place) = self.next_to_step()
             && let Some(script) = self.scripts.get_mut(place)
         {
-            script.waiting = Waiting::No;
-            script.may_go = true;
+            script.go_on();
             self.step_turn = place;
         }
     }
@@ -190,14 +189,14 @@ impl Run {
         self.world.stepping = false;
         for script in &mut self.scripts {
             if script.waiting == Waiting::Step {
-                script.waiting = Waiting::No;
                 // Not the breakpoint it is paused at, but the next one.
-                script.may_go = true;
+                script.go_on();
             }
         }
     }
 
-    /// The blocks to pause before. Only blocks that stand on their own in a stack can be one.
+    /// The blocks to pause before. An event block pauses its stack before the first block under
+    /// it, and a value block pauses before it is worked out.
     pub fn set_breakpoints(&mut self, blocks: BTreeSet<String>) {
         self.world.breakpoints = blocks;
     }
@@ -2387,6 +2386,136 @@ mod tests {
         bench.run.keep_going();
         assert_eq!(bench.until(60_000), Next::Finished);
         assert_eq!(bench.lines().len(), 3);
+    }
+
+    #[test]
+    fn a_breakpoint_on_an_event_block_pauses_its_stack_each_time_it_starts() {
+        let mut bench = Bench::new(&[
+            when_started(&[broadcast("go"), wait(1.0), broadcast("go")]),
+            when_received("go", &[log("got")]),
+        ]);
+        bench.run.set_breakpoints(breakpoints(&["received"]));
+        for got in [0, 1] {
+            assert_eq!(bench.until(60_000), Next::Paused);
+            let inside = bench.run.inside();
+            assert_eq!(inside.stacks[1].doing, Doing::Paused);
+            assert_eq!(inside.stacks[1].block.as_deref(), Some("received"));
+            assert_eq!(bench.lines().len(), got, "nothing below it has run");
+            bench.run.keep_going();
+        }
+        assert_eq!(bench.until(60_000), Next::Finished);
+        assert_eq!(bench.lines(), ["got", "got"]);
+        // A stack with nothing under its event block pauses too.
+        let mut empty = Bench::new(&[when_started(&[])]);
+        empty.run.set_breakpoints(breakpoints(&["started"]));
+        assert_eq!(empty.until(0), Next::Paused);
+        assert_eq!(empty.run.next_block().as_deref(), Some("started"));
+        empty.run.keep_going();
+        assert_eq!(empty.until(0), Next::Finished);
+    }
+
+    /// Logs 1 + 2 × 3, from blocks named `sum` and `times`.
+    fn sum() -> String {
+        let times = block(
+            "zonk_math",
+            "times",
+            r#""OP":"times""#,
+            &format!("{},{}", number("A", 2.0), number("B", 3.0)),
+        );
+        let inputs = format!("{},{}", number("A", 1.0), slot("B", &times));
+        log_value(&block("zonk_math", "sum", r#""OP":"plus""#, &inputs))
+    }
+
+    #[test]
+    fn a_breakpoint_on_a_value_block_pauses_before_it_is_worked_out() {
+        for (breakpoint, shown) in [("times", "times"), ("sum", "sum"), ("log", "log")] {
+            let mut bench = Bench::new(&[when_started(&[sum()])]);
+            bench.run.set_breakpoints(breakpoints(&[breakpoint]));
+            assert_eq!(bench.until(0), Next::Paused, "{breakpoint}");
+            let inside = bench.run.inside();
+            assert_eq!(inside.next_block.as_deref(), Some(shown));
+            assert_eq!(inside.stacks[0].block.as_deref(), Some(shown));
+            assert!(bench.lines().is_empty());
+            bench.run.keep_going();
+            assert_eq!(bench.until(0), Next::Finished);
+            assert_eq!(bench.lines(), ["7"]);
+        }
+    }
+
+    #[test]
+    fn blocks_that_begin_together_each_hold_a_breakpoint_from_the_outside_in() {
+        // The event block, the log block, the sum and its 1 all begin with the same step.
+        let mut bench = Bench::new(&[when_started(&[sum()])]);
+        bench
+            .run
+            .set_breakpoints(breakpoints(&["started", "log", "sum", "times"]));
+        let mut order = Vec::new();
+        while bench.until(0) == Next::Paused {
+            order.push(bench.run.next_block().unwrap());
+            bench.run.keep_going();
+        }
+        assert_eq!(order, ["started", "log", "sum", "times"]);
+        assert_eq!(bench.lines(), ["7"]);
+        // Step from the event block stops at the block under it, then at the breakpoint inside.
+        let mut bench = stepping(&[when_started(&[sum()])]);
+        bench.run.set_breakpoints(breakpoints(&["started", "sum"]));
+        assert_eq!(blocks_in_order(&mut bench, 9), ["started", "log", "sum"]);
+    }
+
+    #[test]
+    fn step_stops_only_at_blocks_in_a_stack_unless_a_value_block_is_a_breakpoint() {
+        let mut bench = stepping(&[when_started(&[sum(), log("after")])]);
+        assert_eq!(blocks_in_order(&mut bench, 9), ["log", "log"]);
+        let mut bench = stepping(&[when_started(&[sum(), log("after")])]);
+        bench.run.set_breakpoints(breakpoints(&["times"]));
+        assert_eq!(blocks_in_order(&mut bench, 9), ["log", "times", "log"]);
+        assert_eq!(bench.lines(), ["7", "after"]);
+    }
+
+    #[test]
+    fn a_breakpoint_on_a_loop_condition_pauses_on_every_pass() {
+        let count = block("variables_get", "count", r#""VAR":{"id":"c"}"#, "");
+        let inputs = format!("{},{}", slot("A", &count), number("B", 1.0));
+        let more = block("zonk_compare", "more", r#""OP":"more""#, &inputs);
+        let inputs = format!(
+            "{},{}",
+            slot("CONDITION", &more),
+            slot("DO", &change("c", 1.0))
+        );
+        let until = named("zonk_repeat_until", "until", &inputs);
+        let mut bench = with_count(&[when_started(&[until])]);
+        bench.run.set_breakpoints(breakpoints(&["more"]));
+        let mut seen = Vec::new();
+        while bench.until(60_000) == Next::Paused {
+            seen.push(bench.run.inside().variables[0].1.clone());
+            bench.run.keep_going();
+        }
+        assert_eq!(seen, [0.0, 1.0, 2.0].map(Value::Number));
+    }
+
+    #[test]
+    fn a_breakpoint_in_a_wait_until_pauses_only_its_first_look() {
+        // "wait until count > 1 + 0" looks again at every tick until another stack changes count.
+        let count = block("variables_get", "count", r#""VAR":{"id":"c"}"#, "");
+        let inputs = format!("{},{}", number("A", 1.0), number("B", 0.0));
+        let limit = block("zonk_math", "limit", r#""OP":"plus""#, &inputs);
+        let inputs = format!("{},{}", slot("A", &count), slot("B", &limit));
+        let more = block("zonk_compare", "more", r#""OP":"more""#, &inputs);
+        let until = named("zonk_wait_until", "until", &slot("CONDITION", &more));
+        for breakpoint in ["until", "more", "limit"] {
+            let mut bench = with_count(&[
+                when_started(&[until.clone(), log("done")]),
+                when_started(&[wait(0.5), change("c", 2.0)]),
+            ]);
+            bench.run.set_breakpoints(breakpoints(&[breakpoint]));
+            let mut pauses = 0;
+            while bench.until(60_000) == Next::Paused && pauses < 10 {
+                pauses += 1;
+                bench.run.keep_going();
+            }
+            assert_eq!(pauses, 1, "{breakpoint}");
+            assert_eq!(bench.lines(), ["done"]);
+        }
     }
 
     #[test]

@@ -43,6 +43,18 @@ fn right_click(browser: &Browser, id: &str) {
     ));
 }
 
+/// Whether a block's menu has "Add breakpoint". Closes the menu.
+fn offers_breakpoint(browser: &Browser, id: &str) -> bool {
+    right_click(browser, id);
+    browser.wait_for("return !!document.querySelector('.blocklyMenu');");
+    let offered = browser.run(
+        "return [...document.querySelectorAll('.blocklyMenuItem')].some((item) => item.checkVisibility() && item.textContent.trim() === 'Add breakpoint');",
+    );
+    browser.keys("\u{e00c}");
+    browser.wait_for("return !document.querySelector('.blocklyMenu')?.checkVisibility();");
+    offered.as_bool().unwrap()
+}
+
 fn signs(browser: &Browser) -> i64 {
     browser
         .run("return document.querySelectorAll('.zonk-breakpoint-sign').length;")
@@ -58,14 +70,6 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
         "Lights",
         &with_count(7.0, &[light("first", "on"), light("second", "off")]),
     );
-    // Event blocks and the numbers inside blocks can't be one, because nothing stops there.
-    right_click(&browser, "top");
-    browser.wait_for("return !!document.querySelector('.blocklyMenu');");
-    let offered = browser.run(
-        "return [...document.querySelectorAll('.blocklyMenuItem')].some((item) => item.textContent === 'Add breakpoint');",
-    );
-    assert_eq!(offered, json!(false));
-    browser.keys("\u{e00c}");
     right_click(&browser, "first");
     browser.press("Add breakpoint");
     assert_eq!(signs(&browser), 1);
@@ -142,4 +146,60 @@ fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
     browser.wait_for("return document.querySelector('#debugger-panel').hidden;");
     browser.click("#stop");
     browser.wait_for_words("Stopped.");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_event_block_or_a_value_block_can_be_a_breakpoint() {
+    let browser = Browser::logged_in();
+    let sum = json!({
+        "type": "zonk_math", "id": "sum", "fields": { "OP": "plus" },
+        "inputs": { "A": number("two", 2.0), "B": number("three", 3.0) },
+    });
+    let set = json!({
+        "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "c" } },
+        "inputs": { "VALUE": { "block": sum } },
+    });
+    let mut project = started(&[set, light("first", "off")]);
+    project["variables"] = json!([{ "id": "c", "name": "count", "type": "Number" }]);
+    browser.open_project("Sum", &project);
+    assert!(offers_breakpoint(&browser, "top"));
+    right_click(&browser, "top");
+    browser.press("Add breakpoint");
+    // The number that fills a slot isn't a block of its own. Right-clicking it opens the menu of
+    // the block it is in, so the breakpoint goes there.
+    let two = browser.run(
+        "const box = Blockly.getMainWorkspace().getBlockById('two').pathObject.svgPath.getBoundingClientRect();
+         return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
+    );
+    browser.right_click_at((two[0].as_i64().unwrap(), two[1].as_i64().unwrap()));
+    browser.press("Add breakpoint");
+    assert_eq!(signs(&browser), 2);
+    let marked = browser.run(
+        "return ['top', 'sum', 'two'].filter((id) =>
+            Blockly.getMainWorkspace().getBlockById(id).getIcon('zonk_breakpoint'));",
+    );
+    assert_eq!(marked, json!(["top", "sum"]));
+    browser.take_picture("breakpoints-event-and-value");
+    browser.click("#run");
+    // The event block holds its stack before anything under it runs.
+    panel_says(
+        &browser,
+        "Stopped at a breakpoint. Paused before: when started",
+    );
+    paused_on(&browser, "top");
+    browser.press("Continue");
+    // The value block holds it before it is worked out, so count hasn't changed yet.
+    paused_on(&browser, "sum");
+    panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+    panel_says(&browser, "count number0");
+    browser.press("Continue");
+    browser.until("the light is off", || {
+        browser
+            .board
+            .told()
+            .first()
+            .is_some_and(|first| first == "D16 off")
+    });
+    panel_says(&browser, "Not running.");
 }

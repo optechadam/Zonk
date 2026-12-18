@@ -83,6 +83,10 @@ pub(crate) struct Step {
     /// The block to show before this step when going step by step. Only a block's first step has
     /// one, and the step where a loop decides what comes next.
     pub(crate) pause_at: Option<String>,
+    /// Every block whose work begins with this step, from the outside in: an event block, the
+    /// block in the stack, then value blocks. A breakpoint on any of them pauses here. Going step
+    /// by step stops only at `pause_at`.
+    pub(crate) begins: Vec<String>,
 }
 
 /// What a step does. "Takes" means it uses up the newest values that earlier steps left.

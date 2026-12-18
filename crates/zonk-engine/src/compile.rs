@@ -128,6 +128,7 @@ impl<'a> Compiler<'a> {
             let first_step = self.here();
             self.stack(block.next)?;
             self.step(block, Does::End);
+            self.begins(first_step, block);
             self.program.scripts.push(Script {
                 event,
                 first_step,
@@ -371,6 +372,7 @@ impl<'a> Compiler<'a> {
     /// Adds the steps that leave the value of a block in a slot, and returns its type.
     fn expression(&mut self, block: &'a Block) -> Outcome<Type> {
         use Type::{Boolean, Number, String};
+        let first = self.here();
         let (does, gives) = match block.kind.as_str() {
             "zonk_number" => (
                 Does::Give(Value::number(number_field(block, "NUM")?)),
@@ -508,6 +510,7 @@ impl<'a> Compiler<'a> {
             },
         };
         self.step(block, does);
+        self.begins(first, block);
         Ok(gives)
     }
 
@@ -668,14 +671,24 @@ impl<'a> Compiler<'a> {
             does,
             block: block.id.clone(),
             pause_at: None,
+            begins: Vec::new(),
         });
         place
     }
 
-    /// Makes a step one to pause before.
+    /// Makes a step one to pause before when going step by step.
     fn pause_at(&mut self, place: usize, block: &Block) {
         if let Some(step) = self.program.steps.get_mut(place) {
             step.pause_at = Some(block.id.clone());
+        }
+        self.begins(place, block);
+    }
+
+    /// Marks the step where a block's work begins. Blocks inside it were marked first, so it
+    /// goes in front of them.
+    fn begins(&mut self, place: usize, block: &Block) {
+        if let Some(step) = self.program.steps.get_mut(place) {
+            step.begins.insert(0, block.id.clone());
         }
     }
 

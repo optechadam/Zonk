@@ -216,6 +216,17 @@ impl Browser {
         self.post("/actions", &json!({ "actions": [mouse] }));
     }
 
+    /// Clicks the right mouse button at a place in the window.
+    pub fn right_click_at(&self, (x, y): (i64, i64)) {
+        let steps = json!([
+            { "type": "pointerMove", "x": x, "y": y, "duration": 0 },
+            { "type": "pointerDown", "button": 2 },
+            { "type": "pointerUp", "button": 2 },
+        ]);
+        let mouse = json!({ "type": "pointer", "id": "mouse", "actions": steps });
+        self.post("/actions", &json!({ "actions": [mouse] }));
+    }
+
     /// Where a block is in the window: a spot on its own shape, left of its words.
     pub fn spot(&self, block: &str) -> (i64, i64) {
         let spot = self.run(&format!(

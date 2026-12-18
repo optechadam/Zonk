@@ -319,7 +319,7 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 
 The debugger lets you watch your project one block at a time. Press **Debugger** at the bottom to open it on the right of your blocks.
 
-- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Breakpoints go on blocks in a stack, not on event blocks or on blocks that fit into a space.
+- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
 - **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
 - **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
 - **Continue:** runs on until the next breakpoint.
