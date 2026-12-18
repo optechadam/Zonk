@@ -81,6 +81,19 @@ These parts plug into a digital socket, like the button. Pick the socket on the 
 | LED | turn LED on or off, flash Morse on LED | A light on its own |
 | Relay | turn relay on or off, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
 
+These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
+
+| Part | Blocks | What the number means |
+|---|---|---|
+| Light sensor | light level, when light level goes above or below | 0 in the dark, higher in brighter light |
+| Moisture sensor | moisture level, when moisture level goes above or below | 0 in dry air, higher in wetter soil |
+| Sound sensor | sound level, when sound level goes above | 0 when it's quiet. A clap jumps up for a moment |
+| Knob (rotary angle sensor) | knob position, when knob goes above or below | 0 turned all the way one way, 100 all the way the other |
+
+Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "goes above" or "goes below" block.
+
+Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
+
 The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
 
 Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.

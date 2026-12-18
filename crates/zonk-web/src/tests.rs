@@ -55,7 +55,7 @@ impl Reply {
 fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
     let folder = tempfile::tempdir().unwrap();
     let board = MemoryBoard::new();
-    let sockets = board.digital_sockets();
+    let sockets = board.sockets();
     let store = Arc::new(Store::open(folder.path()).unwrap());
     let (sender, events) = channel();
     let recorder = record(events, Arc::clone(&store), || {}).unwrap();

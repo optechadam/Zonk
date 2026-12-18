@@ -19,6 +19,7 @@ serde_json.workspace = true
 sha2.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true
 zonk-modules.workspace = true

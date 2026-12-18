@@ -3,7 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::MemoryBoard;
+use zonk_board::{Board, MemoryBoard, Sockets};
 
 use super::*;
 use crate::live::{LiveProblem, Measured, ReadingNow};
@@ -42,7 +42,7 @@ struct Bench {
 
 fn bench() -> Bench {
     let board = MemoryBoard::new();
-    let sockets = board.digital_sockets();
+    let sockets = board.sockets();
     let (sender, events) = channel();
     let modules = Modules::read(&[], &sockets);
     let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender);
@@ -159,6 +159,31 @@ fn a_mistake_leaves_the_running_version_alone() {
 }
 
 #[test]
+fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
+    let bench = bench();
+    bench.board.set_level("A0", Ok(Some(37.4)));
+    let level = r#"{"type":"mod:light_sensor:level","id":"d","fields":{"SOCKET":"A0"}}"#;
+    let both = started(&log(level).replacen(
+        r#""id":"log","#,
+        &format!(r#""id":"log","next":{{"block":{FOREVER}}},"#),
+        1,
+    ));
+    bench.start("a", &both).unwrap();
+    let live = bench.wait_for("a", |live| live.blocks.contains("wait"));
+    assert_eq!(
+        live.readings,
+        [ReadingNow {
+            socket: "A0".into(),
+            module: "light sensor".into(),
+            value: Some(Measured::Level(37.4)),
+        }]
+    );
+    assert_eq!(bench.board.taken(), ["A0"]);
+    let refused = bench.start("b", &both).unwrap_err();
+    assert!(format!("{refused:?}").contains("A0"), "{refused:?}");
+}
+
+#[test]
 fn pages_see_busy_blocks_readings_and_problems() {
     let bench = bench();
     bench.board.set_distance("D22", Ok(Some(42.0)));
@@ -240,8 +265,12 @@ fn without_a_board_starting_says_why() {
     let missing = ZonkError::GpioUnavailable {
         detail: "no pins".into(),
     };
-    let modules = Modules::read(&[], &["D5".into(), "D16".into(), "D22".into()]);
-    let runner = Runner::new(Err(missing.clone()), modules, &["D16".into()], sender);
+    let sockets = Sockets {
+        digital: vec!["D5".into(), "D16".into(), "D22".into()],
+        analog: Vec::new(),
+    };
+    let modules = Modules::read(&[], &sockets);
+    let runner = Runner::new(Err(missing.clone()), modules, &sockets, sender);
     let refused = runner.start(Request {
         project: "a",
         name: "a",

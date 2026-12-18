@@ -67,6 +67,10 @@ pub(crate) enum Event {
     Message(usize),
     TurnedOn(DeviceId),
     CloserThan(DeviceId, f64),
+    /// A level goes above this.
+    Above(DeviceId, f64),
+    /// A level goes below this.
+    Below(DeviceId, f64),
 }
 
 /// One step, and the block it came from.
@@ -89,6 +93,8 @@ pub(crate) enum Does {
     Distance(DeviceId, Unit),
     /// Leaves whether something is on or pressed.
     IsOn(DeviceId),
+    /// Leaves a level from 0 to 100.
+    Level(DeviceId),
     /// Takes two values and leaves the answer.
     Math(Math),
     /// Takes a value and leaves the nearest whole number.

@@ -38,7 +38,7 @@ fn play(
     stopped: &Receiver<()>,
     show: &mut dyn FnMut(&str) -> Result<(), ZonkError>,
 ) -> Result<(), ZonkError> {
-    let sockets = board.digital_sockets();
+    let sockets = board.sockets();
     let modules = Modules::read(&[], &sockets);
     let program = Program::read(text, &modules.catalog(&sockets)).map_err(|problem| {
         // Nothing is running yet, so a message that can't be shown changes nothing.

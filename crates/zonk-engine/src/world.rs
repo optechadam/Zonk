@@ -41,6 +41,8 @@ pub enum Reading {
     On(bool),
     /// A distance in centimeters.
     Distance(f64),
+    /// A level from 0 to 100, such as light or moisture.
+    Level(f64),
 }
 
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).

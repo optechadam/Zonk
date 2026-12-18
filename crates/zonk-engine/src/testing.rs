@@ -39,7 +39,7 @@ pub fn project(stacks: &[String]) -> String {
     format!(r#"{{"blocks":{{"blocks":[{}]}}}}"#, stacks.join(","))
 }
 
-/// The first three modules.
+/// The first three modules, and a light sensor in the analog sockets.
 pub fn catalog() -> Catalog {
     let blocks = [
         (
@@ -102,6 +102,23 @@ pub fn catalog() -> Catalog {
             };
             (format!("mod:{module}:{id}"), block)
         })
+        .chain(
+            [
+                ("level", Action::Level),
+                ("when_above", Action::Above),
+                ("when_below", Action::Below),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "light".into(),
+                    name: "light sensor".into(),
+                    signal: "light".into(),
+                    action,
+                    sockets: ["A0", "A2"].map(String::from).to_vec(),
+                };
+                (format!("mod:light:{id}"), block)
+            }),
+        )
         .collect()
 }
 

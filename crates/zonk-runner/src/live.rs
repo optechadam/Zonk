@@ -64,6 +64,8 @@ pub enum Measured {
     On(bool),
     /// A distance in centimeters.
     Centimeters(f64),
+    /// A level from 0 to 100.
+    Level(f64),
 }
 
 impl Measured {
@@ -72,6 +74,7 @@ impl Measured {
             Reading::NotReady => None,
             Reading::On(on) => Some(Self::On(on)),
             Reading::Distance(centimeters) => Some(Self::Centimeters(centimeters)),
+            Reading::Level(level) => Some(Self::Level(level)),
         }
     }
 }

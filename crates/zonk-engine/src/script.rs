@@ -156,7 +156,7 @@ impl ScriptRun {
             Does::Broadcast { message, wait } => {
                 return Ok(Some(TurnEnd::Broadcast { message, wait }));
             }
-            Does::Distance(device, _) | Does::IsOn(device) => {
+            Does::Distance(device, _) | Does::IsOn(device) | Does::Level(device) => {
                 return Ok(self.read_sensor(&step.does, device, world, devices));
             }
 
@@ -427,6 +427,8 @@ impl ScriptRun {
                 };
                 self.give_number(to_places(centimeters / unit, 10.0));
             }
+            // A whole number, so a level that wobbles a little doesn't fill the console.
+            Ok(Reading::Level(level)) => self.give_number(level.round()),
             Err(error) => return Some(TurnEnd::SensorLost(device, error)),
         }
         None

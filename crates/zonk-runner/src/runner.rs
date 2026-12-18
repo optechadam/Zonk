@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::Board;
+use zonk_board::{Board, Sockets};
 use zonk_engine::{Catalog, Problem, Program, Run};
 use zonk_errors::ZonkError;
 use zonk_modules::{Connected, Modules};
@@ -92,7 +92,7 @@ impl Runner {
     pub fn new(
         board: Result<Arc<dyn Board>, ZonkError>,
         modules: Modules,
-        sockets: &[String],
+        sockets: &Sockets,
         events: Sender<Event>,
     ) -> Self {
         Self {

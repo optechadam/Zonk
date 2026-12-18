@@ -336,7 +336,8 @@ const inches = (centimeters) => (centimeters / 2.54).toFixed(1);
 function showReadings(readings) {
   at("readings").replaceChildren(...readings.map(({ module, socket, value }) => {
     let words = "no answer";
-    if (value?.on !== undefined) words = value.on ? "pressed" : "not pressed";
+    if (value?.on !== undefined) words = value.on ? "on" : "off";
+    if (value?.level !== undefined) words = `level ${Math.round(value.level)}`;
     if (value?.centimeters !== undefined) {
       words = `${value.centimeters.toFixed(1)} cm, ${inches(value.centimeters)} inches`;
     }

@@ -1,6 +1,7 @@
 //! The blocks the editor offers, in the form Blockly reads. Module blocks come from their files.
 
 use serde_json::{Map, Value as Json, json};
+use zonk_board::Sockets;
 use zonk_engine::Action;
 use zonk_modules::{BlockText, Module, Modules};
 
@@ -20,6 +21,7 @@ const NOTES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
 const FURTHEST_CM: u32 = 350;
+const HIGHEST_LEVEL: u32 = 100;
 
 /// How a block fits with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,14 +69,14 @@ struct Offer {
 const LABELS: [(&str, &str); 1] = [("zonk_join", "Strings")];
 
 /// Everything the editor needs to know about blocks.
-pub fn editor_blocks(modules: &Modules, sockets: &[String]) -> Json {
+pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
     let mut offers = built_in();
     for module in &modules.modules {
         offers.extend(
             module
                 .blocks
                 .iter()
-                .map(|block| module_block(module, block, sockets)),
+                .map(|block| module_block(module, block, module.sockets.names(sockets))),
         );
     }
     let new_variable = json!({
@@ -615,9 +617,9 @@ fn variables() -> Vec<Offer> {
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
     let shape = match block.action {
-        Action::TurnedOn | Action::CloserThan => Shape::Event,
+        Action::TurnedOn | Action::CloserThan | Action::Above | Action::Below => Shape::Event,
         Action::IsOn => Shape::Gives(Kind::Boolean),
-        Action::Distance => Shape::Gives(Kind::Number),
+        Action::Distance | Action::Level => Shape::Gives(Kind::Number),
         Action::Set
         | Action::FlashMorse
         | Action::PlayNote
@@ -648,9 +650,14 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
             }
             "tune" => json!({ "type": "field_zonk_tune", "name": "TUNE" }),
             "code" => json!({ "type": "field_zonk_morse", "name": "CODE", "text": "... --- ..." }),
-            "limit" => json!({
+            "limit" if block.action == Action::CloserThan => json!({
                 "type": "field_number", "name": "LIMIT",
                 "value": 20, "min": 0, "max": FURTHEST_CM,
+            }),
+            // A level, from 0 to 100.
+            "limit" => json!({
+                "type": "field_number", "name": "LIMIT",
+                "value": 50, "min": 0, "max": HIGHEST_LEVEL,
             }),
             "seconds" => {
                 numbers.push(("SECONDS", 0.25));
@@ -822,8 +829,9 @@ mod tests {
 
     use super::*;
 
-    fn sockets() -> Vec<String> {
-        ["D5", "D16", "D22"].map(String::from).to_vec()
+    fn sockets() -> Sockets {
+        use zonk_board::Board;
+        zonk_board::MemoryBoard::new().sockets()
     }
 
     fn everything() -> (Modules, Json) {
@@ -920,22 +928,30 @@ mod tests {
 
     #[test]
     fn drawers_without_blocks_are_left_out() {
-        let (_, blocks) = everything();
-        let drawers = array(&blocks["toolbox"], "contents").iter();
-        let names: Vec<&str> = drawers
-            .map(|drawer| drawer["name"].as_str().unwrap())
-            .collect();
-        let expected = [
+        let names = |blocks: &Json| -> Vec<String> {
+            let drawers = array(&blocks["toolbox"], "contents").iter();
+            drawers
+                .map(|drawer| drawer["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let (mut modules, blocks) = everything();
+        let all = [
             "Events",
             "Control",
             "Lights",
             "Sound",
             "Sensors",
+            "Motion",
             "Operators",
             "Logic",
             "Variables",
         ];
-        assert_eq!(names, expected);
+        assert_eq!(names(&blocks), all);
+        // The relay is the only part in Motion so far.
+        modules.modules.retain(|module| module.id != "relay");
+        let without = names(&editor_blocks(&modules, &sockets()));
+        let expected: Vec<&str> = all.into_iter().filter(|name| *name != "Motion").collect();
+        assert_eq!(without, expected);
     }
 
     fn definition<'a>(blocks: &'a Json, kind: &str) -> &'a Json {
@@ -1164,5 +1180,34 @@ mod tests {
             .find(|found| found["type"] == "mod:lamp:set");
         assert_eq!(lamp.unwrap()["message0"], "100%% lamp %1 %2");
         assert_eq!(array(&blocks["toolbox"], "contents")[5]["name"], "Motion");
+    }
+
+    #[test]
+    fn analog_blocks_offer_only_analog_sockets_and_limits_up_to_100() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
+        let (level, definition) = find("mod:light_sensor:level");
+        assert_eq!(level["fields"]["SOCKET"], "A0");
+        assert_eq!(definition["message0"], "light level %1");
+        assert_eq!(definition["output"], "Number");
+        let options = &definition["args0"][0]["options"];
+        assert_eq!(
+            options,
+            &json!([["A0", "A0"], ["A2", "A2"], ["A4", "A4"], ["A6", "A6"]])
+        );
+        let (_, above) = find("mod:light_sensor:when_above");
+        assert_eq!(above["message0"], "when light level %1 goes above %2");
+        assert_eq!(above["style"], "hat_blocks");
+        assert_eq!(above["args0"][1]["max"], 100);
+        assert_eq!(above["args0"][1]["value"], 50);
+        let (_, closer) = find("mod:distance:when_closer");
+        assert_eq!(
+            closer["args0"][1]["max"], 350,
+            "distance keeps its own limit"
+        );
+        let (_, button) = find("mod:led_button:is_pressed");
+        let digital = button["args0"][0]["options"].as_array().unwrap();
+        assert!(digital.iter().all(|option| option[0] != "A0"));
     }
 }

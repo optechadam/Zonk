@@ -155,12 +155,17 @@ fn distance(socket: &str) -> Result<(), ZonkError> {
     ))
 }
 
+/// Reads a sensor the way a project does, in the background, for ten seconds.
 fn analog(socket: &str) -> Result<(), ZonkError> {
-    let socket = socket.parse()?;
-    let mut bus = Bus::default();
-    for _ in 0..20 {
-        say(&format!("  {:.1}%", bus.level(socket)?))?;
+    let hat = Hat::open()?;
+    let mut sensor = hat.analog(&place(socket, Wire::First))?;
+    say("Cover the sensor, turn the knob or clap, and watch the level change.")?;
+    for _ in 0..40 {
         thread::sleep(Duration::from_millis(250));
+        match sensor.latest()? {
+            Some(level) => say(&format!("  {level:.1}"))?,
+            None => say("  no reading yet")?,
+        }
     }
     Ok(())
 }

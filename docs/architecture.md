@@ -378,17 +378,18 @@ use = "button.turned_on"
 
 ### How universal is it?
 
-**Analog: one driver fits all.** Every analog sensor gives a voltage, so each needs only a short file that says how to turn it into a useful number:
+**Analog: one driver fits all.** Every analog sensor gives a voltage, which the driver turns into a level from 0 to 100, so each needs only a short file. This is the built-in light sensor, without its event blocks:
 
 ```toml
+schema = 1
 id = "light_sensor"
-name = "Light sensor"
+name = "light sensor"
 sockets = "analog"
 default_socket = "A0"
-works_at = ["3.3V"]
+works_at = ["3.3V", "5V"]
 
 [signals]
-light = { type = "analog", pin = 1, range = [0, 100] }
+light = { type = "analog", pin = 1 }
 
 [[blocks]]
 id = "level"
@@ -421,6 +422,7 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Digital in | Kernel edge events with a 20 ms debounce | Pull-up works through `gpiocdev` |
 | Tone | One thread per buzzer in use, switching the pin at absolute deadlines. It alone owns the pin | Notes stay recognizable under load |
 | Distance | One thread for all rangers, taking turns, at least 60 ms apart | Kernel timestamps catch the start of the echo after the pin switches from output to input |
+| Analog | One thread reads each analog sensor in use every 20 ms and keeps its newest level, so a block never waits for the bus. A chip that stops answering is an error for that sensor until it answers again | Levels follow the light, the knob and a clap |
 | I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
 | LCD screen | Two chips on the I2C bus: one for text, one for the backlight color. Finds the version by which backlight address answers | Text and color on the version in hand |
 
@@ -633,7 +635,7 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
 
-Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, analog sensors, the LCD, and the LED, touch sensor, motion sensor and relay. A test in `zonk-modules` names each built-in module that is still to try.
+Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, the LCD, and the LED, touch sensor, motion sensor, relay, light sensor, moisture sensor, sound sensor and knob. `zonk test analog A0` reads an analog socket the way a project does. A test in `zonk-modules` names each built-in module that is still to try.
 
 ## Open questions
 

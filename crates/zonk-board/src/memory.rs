@@ -8,7 +8,7 @@ use std::{
 
 use zonk_errors::ZonkError;
 
-use crate::{Board, Distance, Input, Output, Place, Pull, Tone, Wire};
+use crate::{Analog, Board, Distance, Input, Output, Place, Pull, Sockets, Tone, Wire};
 
 /// The board. Copies share the same sockets.
 #[derive(Debug, Clone, Default)]
@@ -20,6 +20,7 @@ struct State {
     taken: BTreeSet<Place>,
     on: BTreeMap<String, bool>,
     distances: BTreeMap<String, Result<Option<f64>, ZonkError>>,
+    levels: BTreeMap<String, Result<Option<f64>, ZonkError>>,
     broken: BTreeSet<String>,
 }
 
@@ -57,6 +58,11 @@ impl MemoryBoard {
         self.state().distances.insert(socket.into(), reading);
     }
 
+    /// Sets what an analog sensor says.
+    pub fn set_level(&self, socket: &str, reading: Result<Option<f64>, ZonkError>) {
+        self.state().levels.insert(socket.into(), reading);
+    }
+
     /// Makes everything on a socket fail from now on.
     pub fn break_socket(&self, socket: &str) {
         self.state().broken.insert(socket.into());
@@ -91,11 +97,13 @@ impl MemoryBoard {
 }
 
 impl Board for MemoryBoard {
-    fn digital_sockets(&self) -> Vec<String> {
+    fn sockets(&self) -> Sockets {
         // The same as the Base HAT's, so module files can name any of them.
-        ["D5", "D16", "D18", "D22", "D24", "D26", "PWM"]
-            .map(String::from)
-            .to_vec()
+        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
+        Sockets {
+            digital: names(&["D5", "D16", "D18", "D22", "D24", "D26", "PWM"]),
+            analog: names(&["A0", "A2", "A4", "A6"]),
+        }
     }
 
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError> {
@@ -111,6 +119,10 @@ impl Board for MemoryBoard {
     }
 
     fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError> {
+        Ok(self.take(place)?)
+    }
+
+    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, ZonkError> {
         Ok(self.take(place)?)
     }
 }
@@ -177,6 +189,15 @@ impl Distance for Taken {
     }
 }
 
+impl Analog for Taken {
+    fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+        self.board.check(&self.place.socket)?;
+        let state = self.board.state();
+        let reading = state.levels.get(&self.place.socket).cloned();
+        reading.unwrap_or(Ok(None))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +243,19 @@ mod tests {
         assert_eq!(ranger.latest(), Ok(None));
         board.set_distance("D22", Ok(Some(12.0)));
         assert_eq!(ranger.latest(), Ok(Some(12.0)));
+        let mut light = board.analog(&place("A0", Wire::First)).unwrap();
+        assert_eq!(light.latest(), Ok(None));
+        board.set_level("A0", Ok(Some(55.0)));
+        assert_eq!(light.latest(), Ok(Some(55.0)));
+        board.break_socket("A0");
+        assert!(light.latest().is_err());
+    }
+
+    #[test]
+    fn it_has_the_base_hats_sockets() {
+        let sockets = MemoryBoard::new().sockets();
+        assert_eq!(sockets.digital.len(), 7);
+        assert_eq!(sockets.analog, ["A0", "A2", "A4", "A6"]);
     }
 
     #[test]

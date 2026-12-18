@@ -110,14 +110,20 @@ Each comes with Zonk as a module file. They work in the tests, but haven't been 
 | Lights | turn LED [D24] [on] | Grove LED |
 | Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
 | Motion | turn relay [D26] [on] | Grove relay |
+| Events | when light level [A0] goes above [50], when light level [A0] goes below [50] | Grove light sensor |
+| Events | when moisture level [A2] goes above [50], goes below [50] | Grove moisture sensor |
+| Events | when sound level [A4] goes above [50] | Grove sound sensor |
+| Events | when knob [A6] goes above [50], goes below [50] | Grove rotary angle sensor |
+| Sensors | light level [A0], moisture level [A2], sound level [A4], knob [A6] position | The same four |
 
 The relay is in Motion because in class it mostly switches a fan, a pump or a motor.
+
+The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. "Goes above" and "goes below" happen when the level crosses the number, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over. The sound sensor has no "goes below", because quiet is what it says most of the time.
 
 ## Sensor and output blocks to follow
 
 | Module | Blocks | Needs |
 |---|---|---|
-| Light, sound, knob, soil moisture | level, when above, when below | The analog driver, then a module file each |
 | DHT temperature and humidity | temperature, humidity | The DHT driver |
 | Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |
 | LED ring | set one light, set all, turn off | The LED chain driver |

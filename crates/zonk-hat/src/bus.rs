@@ -26,9 +26,11 @@ pub enum AnalogSocket {
 }
 
 impl AnalogSocket {
-    const ALL: [Self; 4] = [Self::A0, Self::A2, Self::A4, Self::A6];
+    /// Every analog socket, in the order they are numbered.
+    pub const ALL: [Self; 4] = [Self::A0, Self::A2, Self::A4, Self::A6];
 
-    const fn channel(self) -> u8 {
+    /// The chip's channel for the socket's first signal wire. The second wire is the next one.
+    pub(crate) const fn channel(self) -> u8 {
         match self {
             Self::A0 => 0,
             Self::A2 => 2,
@@ -66,7 +68,7 @@ pub(crate) enum Answer {
 }
 
 /// A way to ask. `BusUnavailable` if the bus is off.
-pub(crate) trait I2c: fmt::Debug {
+pub(crate) trait I2c: fmt::Debug + Send {
     fn read_byte(&mut self, address: u16) -> Result<Answer, ZonkError>;
     fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError>;
 }
@@ -106,7 +108,12 @@ impl Bus {
 
     /// A socket's level from 0 to 100.
     pub fn level(&mut self, socket: AnalogSocket) -> Result<f64, ZonkError> {
-        let register = FIRST_RAW_REGISTER | socket.channel();
+        self.channel_level(socket.channel())
+    }
+
+    /// The level of one of the analog chip's eight channels, from 0 to 100.
+    pub(crate) fn channel_level(&mut self, channel: u8) -> Result<f64, ZonkError> {
+        let register = FIRST_RAW_REGISTER | (channel & 0x07);
         for address in ANALOG_CHIPS {
             if let Answer::Value(raw) = self.0.read_word(address, register)? {
                 return Ok(percent(raw));
@@ -120,6 +127,58 @@ impl Bus {
 
 fn percent(raw: u16) -> f64 {
     (f64::from(raw) / FULL_SCALE * 100.0).min(100.0)
+}
+
+/// A pretend bus for tests elsewhere in this crate: the analog chip answers at 0x04 with the
+/// values it is given, one for each channel.
+#[cfg(test)]
+pub(crate) mod testing {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use super::{Answer, Bus, FIRST_RAW_REGISTER, I2c, ZonkError};
+
+    #[derive(Debug, Default)]
+    struct Chip {
+        raw: [u16; 8],
+        silent: bool,
+    }
+
+    /// Copies share the same chip.
+    #[derive(Debug, Clone, Default)]
+    pub(crate) struct FakeBus(Arc<Mutex<Chip>>);
+
+    impl FakeBus {
+        pub(crate) fn bus(&self) -> Bus {
+            Bus(Box::new(self.clone()))
+        }
+
+        pub(crate) fn set(&self, channel: usize, raw: u16) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).raw[channel] = raw;
+        }
+
+        /// Makes the chip stop answering, or start again.
+        pub(crate) fn silence(&self, silent: bool) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).silent = silent;
+        }
+    }
+
+    impl I2c for FakeBus {
+        fn read_byte(&mut self, _: u16) -> Result<Answer, ZonkError> {
+            Ok(Answer::Nobody)
+        }
+
+        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
+            let chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if address != 0x04 || chip.silent {
+                return Ok(Answer::Nobody);
+            }
+            let channel = usize::from(register.saturating_sub(FIRST_RAW_REGISTER));
+            Ok(chip
+                .raw
+                .get(channel)
+                .map_or(Answer::Nobody, |raw| Answer::Value(*raw)))
+        }
+    }
 }
 
 #[cfg(test)]

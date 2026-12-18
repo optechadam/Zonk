@@ -14,6 +14,8 @@ use crate::{
 };
 
 const FURTHEST_CM: f64 = 350.0;
+/// Levels, such as light or moisture, run from 0 to this.
+const HIGHEST_LEVEL: f64 = 100.0;
 const MOST_SCRIPTS: usize = 200;
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
@@ -58,6 +60,12 @@ pub enum Action {
     Distance,
     /// Starts a stack when something comes closer.
     CloserThan,
+    /// Gives a level from 0 to 100.
+    Level,
+    /// Starts a stack when a level goes above a number.
+    Above,
+    /// Starts a stack when a level goes below a number.
+    Below,
 }
 
 /// The module blocks that are available, by block type.
@@ -141,6 +149,14 @@ impl<'a> Compiler<'a> {
                 Some((found, Action::CloserThan)) => {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
                     Event::CloserThan(self.device(block, found)?, limit.clamp(0.0, FURTHEST_CM))
+                }
+                Some((found, Action::Above)) => {
+                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
+                    Event::Above(self.device(block, found)?, limit)
+                }
+                Some((found, Action::Below)) => {
+                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
+                    Event::Below(self.device(block, found)?, limit)
                 }
                 _ => return Ok(None),
             },
@@ -296,7 +312,13 @@ impl<'a> Compiler<'a> {
             Action::StartTone => return self.with_number(block, "HZ", Does::StartTone(device)),
             Action::StopTone => Does::StopTone(device),
             Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
-            Action::IsOn | Action::TurnedOn | Action::Distance | Action::CloserThan => {
+            Action::IsOn
+            | Action::TurnedOn
+            | Action::Distance
+            | Action::CloserThan
+            | Action::Level
+            | Action::Above
+            | Action::Below => {
                 return Err(unknown_block(block));
             }
         };
@@ -432,6 +454,7 @@ impl<'a> Compiler<'a> {
                     Does::Distance(self.device(block, found)?, unit(block)?),
                     Number,
                 ),
+                Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
                 _ => return Err(unknown_block(block)),
             },
         };
@@ -892,6 +915,30 @@ mod tests {
             let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();
             assert_eq!(program.scripts[0].event, Event::CloserThan(0, expected));
         }
+    }
+
+    #[test]
+    fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
+        for (kind, limit, expected) in [
+            ("when_above", 40.0, Event::Above(0, 40.0)),
+            ("when_above", 150.0, Event::Above(0, 100.0)),
+            ("when_below", -5.0, Event::Below(0, 0.0)),
+            ("when_below", 12.5, Event::Below(0, 12.5)),
+        ] {
+            let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
+            let program = read(&[block(&format!("mod:light:{kind}"), "l", &fields, "")]).unwrap();
+            assert_eq!(program.scripts[0].event, expected, "{kind} {limit}");
+        }
+        let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
+        let log = block("zonk_log", "w", "", &slot("TEXT", &level));
+        let found = read(&[started(&[log])]).unwrap_err();
+        assert_eq!(
+            found.error,
+            ZonkError::WrongSocket {
+                module: "light sensor".into(),
+                socket: "D16".into()
+            }
+        );
     }
 
     #[test]

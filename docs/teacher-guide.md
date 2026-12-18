@@ -13,7 +13,7 @@ For each student:
 - A Raspberry Pi 4 with its power supply and an SD card
 - A Seeed Grove Base HAT, the board with the sockets that sits on top of the Pi
 - A Grove LED button, buzzer and ultrasonic distance sensor, with cables
-- Optional: a Grove LED, touch sensor, mini PIR motion sensor and relay. Zonk has blocks for each. They haven't been tried on a Pi yet
+- Optional: a Grove LED, touch sensor, mini PIR motion sensor and relay, and a light sensor, moisture sensor, sound sensor and rotary angle sensor for the analog sockets. Zonk has blocks for each. They haven't been tried on a Pi yet
 
 Only let students switch low-voltage things with the relay, such as a fan or pump on its own battery pack. Never mains power.
 - A computer with a web browser, on the same network as the Pi
