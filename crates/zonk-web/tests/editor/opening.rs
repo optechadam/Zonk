@@ -60,7 +60,14 @@ fn a_project_is_made_renamed_deleted_and_brought_back() {
     browser.press("Delete it");
     browser.wait_for("return document.querySelector('#run').disabled");
     assert!(browser.store.list().is_empty());
-    browser.click("summary");
+    // Deleted projects show once the list of them has loaded, which can take a moment, and the
+    // list that was closed stays on the page for a moment too. Wait until only the new one is left.
+    browser.wait_for(
+        "const summary = document.querySelector('dialog[open] summary');
+         return document.querySelectorAll('dialog').length === 1
+             && !!summary?.checkVisibility() && summary.getBoundingClientRect().height > 0;",
+    );
+    browser.click("dialog[open] summary");
     browser.press("Get it back");
     browser.until("it is back", || browser.store.list().len() == 1);
     browser.wait_for("return !!document.querySelector('button.item')");
