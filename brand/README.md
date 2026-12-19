@@ -95,7 +95,25 @@ The mascot is **Rev**, the running block. Rev is for welcome screens, empty page
 
 ## Icons
 
-Label every control with a word. Run uses a solid triangle and Stop uses a solid square, both drawn in the button's text color. There is no wider icon set yet.
+Label every control with a word. Run uses a solid triangle and Stop uses a solid square, both drawn in the button's text color.
+
+Each block drawer has an icon, so a drawer can be told apart by more than its color. That matters for kids who see some colors alike, and it leaves room for more drawers than there are colors. The icon sits on a rounded tile in the drawer's color, beside the drawer's name, and the picked drawer's tile gets a ring.
+
+| Drawer | Icon |
+|---|---|
+| Events | Lightning bolt |
+| Control | Two arrows going round |
+| Lights | Bulb |
+| Sound | Speaker with waves |
+| Sensors | Signal waves |
+| Motion | Gear |
+| Screen | Screen with two lines |
+| Operators | + − × = |
+| Logic | Switch |
+| Variables | Box |
+| Functions | Braces |
+
+The icons are in `icons/drawers/`. Draw a new one the same way: a 24 by 24 grid, round line ends and corners, lines 2.2 wide, and one color, `#14161F`. The editor uses the icon as a mask and fills it with the words' color for the tile, `on-bright` or `on-deep`, so the file's own color is never seen. Always show the drawer's name beside its icon.
 
 ## Independence
 

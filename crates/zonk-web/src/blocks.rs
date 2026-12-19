@@ -6,7 +6,7 @@ use zonk_engine::Action;
 use zonk_modules::{BlockText, Module, Modules};
 
 /// The drawers, in order: the name in the theme, and the name people see.
-const DRAWERS: [(&str, &str); 11] = [
+pub(crate) const DRAWERS: [(&str, &str); 11] = [
     ("events", "Events"),
     ("control", "Control"),
     ("lights", "Lights"),
@@ -106,6 +106,9 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
                 "kind": "category",
                 "name": name,
                 "categorystyle": format!("{drawer}_category"),
+                "cssconfig": {
+                    "icon": format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{drawer}"),
+                },
                 "contents": inside,
             })
         })
@@ -989,6 +992,14 @@ mod tests {
             json!([{ "kind": "button", "text": "Make a function", "callbackkey": "zonk_new_function" }])
         );
         assert_eq!(functions.unwrap()["categorystyle"], "functions_category");
+        // Each drawer shows its own icon, beside Blockly's own class for it.
+        for (drawer, name) in DRAWERS {
+            let found = drawers.iter().find(|found| found["name"] == name).unwrap();
+            assert_eq!(
+                found["cssconfig"]["icon"],
+                format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{drawer}")
+            );
+        }
         // The relay is the only part in Motion so far.
         modules.modules.retain(|module| module.id != "relay");
         let without = names(&editor_blocks(&modules, &sockets()));

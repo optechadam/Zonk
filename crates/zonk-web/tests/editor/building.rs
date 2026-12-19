@@ -370,6 +370,75 @@ fn ctrl_and_the_wheel_zoom_the_blocks_around_the_pointer_and_not_the_page() {
     assert_eq!(browser.run(NOW)["blocks"], still["blocks"]);
 }
 
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn every_drawer_shows_its_icon_on_its_own_color() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Icons", &started(&[wait("wait", 1.0)]));
+        browser.open_drawer("Sound");
+        let rows = browser.run(
+            "const resolve = (value) => {
+                 const probe = document.createElement('span');
+                 probe.style.color = value;
+                 document.body.append(probe);
+                 const color = getComputedStyle(probe).color;
+                 probe.remove();
+                 return color;
+             };
+             return [...document.querySelectorAll('.blocklyToolboxCategory')].map((row) => {
+                 const icon = row.querySelector('.zonk-drawer-icon');
+                 const drawer = [...icon.classList].find((name) => name.startsWith('zonk-icon-')).slice(10);
+                 const style = getComputedStyle(icon);
+                 const mark = getComputedStyle(icon, '::before');
+                 const box = icon.getBoundingClientRect();
+                 const bright = !!row.closest('.is-bright');
+                 const picked = !!row.closest('.blocklyToolboxSelected');
+                 return {
+                     drawer,
+                     seen: icon.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+                     size: [Math.round(box.width), Math.round(box.height)],
+                     edge: Math.round(box.left - row.closest('.blocklyToolbox').getBoundingClientRect().left),
+                     color: style.backgroundColor === resolve(`var(--cat-${drawer})`),
+                     words: style.color === resolve(bright ? 'var(--on-bright)' : 'var(--on-deep)'),
+                     mask: mark.maskImage.includes(`/brand/icons/drawers/${drawer}.svg`),
+                     glyph: [mark.display, mark.width, mark.height],
+                     middle: [mark.marginLeft, mark.marginRight].every((gap) => parseFloat(gap) === (icon.clientWidth - parseFloat(mark.width)) / 2)
+                         && parseFloat(mark.marginTop) === (icon.clientHeight - parseFloat(mark.height)) / 2,
+                     stripe: getComputedStyle(row).borderLeftWidth,
+                     ring: picked ? style.borderTopColor === style.color : style.borderTopColor === 'rgba(0, 0, 0, 0)',
+                 };
+             });",
+        );
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 11);
+        for row in rows {
+            assert_eq!(
+                row,
+                &json!({
+                    "drawer": row["drawer"], "seen": true, "size": [28, 28], "edge": 8, "color": true, "words": true,
+                    "mask": true, "glyph": ["block", "20px", "20px"], "middle": true,
+                    "stripe": "0px", "ring": true,
+                }),
+                "the badge sits a little way in from the edge, has the drawer's color, the words' color for it, its icon drawn in its middle, no stripe beside it, and a ring when picked"
+            );
+        }
+        // Every icon is there to be shown.
+        let loaded = browser.run(
+            "const drawers = [...document.querySelectorAll('.zonk-drawer-icon')]
+                 .map((icon) => [...icon.classList].find((name) => name.startsWith('zonk-icon-')).slice(10));
+             const answers = await Promise.all(drawers.map((drawer) => fetch(`/brand/icons/drawers/${drawer}.svg`)));
+             return answers.every((answer) => answer.ok && answer.headers.get('content-type').startsWith('image/svg+xml'));",
+        );
+        assert_eq!(loaded, true);
+        browser.take_picture(if dark {
+            "drawer-icons-dark"
+        } else {
+            "drawer-icons"
+        });
+    }
+}
+
 /// The words on the open menu's delete item, without its shortcut key. Closes the menu.
 fn delete_words(browser: &Browser) -> String {
     browser.wait_for("return !!document.querySelector('.blocklyMenu');");

@@ -3,6 +3,7 @@
 - `tokens.json` is the source of truth for colors, type, spacing and radius. After editing it, run `just tokens` to rebuild `tokens.css` and `blockly-theme.js`. The generator is the `zonk-brand` crate.
 - `zonk.css` holds the component classes (`z-btn`, `z-card`, `z-msg`, `z-block`, `z-socket`). Load `tokens.css` first.
 - `README.md` is the brand book: voice, color, blocks, logo, motion.
+- `icons/drawers/` holds one icon for each block drawer. The editor shows each on a tile in its drawer's color. See Icons in the brand book.
 
 ## Using the Blockly theme
 

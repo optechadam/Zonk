@@ -550,6 +550,7 @@ Stock Blockly doesn't meet the brand book in these places, so the editor overrid
 | Ctrl and the wheel scroll the blocks, and the browser zooms the whole page | They zoom the blocks around the pointer, one button step for each turn of a mouse wheel, and a pinch on a trackpad does too. The page keeps its size, and the browser's own zoom still works from its menu or Ctrl and + or − |
 | The drawer closes after each block, and covers the blocks behind it | A "Keep open" switch. The block area then moves over to make room |
 | The toolbox uses a system font | Rubik |
+| Each drawer has a colored stripe beside its name | A rounded tile in the drawer's color with the drawer's icon on it, from `brand/icons/drawers/`. The picked drawer's tile has a ring, so colors aren't the only way to tell drawers apart |
 
 **Long stacks.** Left alone, Blockly takes 6.8 seconds to open a stack of 200 blocks. Each time it measures a field's words it asks the browser for their font, which makes the browser rework the styles of the whole half-built stack. The editor avoids this without changing Blockly's files:
 

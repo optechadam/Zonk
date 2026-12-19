@@ -59,6 +59,17 @@ const FILES: &[File] = files! {
     "/brand/fonts/AtkinsonHyperlegibleMono.woff2", FONT, "brand/fonts/AtkinsonHyperlegibleMono.woff2";
     "/brand/favicon.svg", SVG, "brand/icons/favicon.svg";
     "/brand/zonk-logo.svg", SVG, "brand/logo/zonk-logo.svg";
+    "/brand/icons/drawers/events.svg", SVG, "brand/icons/drawers/events.svg";
+    "/brand/icons/drawers/control.svg", SVG, "brand/icons/drawers/control.svg";
+    "/brand/icons/drawers/lights.svg", SVG, "brand/icons/drawers/lights.svg";
+    "/brand/icons/drawers/sound.svg", SVG, "brand/icons/drawers/sound.svg";
+    "/brand/icons/drawers/sensors.svg", SVG, "brand/icons/drawers/sensors.svg";
+    "/brand/icons/drawers/motion.svg", SVG, "brand/icons/drawers/motion.svg";
+    "/brand/icons/drawers/screen.svg", SVG, "brand/icons/drawers/screen.svg";
+    "/brand/icons/drawers/math.svg", SVG, "brand/icons/drawers/math.svg";
+    "/brand/icons/drawers/logic.svg", SVG, "brand/icons/drawers/logic.svg";
+    "/brand/icons/drawers/variables.svg", SVG, "brand/icons/drawers/variables.svg";
+    "/brand/icons/drawers/functions.svg", SVG, "brand/icons/drawers/functions.svg";
     "/brand/zonk-runner.svg", SVG, "brand/mascot/zonk-runner.svg";
     "/brand/zonk-runner-on-dark.svg", SVG, "brand/mascot/zonk-runner-on-dark.svg";
     "/blockly/blockly_compressed.js", SCRIPT, "web/vendor/blockly/blockly_compressed.js";
@@ -162,12 +173,41 @@ mod tests {
     #[test]
     fn every_file_of_the_editor_is_served() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for folder in ["web/editor", "web/vendor/blockly/media"] {
+        for folder in [
+            "web/editor",
+            "web/vendor/blockly/media",
+            "brand/icons/drawers",
+        ] {
             for file in fs::read_dir(root.join(folder)).unwrap() {
                 let content = fs::read(file.as_ref().unwrap().path()).unwrap();
                 let served = FILES.iter().any(|(_, _, found)| *found == content);
                 assert!(served, "{:?} isn't served", file.unwrap().path());
             }
+        }
+    }
+
+    #[test]
+    fn every_drawer_has_an_icon_in_one_color_on_a_24_grid() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (drawer, _) in crate::blocks::DRAWERS {
+            let address = format!("/brand/icons/drawers/{drawer}.svg");
+            let served = FILES.iter().find(|(found, _, _)| *found == address);
+            let (_, kind, content) = served.unwrap_or_else(|| panic!("{address} isn't served"));
+            assert_eq!(*kind, SVG);
+            let file = root.join(format!("brand/icons/drawers/{drawer}.svg"));
+            assert_eq!(fs::read(&file).unwrap(), *content);
+            let text = std::str::from_utf8(content).unwrap();
+            assert!(text.contains(r#"viewBox="0 0 24 24""#), "{drawer}");
+            // Night only, so it can be used as it is, or as a mask in any color.
+            let colors: Vec<String> = text
+                .split('#')
+                .skip(1)
+                .map(|rest| rest.chars().take(6).collect())
+                .collect();
+            assert!(
+                !colors.is_empty() && colors.iter().all(|color| *color == "14161F"),
+                "{drawer}: {colors:?}"
+            );
         }
     }
 
