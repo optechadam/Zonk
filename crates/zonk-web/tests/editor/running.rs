@@ -35,9 +35,9 @@ fn zonk_runs_the_newest_blocks_and_stop_stops_them() {
     assert!(browser.board.taken().is_empty());
 }
 
-/// What the ZONK! button and the tag beside it show: the button's look, the icon that can be
-/// seen, the tag's words, whether the runner on it is running, and the button's title. The
-/// tag's ! never moves, so only one thing does.
+/// What ZONK! and what is beside it show: the button's look, the icon on it that can be seen,
+/// the tag's words, whether the runner is there and whether he runs, and the button's title.
+/// The tag's ! never moves, so only one thing does.
 fn zonk_button(browser: &Browser) -> Json {
     browser.run(
         "const run = document.querySelector('#run');
@@ -46,11 +46,13 @@ fn zonk_button(browser: &Browser) -> Json {
          const icon = [...run.querySelectorAll('svg')].filter(seen).map((svg) => svg.dataset.icon);
          const animated = (selector) => getComputedStyle(document.querySelector(selector)).animationName !== 'none';
          if (animated('#running .bang-shut')) return 'the tag moves too';
-         const moving = animated('#run .runner .legs-one');
+         const runner = seen(document.querySelector('#runner'));
+         const moving = animated('#runner .legs-one');
          return {
              look: run.classList.contains('is-starting') ? 'pressed' : run.classList.contains('is-running') ? 'running' : 'ready',
              icon: icon.join(),
              tag: seen(tag) ? tag.textContent.trim() : '',
+             runner,
              moving,
              title: run.title,
          };",
@@ -79,14 +81,19 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         );
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "ready", "icon": "run", "tag": "", "moving": false, "title": "" })
+            json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
         );
+        // ZONK! keeps its place and size, so Stop and the rest don't jump as it changes. The
+        // runner's place beside it is kept even when he isn't there.
+        let size = "const box = document.querySelector('#run').getBoundingClientRect();
+                    return [Math.round(box.left), Math.round(box.width), Math.round(box.height)];";
+        let ready = browser.run(size);
         // Pressed: it stays down, with the ! snapped shut, until the Pi answers.
         slow_answer(&browser);
         browser.click("#run");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "pressed", "icon": "bang", "tag": "Starting", "moving": false, "title": "" })
+            json!({ "look": "pressed", "icon": "bang", "tag": "Starting", "runner": false, "moving": false, "title": "" })
         );
         assert_eq!(
             browser.run("return document.querySelector('#state').textContent"),
@@ -97,21 +104,42 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
             true,
             "until the page hears which run started, Stop would stop the one before"
         );
+        assert_eq!(
+            browser.run(size),
+            ready,
+            "pressed is in the same place, the same size"
+        );
         if !dark {
             browser.take_picture("zonk-pressed");
         }
-        // Running: the tag says so, the runner on ZONK! runs, and pressing again starts the newest
-        // blocks.
+        // Running: the tag says so, the runner beside ZONK! runs, and pressing again starts the
+        // newest blocks.
         browser.wait_for(RUNNING);
         let again = "Start again with your newest blocks";
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "running", "icon": "runner", "tag": "Running", "moving": true, "title": again })
+            json!({ "look": "running", "icon": "run", "tag": "Running", "runner": true, "moving": true, "title": again })
         );
         assert_eq!(
             browser.run("return document.querySelector('#running').getAttribute('aria-hidden')"),
             "true",
             "screen readers hear it from the status line, once"
+        );
+        assert_eq!(
+            browser.run(size),
+            ready,
+            "running is in the same place, the same size"
+        );
+        // The runner is beside ZONK!, on its right, running ahead of it, and taller than it.
+        let runner = browser.run(
+            "const run = document.querySelector('#run').getBoundingClientRect();
+             const runner = document.querySelector('#runner svg').getBoundingClientRect();
+             return [runner.left >= run.right, runner.height > run.height, runner.right <= innerWidth];",
+        );
+        assert_eq!(
+            runner,
+            json!([true, true, true]),
+            "right of ZONK!, bigger, on the page"
         );
         browser.take_picture(if dark {
             "zonk-running-dark"
@@ -136,7 +164,7 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "ready", "icon": "run", "tag": "", "moving": false, "title": "" })
+            json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
         );
     }
 }
@@ -151,7 +179,7 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     // Its blocks are done, so nothing moves, but it still says so.
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "running", "icon": "runner", "tag": "Keeping things on", "moving": false, "title": "Start again with your newest blocks" })
+        json!({ "look": "running", "icon": "run", "tag": "Keeping things on", "runner": true, "moving": false, "title": "Start again with your newest blocks" })
     );
     browser.click("#stop");
     browser.wait_for("return !document.querySelector('#run').classList.contains('is-running')");
@@ -175,7 +203,7 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     browser.wait_for_words("Add a");
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "ready", "icon": "run", "tag": "", "moving": false, "title": "" })
+        json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
     );
 }
 
@@ -193,7 +221,7 @@ fn zonk_doesnt_say_running_when_the_pi_cant_be_reached() {
     browser.wait_for_words("I can't reach the Pi");
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "ready", "icon": "run", "tag": "", "moving": false, "title": "" })
+        json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
     );
     assert_eq!(
         browser.run("return document.querySelector('#state').textContent"),
@@ -212,7 +240,7 @@ fn with_reduced_motion_the_running_tag_stays_still() {
     browser.wait_for(RUNNING);
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "running", "icon": "runner", "tag": "Running", "moving": false, "title": "Start again with your newest blocks" })
+        json!({ "look": "running", "icon": "run", "tag": "Running", "runner": true, "moving": false, "title": "Start again with your newest blocks" })
     );
     browser.take_picture("zonk-running-calm");
 }

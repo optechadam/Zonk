@@ -46,7 +46,8 @@ function showRunning() {
   at("stop").disabled = starting || doing === null;
   run.classList.toggle("is-starting", starting);
   run.classList.toggle("is-running", !starting && doing !== null);
-  run.classList.toggle("is-moving", !starting && doing === "running");
+  at("runner").classList.toggle("is-shown", !starting && doing !== null);
+  at("runner").classList.toggle("is-moving", !starting && doing === "running");
   run.title = !starting && doing ? "Start again with your newest blocks" : "";
   const state = starting ? "starting" : doing ?? "";
   const tag = at("running");
