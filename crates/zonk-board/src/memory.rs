@@ -9,7 +9,8 @@ use std::{
 use zonk_errors::ZonkError;
 
 use crate::{
-    Air, Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire,
+    Air, Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets,
+    Tone, Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -21,6 +22,7 @@ struct State {
     told: Vec<String>,
     taken: BTreeSet<Place>,
     on: BTreeMap<String, bool>,
+    lit: BTreeSet<Place>,
     distances: BTreeMap<String, Result<Option<f64>, ZonkError>>,
     levels: BTreeMap<String, Result<Option<f64>, ZonkError>>,
     air: BTreeMap<String, Result<Option<Air>, ZonkError>>,
@@ -109,9 +111,10 @@ impl Board for MemoryBoard {
         // The same as the Base HAT's, so module files can name any of them.
         let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
         Sockets {
-            digital: names(&["D5", "D16", "D18", "D22", "D24", "D26", "PWM"]),
+            digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
             analog: names(&["A0", "A2", "A4", "A6"]),
             i2c: names(&["I2C"]),
+            pwm: names(&["PWM"]),
         }
     }
 
@@ -141,6 +144,10 @@ impl Board for MemoryBoard {
     }
 
     fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError> {
+        Ok(self.take(place)?)
+    }
+
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, ZonkError> {
         Ok(self.take(place)?)
     }
 }
@@ -191,13 +198,27 @@ impl Taken {
 
 impl Drop for Taken {
     fn drop(&mut self) {
-        self.board.state().taken.remove(&self.place);
+        let mut state = self.board.state();
+        state.taken.remove(&self.place);
+        state.lit.remove(&self.place);
     }
 }
 
 impl Output for Taken {
     fn set(&mut self, on: bool) -> Result<(), ZonkError> {
-        self.tell(if on { "on" } else { "off" })
+        self.tell(if on { "on" } else { "off" })?;
+        let mut state = self.board.state();
+        if on {
+            state.lit.insert(self.place.clone());
+        } else {
+            state.lit.remove(&self.place);
+        }
+        Ok(())
+    }
+
+    fn is_on(&mut self) -> Result<bool, ZonkError> {
+        self.board.check(&self.place.socket)?;
+        Ok(self.board.state().lit.contains(&self.place))
     }
 }
 
@@ -220,6 +241,16 @@ impl Tone for Taken {
 
     fn stop(&mut self) -> Result<(), ZonkError> {
         self.tell("stopped")
+    }
+}
+
+impl Servo for Taken {
+    fn turn(&mut self, degrees: f64) -> Result<(), ZonkError> {
+        self.tell(&format!("{degrees:.0} degrees"))
+    }
+
+    fn relax(&mut self) -> Result<(), ZonkError> {
+        self.tell("relaxed")
     }
 }
 
@@ -313,11 +344,49 @@ mod tests {
     }
 
     #[test]
+    fn an_output_says_whether_it_is_on() {
+        let board = MemoryBoard::new();
+        let mut relay = board.output(&place("D5", Wire::First)).unwrap();
+        assert_eq!(relay.is_on(), Ok(false));
+        relay.set(true).unwrap();
+        assert_eq!(relay.is_on(), Ok(true));
+        relay.set(false).unwrap();
+        assert_eq!(relay.is_on(), Ok(false));
+        relay.set(true).unwrap();
+        drop(relay);
+        let mut again = board.output(&place("D5", Wire::First)).unwrap();
+        assert_eq!(again.is_on(), Ok(false), "a dropped output is off");
+        board.break_socket("D5");
+        assert!(again.is_on().is_err());
+    }
+
+    #[test]
+    fn a_servo_says_its_angle_and_when_it_relaxes() {
+        let board = MemoryBoard::new();
+        let mut servo = board.servo(&place("PWM", Wire::First)).unwrap();
+        assert!(board.servo(&place("PWM", Wire::First)).is_err());
+        servo.turn(90.0).unwrap();
+        servo.turn(12.4).unwrap();
+        servo.relax().unwrap();
+        board.break_socket("PWM");
+        assert!(servo.turn(0.0).is_err());
+        assert_eq!(
+            board.told(),
+            ["PWM 90 degrees", "PWM 12 degrees", "PWM relaxed"]
+        );
+        drop(servo);
+        assert_eq!(board.taken(), Vec::<String>::new());
+    }
+
+    #[test]
     fn it_has_the_base_hats_sockets() {
         let sockets = MemoryBoard::new().sockets();
-        assert_eq!(sockets.digital.len(), 7);
+        assert_eq!(sockets.digital.len(), 6);
         assert_eq!(sockets.analog, ["A0", "A2", "A4", "A6"]);
         assert_eq!(sockets.i2c, ["I2C"]);
+        // The PWM socket is the servo's: its first pin belongs to the Pi's PWM.
+        assert_eq!(sockets.pwm, ["PWM"]);
+        assert!(!sockets.digital.contains(&"PWM".to_owned()));
     }
 
     #[test]

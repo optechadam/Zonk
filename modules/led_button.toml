@@ -29,6 +29,12 @@ text = "turn button light {socket} {on_off}"
 use = "light.set"
 
 [[blocks]]
+id = "light_on"
+category = "lights"
+text = "button light {socket} on?"
+use = "light.is_on"
+
+[[blocks]]
 id = "flash_morse"
 category = "lights"
 text = "flash Morse {code} on {socket}"

@@ -45,6 +45,8 @@ pub struct Sockets {
     pub analog: Vec<String>,
     /// For modules on the I2C bus, such as a screen.
     pub i2c: Vec<String>,
+    /// For modules that need a steady pulse, such as a servo.
+    pub pwm: Vec<String>,
 }
 
 /// A board with sockets. Taking a wire that is in use is a `SocketBusy` error. Dropping what a
@@ -67,12 +69,17 @@ pub trait Board: Send + Sync {
     fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError>;
     /// A temperature and humidity sensor, read in the background.
     fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError>;
+    /// A servo. Starts limp, until it is told an angle.
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, ZonkError>;
 }
 
 /// A light or relay.
 pub trait Output: Send {
     /// Turns it on or off. It has happened when this returns.
     fn set(&mut self, on: bool) -> Result<(), ZonkError>;
+    /// Whether its pin is on now, read back from the pin. A relay that is on but has nothing
+    /// plugged in reads on too: only the pin can be read.
+    fn is_on(&mut self) -> Result<bool, ZonkError>;
 }
 
 /// A button or other switch.
@@ -89,6 +96,15 @@ pub trait Tone: Send {
     fn quiet(&mut self) -> Result<(), ZonkError>;
     /// Stops, and waits until it is certainly silent.
     fn stop(&mut self) -> Result<(), ZonkError>;
+}
+
+/// A servo, which turns its arm to an angle and holds it there.
+pub trait Servo: Send {
+    /// Turns to an angle from 0 to 180 degrees, and holds it. Doesn't wait for the arm to get
+    /// there.
+    fn turn(&mut self, degrees: f64) -> Result<(), ZonkError>;
+    /// Stops holding, so the arm can be turned by hand. It has happened when this returns.
+    fn relax(&mut self) -> Result<(), ZonkError>;
 }
 
 /// A distance sensor that measures by itself in the background.

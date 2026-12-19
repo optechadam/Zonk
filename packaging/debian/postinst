@@ -10,9 +10,10 @@ if [ -z "$2" ] && command -v raspi-config >/dev/null; then
     raspi-config nonint do_i2c 0 || echo "I2C couldn't be turned on. Analog and I2C sockets won't work."
 fi
 
-# A buzzer on D5 would otherwise sound while the Pi starts. Takes effect at the next start.
-/usr/share/zonk/quiet-pins.sh add /boot/firmware/config.txt ||
-    echo "I couldn't keep D5 quiet at startup. A buzzer there may sound until Zonk starts."
+# Keeps a buzzer on D5 quiet while the Pi starts, and lets a servo use the PWM socket. Both take
+# effect at the next start.
+/usr/share/zonk/boot-config.sh add /boot/firmware/config.txt ||
+    echo "I couldn't change config.txt. A buzzer on D5 may sound until Zonk starts, and a servo won't turn."
 
 # The teacher's settings, where any computer can open them. Never changes ones that are there.
 if [ -d /boot/firmware ]; then

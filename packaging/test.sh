@@ -33,27 +33,36 @@ for script in postinst prerm postrm; do
     [ -x "$root/DEBIAN/$script" ] || fail "$script can't be run"
 done
 
-# Keeping D5 quiet at startup: added once, kept off if turned off, and removed cleanly.
-quiet=$root/usr/share/zonk/quiet-pins.sh
-[ -x "$quiet" ] || fail "quiet-pins.sh can't be run"
+# Settings in config.txt: each added once, kept off if turned off, and removed cleanly.
+boot=$root/usr/share/zonk/boot-config.sh
+[ -x "$boot" ] || fail "boot-config.sh can't be run"
 config=$work/config.txt
 printf 'dtparam=i2c_arm=on\n[pi5]\ndtoverlay=nospi10\n[all]\n' > "$config"
 cp "$config" "$work/before.txt"
-"$quiet" add "$config"
-"$quiet" add "$config"
+said=$("$boot" add "$config")
+[ "$said" = "Restart the Pi once, so a servo can use the PWM socket." ] || fail "no word about restarting: $said"
+said=$("$boot" add "$config")
+[ -z "$said" ] || fail "adding again said: $said"
 [ "$(grep -c '^gpio=5,6=pd$' "$config")" = 1 ] || fail "D5 isn't pulled down exactly once"
-[ "$(tail -n 1 "$config")" = gpio=5,6=pd ] || fail "the pull isn't last"
-[ "$(tail -n 3 "$config" | head -n 1)" = "[all]" ] || fail "the pull might apply to one model only"
+[ "$(grep -c '^dtoverlay=pwm,pin=12,func=4$' "$config")" = 1 ] || fail "the PWM isn't on exactly once"
+[ "$(grep -c '^\[all\]$' "$config")" = 3 ] || fail "a setting might apply to one model only"
+[ "$(tail -n 1 "$config")" = dtoverlay=pwm,pin=12,func=4 ] || fail "the PWM isn't last"
 grep -qx 'dtoverlay=nospi10' "$config" || fail "a line was lost"
-sed -i 's/^gpio=5,6=pd$/#gpio=5,6=pd/' "$config"
-"$quiet" add "$config"
-! grep -q '^gpio=5,6=pd$' "$config" || fail "turning it off didn't last"
-"$quiet" remove "$config"
-cmp -s "$config" "$work/before.txt" || fail "removing it changed other lines"
-"$quiet" remove "$config"
-"$quiet" add "$work/missing.txt"
+sed -i 's/^gpio=5,6=pd$/#gpio=5,6=pd/; s/^dtoverlay=pwm,pin=12,func=4$/#&/' "$config"
+"$boot" add "$config" > /dev/null
+! grep -q '^gpio=5,6=pd$' "$config" || fail "turning D5 quiet off didn't last"
+! grep -q '^dtoverlay=pwm' "$config" || fail "turning the PWM off didn't last"
+"$boot" remove "$config"
+cmp -s "$config" "$work/before.txt" || fail "removing them changed other lines"
+"$boot" remove "$config"
+# A Pi that had only the D5 setting, from before the servo, gets the PWM too.
+printf 'dtparam=i2c_arm=on\n\n[all]\n# Zonk: keeps socket D5 quiet while the Pi starts. To stop it, put # in front of the next line.\ngpio=5,6=pd\n' > "$config"
+"$boot" add "$config" > /dev/null
+[ "$(grep -c '^gpio=5,6=pd$' "$config")" = 1 ] || fail "an update added D5 twice"
+grep -qx 'dtoverlay=pwm,pin=12,func=4' "$config" || fail "an update didn't add the PWM"
+"$boot" add "$work/missing.txt"
 [ ! -e "$work/missing.txt" ] || fail "a missing config.txt was made"
-! "$quiet" sideways "$config" 2>/dev/null || fail "a wrong action was accepted"
+! "$boot" sideways "$config" 2>/dev/null || fail "a wrong action was accepted"
 
 # systemd ignores settings it doesn't know, so a spelling mistake has to be caught here.
 for unit in "$root"/usr/lib/systemd/system/*.service; do

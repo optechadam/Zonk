@@ -87,6 +87,7 @@ const FILES: &[File] = files! {
     "/brand/icons/parts/touch.svg", SVG, "brand/icons/parts/touch.svg";
     "/brand/icons/parts/temperature.svg", SVG, "brand/icons/parts/temperature.svg";
     "/brand/icons/parts/relay.svg", SVG, "brand/icons/parts/relay.svg";
+    "/brand/icons/parts/servo.svg", SVG, "brand/icons/parts/servo.svg";
     "/brand/icons/parts/lcd.svg", SVG, "brand/icons/parts/lcd.svg";
     "/brand/icons/parts/color_lcd.svg", SVG, "brand/icons/parts/color_lcd.svg";
     "/brand/zonk-runner.svg", SVG, "brand/mascot/zonk-runner.svg";

@@ -7,7 +7,7 @@ use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 14] = [
+const BUILT_IN: [(&str, &str); 15] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -27,6 +27,7 @@ const BUILT_IN: [(&str, &str); 14] = [
         include_str!("../../../modules/motion_sensor.toml"),
     ),
     ("relay.toml", include_str!("../../../modules/relay.toml")),
+    ("servo.toml", include_str!("../../../modules/servo.toml")),
     (
         "light_sensor.toml",
         include_str!("../../../modules/light_sensor.toml"),
@@ -53,7 +54,7 @@ const BUILT_IN: [(&str, &str); 14] = [
 const SCHEMA: u32 = 1;
 /// The parts Zonk has an icon for, in `brand/icons/parts/`. A module names one with `icon =`, so a
 /// new part can look like the one it is most like without a new program.
-pub const PART_ICONS: [&str; 14] = [
+pub const PART_ICONS: [&str; 15] = [
     "button",
     "led",
     "buzzer",
@@ -66,6 +67,7 @@ pub const PART_ICONS: [&str; 14] = [
     "touch",
     "temperature",
     "relay",
+    "servo",
     "lcd",
     "color_lcd",
 ];
@@ -132,6 +134,8 @@ pub enum Signal {
         /// Whether its light can change color.
         backlight: bool,
     },
+    /// A servo, which turns to an angle when given a steady pulse.
+    Servo(Wire),
 }
 
 /// How a block looks in the editor.
@@ -175,6 +179,8 @@ pub enum SocketKind {
     Analog,
     /// The I2C bus, for a module with its own address.
     I2c,
+    /// A socket with a steady pulse, for a servo.
+    Pwm,
 }
 
 impl SocketKind {
@@ -185,6 +191,7 @@ impl SocketKind {
             Self::Digital => &sockets.digital,
             Self::Analog => &sockets.analog,
             Self::I2c => &sockets.i2c,
+            Self::Pwm => &sockets.pwm,
         }
     }
 
@@ -193,6 +200,7 @@ impl SocketKind {
             Self::Digital => "digital",
             Self::Analog => "analog",
             Self::I2c => "i2c",
+            Self::Pwm => "pwm",
         }
     }
 }
@@ -225,6 +233,9 @@ enum SignalFile {
     TextScreen {
         #[serde(default)]
         backlight: bool,
+    },
+    Servo {
+        pin: u8,
     },
 }
 
@@ -399,6 +410,7 @@ fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
         SignalFile::TextScreen { backlight } => Signal::TextScreen {
             backlight: *backlight,
         },
+        SignalFile::Servo { pin } => Signal::Servo(wire(*pin)?),
     })
 }
 
@@ -410,7 +422,8 @@ impl Signal {
             | Self::Tone(wire)
             | Self::PulseEcho(wire)
             | Self::Analog(wire)
-            | Self::Climate(wire) => wire,
+            | Self::Climate(wire)
+            | Self::Servo(wire) => wire,
             // A module on the bus is found by its address, not by a wire.
             Self::TextScreen { .. } => Wire::First,
         }
@@ -421,6 +434,7 @@ impl Signal {
         match self {
             Self::Analog(_) => SocketKind::Analog,
             Self::TextScreen { .. } => SocketKind::I2c,
+            Self::Servo(_) => SocketKind::Pwm,
             Self::Output(_)
             | Self::Input { .. }
             | Self::Tone(_)
@@ -434,6 +448,7 @@ impl Signal {
         Some(match (self, name) {
             (Self::Output(_), "set") => (Action::Set, &["socket", "on_off"]),
             (Self::Output(_), "morse") => (Action::FlashMorse, &["code", "socket"]),
+            (Self::Output(_), "is_on") => (Action::IsOn, &["socket"]),
             (Self::Input { .. }, "is_on") => (Action::IsOn, &["socket"]),
             (Self::Input { .. }, "turned_on") => (Action::TurnedOn, &["socket"]),
             (Self::Tone(_), "play") => (Action::PlayNote, &["note", "seconds", "socket"]),
@@ -446,8 +461,7 @@ impl Signal {
                 (Action::CloserThan, &["socket", "limit", "unit"])
             }
             (Self::Analog(_), "level") => (Action::Level, &["socket"]),
-            (Self::Analog(_), "above") => (Action::Above, &["socket", "limit"]),
-            (Self::Analog(_), "below") => (Action::Below, &["socket", "limit"]),
+            (Self::Analog(_), "passes") => (Action::Passes, &["socket", "compare", "limit"]),
             (Self::Climate(_), "temperature") => (Action::Temperature, &["socket", "scale"]),
             (Self::Climate(_), "humidity") => (Action::Humidity, &["socket"]),
             (Self::TextScreen { .. }, "show") => (Action::Show, &["text", "socket", "line"]),
@@ -455,6 +469,7 @@ impl Signal {
             (Self::TextScreen { backlight: true }, "color") => {
                 (Action::ScreenColor, &["socket", "red", "green", "blue"])
             }
+            (Self::Servo(_), "turn") => (Action::TurnServo, &["socket", "degrees"]),
             _ => return None,
         })
     }
@@ -541,6 +556,7 @@ use = "bulb.set"
             digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
             analog: names(&["A0", "A2", "A4", "A6"]),
             i2c: names(&["I2C"]),
+            pwm: names(&["PWM"]),
         }
     }
 
@@ -567,6 +583,7 @@ use = "bulb.set"
                 "touch_sensor",
                 "motion_sensor",
                 "relay",
+                "servo",
                 "light_sensor",
                 "moisture_sensor",
                 "sound_sensor",
@@ -577,7 +594,20 @@ use = "bulb.set"
             ]
         );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 36);
+        assert_eq!(catalog.len(), 37);
+        // Every light and relay can say whether it is on.
+        for kind in [
+            "mod:relay:is_on",
+            "mod:led:is_on",
+            "mod:led_button:light_on",
+        ] {
+            assert_eq!(catalog[kind].action, Action::IsOn, "{kind}");
+        }
+        let servo = &catalog["mod:servo:turn"];
+        assert_eq!(
+            (servo.action, servo.sockets.as_slice()),
+            (Action::TurnServo, ["PWM".to_owned()].as_slice())
+        );
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
@@ -597,11 +627,12 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 9] = [
+    const STILL_TO_TRY: [&str; 10] = [
         "led",
         "touch_sensor",
         "motion_sensor",
         "relay",
+        "servo",
         "sound_sensor",
         "knob",
         "temp_humidity",
@@ -618,6 +649,7 @@ use = "bulb.set"
                 SocketKind::Digital => "D5",
                 SocketKind::Analog => "A0",
                 SocketKind::I2c => "I2C",
+                SocketKind::Pwm => "PWM",
             };
             assert_eq!(module.default_socket, first, "{}", module.id);
         }
@@ -717,12 +749,12 @@ use = "bulb.set"
         let catalog = found.catalog(&sockets());
         for (kind, action) in [
             ("mod:light_sensor:level", Action::Level),
-            ("mod:light_sensor:when_above", Action::Above),
-            ("mod:light_sensor:when_below", Action::Below),
+            ("mod:light_sensor:when_level", Action::Passes),
             ("mod:moisture_sensor:level", Action::Level),
-            ("mod:sound_sensor:when_above", Action::Above),
+            ("mod:moisture_sensor:when_level", Action::Passes),
+            ("mod:sound_sensor:when_level", Action::Passes),
             ("mod:knob:position", Action::Level),
-            ("mod:knob:when_below", Action::Below),
+            ("mod:knob:when_level", Action::Passes),
         ] {
             assert_eq!(catalog[kind].action, action, "{kind}");
         }
@@ -902,6 +934,7 @@ use = "dial.level"
                 ("touch_sensor", Some("touch")),
                 ("motion_sensor", Some("motion")),
                 ("relay", Some("relay")),
+                ("servo", Some("servo")),
                 ("light_sensor", Some("light")),
                 ("moisture_sensor", Some("moisture")),
                 ("sound_sensor", Some("sound")),

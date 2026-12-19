@@ -493,6 +493,10 @@ impl ScriptRun {
                 let red = self.take_color();
                 world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
             }
+            Does::TurnServo(device) => {
+                let degrees = self.take_number(0.0, 180.0);
+                world.turn_on(devices, device, Act::Angle(degrees))?;
+            }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE);
                 let note = Some((device, Act::Tone(hz)));

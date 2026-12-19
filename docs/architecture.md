@@ -380,18 +380,23 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 
 | Signal type | Actions | Good for |
 |---|---|---|
-| `digital_out` | `set`, `morse` | LED, relay |
+| `digital_out` | `set`, `morse`, `is_on` | LED, relay |
 | `digital_in` | `is_on`, `turned_on` | Button, touch, motion, tilt |
 | `tone` | `play`, `start`, `stop`, `tune`, `morse` | Buzzer |
 | `pulse_echo` | `distance`, `closer_than` | Ultrasonic ranger |
-| `analog` | `level`, `above`, `below` | Light, sound, knob, soil moisture |
-| `i2c_value` | `value`, `above`, `below` | I2C sensors with a simple reading |
+| `analog` | `level`, `passes` | Light, sound, knob, soil moisture |
+| `i2c_value` | `value`, `passes` | I2C sensors with a simple reading |
 | `dht` | `temperature`, `humidity` | DHT11. DHT22 later |
 | `text_screen` | `show`, `clear`, and `color` with `backlight = true` | Grove 16 x 2 LCD, Grove LCD RGB Backlight |
+| `servo` | `turn` | Servo, in the PWM socket |
 | `led_chain` | `set_one`, `set_all`, `clear` | LED ring. Later |
 
+- `is_on` on an output reads its pin back, so it says whether the pin is on. It can't tell whether a relay clicked or a light is plugged in.
+- `passes` is one event block with a choice of `>` or `<`, saved as `above` or `below` in its `COMPARE` field. It took the place of separate "goes above" and "goes below" blocks. Projects saved with those still open and run: the editor's `upgrade.js` and the engine both turn each into the new block with its choice.
+- `turn` takes an angle from 0 to 180 degrees. Angles past either end go to that end, as color numbers past 255 do. The servo holds its angle until the project ends, then goes limp.
+
 - `works_at` lists the module's supply voltages. A module without `3.3V` is refused, because that is what the sockets supply.
-- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `lcd` or `color_lcd`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
+- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `lcd` or `color_lcd`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
 - `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
 - IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
 - A bad file is skipped. The status page shows the file, the line and what to fix.
@@ -432,7 +437,7 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Socket | Connects to |
 |---|---|
 | D5, D16, D18, D22, D24, D26 | BCM pins n and n+1 |
-| PWM | BCM 12 and 13. Also accepts digital modules |
+| PWM | BCM 12 and 13. The Pi's own PWM sends a servo its pulse on BCM 12, which the kernel then holds, so the PWM socket takes only servos |
 | A0, A2, A4, A6 | Channels n and n+1 of the HAT's analog chip, which is on the I2C bus |
 | I2C (three) | The Pi's I2C bus. All three are the same bus, so blocks don't ask which one. Two modules with the same address can't be used together |
 
@@ -442,6 +447,7 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Digital in | Kernel edge events with a 20 ms debounce | Pull-up works through `gpiocdev` |
 | Tone | One thread per buzzer in use, switching the pin at absolute deadlines. It alone owns the pin | Notes stay recognizable under load |
 | Distance | One thread for all rangers, taking turns, at least 60 ms apart | Kernel timestamps catch the start of the echo after the pin switches from output to input |
+| Servo | The Pi's PWM through `/sys/class/pwm`: a pulse every 20 ms, 0.6 ms at 0 degrees to 2.4 ms at 180. No thread, no timing work on the processor. Safe state: no pulses, so the arm goes limp | |
 | Analog | One thread reads each analog sensor in use every 20 ms and keeps its newest level, so a block never waits for the bus. A chip that stops answering is an error for that sensor until it answers again | Levels follow the light, the knob and a clap |
 | Temperature and humidity | One thread per DHT11 in use. It holds the wire low for 20 ms to ask, then the kernel times the edges of the answer, with room kept for all of them. The last 40 high pulses are the bits: longer than 48 µs is a 1. An answer whose check byte doesn't match, or whose numbers can't be real, is thrown away and asked again a second later; five in a row is an error. A good reading comes every two seconds | Kernel timestamps on a Pi 4 are close enough to tell 27 µs from 70 µs pulses |
 | I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
@@ -622,7 +628,7 @@ Who can open the editor is two separate choices:
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access, `zonk set-name`, applies the name before the network starts. The main service has no root access.
 - A name that a network can't use is left out, and the status page says so.
-- The package is built by `just package` from `packaging/`. It adds the program, both services, the `zonk` user and the two settings files, and turns on I2C the first time. It also adds `gpio=5,6=pd` to the Pi's `config.txt`, once: the Pi pulls pins 0 to 8 up as it turns on, so a buzzer on D5 would sound until Zonk takes the pin. It's a pull and not a low output, because a button pressed on D5 would short a pin that's driven low. Removing the package takes the line out again. Updating or removing it never touches projects or the teacher's settings.
+- The package is built by `just package` from `packaging/`. It adds the program, both services, the `zonk` user and the two settings files, and turns on I2C the first time. It also adds `gpio=5,6=pd` to the Pi's `config.txt`, once: the Pi pulls pins 0 to 8 up as it turns on, so a buzzer on D5 would sound until Zonk takes the pin. It's a pull and not a low output, because a button pressed on D5 would short a pin that's driven low. It also adds `dtoverlay=pwm,pin=12,func=4` for servos, which works from the next start; until then a servo block says to restart the Pi. The Pi's headphone jack uses the same PWM, so its sound may stop working; Zonk's sound comes from the buzzer. Each line is added once, under a line saying what it is for, so one a teacher turns off with `#` stays off. Removing the package takes both lines out again. Updating or removing it never touches projects or the teacher's settings.
 - On Raspberry Pi OS set up with cloud-init, `/etc/hosts` gets the old name back at each start. Only the Pi itself looks there, and all it does is make `sudo` print a warning.
 
 ## Testing
@@ -668,6 +674,8 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | The I2C bus, with nothing plugged in | The analog chip at 0x04 answered |
 | Light sensor, with a person | It worked, read through the analog chip |
 | Moisture sensor, with a person | It worked |
+| Grove servo in the PWM socket, at the sockets' 3.3 V, with pulses of 0.6 to 2.4 ms written to the PWM files by hand, and a person | It turned to the middle, each end and back |
+| `zonk test servo PWM` on the same servo | It ran without errors and gave the PWM back. Nobody watched the arm yet |
 | Turning the Pi off and on, twice, with a project set to start with it | It started by itself each time, about 11 seconds after power came on |
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |

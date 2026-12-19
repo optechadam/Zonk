@@ -370,6 +370,7 @@ fn without_a_board_starting_says_why() {
         digital: vec!["D5".into(), "D16".into(), "D22".into()],
         analog: Vec::new(),
         i2c: Vec::new(),
+        pwm: Vec::new(),
     };
     let modules = Modules::read(&[], &sockets);
     let runner = Runner::new(Err(missing.clone()), modules, &sockets, sender);

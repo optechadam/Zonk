@@ -79,6 +79,15 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
+    /// The Pi's PWM, which a servo needs, isn't turned on. It is, once the Pi restarts after
+    /// Zonk is installed.
+    #[error("pwm_off socket={socket} detail={detail:?}")]
+    PwmOff {
+        /// The name printed on the board.
+        socket: String,
+        /// What the system reported.
+        detail: String,
+    },
     /// A module file has a mistake in it.
     #[error("bad_module file={file:?} detail={detail:?}")]
     BadModule {
@@ -460,6 +469,10 @@ impl ZonkError {
                 "The screen on {socket} has no color light. Take out the color block, or use the \
                  LCD RGB Backlight screen."
             ),
+            Self::PwmOff { socket, .. } => format!(
+                "The {socket} socket isn't ready for a servo yet. Restart the Pi once, then try \
+                 again."
+            ),
             Self::BusUnavailable { .. } => {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
@@ -686,6 +699,10 @@ mod tests {
                 socket: "I2C".into(),
             },
             ZonkError::BusUnavailable { detail: detail() },
+            ZonkError::PwmOff {
+                socket: "PWM".into(),
+                detail: detail(),
+            },
             ZonkError::BadCommand {
                 detail: "Try: zonk test sockets".into(),
             },

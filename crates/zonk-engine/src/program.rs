@@ -128,6 +128,8 @@ pub(crate) enum Does {
     ClearScreen(DeviceId),
     /// Takes three numbers, red, green and blue, and sets a screen's backlight to them.
     ScreenColor(DeviceId),
+    /// Takes an angle and turns a servo to it.
+    TurnServo(DeviceId),
     /// Takes two values and leaves the answer.
     Math(Math),
     /// Takes a value and leaves the nearest whole number.

@@ -627,7 +627,7 @@ fn variables() -> Vec<Offer> {
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
     let shape = match block.action {
-        Action::TurnedOn | Action::CloserThan | Action::Above | Action::Below => Shape::Event,
+        Action::TurnedOn | Action::CloserThan | Action::Passes => Shape::Event,
         Action::IsOn => Shape::Gives(Kind::Boolean),
         Action::Distance | Action::Level | Action::Temperature | Action::Humidity => {
             Shape::Gives(Kind::Number)
@@ -641,7 +641,8 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         | Action::PlayMorse
         | Action::Show
         | Action::ClearScreen
-        | Action::ScreenColor => Shape::Step,
+        | Action::ScreenColor
+        | Action::TurnServo => Shape::Step,
     };
     let mut words = String::new();
     let mut slots = Vec::new();
@@ -684,11 +685,17 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 numbers.push(("HZ", 440.0));
                 number("HZ")
             }
+            // The middle, so the first try shows which way is which.
+            "degrees" => {
+                numbers.push(("DEGREES", 90.0));
+                number("DEGREES")
+            }
             "text" => {
                 strings.push(("TEXT", "hello"));
                 any("TEXT")
             }
             "line" => choices("LINE", &[("1", "1"), ("2", "2")]),
+            "compare" => choices("COMPARE", &[(">", "above"), ("<", "below")]),
             // A blue, so the first try shows that the numbers mix.
             "red" => {
                 numbers.push(("RED", 0.0));
@@ -1006,8 +1013,10 @@ mod tests {
                 format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{drawer}")
             );
         }
-        // The relay is the only part in Motion so far.
-        modules.modules.retain(|module| module.id != "relay");
+        // The relay and the servo are the only parts in Motion so far.
+        modules
+            .modules
+            .retain(|module| module.id != "relay" && module.id != "servo");
         let without = names(&editor_blocks(&modules, &sockets()));
         let expected: Vec<&str> = all.into_iter().filter(|name| *name != "Motion").collect();
         assert_eq!(without, expected);
@@ -1327,11 +1336,16 @@ mod tests {
             options,
             &json!([["A0", "A0"], ["A2", "A2"], ["A4", "A4"], ["A6", "A6"]])
         );
-        let (_, above) = find("mod:light_sensor:when_above");
-        assert_eq!(above["message0"], "when light level %1 goes above %2");
-        assert_eq!(above["style"], "hat_blocks");
-        assert_eq!(above["args0"][1]["max"], 100);
-        assert_eq!(above["args0"][1]["value"], 50);
+        let (level_event, passes) = find("mod:light_sensor:when_level");
+        assert_eq!(passes["message0"], "when light level %1 %2 %3");
+        assert_eq!(passes["style"], "hat_blocks");
+        assert_eq!(
+            passes["args0"][1]["options"],
+            json!([[">", "above"], ["<", "below"]])
+        );
+        assert_eq!(passes["args0"][2]["max"], 100);
+        assert_eq!(passes["args0"][2]["value"], 50);
+        assert_eq!(level_event["fields"]["SOCKET"], "A0");
         let (_, closer) = find("mod:distance:when_closer");
         assert_eq!(
             closer["args0"][1]["max"], 350,

@@ -82,20 +82,24 @@ These parts plug into a digital socket, like the button. Pick the socket on the 
 |---|---|---|
 | Touch sensor | when touch sensor touched, touch sensor touched? | Notices a finger on its pad. Nothing needs to move |
 | Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
-| LED | turn LED on or off, flash Morse on LED | A light on its own |
-| Relay | turn relay on or off, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
+| LED | turn LED on or off, LED on?, flash Morse on LED | A light on its own |
+| Relay | turn relay on or off, relay on?, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
 | Temperature and humidity sensor | temperature in °C or °F, humidity | How warm the air is, and how much water is in it, from 0 to 100 percent |
 
 These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
 
 | Part | Blocks | What the number means |
 |---|---|---|
-| Light sensor | light level, when light level goes above or below | 0 in the dark, higher in brighter light |
-| Moisture sensor | moisture level, when moisture level goes above or below | 0 in dry air, higher in wetter soil |
-| Sound sensor | sound level, when sound level goes above | 0 when it's quiet. A clap jumps up for a moment |
-| Knob (rotary angle sensor) | knob position, when knob goes above or below | 0 turned all the way one way, 100 all the way the other |
+| Light sensor | light level, when light level > or < a number | 0 in the dark, higher in brighter light |
+| Moisture sensor | moisture level, when moisture level > or < a number | 0 in dry air, higher in wetter soil |
+| Sound sensor | sound level, when sound level > or < a number | 0 when it's quiet. A clap jumps up for a moment |
+| Knob (rotary angle sensor) | knob position, when knob > or < a number | 0 turned all the way one way, 100 all the way the other |
 
-Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "goes above" or "goes below" block.
+Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "when" block, and pick `>` to start when the level goes above it, or `<` to start when it goes below.
+
+"LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
+
+A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. A number past either end turns it all the way to that end. The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
 
 A screen plugs into an `I2C` socket. Any of the three works. It shows two lines of 16 letters.
 

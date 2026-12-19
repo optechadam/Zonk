@@ -69,16 +69,16 @@ pub enum Action {
     Temperature,
     /// Gives the humidity.
     Humidity,
-    /// Starts a stack when a level goes above a number.
-    Above,
-    /// Starts a stack when a level goes below a number.
-    Below,
+    /// Starts a stack when a level goes above or below a number, as the block's choice says.
+    Passes,
     /// Shows text on a screen's line.
     Show,
     /// Clears a screen.
     ClearScreen,
     /// Sets a screen's backlight color.
     ScreenColor,
+    /// Turns a servo to an angle.
+    TurnServo,
 }
 
 /// The module blocks that are available, by block type.
@@ -87,8 +87,40 @@ pub type Catalog = BTreeMap<String, ModuleBlock>;
 impl Program {
     /// Reads a saved project and gets it ready to run.
     pub fn read(text: &str, catalog: &Catalog) -> Result<Self, Problem> {
-        let project = Project::read(text)?;
+        let mut project = Project::read(text)?;
+        upgrade_older_blocks(&mut project, catalog);
         with_room(|| Compiler::new(&project, catalog).compile())?
+    }
+}
+
+/// The ends of the types of blocks that Zonk once had, and the choice their newer block makes.
+const OLDER_LEVEL_EVENTS: [(&str, &str); 2] = [(":when_above", "above"), (":when_below", "below")];
+/// The end of the type of the block that took their place.
+const LEVEL_EVENT: &str = ":when_level";
+
+/// Projects saved when "goes above" and "goes below" were two blocks still run: each becomes the
+/// one block with its choice. The editor does the same when it opens them.
+fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
+    for block in &mut project.blocks {
+        if catalog.contains_key(&block.kind) {
+            continue;
+        }
+        for (ending, compare) in OLDER_LEVEL_EVENTS {
+            let Some(module) = block.kind.strip_suffix(ending) else {
+                continue;
+            };
+            let newer = format!("{module}{LEVEL_EVENT}");
+            if catalog
+                .get(&newer)
+                .is_some_and(|found| found.action == Action::Passes)
+            {
+                block.kind = newer;
+                block
+                    .fields
+                    .insert("COMPARE".into(), Field::Text(compare.into()));
+                break;
+            }
+        }
     }
 }
 
@@ -355,13 +387,14 @@ impl<'a> Compiler<'a> {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
                     Event::CloserThan(self.device(block, found)?, limit.clamp(0.0, FURTHEST_CM))
                 }
-                Some((found, Action::Above)) => {
+                Some((found, Action::Passes)) => {
                     let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
-                    Event::Above(self.device(block, found)?, limit)
-                }
-                Some((found, Action::Below)) => {
-                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
-                    Event::Below(self.device(block, found)?, limit)
+                    let device = self.device(block, found)?;
+                    match choice(block, "COMPARE")? {
+                        "above" => Event::Above(device, limit),
+                        "below" => Event::Below(device, limit),
+                        other => return Err(unknown_choice(block, other)),
+                    }
                 }
                 _ => return Ok(None),
             },
@@ -566,6 +599,9 @@ impl<'a> Compiler<'a> {
                 Does::Show(device, line)
             }
             Action::ClearScreen => Does::ClearScreen(device),
+            Action::TurnServo => {
+                return self.with_number(block, "DEGREES", Does::TurnServo(device));
+            }
             Action::ScreenColor => {
                 use Type::Number;
                 self.takes(
@@ -581,8 +617,7 @@ impl<'a> Compiler<'a> {
             | Action::Level
             | Action::Temperature
             | Action::Humidity
-            | Action::Above
-            | Action::Below => {
+            | Action::Passes => {
                 return Err(unknown_block(block));
             }
         };
@@ -1239,16 +1274,19 @@ mod tests {
 
     #[test]
     fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
-        for (kind, limit, expected) in [
-            ("when_above", 40.0, Event::Above(0, 40.0)),
-            ("when_above", 150.0, Event::Above(0, 100.0)),
-            ("when_below", -5.0, Event::Below(0, 0.0)),
-            ("when_below", 12.5, Event::Below(0, 12.5)),
+        for (compare, limit, expected) in [
+            ("above", 40.0, Event::Above(0, 40.0)),
+            ("above", 150.0, Event::Above(0, 100.0)),
+            ("below", -5.0, Event::Below(0, 0.0)),
+            ("below", 12.5, Event::Below(0, 12.5)),
         ] {
-            let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
-            let program = read(&[block(&format!("mod:light:{kind}"), "l", &fields, "")]).unwrap();
-            assert_eq!(program.scripts[0].event, expected, "{kind} {limit}");
+            let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
+            let program = read(&[block("mod:light:when_level", "l", &fields, "")]).unwrap();
+            assert_eq!(program.scripts[0].event, expected, "{compare} {limit}");
         }
+        let sideways = r#""SOCKET":"A0","COMPARE":"sideways","LIMIT":5"#;
+        let found = read(&[block("mod:light:when_level", "l", sideways, "")]).unwrap_err();
+        assert!(matches!(found.error, ZonkError::UnknownChoice { .. }));
         let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
         let log = block("zonk_log", "w", "", &slot("TEXT", &level));
         let found = read(&[started(&[log])]).unwrap_err();
@@ -1326,6 +1364,60 @@ mod tests {
         assert!(matches!(
             read(&[started(&[color])]).unwrap_err().error,
             ZonkError::WrongType { .. }
+        ));
+    }
+
+    #[test]
+    fn older_goes_above_and_goes_below_blocks_still_run() {
+        for (kind, expected) in [
+            ("mod:light:when_above", Event::Above(0, 40.0)),
+            ("mod:light:when_below", Event::Below(0, 40.0)),
+        ] {
+            let older = block(kind, "l", r#""SOCKET":"A0","LIMIT":40"#, "");
+            let program = read(&[older]).unwrap();
+            assert_eq!(program.scripts[0].event, expected, "{kind}");
+        }
+        // Only where the newer block is a level event with a choice. Otherwise it stays unknown,
+        // so it isn't an event and nothing starts.
+        let unknown = block("mod:air:when_above", "a", r#""SOCKET":"D5","LIMIT":4"#, "");
+        assert_eq!(
+            read(&[unknown]).unwrap_err().error,
+            ZonkError::NothingToStart
+        );
+    }
+
+    #[test]
+    fn a_servo_takes_a_number_of_degrees() {
+        let text = block("zonk_text", "t", r#""TEXT":"far""#, "");
+        let turn = |inside: &str| {
+            block(
+                "mod:servo:turn",
+                "s",
+                r#""SOCKET":"PWM""#,
+                &slot("DEGREES", inside),
+            )
+        };
+        let ninety = block("zonk_number", "n", r#""NUM":90"#, "");
+        let program = read(&[started(&[turn(&ninety)])]).unwrap();
+        assert!(
+            program
+                .steps
+                .iter()
+                .any(|step| step.does == Does::TurnServo(0))
+        );
+        assert!(matches!(
+            read(&[started(&[turn(&text)])]).unwrap_err().error,
+            ZonkError::WrongType { .. }
+        ));
+        let on_d5 = block(
+            "mod:servo:turn",
+            "s",
+            r#""SOCKET":"D5""#,
+            &number("DEGREES", 1.0),
+        );
+        assert!(matches!(
+            read(&[started(&[on_d5])]).unwrap_err().error,
+            ZonkError::WrongSocket { .. }
         ));
     }
 

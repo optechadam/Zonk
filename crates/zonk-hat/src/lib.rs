@@ -10,6 +10,7 @@ mod lcd;
 mod levels;
 mod ranger;
 mod rangers;
+mod servo;
 mod socket;
 #[cfg(test)]
 mod testing;

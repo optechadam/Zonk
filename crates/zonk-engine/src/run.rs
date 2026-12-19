@@ -772,12 +772,9 @@ mod tests {
     }
 
     fn when_light(above: bool, limit: f64, blocks: &[String]) -> String {
-        let kind = if above { "when_above" } else { "when_below" };
-        let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
-        with_next(
-            &block(&format!("mod:light:{kind}"), kind, &fields, ""),
-            blocks,
-        )
+        let compare = if above { "above" } else { "below" };
+        let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
+        with_next(&block("mod:light:when_level", compare, &fields, ""), blocks)
     }
 
     fn show(line: u8, value: &str) -> String {
@@ -797,6 +794,15 @@ mod tests {
             number("BLUE", blue)
         );
         block("mod:screen:color", "color", r#""SOCKET":"I2C""#, &inputs)
+    }
+
+    fn turn_servo(degrees: &str) -> String {
+        block(
+            "mod:servo:turn",
+            "servo",
+            r#""SOCKET":"PWM""#,
+            &slot("DEGREES", degrees),
+        )
     }
 
     fn light_level() -> String {
@@ -1632,6 +1638,27 @@ mod tests {
         assert_eq!(
             bench.devices.told,
             ["0 I2C color 0 128 255", "0 I2C color 0 255 12"]
+        );
+    }
+
+    #[test]
+    fn a_servo_turns_from_0_to_180_degrees_and_keeps_the_project_running() {
+        let angle = |degrees: f64| block("zonk_number", "n", &format!(r#""NUM":{degrees}"#), "");
+        let mut bench = Bench::new(&[when_started(&[
+            turn_servo(&angle(90.0)),
+            turn_servo(&angle(-30.0)),
+            turn_servo(&angle(400.0)),
+            turn_servo(&angle(12.5)),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.devices.told,
+            [
+                "0 PWM 90.0 degrees",
+                "0 PWM 0.0 degrees",
+                "0 PWM 180.0 degrees",
+                "0 PWM 12.5 degrees"
+            ]
         );
     }
 

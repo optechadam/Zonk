@@ -11,16 +11,10 @@ tested = true
 light = { type = "analog", pin = 1 }
 
 [[blocks]]
-id = "when_above"
+id = "when_level"
 category = "events"
-text = "when light level {socket} goes above {limit}"
-use = "light.above"
-
-[[blocks]]
-id = "when_below"
-category = "events"
-text = "when light level {socket} goes below {limit}"
-use = "light.below"
+text = "when light level {socket} {compare} {limit}"
+use = "light.passes"
 
 [[blocks]]
 id = "level"

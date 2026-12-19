@@ -16,3 +16,9 @@ id = "set_relay"
 category = "motion"
 text = "turn relay {socket} {on_off}"
 use = "switch.set"
+
+[[blocks]]
+id = "is_on"
+category = "motion"
+text = "relay {socket} on?"
+use = "switch.is_on"

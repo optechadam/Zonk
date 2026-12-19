@@ -41,6 +41,10 @@ pub enum Act {
     ScreenColor(u8, u8, u8),
     /// Clears a screen and turns its color backlight off.
     ClearScreen,
+    /// Turns a servo to an angle from 0 to 180 degrees, and holds it there.
+    Angle(f64),
+    /// Lets a servo go limp.
+    Relax,
 }
 
 /// What a sensor says.
@@ -202,6 +206,7 @@ impl World {
             Act::Light(_) => Act::Light(false),
             Act::Tone(_) | Act::Silence => Act::Silence,
             Act::Show { .. } | Act::ScreenColor(..) | Act::ClearScreen => Act::ClearScreen,
+            Act::Angle(_) | Act::Relax => Act::Relax,
         };
         devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);

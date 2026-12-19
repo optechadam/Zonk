@@ -1,7 +1,13 @@
 //! The only code that touches the Pi's pins and I2C bus. It decides nothing, because automated
 //! tests can't reach it: `zonk test` checks it on a real Pi.
 
-use std::{path::PathBuf, time::Duration};
+use std::{
+    fs,
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
+};
 
 use gpiocdev::{
     Request,
@@ -19,6 +25,7 @@ use zonk_errors::ZonkError;
 use crate::{
     bus::{Answer, I2c},
     gpio::{Edge, Line, PinFault, Pins, Setup},
+    servo::{PwmFault, PwmLine, Pwms},
 };
 
 /// Labels of the chip behind the 40-pin header, by Raspberry Pi model.
@@ -29,6 +36,12 @@ const BUS: &str = "/dev/i2c-1";
 /// Edges the kernel keeps for a line that answers in pulses: a DHT11 sends about 85.
 const PULSE_EDGES: u32 = 128;
 const TIMED_OUT: i32 = 110;
+const PWM_CHIPS: &str = "/sys/class/pwm";
+/// The Pi 4's PWM. Its first channel is GPIO 12, the PWM socket, once the `pwm` overlay that Zonk's
+/// package adds to `config.txt` is loaded at startup.
+const PI_PWM: &str = "fe20c000.pwm";
+/// How long udev may take to let the `gpio` group use a channel that was just exported.
+const PWM_READY: Duration = Duration::from_secs(2);
 
 /// The Pi's 40-pin header.
 #[derive(Debug)]
@@ -181,5 +194,100 @@ fn answer(result: Result<u16, LinuxI2CError>) -> Answer {
         Ok(value) => Answer::Value(value),
         Err(LinuxI2CError::Errno(TIMED_OUT)) => Answer::TimedOut,
         Err(_nobody) => Answer::Nobody,
+    }
+}
+
+/// The Pi's PWM, through the kernel's files in `/sys/class/pwm`.
+#[derive(Debug)]
+pub(crate) struct SysfsPwm;
+
+impl Pwms for SysfsPwm {
+    fn open(&self, channel: u32) -> Result<Box<dyn PwmLine>, PwmFault> {
+        let chip = pwm_chip()?;
+        let folder = chip.join(format!("pwm{channel}"));
+        if !folder.exists() {
+            // Busy if Zonk was stopped before it could give the channel back, which is fine.
+            match fs::write(chip.join("export"), channel.to_string()) {
+                Err(error) if error.raw_os_error() != Some(BUSY) => return Err(pwm_fault(&error)),
+                _ => {}
+            }
+        }
+        let started = Instant::now();
+        while let Err(error) = fs::OpenOptions::new()
+            .write(true)
+            .open(folder.join("period"))
+        {
+            if started.elapsed() > PWM_READY {
+                return Err(pwm_fault(&error));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(Box::new(SysfsChannel {
+            chip,
+            folder,
+            channel,
+        }))
+    }
+}
+
+const BUSY: i32 = 16;
+
+fn pwm_chip() -> Result<PathBuf, PwmFault> {
+    let chips = fs::read_dir(PWM_CHIPS).map_err(|error| pwm_fault(&error))?;
+    for chip in chips.flatten() {
+        let device = fs::canonicalize(chip.path().join("device"));
+        if device.is_ok_and(|device| device.ends_with(PI_PWM)) {
+            return Ok(chip.path());
+        }
+    }
+    Err(PwmFault(format!("no {PI_PWM} in {PWM_CHIPS}")))
+}
+
+fn pwm_fault(error: &io::Error) -> PwmFault {
+    let detail = if error.kind() == ErrorKind::NotFound {
+        format!("{error}: is dtoverlay=pwm,pin=12,func=4 in config.txt?")
+    } else {
+        error.to_string()
+    };
+    PwmFault(detail)
+}
+
+#[derive(Debug)]
+struct SysfsChannel {
+    chip: PathBuf,
+    folder: PathBuf,
+    channel: u32,
+}
+
+impl SysfsChannel {
+    fn write(&self, file: &str, value: impl ToString) -> Result<(), PwmFault> {
+        write_to(&self.folder.join(file), &value.to_string())
+    }
+}
+
+fn write_to(path: &Path, value: &str) -> Result<(), PwmFault> {
+    fs::write(path, value).map_err(|error| pwm_fault(&error))
+}
+
+impl PwmLine for SysfsChannel {
+    fn pulse(&mut self, period: Duration, high: Duration) -> Result<(), PwmFault> {
+        // The period first, because a pulse can't be set longer than it.
+        self.write("period", period.as_nanos())?;
+        self.write("duty_cycle", high.as_nanos())?;
+        self.write("enable", 1)
+    }
+
+    fn stop(&mut self) -> Result<(), PwmFault> {
+        self.write("enable", 0)
+    }
+}
+
+impl Drop for SysfsChannel {
+    fn drop(&mut self) {
+        drop(self.stop());
+        drop(write_to(
+            &self.chip.join("unexport"),
+            &self.channel.to_string(),
+        ));
     }
 }

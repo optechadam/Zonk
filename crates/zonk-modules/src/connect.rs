@@ -1,6 +1,8 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
-use zonk_board::{Air, Analog, Board, Climate, Distance, Input, Output, Place, Screen, Tone, Wire};
+use zonk_board::{
+    Air, Analog, Board, Climate, Distance, Input, Output, Place, Screen, Servo, Tone, Wire,
+};
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
 
@@ -22,6 +24,7 @@ enum Kind {
     Analog(Box<dyn Analog>),
     Climate(Box<dyn Climate>),
     Screen(Box<dyn Screen>),
+    Servo(Box<dyn Servo>),
 }
 
 impl Connected {
@@ -53,6 +56,7 @@ impl Connected {
                     Signal::TextScreen { backlight } => {
                         Kind::Screen(board.screen(&place(Wire::First), backlight)?)
                     }
+                    Signal::Servo(wire) => Kind::Servo(board.servo(&place(wire))?),
                 },
             })
         });
@@ -76,6 +80,8 @@ impl Devices for Connected {
                 screen.color(red, green, blue)
             }
             (Kind::Screen(screen), Act::ClearScreen) => screen.clear(),
+            (Kind::Servo(servo), Act::Angle(degrees)) => servo.turn(degrees),
+            (Kind::Servo(servo), Act::Relax) => servo.relax(),
             _ => Err(wrong_part(&part.socket)),
         }
     }
@@ -84,6 +90,7 @@ impl Devices for Connected {
         let part = self.part(device)?;
         match &mut part.kind {
             Kind::Input(input) => input.is_on().map(Reading::On),
+            Kind::Output(output) => output.is_on().map(Reading::On),
             Kind::Distance(distance) => Ok(distance
                 .latest()?
                 .map_or(Reading::NotReady, Reading::Distance)),
@@ -93,7 +100,7 @@ impl Devices for Connected {
                 .map_or(Reading::NotReady, |Air { celsius, humidity }| {
                     Reading::Air { celsius, humidity }
                 })),
-            Kind::Output(_) | Kind::Tone(_) | Kind::Screen(_) => Err(wrong_part(&part.socket)),
+            Kind::Tone(_) | Kind::Screen(_) | Kind::Servo(_) => Err(wrong_part(&part.socket)),
         }
     }
 
@@ -114,6 +121,7 @@ impl Devices for Connected {
                 Kind::Output(output) => output.set(false),
                 Kind::Tone(tone) => tone.stop(),
                 Kind::Screen(screen) => screen.clear(),
+                Kind::Servo(servo) => servo.relax(),
                 Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) | Kind::Climate(_) => Ok(()),
             };
             let socket = &part.socket;
@@ -145,6 +153,7 @@ mod tests {
     const RANGER: DeviceId = 3;
     const LIGHT_SENSOR: DeviceId = 4;
     const AIR: DeviceId = 5;
+    const SERVO: DeviceId = 6;
 
     fn devices() -> Vec<Device> {
         [
@@ -154,6 +163,7 @@ mod tests {
             ("distance", "echo", "D22"),
             ("light_sensor", "light", "A0"),
             ("temp_humidity", "air", "D18"),
+            ("servo", "arm", "PWM"),
         ]
         .map(|(module, signal, socket)| Device {
             module: module.into(),
@@ -172,7 +182,9 @@ mod tests {
     fn each_part_does_its_own_job() {
         let board = MemoryBoard::new();
         let mut connected = connect(&board).unwrap();
+        assert_eq!(connected.read(LIGHT), Ok(Reading::On(false)));
         connected.act(LIGHT, Act::Light(true)).unwrap();
+        assert_eq!(connected.read(LIGHT), Ok(Reading::On(true)));
         connected.act(BUZZER, Act::Tone(440.0)).unwrap();
         connected.act(BUZZER, Act::Silence).unwrap();
         assert_eq!(board.told(), ["D16 on", "D5 440", "D5 quiet"]);
@@ -205,6 +217,30 @@ mod tests {
     }
 
     #[test]
+    fn a_servo_turns_and_goes_limp_when_the_project_is_made_safe() {
+        let board = MemoryBoard::new();
+        let mut connected = connect(&board).unwrap();
+        connected.act(SERVO, Act::Angle(45.0)).unwrap();
+        connected.act(SERVO, Act::Relax).unwrap();
+        connected.act(SERVO, Act::Angle(170.0)).unwrap();
+        assert!(connected.act(SERVO, Act::Light(true)).is_err());
+        assert!(connected.read(SERVO).is_err());
+        assert!(!connected.is_sensor(SERVO));
+        connected.all_safe().unwrap();
+        assert_eq!(
+            board.told(),
+            [
+                "PWM 45 degrees",
+                "PWM relaxed",
+                "PWM 170 degrees",
+                "D16 off",
+                "D5 stopped",
+                "PWM relaxed"
+            ]
+        );
+    }
+
+    #[test]
     fn a_part_refuses_what_it_cannot_do() {
         let mut connected = connect(&MemoryBoard::new()).unwrap();
         assert!(connected.act(LIGHT, Act::Tone(440.0)).is_err());
@@ -223,9 +259,9 @@ mod tests {
     fn it_is_all_or_nothing_and_frees_its_sockets() {
         let board = MemoryBoard::new();
         let first = connect(&board).unwrap();
-        assert_eq!(board.taken().len(), 6);
+        assert_eq!(board.taken().len(), 7);
         assert!(matches!(connect(&board), Err(ZonkError::SocketBusy { .. })));
-        assert_eq!(board.taken().len(), 6);
+        assert_eq!(board.taken().len(), 7);
         drop(first);
         board.break_socket("D22");
         assert!(connect(&board).is_err());
@@ -280,13 +316,13 @@ mod tests {
         let board = MemoryBoard::new();
         let mut connected = connect(&board).unwrap();
         connected.all_safe().unwrap();
-        assert_eq!(board.told(), ["D16 off", "D5 stopped"]);
+        assert_eq!(board.told(), ["D16 off", "D5 stopped", "PWM relaxed"]);
         board.break_socket("D16");
         let failed = ZonkError::OutputNotSafe {
             socket: "D16".into(),
         };
         assert_eq!(connected.all_safe(), Err(failed));
-        assert_eq!(board.told().last().unwrap(), "D5 stopped");
-        assert_eq!(board.told().len(), 3);
+        assert_eq!(board.told().last().unwrap(), "PWM relaxed");
+        assert_eq!(board.told().len(), 5);
     }
 }
