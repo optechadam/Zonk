@@ -5,6 +5,7 @@ use serde_json::{Value as Json, json};
 use crate::{browser::Browser, debugging::right_click, light, number, started, wait};
 
 const CTRL: char = '\u{e009}';
+const SHIFT: char = '\u{e008}';
 
 fn kinds(workspace: &Json) -> Vec<String> {
     let mut found = Vec::new();
@@ -265,6 +266,108 @@ fn the_size_is_remembered_and_the_drawer_keeps_its_own() {
     browser.reopen(&id);
     browser.open_drawer("Lights");
     assert_eq!(browser.run(SIZES), json!([1.5, 1]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn ctrl_and_the_wheel_zoom_the_blocks_around_the_pointer_and_not_the_page() {
+    const NOW: &str = "
+        const workspace = Blockly.getMainWorkspace();
+        return {
+            blocks: workspace.getScale(),
+            drawer: workspace.getFlyout().getWorkspace().getScale(),
+            page: window.devicePixelRatio,
+            scroll: [Math.round(workspace.scrollX), Math.round(workspace.scrollY)],
+        };";
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Zoom", &started(&[wait("wait", 1.0)]));
+    browser.open_drawer("Lights");
+    let before = browser.run(NOW);
+    assert_eq!(before["blocks"], 1);
+    let at = browser.spot("wait");
+    let place = |browser: &Browser| {
+        browser.run(
+            "const box = Blockly.getMainWorkspace().getBlockById('wait').pathObject.svgPath.getBoundingClientRect();
+             return [box.left, box.top, box.width];",
+        )
+    };
+    let was = place(&browser);
+    // Ctrl and the wheel turned away zoom in, around the pointer: the spot under it stays put.
+    browser.wheel(at, -100, Some(CTRL));
+    browser.wait_for("return Blockly.getMainWorkspace().getScale() > 1");
+    let after = browser.run(NOW);
+    let bigger = after["blocks"].as_f64().unwrap();
+    assert!(
+        (bigger - 1.2).abs() < 1e-9,
+        "one turn is one step, as the + button takes: {bigger}"
+    );
+    assert_eq!(
+        after["page"], before["page"],
+        "the page itself doesn't zoom"
+    );
+    assert_eq!(after["drawer"], 1, "the drawer keeps its own size");
+    let now = place(&browser);
+    let grew = now[2].as_f64().unwrap() / was[2].as_f64().unwrap();
+    assert!(
+        (grew - bigger).abs() < 0.05,
+        "the block grew with the zoom: {grew}"
+    );
+    for side in 0..2 {
+        let pointer = [at.0, at.1][side] as f64;
+        let (old, new) = (was[side].as_f64().unwrap(), now[side].as_f64().unwrap());
+        assert!(
+            ((pointer - new) - (pointer - old) * bigger).abs() < 3.0,
+            "the block moved away from the pointer as much as it grew: {old} to {new}"
+        );
+    }
+    browser.wait_for(&format!(
+        "return localStorage.getItem('zonk:size') === '{bigger}'"
+    ));
+    // Turned toward the person, they zoom out again. A small move, as a pinch makes, zooms a
+    // little.
+    browser.wheel(at, 100, Some(CTRL));
+    browser.wait_for("return Math.abs(Blockly.getMainWorkspace().getScale() - 1) < 1e-9");
+    browser.wheel(at, -10, Some(CTRL));
+    browser.wait_for("return Blockly.getMainWorkspace().getScale() > 1");
+    let little = browser.run(NOW)["blocks"].as_f64().unwrap();
+    assert!(little < 1.05, "a small move zooms a little: {little}");
+    assert_eq!(browser.run(NOW)["page"], before["page"]);
+    // The wheel alone still scrolls, and doesn't zoom.
+    let still = browser.run(NOW);
+    browser.wheel(at, 100, None);
+    browser.wait_for(&format!(
+        "return Math.round(Blockly.getMainWorkspace().scrollY) !== {};",
+        still["scroll"][1]
+    ));
+    assert_eq!(browser.run(NOW)["blocks"], still["blocks"]);
+    // With Shift, it scrolls left and right.
+    let upright = browser.run(NOW);
+    browser.wheel(at, 100, Some(SHIFT));
+    browser.wait_for(&format!(
+        "return Math.round(Blockly.getMainWorkspace().scrollX) !== {};",
+        upright["scroll"][0]
+    ));
+    let sideways = browser.run(NOW);
+    assert_eq!(
+        sideways["scroll"][1], upright["scroll"][1],
+        "it doesn't scroll up or down too"
+    );
+    assert_eq!(sideways["blocks"], upright["blocks"]);
+    // Over the drawer, Ctrl and the wheel change nothing's size.
+    browser.open_drawer("Lights");
+    let drawer = browser.run(
+        "const box = Blockly.getMainWorkspace().getFlyout().svgGroup_.getBoundingClientRect();
+         return [Math.round(box.left + box.width / 2), Math.round(box.top + 150)];",
+    );
+    let over = (drawer[0].as_i64().unwrap(), drawer[1].as_i64().unwrap());
+    browser.wheel(over, -100, Some(CTRL));
+    let then = browser.run(NOW);
+    assert_eq!(then["blocks"], still["blocks"]);
+    assert_eq!(then["drawer"], 1);
+    assert_eq!(then["page"], before["page"]);
+    // The size is kept for the next time.
+    browser.reopen(&id);
+    assert_eq!(browser.run(NOW)["blocks"], still["blocks"]);
 }
 
 /// The words on the open menu's delete item, without its shortcut key. Closes the menu.

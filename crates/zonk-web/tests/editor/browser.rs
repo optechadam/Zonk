@@ -233,6 +233,26 @@ impl Browser {
         self.post("/actions", &json!({ "actions": [mouse] }));
     }
 
+    /// Turns the mouse wheel at a place in the window, holding a key such as `CTRL` or `SHIFT`,
+    /// or none. A positive `down` turns it toward the person, as scrolling down a page does.
+    pub fn wheel(&self, (x, y): (i64, i64), down: i64, holding: Option<char>) {
+        let hold = |kind: &str| match holding {
+            Some(key) => json!({ "type": kind, "value": key.to_string() }),
+            None => json!({ "type": "pause", "duration": 0 }),
+        };
+        let keys = json!({ "type": "key", "id": "keys", "actions": [
+            hold("keyDown"),
+            { "type": "pause", "duration": 0 },
+            hold("keyUp"),
+        ] });
+        let wheel = json!({ "type": "wheel", "id": "wheel", "actions": [
+            { "type": "pause", "duration": 0 },
+            { "type": "scroll", "x": x, "y": y, "deltaX": 0, "deltaY": down, "duration": 0 },
+            { "type": "pause", "duration": 0 },
+        ] });
+        self.post("/actions", &json!({ "actions": [keys, wheel] }));
+    }
+
     /// Clicks the right mouse button at a place in the window.
     pub fn right_click_at(&self, (x, y): (i64, i64)) {
         let steps = json!([
