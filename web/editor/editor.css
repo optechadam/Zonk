@@ -227,16 +227,20 @@ small{font-size:15px;color:var(--ink-muted)}
 /* ZONK! shows that it was pressed, and that the project runs. Never by color alone: a shape,
    a word and a ring go with it. */
 #run svg[data-icon]{display:none}
-#run:not(.is-starting,.is-running) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-running svg[data-icon=again]{display:block}
+#run:not(.is-starting,.is-running) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-running svg[data-icon=runner]{display:block}
+/* The runner from the brand runs on the spot while blocks run: two frames of legs, switched at once. */
+#run svg.runner{width:34px;height:30px;margin:-6px 0}
+#run .runner .legs-two{opacity:0}
+#run.is-moving .runner .legs-one{animation:zonk-stride .36s steps(1,end) infinite}
+#run.is-moving .runner .legs-two{animation:zonk-stride .36s steps(1,end) -.18s infinite}
+@keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
 #run svg[data-icon=bang]{width:10px;height:20px}
 #run.is-starting{transform:translateY(2px);border-color:var(--night)}
 #run.is-running{border-color:var(--night)}
 #running{display:inline-flex;align-items:center;gap:var(--space-1);min-height:40px;box-sizing:border-box;padding:0 var(--space-3) 0 var(--space-2);border:3px solid var(--night);border-radius:var(--radius-pill);color:var(--night);font:700 16px/1.2 var(--font-display)}
 #running[data-state=""]{visibility:hidden}
 #running .bang{width:11px;height:22px;fill:currentColor}
-/* The ! snaps shut and open while blocks run: the brand's two frames, switched at once. */
+/* The ! is snapped shut while ZONK! is pressed, and open after. It doesn't move: the runner does. */
 #running .bang-shut{opacity:0}
 #running[data-state=starting] .bang-shut{opacity:1}
-#running[data-state=running] .bang-shut{animation:zonk-snap .8s steps(1,end) infinite}
-@keyframes zonk-snap{0%{opacity:0}70%{opacity:1}}
-@media (prefers-reduced-motion:reduce){#running[data-state=running] .bang-shut{animation:none}#run.is-starting{transform:none}}
+@media (prefers-reduced-motion:reduce){#run.is-moving .runner .legs-one,#run.is-moving .runner .legs-two{animation:none}#run.is-starting{transform:none}}
