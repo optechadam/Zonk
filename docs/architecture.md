@@ -396,7 +396,7 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 - `turn` takes an angle from 0 to 180 degrees. Angles past either end go to that end, as color numbers past 255 do. The servo holds its angle until the project ends, then goes limp.
 
 - `works_at` lists the module's supply voltages. A module without `3.3V` is refused, because that is what the sockets supply.
-- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `lcd` or `color_lcd`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
+- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `lcd`, `color_lcd`, `digital` or `analog`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
 - `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
 - IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
 - A bad file is skipped. The status page shows the file, the line and what to fix.

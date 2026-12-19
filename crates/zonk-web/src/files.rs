@@ -90,6 +90,8 @@ const FILES: &[File] = files! {
     "/brand/icons/parts/servo.svg", SVG, "brand/icons/parts/servo.svg";
     "/brand/icons/parts/lcd.svg", SVG, "brand/icons/parts/lcd.svg";
     "/brand/icons/parts/color_lcd.svg", SVG, "brand/icons/parts/color_lcd.svg";
+    "/brand/icons/parts/digital.svg", SVG, "brand/icons/parts/digital.svg";
+    "/brand/icons/parts/analog.svg", SVG, "brand/icons/parts/analog.svg";
     "/brand/zonk-runner.svg", SVG, "brand/mascot/zonk-runner.svg";
     "/brand/zonk-runner-on-dark.svg", SVG, "brand/mascot/zonk-runner-on-dark.svg";
     "/blockly/blockly_compressed.js", SCRIPT, "web/vendor/blockly/blockly_compressed.js";

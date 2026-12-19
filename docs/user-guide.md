@@ -97,6 +97,8 @@ These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number 
 
 Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "when" block, and pick `>` to start when the level goes above it, or `<` to start when it goes below.
 
+Two blocks in the Sensors drawer read any socket, whatever is plugged in. "read digital [D5]" is true when the pin is on and false when it's off, or when nothing is plugged in. "read analog [A0]" gives a number from 0 to 100. Try one beside a part's own block, such as "read analog" next to "light level" on the same kind of sensor: the number is what the sensor really sends, and the named block puts words on it. A socket still holds one part, so a reader can't share a socket with another block in your project.
+
 "LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. A number past either end turns it all the way to that end. The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.

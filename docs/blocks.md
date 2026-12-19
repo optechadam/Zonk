@@ -126,11 +126,15 @@ Each comes with Zonk as a module file. They work in the tests. Only the light an
 | Events | when knob [A6] [>, <] [50] | Grove rotary angle sensor |
 | Sensors | light level [A0], moisture level [A2], sound level [A4], knob [A6] position | The same four |
 | Sensors | temperature [D5] in [°C], humidity [D5] | Grove temperature and humidity sensor (DHT11) |
+| Sensors | read digital [D5] | Anything in a digital socket |
+| Sensors | read analog [A0] | Anything in an analog socket |
 | Screen | show [hello] on screen [I2C] line [1], clear screen [I2C] | Grove 16 x 2 LCD, white on blue |
 | Screen | show [hello] on color screen [I2C] line [1], clear color screen [I2C] | Grove LCD RGB Backlight |
 | Screen | set color screen [I2C] light to red [0] green [128] blue [255] | Grove LCD RGB Backlight |
 
 The relay is in Motion because in class it mostly switches a fan, a pump or a motor. The servo is in Motion too.
+
+"read digital" and "read analog" read a socket whatever is plugged in, for a part Zonk has no blocks for, and to show what a sensor really sends. "read digital" reads the first pin, pulled down, so it is false when nothing is plugged in. "read analog" gives 0 to 100 like the other analog blocks. Each takes its socket like any part, so it can't share one with another block in the project.
 
 "on?" blocks read the pin back from the Pi, for every light and relay. They say whether the pin is on, not whether the part did anything.
 

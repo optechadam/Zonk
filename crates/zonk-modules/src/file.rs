@@ -7,7 +7,7 @@ use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 15] = [
+const BUILT_IN: [(&str, &str); 17] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -50,11 +50,19 @@ const BUILT_IN: [(&str, &str); 15] = [
         "lcd_rgb.toml",
         include_str!("../../../modules/lcd_rgb.toml"),
     ),
+    (
+        "digital_reader.toml",
+        include_str!("../../../modules/digital_reader.toml"),
+    ),
+    (
+        "analog_reader.toml",
+        include_str!("../../../modules/analog_reader.toml"),
+    ),
 ];
 const SCHEMA: u32 = 1;
 /// The parts Zonk has an icon for, in `brand/icons/parts/`. A module names one with `icon =`, so a
 /// new part can look like the one it is most like without a new program.
-pub const PART_ICONS: [&str; 15] = [
+pub const PART_ICONS: [&str; 17] = [
     "button",
     "led",
     "buzzer",
@@ -70,6 +78,8 @@ pub const PART_ICONS: [&str; 15] = [
     "servo",
     "lcd",
     "color_lcd",
+    "digital",
+    "analog",
 ];
 const CATEGORIES: [&str; 6] = ["events", "lights", "sound", "sensors", "motion", "screen"];
 /// What every socket on the board supplies.
@@ -590,11 +600,30 @@ use = "bulb.set"
                 "knob",
                 "temp_humidity",
                 "lcd",
-                "lcd_rgb"
+                "lcd_rgb",
+                "digital_reader",
+                "analog_reader",
             ]
         );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 37);
+        assert_eq!(catalog.len(), 39);
+        let digital = &catalog["mod:digital_reader:read"];
+        assert_eq!((digital.action, digital.sockets.len()), (Action::IsOn, 6));
+        // Off when nothing is plugged in, and on when the pin is high.
+        assert_eq!(
+            found.signal("digital_reader", "pin"),
+            Some(Signal::Input {
+                wire: Wire::First,
+                pull: Pull::Down,
+                invert: false
+            })
+        );
+        assert_eq!(
+            found.signal("analog_reader", "level"),
+            Some(Signal::Analog(Wire::First))
+        );
+        let analog = &catalog["mod:analog_reader:read"];
+        assert_eq!((analog.action, analog.sockets.len()), (Action::Level, 4));
         // Every light and relay can say whether it is on.
         for kind in [
             "mod:relay:is_on",
@@ -627,7 +656,7 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 10] = [
+    const STILL_TO_TRY: [&str; 12] = [
         "led",
         "touch_sensor",
         "motion_sensor",
@@ -638,6 +667,8 @@ use = "bulb.set"
         "temp_humidity",
         "lcd",
         "lcd_rgb",
+        "digital_reader",
+        "analog_reader",
     ];
 
     #[test]
@@ -942,6 +973,8 @@ use = "dial.level"
                 ("temp_humidity", Some("temperature")),
                 ("lcd", Some("lcd")),
                 ("lcd_rgb", Some("color_lcd")),
+                ("digital_reader", Some("digital")),
+                ("analog_reader", Some("analog")),
             ]
         );
         // Every icon is some part's, so none is drawn for nothing.
