@@ -510,6 +510,51 @@ async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
 }
 
 #[tokio::test]
+async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    let path = format!("/api/projects/{id}");
+    bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await;
+    let run = bench.post(&format!("{path}/run"), json!({})).await.json()["run"].clone();
+    let seen = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    let wait_for = async |ready: &dyn Fn(&Json) -> bool| {
+        for _ in 0..500 {
+            if ready(&seen()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still {:?}", seen());
+    };
+    wait_for(&|project| project["live"]["phase"] == "keeping_on").await;
+    // Moved, the blocks still do what runs, so it goes on and is the version that runs.
+    let moved = light().replacen(r#""id":"top""#, r#""id":"top","x":50,"y":20"#, 1);
+    assert_eq!(bench.save(&id, "a", 1, &moved).await.json()["revision"], 2);
+    let project = seen();
+    assert_eq!(project["live"]["run"], run);
+    assert_eq!(project["live"]["phase"], "keeping_on");
+    assert_eq!(project["ran_revision"], 2);
+    // The light turned off in the blocks does something else, so the run stops.
+    let off = moved.replace(r#""STATE":"on""#, r#""STATE":"off""#);
+    assert_eq!(bench.save(&id, "a", 2, &off).await.json()["revision"], 3);
+    wait_for(&|project| project["live"]["phase"] == "stopped").await;
+    let project = seen();
+    assert_eq!(
+        project["live"]["ended"],
+        "Stopped, because the blocks changed."
+    );
+    assert_eq!(project["ran_revision"], 2, "the version that ran");
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
+    bench.wait_for_log(&id, "stopped");
+    // Saving again with nothing running changes nothing that runs.
+    assert_eq!(bench.save(&id, "a", 3, &light()).await.code(), "ok");
+    assert_eq!(seen()["ran_revision"], 2);
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
 async fn projects_start_with_the_pi_as_they_last_ran() {
     let bench = bench().await;
     let alarm = bench.project("Alarm", &light()).await;

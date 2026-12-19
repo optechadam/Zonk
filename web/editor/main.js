@@ -337,7 +337,7 @@ function show(now) {
     state = current.live.phase === "keeping_on" ? "Keeping things on" : "Running";
     if (current.live.inside?.paused) state = "Paused";
   } else if (current.live) {
-    state = current.live.phase === "stopped" ? "Stopped." : "Finished.";
+    state = current.live.ended ?? (current.live.phase === "stopped" ? "Stopped." : "Finished.");
   }
   doing = running ? (current.live.inside?.paused ? "paused" : current.live.phase) : null;
   showRunning();
@@ -469,7 +469,11 @@ async function start() {
     document.fonts.load("600 14px Rubik"),
   ]);
   blocks = new Blocks(at("blocks"), list, {
-    changed: (workspace) => saver?.changed(workspace),
+    changed: (workspace) => {
+      saver?.changed(workspace);
+      // Changed blocks stop a run on the Pi, so they go at once, not a moment later.
+      if (starting || doing !== null) saver?.flush().catch(() => {});
+    },
     openTune: (field, id) => openTune(field, id),
     refused: (words) => notice("refused", words),
   });

@@ -11,4 +11,4 @@ pub use live::{
     CallNow, DoingNow, InsideNow, Lease, Live, LiveProblem, Measured, Phase, ReadingNow, RunId,
     Running, StackNow, ValueNow, VariableNow,
 };
-pub use runner::{Refused, Request, Runner};
+pub use runner::{Edited, Refused, Request, Runner};

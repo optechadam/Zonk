@@ -175,6 +175,68 @@ fn a_mistake_leaves_the_running_version_alone() {
 }
 
 #[test]
+fn changing_what_a_running_project_does_stops_it() {
+    let bench = bench();
+    let blocks = started(FOREVER);
+    let run = bench.start("a", &blocks).unwrap();
+    // Moved, the same blocks do the same thing, so it keeps running.
+    let moved = blocks.replacen(r#""id":"top","#, r#""id":"top","x":40,"y":80,"#, 1);
+    assert_ne!(moved, blocks);
+    assert_eq!(bench.runner.stop_if_changed("a", &moved), Edited::Same);
+    assert_eq!(
+        bench.runner.stop_if_changed("b", &moved),
+        Edited::NotRunning
+    );
+    assert_eq!(bench.runner.running()[0].run, run);
+    // A longer wait does something else.
+    let longer = blocks.replace("0.01", "0.02");
+    assert_eq!(bench.runner.stop_if_changed("a", &longer), Edited::Stopped);
+    let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
+    assert_eq!(live.run, run);
+    assert_eq!(
+        live.ended.as_deref(),
+        Some("Stopped, because the blocks changed.")
+    );
+    let words: Vec<String> = bench.events.try_iter().map(|event| event.text).collect();
+    assert_eq!(
+        words,
+        ["Started with ZONK!", "Stopped, because the blocks changed."]
+    );
+    assert_eq!(
+        bench.runner.stop_if_changed("a", &longer),
+        Edited::NotRunning
+    );
+}
+
+#[test]
+fn blocks_that_cant_run_stop_a_running_project_too() {
+    let bench = bench();
+    bench.start("a", &started(&light("D16"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
+    let broken = started(r#"{"type":"zonk_wait","id":"w"}"#);
+    assert_eq!(bench.runner.stop_if_changed("a", &broken), Edited::Stopped);
+    bench.wait_for("a", |live| live.phase == Phase::Stopped);
+    assert!(bench.board.taken().is_empty(), "the light is off and free");
+}
+
+#[test]
+fn a_run_that_ended_says_how() {
+    let bench = bench();
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    let live = bench.wait_for("a", |live| live.phase == Phase::Finished);
+    assert_eq!(live.ended.as_deref(), Some("Finished."));
+    let run = bench.start("b", &started(FOREVER)).unwrap();
+    assert_eq!(
+        bench.runner.live("b").unwrap().ended,
+        None,
+        "not while it runs"
+    );
+    bench.runner.stop(run, StoppedBy::Stop);
+    let live = bench.wait_for("b", |live| live.phase == Phase::Stopped);
+    assert_eq!(live.ended.as_deref(), Some("Stopped."));
+}
+
+#[test]
 fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
     let bench = bench();
     bench.board.set_level("A0", Ok(Some(37.4)));

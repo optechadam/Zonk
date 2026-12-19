@@ -27,12 +27,59 @@ fn zonk_runs_the_newest_blocks_and_stop_stops_them() {
     // Closing the page doesn't stop it, and opening it again shows it.
     browser.reopen(&id);
     browser.wait_for(RUNNING);
-    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('on', 'STATE')");
-    browser.wait_for_words("The Pi is running an earlier version");
     browser.click("#stop");
     browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
     browser.wait_for("return !document.querySelector('.zonk-busy')");
     assert!(browser.board.taken().is_empty());
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn changing_the_blocks_stops_the_run_at_once_but_moving_them_doesnt() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project(
+        "Change",
+        &started(&[light("light", "on"), wait("wait", 600.0)]),
+    );
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    // Moved, the stack still does what runs.
+    browser.run("Blockly.getMainWorkspace().getBlockById('top').moveBy(60, 40)");
+    browser.until("the move is saved", || {
+        browser.saved(&id)["blocks"]["blocks"][0]["x"] == 100
+    });
+    browser.wait_for(
+        "return document.querySelector('#state').textContent === 'Running'
+             && document.querySelector('#run').classList.contains('is-running')",
+    );
+    assert_eq!(browser.board.told(), ["D16 on"]);
+    // A block taken away stops it, much sooner than the blocks would be saved by themselves.
+    let took = browser.run(
+        "const began = performance.now();
+         Blockly.getMainWorkspace().getBlockById('wait').dispose(true);
+         while (document.querySelector('#state').textContent !== 'Stopped, because the blocks changed.') {
+             if (performance.now() - began > 5000) return 'never';
+             await new Promise((done) => setTimeout(done, 20));
+         }
+         return performance.now() - began;",
+    );
+    assert!(
+        took.as_f64().is_some_and(|ms| ms < 1500.0),
+        "stopped after {took}"
+    );
+    assert_eq!(browser.board.told(), ["D16 on", "D16 off"]);
+    assert!(browser.board.taken().is_empty());
+    let button = zonk_button(&browser);
+    assert_eq!(
+        (button["look"].as_str(), button["tag"].as_str()),
+        (Some("ready"), Some(""))
+    );
+    // With nothing running, changes are only saved.
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
+    browser.until("the change is saved", || {
+        browser.saved_text(&id).contains(r#""STATE":"off""#)
+    });
+    assert_eq!(browser.board.told(), ["D16 on", "D16 off"]);
 }
 
 /// What ZONK! and what is beside it show: the button's look, the icon on it that can be seen,
@@ -167,15 +214,13 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         } else {
             "zonk-running"
         });
+        // Changed blocks stop it, and ZONK! runs them.
         browser
             .run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
-        browser.wait_for_words("The Pi is running an earlier version");
+        browser.wait_for_words("Stopped, because the blocks changed.");
         browser.click("#run");
         assert_eq!(zonk_button(&browser)["look"], "pressed");
-        browser.wait_for(
-            "return document.querySelector('#run').classList.contains('is-running')
-                 && !document.querySelector('#state').textContent.includes('earlier version')",
-        );
+        browser.wait_for("return document.querySelector('#run').classList.contains('is-running')");
         assert_eq!(
             browser.board.told().last().map(String::as_str),
             Some("D16 off")

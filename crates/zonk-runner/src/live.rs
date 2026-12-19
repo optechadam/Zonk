@@ -267,6 +267,9 @@ pub struct Live {
     pub console: VecDeque<String>,
     /// How many lines it has printed, so a page can tell which are new.
     pub printed: u64,
+    /// How it ended, in words for the kid, such as "Stopped, because the blocks changed." `None`
+    /// while it runs.
+    pub ended: Option<String>,
 }
 
 impl Live {
@@ -281,6 +284,7 @@ impl Live {
             lines: VecDeque::new(),
             console: VecDeque::new(),
             printed: 0,
+            ended: None,
         }
     }
 

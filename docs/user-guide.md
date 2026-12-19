@@ -302,7 +302,7 @@ If the page can't reach the Pi, keep building. Your blocks are safe on your comp
 
 Your project runs on the Pi, not on the web page. If you close the page, your project keeps going. Open the page again to see it or stop it.
 
-If you change blocks while your project runs, the Pi keeps running the old ones. Press ZONK! again to use the new ones.
+If you change what your blocks do while your project runs, it stops at once, and the line at the bottom of the page says **Stopped, because the blocks changed.** That way the Pi never runs blocks you can't see any more. Press ZONK! to run your new blocks. Moving a stack to another spot doesn't stop anything, because it still does the same.
 
 To make a project start by itself, turn on **Run when the Pi turns on** at the bottom of the page. After that, you don't even need a computer.
 

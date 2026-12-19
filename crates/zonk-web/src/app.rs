@@ -13,7 +13,7 @@ use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{
-    EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
+    Edited, EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
 };
 use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
 
@@ -366,7 +366,13 @@ impl App {
             self.store.keep_aside(id, workspace.get())?;
             return Err(error);
         }
-        self.store.save(id, revision, workspace.get())
+        let saved = self.store.save(id, revision, workspace.get())?;
+        // What runs is always what the blocks say: blocks that do something else stop the run.
+        // Blocks that were only moved still do what runs, so pages say it is the newest version.
+        if self.runner.stop_if_changed(id, workspace.get()) == Edited::Same {
+            self.pages().ran.insert(id.to_owned(), saved);
+        }
+        Ok(saved)
     }
 
     /// Runs the version that is on disk, as the page watching it asks. Also gives what may keep

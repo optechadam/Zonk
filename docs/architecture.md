@@ -177,6 +177,7 @@ Pressing ZONK! reserves every socket and module the project's blocks use, sensor
 | Stop | Stops that run only. It names the run, so a second press or an old page does nothing |
 | Stop everything | Stops all projects |
 | The page closes or loses its connection | The project keeps running |
+| Its blocks are changed so they do something else | Stopped, saying "Stopped, because the blocks changed." |
 | The Pi restarts | Only projects switched on for "Run when the Pi turns on" start again |
 
 - Variables, messages, the timer and "stop all" belong to one project. Projects can't see each other's.
@@ -188,7 +189,8 @@ The page is a remote control. Opening it again, on the same computer or another,
 
 - Every page shows the running projects, what each one is using, and a Stop button for each.
 - Opening a running project brings back its highlighting, live readings and any errors since it started.
-- If the blocks have changed since ZONK! was pressed, the editor says "The Pi is running an earlier version. Press ZONK! to update it." Highlighting shows only on blocks that still exist.
+- The Pi only ever runs what the blocks say. After each save of a running project, it reads the saved blocks and compares the program they make with the one that runs. If they differ, or the blocks can't run, it stops the run, and the page says "Stopped, because the blocks changed." Blocks that were only moved make the same program, so the run goes on. While a project runs, the page sends each change at once instead of a moment later, so it stops right after the change.
+- A project that started with the Pi runs the version last run with ZONK!. If the saved blocks are newer, the editor says "The Pi is running an earlier version. Press ZONK! to update it." Highlighting shows only on blocks that still exist.
 - A page that loses its connection says so and reconnects by itself. The page and Pi exchange a ping every 3 seconds, because a lost Wi-Fi connection gives no signal.
 - Each update names the project the page asked about. Without that, a page that had just reconnected would take "you haven't told me yet" for "deleted".
 - Not built yet: live readings when nothing is running, for the sensors in the open project. They won't need a lease, and they'll give way if a project wants the socket for something else.
