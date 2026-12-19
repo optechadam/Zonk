@@ -494,7 +494,13 @@ impl ScriptRun {
                 world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
             }
             Does::TurnServo(device) => {
-                let degrees = self.take_number(0.0, 180.0);
+                let asked = self.take().as_number();
+                let degrees = asked.clamp(0.0, 180.0);
+                // Said once for each block in a run, so a loop doesn't fill the console.
+                let place = self.step.saturating_sub(1);
+                if (asked < 0.0 || asked > 180.0) && world.servo_ends_said.insert(place) {
+                    world.print(&past_the_end(asked, degrees));
+                }
                 world.turn_on(devices, device, Act::Angle(degrees))?;
                 world.angles.insert(device, degrees);
             }
@@ -693,6 +699,12 @@ impl ScriptRun {
             .find(|whole| f64::from(*whole) >= number)
             .unwrap_or(u8::MAX)
     }
+}
+
+/// Says that a servo was told an angle it can't reach, and where it went instead.
+fn past_the_end(asked: f64, went: f64) -> String {
+    let (asked, went) = (Value::Number(asked), Value::Number(went));
+    format!("The servo turns from 0 to 180 degrees, so it went to {went} instead of {asked}.")
 }
 
 /// Rounds to tenths or hundredths, as closer than that is only noise to a kid.

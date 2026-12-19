@@ -1684,6 +1684,29 @@ mod tests {
     }
 
     #[test]
+    fn a_servo_angle_past_an_end_says_where_it_went_once_for_each_block() {
+        let number = |degrees: f64| block("zonk_number", "n", &format!(r#""NUM":{degrees}"#), "");
+        let mut bench = Bench::new(&[when_started(&[
+            turn_servo(&number(90.0)),
+            turn_servo(&number(180.0)),
+            turn_servo(&number(0.0)),
+            repeat(3.0, &[turn_servo(&number(270.0))]),
+            turn_servo(&number(-45.5)),
+            turn_servo(&number(-45.5)),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.printed(),
+            [
+                "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270.",
+                "The servo turns from 0 to 180 degrees, so it went to 0 instead of -45.5.",
+                "The servo turns from 0 to 180 degrees, so it went to 0 instead of -45.5.",
+            ]
+        );
+        assert!(bench.problems().is_empty());
+    }
+
+    #[test]
     fn going_above_happens_once_until_the_level_drops_back() {
         let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
         let mut now = 0;
