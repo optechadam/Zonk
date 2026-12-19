@@ -51,6 +51,24 @@ const BUILT_IN: [(&str, &str); 14] = [
     ),
 ];
 const SCHEMA: u32 = 1;
+/// The parts Zonk has an icon for, in `brand/icons/parts/`. A module names one with `icon =`, so a
+/// new part can look like the one it is most like without a new program.
+pub const PART_ICONS: [&str; 14] = [
+    "button",
+    "led",
+    "buzzer",
+    "distance",
+    "knob",
+    "light",
+    "moisture",
+    "motion",
+    "sound",
+    "touch",
+    "temperature",
+    "relay",
+    "lcd",
+    "color_lcd",
+];
 const CATEGORIES: [&str; 6] = ["events", "lights", "sound", "sensors", "motion", "screen"];
 /// What every socket on the board supplies.
 const BOARD_VOLTAGE: &str = "3.3V";
@@ -77,6 +95,9 @@ pub struct Module {
     pub default_socket: String,
     /// Whether someone has tried it on a real board.
     pub tested: bool,
+    /// One of [`PART_ICONS`], shown at the start of its blocks. Without one, each block shows
+    /// its drawer's icon.
+    pub icon: Option<String>,
     /// Its parts.
     pub signals: BTreeMap<String, Signal>,
     /// Its blocks.
@@ -135,6 +156,8 @@ struct ModuleFile {
     name: String,
     sockets: SocketKind,
     default_socket: String,
+    #[serde(default)]
+    icon: Option<String>,
     works_at: Vec<String>,
     #[serde(default)]
     tested: bool,
@@ -295,6 +318,11 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
     if file.name.trim().is_empty() {
         return Err("name is empty".into());
     }
+    if let Some(icon) = &file.icon
+        && !PART_ICONS.contains(&icon.as_str())
+    {
+        return Err(format!("icon must be one of {}", PART_ICONS.join(", ")));
+    }
     if !file.works_at.iter().any(|voltage| voltage == BOARD_VOLTAGE) {
         return Err(format!(
             "works_at must include \"{BOARD_VOLTAGE}\", which is what the sockets supply"
@@ -341,6 +369,7 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
         name: file.name,
         default_socket: file.default_socket,
         tested: file.tested,
+        icon: file.icon,
         sockets: kind,
         signals,
         blocks,
@@ -842,6 +871,50 @@ use = "dial.level"
             }
         );
         assert_eq!(lamp.blocks[0].kind, "mod:lamp:set");
+        assert_eq!(lamp.icon, None, "its blocks show their drawer's icon");
+    }
+
+    #[test]
+    fn a_module_can_name_one_of_zonks_part_icons() {
+        for icon in PART_ICONS {
+            let found =
+                read(&GOOD.replacen("works_at", &format!("icon = \"{icon}\"\nworks_at"), 1));
+            assert_eq!(found.problems, [], "{icon}");
+            assert_eq!(found.modules.last().unwrap().icon.as_deref(), Some(icon));
+        }
+    }
+
+    #[test]
+    fn every_built_in_module_names_the_icon_of_its_part() {
+        let found = Modules::read(&[], &sockets());
+        let icons: Vec<_> = found
+            .modules
+            .iter()
+            .map(|module| (module.id.as_str(), module.icon.as_deref()))
+            .collect();
+        assert_eq!(
+            icons,
+            [
+                ("led_button", Some("button")),
+                ("buzzer", Some("buzzer")),
+                ("distance", Some("distance")),
+                ("led", Some("led")),
+                ("touch_sensor", Some("touch")),
+                ("motion_sensor", Some("motion")),
+                ("relay", Some("relay")),
+                ("light_sensor", Some("light")),
+                ("moisture_sensor", Some("moisture")),
+                ("sound_sensor", Some("sound")),
+                ("knob", Some("knob")),
+                ("temp_humidity", Some("temperature")),
+                ("lcd", Some("lcd")),
+                ("lcd_rgb", Some("color_lcd")),
+            ]
+        );
+        // Every icon is some part's, so none is drawn for nothing.
+        for icon in PART_ICONS {
+            assert!(icons.iter().any(|(_, used)| *used == Some(icon)), "{icon}");
+        }
     }
 
     #[test]
@@ -857,6 +930,13 @@ use = "dial.level"
             ("\"D5\"", "\"D7\"", "default_socket D7"),
             ("[\"3.3V\"]", "[\"5V\"]", "must include \"3.3V\""),
             ("works_at", "color = 1\nworks_at", "unknown field `color`"),
+            (
+                "works_at",
+                "icon = \"lamp\"\nworks_at",
+                "icon must be one of button, led,",
+            ),
+            ("works_at", "icon = \"\"\nworks_at", "icon must be one of"),
+            ("works_at", "icon = 1\nworks_at", "invalid type"),
             ("pin = 1", "pin = 3", "signal bulb: pin must be 1 or 2"),
             ("pin = 2", "pin = 1", "two signals use the same pin"),
             ("digital_out", "laser", "unknown variant `laser`"),

@@ -3,6 +3,7 @@ id = "temp_humidity"
 name = "temperature and humidity sensor"
 sockets = "digital"
 default_socket = "D5"
+icon = "temperature"
 works_at = ["3.3V", "5V"]
 tested = false
 

@@ -3,6 +3,7 @@ id = "sound_sensor"
 name = "sound sensor"
 sockets = "analog"
 default_socket = "A4"
+icon = "sound"
 works_at = ["3.3V", "5V"]
 tested = false
 

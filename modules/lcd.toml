@@ -3,6 +3,7 @@ id = "lcd"
 name = "16 x 2 LCD"
 sockets = "i2c"
 default_socket = "I2C"
+icon = "lcd"
 works_at = ["3.3V", "5V"]
 tested = false
 

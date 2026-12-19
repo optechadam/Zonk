@@ -352,6 +352,7 @@ id = "led_button"
 name = "LED button"
 sockets = "digital"
 default_socket = "D16"
+icon = "button"
 works_at = ["3.3V", "5V"]
 tested = true
 
@@ -387,6 +388,7 @@ use = "button.turned_on"
 | `led_chain` | `set_one`, `set_all`, `clear` | LED ring. Later |
 
 - `works_at` lists the module's supply voltages. A module without `3.3V` is refused, because that is what the sockets supply.
+- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `lcd` or `color_lcd`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
 - `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
 - IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
 - A bad file is skipped. The status page shows the file, the line and what to fix.
@@ -550,6 +552,8 @@ Stock Blockly doesn't meet the brand book in these places, so the editor overrid
 | Ctrl and the wheel scroll the blocks, and the browser zooms the whole page | They zoom the blocks around the pointer, one button step for each turn of a mouse wheel, and a pinch on a trackpad does too. The page keeps its size, and the browser's own zoom still works from its menu or Ctrl and + or − |
 | The drawer closes after each block, and covers the blocks behind it | A "Keep open" switch. The block area then moves over to make room |
 | The toolbox uses a system font | Rubik |
+| A part's block looks like any other in its drawer | Its part's icon comes first, in the color of its words, with a thin line before them. Zonk's own field draws it from the icon file as a mask, and it starts at the block's edge as words do |
+| Each drawer has a colored stripe beside its name | A rounded tile in the drawer's color with the drawer's icon on it, from `brand/icons/drawers/`. The picked drawer's tile has a ring, so colors aren't the only way to tell drawers apart |
 
 **Long stacks.** Left alone, Blockly takes 6.8 seconds to open a stack of 200 blocks. Each time it measures a field's words it asks the browser for their font, which makes the browser rework the styles of the whole half-built stack. The editor avoids this without changing Blockly's files:
 

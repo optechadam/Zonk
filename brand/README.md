@@ -95,7 +95,44 @@ The mascot is **Rev**, the running block. Rev is for welcome screens, empty page
 
 ## Icons
 
-Label every control with a word. Run uses a solid triangle and Stop uses a solid square, both drawn in the button's text color. There is no wider icon set yet.
+Label every control with a word. Run uses a solid triangle and Stop uses a solid square, both drawn in the button's text color.
+
+Each block drawer has an icon, so a drawer can be told apart by more than its color. That matters for kids who see some colors alike, and it leaves room for more drawers than there are colors. The icon sits on a rounded tile in the drawer's color, beside the drawer's name, and the picked drawer's tile gets a ring.
+
+| Drawer | Icon |
+|---|---|
+| Events | Lightning bolt |
+| Control | Two arrows going round |
+| Lights | Bulb |
+| Sound | Speaker with waves |
+| Sensors | Signal waves |
+| Motion | Gear |
+| Screen | Screen with two lines |
+| Operators | + − × = |
+| Logic | Switch |
+| Variables | Box |
+| Functions | Braces |
+
+Each block for a part starts with that part's icon, then a thin line, then the words. The icon and the line take the words' color: `on-bright` on bright blocks and `on-deep` on deep ones. Blocks that share a drawer's color are told apart this way, and kids can match a block to the part in their hand. A new part gets no new color: it joins the drawer it fits and picks the icon it is most like.
+
+| Part | Icon | Name in a module file |
+|---|---|---|
+| Button | Round button seen from above | `button` |
+| LED | Dome with two legs, one shorter | `led` |
+| Buzzer | Cylinder with a hole on top | `buzzer` |
+| Distance sensor | Two round eyes on a board | `distance` |
+| Knob | Dial with a pointer | `knob` |
+| Light sensor | Sun | `light` |
+| Moisture sensor | Drop | `moisture` |
+| Motion sensor | Dome with ridges | `motion` |
+| Sound sensor | Microphone | `sound` |
+| Touch sensor | Finger tapping | `touch` |
+| Temperature and humidity sensor | Thermometer and drop | `temperature` |
+| Relay | Switch from a circuit diagram | `relay` |
+| 16 x 2 LCD | Wide screen with two rows of letter boxes | `lcd` |
+| LCD RGB Backlight | Screen with light shining from it | `color_lcd` |
+
+The icons are in `icons/drawers/` and `icons/parts/`. Draw a new one the same way: a 24 by 24 grid, round line ends and corners, lines 2.2 wide, and one color, `#14161F`. The editor uses the icon as a mask and fills it with the words' color for the tile, `on-bright` or `on-deep`, so the file's own color is never seen. Always show the drawer's name beside its icon.
 
 ## Independence
 

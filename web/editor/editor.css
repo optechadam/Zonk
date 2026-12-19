@@ -162,6 +162,25 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox,.blocklyToolboxCategoryLabel,.blocklyFlyoutLabelText,.blocklyFlyoutButton text{font-family:var(--font-display)!important}
 .blocklyToolboxCategoryLabel{font-weight:600;font-size:16px!important}
 .blocklyToolboxCategory{min-height:44px!important;display:flex;align-items:center}
+/* Each drawer has a badge in its own color, with its icon in the words' color for that color. The
+   badge carries the color, so Blockly's stripe goes. The picked drawer's badge gets a ring, as the
+   row behind it turns the same color. */
+.blocklyToolboxCategory{border-left:none!important;padding-left:var(--space-2)!important}
+.blocklyToolboxCategory .zonk-drawer-icon{box-sizing:border-box;flex:none;width:28px;height:28px;margin:0 var(--space-2) 0 0;border:2px solid transparent;border-radius:8px;color:var(--on-deep);background-image:none;visibility:visible}
+.is-bright .blocklyToolboxCategory .zonk-drawer-icon,.is-bright.blocklyToolboxCategory .zonk-drawer-icon{color:var(--on-bright)}
+.blocklyToolboxCategory .zonk-drawer-icon::before{content:"";display:block;width:20px;height:20px;margin:2px auto;background:currentColor;mask:var(--icon) center/contain no-repeat}
+.blocklyToolboxSelected .zonk-drawer-icon{border-color:currentColor}
+.zonk-icon-events{--icon:url(/brand/icons/drawers/events.svg);background:var(--cat-events)}
+.zonk-icon-control{--icon:url(/brand/icons/drawers/control.svg);background:var(--cat-control)}
+.zonk-icon-lights{--icon:url(/brand/icons/drawers/lights.svg);background:var(--cat-lights)}
+.zonk-icon-sound{--icon:url(/brand/icons/drawers/sound.svg);background:var(--cat-sound)}
+.zonk-icon-sensors{--icon:url(/brand/icons/drawers/sensors.svg);background:var(--cat-sensors)}
+.zonk-icon-motion{--icon:url(/brand/icons/drawers/motion.svg);background:var(--cat-motion)}
+.zonk-icon-screen{--icon:url(/brand/icons/drawers/screen.svg);background:var(--cat-screen)}
+.zonk-icon-math{--icon:url(/brand/icons/drawers/math.svg);background:var(--cat-math)}
+.zonk-icon-logic{--icon:url(/brand/icons/drawers/logic.svg);background:var(--cat-logic)}
+.zonk-icon-variables{--icon:url(/brand/icons/drawers/variables.svg);background:var(--cat-variables)}
+.zonk-icon-functions{--icon:url(/brand/icons/drawers/functions.svg);background:var(--cat-functions)}
 /* The switch sits under the list of drawers. The list ends above it and scrolls, so the switch
    never covers a drawer, however little room the blocks have. Blockly sets the list's height. */
 .building{--keep-open:52px}
@@ -169,6 +188,9 @@ small{font-size:15px;color:var(--ink-muted)}
 #keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:var(--keep-open);border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
+.zonk-part{fill:var(--on-deep)}
+.zonk-part.is-bright{fill:var(--on-bright)}
+.zonk-part mask{mask-type:alpha}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}

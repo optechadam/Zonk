@@ -3,6 +3,7 @@ id = "lcd_rgb"
 name = "LCD RGB Backlight"
 sockets = "i2c"
 default_socket = "I2C"
+icon = "color_lcd"
 works_at = ["3.3V", "5V"]
 tested = false
 

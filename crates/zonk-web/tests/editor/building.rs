@@ -281,10 +281,15 @@ fn ctrl_and_the_wheel_zoom_the_blocks_around_the_pointer_and_not_the_page() {
         };";
     let browser = Browser::logged_in();
     let id = browser.open_project("Zoom", &started(&[wait("wait", 1.0)]));
-    browser.open_drawer("Lights");
+    browser.open_drawer("Control");
     let before = browser.run(NOW);
     assert_eq!(before["blocks"], 1);
     let at = browser.spot("wait");
+    let under = browser.run(&format!(
+        "return !document.elementFromPoint({}, {}).closest('.blocklyFlyout');",
+        at.0, at.1
+    ));
+    assert_eq!(under, true, "the open drawer doesn't cover the block");
     let place = |browser: &Browser| {
         browser.run(
             "const box = Blockly.getMainWorkspace().getBlockById('wait').pathObject.svgPath.getBoundingClientRect();
@@ -368,6 +373,158 @@ fn ctrl_and_the_wheel_zoom_the_blocks_around_the_pointer_and_not_the_page() {
     // The size is kept for the next time.
     browser.reopen(&id);
     assert_eq!(browser.run(NOW)["blocks"], still["blocks"]);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn every_drawer_shows_its_icon_on_its_own_color() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Icons", &started(&[wait("wait", 1.0)]));
+        browser.open_drawer("Sound");
+        let rows = browser.run(
+            "const resolve = (value) => {
+                 const probe = document.createElement('span');
+                 probe.style.color = value;
+                 document.body.append(probe);
+                 const color = getComputedStyle(probe).color;
+                 probe.remove();
+                 return color;
+             };
+             return [...document.querySelectorAll('.blocklyToolboxCategory')].map((row) => {
+                 const icon = row.querySelector('.zonk-drawer-icon');
+                 const drawer = [...icon.classList].find((name) => name.startsWith('zonk-icon-')).slice(10);
+                 const style = getComputedStyle(icon);
+                 const mark = getComputedStyle(icon, '::before');
+                 const box = icon.getBoundingClientRect();
+                 const bright = !!row.closest('.is-bright');
+                 const picked = !!row.closest('.blocklyToolboxSelected');
+                 return {
+                     drawer,
+                     seen: icon.checkVisibility({ visibilityProperty: true, opacityProperty: true }),
+                     size: [Math.round(box.width), Math.round(box.height)],
+                     edge: Math.round(box.left - row.closest('.blocklyToolbox').getBoundingClientRect().left),
+                     color: style.backgroundColor === resolve(`var(--cat-${drawer})`),
+                     words: style.color === resolve(bright ? 'var(--on-bright)' : 'var(--on-deep)'),
+                     mask: mark.maskImage.includes(`/brand/icons/drawers/${drawer}.svg`),
+                     glyph: [mark.display, mark.width, mark.height],
+                     middle: [mark.marginLeft, mark.marginRight].every((gap) => parseFloat(gap) === (icon.clientWidth - parseFloat(mark.width)) / 2)
+                         && parseFloat(mark.marginTop) === (icon.clientHeight - parseFloat(mark.height)) / 2,
+                     stripe: getComputedStyle(row).borderLeftWidth,
+                     ring: picked ? style.borderTopColor === style.color : style.borderTopColor === 'rgba(0, 0, 0, 0)',
+                 };
+             });",
+        );
+        let rows = rows.as_array().unwrap();
+        assert_eq!(rows.len(), 11);
+        for row in rows {
+            assert_eq!(
+                row,
+                &json!({
+                    "drawer": row["drawer"], "seen": true, "size": [28, 28], "edge": 8, "color": true, "words": true,
+                    "mask": true, "glyph": ["block", "20px", "20px"], "middle": true,
+                    "stripe": "0px", "ring": true,
+                }),
+                "the badge sits a little way in from the edge, has the drawer's color, the words' color for it, its icon drawn in its middle, no stripe beside it, and a ring when picked"
+            );
+        }
+        // Every icon is there to be shown.
+        let loaded = browser.run(
+            "const drawers = [...document.querySelectorAll('.zonk-drawer-icon')]
+                 .map((icon) => [...icon.classList].find((name) => name.startsWith('zonk-icon-')).slice(10));
+             const answers = await Promise.all(drawers.map((drawer) => fetch(`/brand/icons/drawers/${drawer}.svg`)));
+             return answers.every((answer) => answer.ok && answer.headers.get('content-type').startsWith('image/svg+xml'));",
+        );
+        assert_eq!(loaded, true);
+        browser.take_picture(if dark {
+            "drawer-icons-dark"
+        } else {
+            "drawer-icons"
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn every_part_block_shows_its_icon_in_the_color_of_its_words() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Parts", &started(&[wait("wait", 1.0)]));
+        let blocks = browser.run(
+            "const { blocks } = await (await fetch('/api/blocks')).json();
+             const workspace = Blockly.getMainWorkspace();
+             const parts = blocks.filter((definition) => definition.zonk_icon);
+             const height = (type) => {
+                 const block = workspace.newBlock(type);
+                 block.initSvg();
+                 block.render();
+                 const tall = Math.round(block.getHeightWidth().height);
+                 return [block, tall];
+             };
+             const found = [];
+             for (const definition of parts) {
+                 const { zonk_icon, ...plain } = definition;
+                 Blockly.defineBlocksWithJsonArray([{ ...plain, type: `${definition.type}_plain` }]);
+                 const [block, tall] = height(definition.type);
+                 const [without, plainTall] = height(`${definition.type}_plain`);
+                 const root = block.getSvgRoot();
+                 const part = root.querySelector(':scope > g.zonk-part');
+                 const words = root.querySelector(':scope > g > text.blocklyText');
+                 const icon = part?.querySelector('.zonk-part-icon');
+                 const line = part?.querySelector('.zonk-part-line');
+                 const mask = part?.querySelector('mask');
+                 const image = mask?.querySelector('image');
+                 const answer = await fetch(image?.getAttribute('href'));
+                 const left = (field) => field.getSvgRoot().transform.baseVal.consolidate().matrix.e;
+                 found.push({
+                     type: definition.type,
+                     first: block.inputList[0].fieldRow[0].constructor.name,
+                     before: !!part && part.getBBox && part.getBoundingClientRect().right <= words.getBoundingClientRect().left,
+                     icon: image?.getAttribute('href') === zonk_icon && answer.ok,
+                     alpha: !!mask && getComputedStyle(mask).maskType === 'alpha',
+                     masked: icon?.getAttribute('mask') === `url(#${mask?.id})`,
+                     color: !!icon && getComputedStyle(icon).fill === getComputedStyle(words).fill,
+                     line: !!line && getComputedStyle(line).fill === getComputedStyle(words).fill,
+                     taller: tall - plainTall,
+                     start: left(block.inputList[0].fieldRow[0]) === left(without.inputList[0].fieldRow[0]),
+                     read: block.inputList[0].fieldRow[0].getText(),
+                     saved: Object.keys(Blockly.serialization.blocks.save(block).fields ?? {})
+                         .every((name) => without.getField(name)),
+                 });
+                 block.dispose();
+                 without.dispose();
+             }
+             return found;",
+        );
+        let blocks = blocks.as_array().unwrap();
+        assert_eq!(blocks.len(), 36, "every part's block");
+        for block in blocks {
+            assert_eq!(
+                block,
+                &json!({
+                    "type": block["type"], "first": "FieldPart", "before": true, "icon": true,
+                    "alpha": true, "masked": true, "color": true, "line": true, "taller": 0, "start": true,
+                    "read": "", "saved": true,
+                }),
+                "the icon comes first, where the words would start, in their color, with a line \
+                 before them, and changes nothing else"
+            );
+        }
+        for drawer in ["Events", "Sensors", "Sound"] {
+            browser.open_drawer(drawer);
+            // Different ids, so each block's icon is its own.
+            let ids = browser.run(
+                "const ids = [...document.querySelectorAll('.zonk-part mask')].map((mask) => mask.id);
+                 return ids.length > 1 && new Set(ids).size === ids.length;",
+            );
+            assert_eq!(ids, true);
+            browser.take_picture(&format!(
+                "part-icons-{}{}",
+                drawer.to_lowercase(),
+                if dark { "-dark" } else { "" }
+            ));
+        }
+    }
 }
 
 /// The words on the open menu's delete item, without its shortcut key. Closes the menu.

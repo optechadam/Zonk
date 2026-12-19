@@ -3,6 +3,7 @@ id = "light_sensor"
 name = "light sensor"
 sockets = "analog"
 default_socket = "A0"
+icon = "light"
 works_at = ["3.3V", "5V"]
 tested = false
 
