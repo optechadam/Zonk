@@ -712,6 +712,12 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let drawer = drawer.map_or("", |(drawer, _)| *drawer);
     let tip = format!("For the {}.", module.name);
     let mut made = offer(&block.kind, drawer, shape, &words, slots, &tip);
+    // The page draws it before the words, in their color.
+    let icon = module.icon.as_ref().map_or_else(
+        || format!("/brand/icons/drawers/{drawer}.svg"),
+        |icon| format!("/brand/icons/parts/{icon}.svg"),
+    );
+    set(&mut made.definition, "zonk_icon", json!(icon));
     set(&mut made.start, "fields", Json::Object(fields));
     with_strings(with_numbers(made, &numbers), &strings)
 }
@@ -1233,6 +1239,47 @@ mod tests {
             .find(|found| found["type"] == "mod:lamp:set");
         assert_eq!(lamp.unwrap()["message0"], "100%% lamp %1 %2");
         assert_eq!(array(&blocks["toolbox"], "contents")[5]["name"], "Motion");
+    }
+
+    #[test]
+    fn a_module_block_shows_its_parts_icon_or_else_its_drawers() {
+        let (modules, blocks) = everything();
+        for module in &modules.modules {
+            let icon = module.icon.as_deref().unwrap();
+            for block in &module.blocks {
+                assert_eq!(
+                    definition(&blocks, &block.kind)["zonk_icon"],
+                    format!("/brand/icons/parts/{icon}.svg"),
+                    "{}",
+                    block.kind
+                );
+            }
+        }
+        let mut modules = modules;
+        for module in &mut modules.modules {
+            module.icon = None;
+        }
+        let blocks = editor_blocks(&modules, &sockets());
+        for (kind, drawer) in [
+            ("mod:relay:set_relay", "motion"),
+            ("mod:led_button:when_pressed", "events"),
+            ("mod:led_button:is_pressed", "sensors"),
+        ] {
+            assert_eq!(
+                definition(&blocks, kind)["zonk_icon"],
+                format!("/brand/icons/drawers/{drawer}.svg"),
+                "{kind}"
+            );
+        }
+        // Blocks that aren't a part's have no icon.
+        for found in array(&blocks, "blocks") {
+            let kind = found["type"].as_str().unwrap();
+            assert_eq!(
+                found["zonk_icon"].is_null(),
+                !kind.starts_with("mod:"),
+                "{kind}"
+            );
+        }
     }
 
     #[test]

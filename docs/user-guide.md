@@ -74,6 +74,8 @@ It can measure up to 350 cm, which is about 138 inches. If nothing is in the way
 
 ## More parts
 
+Every block for a part starts with a small picture of that part, so you can match the block to the part in your hand. The button's blocks start with a button and the buzzer's with a buzzer, even when they sit beside other blocks of the same color.
+
 These parts plug into a digital socket, like the button. Pick the socket on the block.
 
 | Part | Blocks | What it does |

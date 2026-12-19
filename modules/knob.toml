@@ -3,6 +3,7 @@ id = "knob"
 name = "knob"
 sockets = "analog"
 default_socket = "A6"
+icon = "knob"
 works_at = ["3.3V", "5V"]
 tested = false
 

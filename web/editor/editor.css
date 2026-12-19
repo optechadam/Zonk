@@ -188,6 +188,9 @@ small{font-size:15px;color:var(--ink-muted)}
 #keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:var(--keep-open);border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
+.zonk-part{fill:var(--on-deep)}
+.zonk-part.is-bright{fill:var(--on-bright)}
+.zonk-part mask{mask-type:alpha}
 #blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}

@@ -1,5 +1,6 @@
 // The parts of blocks that Blockly can't make from data alone.
 
+import { zonkBlockTextCss } from "/brand/blockly-theme.js";
 import { make } from "./page.js";
 import { MOST, spell, tidy } from "./morse.js";
 
@@ -217,6 +218,39 @@ class FieldKept extends Blockly.FieldLabel {
   }
 }
 
+const ICON = 24;
+const GAP = 6;
+const LINE = 2;
+let masks = 0;
+
+/**
+ * The picture of a block's part, before its words and in their color, with a thin line between.
+ * The icon file is a mask, so the color comes from the page: dark words on bright blocks, white
+ * on deep ones. It shows nothing to a screen reader, as the words already name the part. It is an
+ * image field, so zelos starts it at the block's edge as it does words, not past the notch.
+ */
+class FieldPart extends Blockly.FieldImage {
+  constructor(src) {
+    super(src, ICON + GAP + LINE, ICON, "");
+    this.size_ = new Blockly.utils.Size(ICON + GAP + LINE, ICON);
+  }
+
+  initView() {
+    const draw = Blockly.utils.dom.createSvgElement;
+    const id = `zonk-part-${(masks += 1)}`;
+    this.fieldGroup_.classList.add("zonk-part");
+    const mask = draw("mask", { id, maskUnits: "userSpaceOnUse", x: 0, y: 0, width: ICON, height: ICON }, this.fieldGroup_);
+    draw("image", { href: this.getValue(), width: ICON, height: ICON }, mask);
+    draw("rect", { class: "zonk-part-icon", width: ICON, height: ICON, mask: `url(#${id})` }, this.fieldGroup_);
+    draw("rect", { class: "zonk-part-line", x: ICON + GAP, y: 3, width: LINE, height: ICON - 6, rx: LINE / 2 }, this.fieldGroup_);
+  }
+
+  applyColour() {
+    const style = this.getSourceBlock()?.getStyleName?.();
+    this.fieldGroup_?.classList.toggle("is-bright", !!style && zonkBlockTextCss.includes(`.${style} `));
+  }
+}
+
 Blockly.fieldRegistry.register("field_zonk_socket", FieldSocket);
 Blockly.fieldRegistry.register("field_zonk_tune", FieldTune);
 Blockly.fieldRegistry.register("field_zonk_message", FieldMessage);
@@ -224,8 +258,15 @@ Blockly.fieldRegistry.register("field_zonk_morse", FieldMorse);
 
 /** Makes blocks from the Pi's list. */
 export function defineBlocks(definitions) {
-  Blockly.defineBlocksWithJsonArray(definitions);
-  for (const { type, args0 = [], output } of definitions) {
+  Blockly.defineBlocksWithJsonArray(definitions.map(({ zonk_icon, ...definition }) => definition));
+  for (const { type, args0 = [], output, zonk_icon } of definitions) {
+    if (zonk_icon) {
+      const { init } = Blockly.Blocks[type];
+      Blockly.Blocks[type].init = function () {
+        init.call(this);
+        this.inputList[0].insertFieldAt(0, new FieldPart(zonk_icon));
+      };
+    }
     const slots = args0.filter((slot) => slot.type?.startsWith("input_") && slot.name);
     Blockly.Blocks[type].zonkShape = output === undefined ? "statement" : "value";
     Blockly.Blocks[type].zonkSlots = new Map(
