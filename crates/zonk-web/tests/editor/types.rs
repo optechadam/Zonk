@@ -364,8 +364,8 @@ fn a_block_of_the_wrong_type_does_not_fit_and_says_why() {
     let browser = Browser::logged_in();
     let mut whole = started(&[crate::wait("w", 1.0)]);
     let loose = [
-        json!({ "type": "zonk_text", "id": "loose", "x": 400, "y": 300, "fields": { "TEXT": "5" } }),
-        json!({ "type": "zonk_length", "id": "len", "x": 400, "y": 400, "inputs": {
+        json!({ "type": "zonk_text", "id": "loose", "x": 400, "y": 240, "fields": { "TEXT": "5" } }),
+        json!({ "type": "zonk_length", "id": "len", "x": 400, "y": 320, "inputs": {
             "TEXT": { "shadow": text("lt", "hello") } } }),
     ];
     whole["blocks"]["blocks"]

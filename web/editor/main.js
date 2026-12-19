@@ -4,10 +4,13 @@ import { ask, get, page, post, project } from "./api.js";
 import { Live } from "./live.js";
 import { ConsolePanel } from "./console.js";
 import { DebuggerPanel } from "./debugger.js";
+import { LessonsPanel, lessonsAddress } from "./lessons.js";
 import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
+import { LESSON_CHANNEL, Pointer } from "./pointer.js";
 import { Saver, forget, unsent } from "./saving.js";
+import { Side } from "./side.js";
 import { editTune } from "./tunes.js";
 
 const at = (id) => document.getElementById(id);
@@ -23,6 +26,8 @@ let blocks;
 let live;
 let consolePanel;
 let debuggerPanel;
+/** The strip on the right of the blocks, and the panels it opens. */
+let side;
 let saver = null;
 /** The open project: its ID, name, and whether this page may change it and why not. */
 let open = null;
@@ -36,20 +41,24 @@ let doing = null;
 
 const DOING = { running: "Running", paused: "Paused", keeping_on: "Keeping things on" };
 
+/** Whether ZONK! is Stop now: the project runs, as the Pi says. */
+const canStop = () => !starting && doing !== null;
+
 /**
  * Shows on ZONK! and the tag beside it whether it was pressed and whether the project runs,
- * only as the Pi says. The status line at the bottom says it to screen readers.
+ * only as the Pi says. While it runs, ZONK! is Stop. The status line at the bottom says it to
+ * screen readers.
  */
 function showRunning() {
   const run = at("run");
-  // While ZONK! is pressed the page doesn't know the new run yet, so Stop would stop the old one.
-  at("stop").disabled = starting || doing === null;
+  // While ZONK! is pressed the page doesn't know the new run yet, so it isn't Stop until then:
+  // Stop would stop the run before.
   run.classList.toggle("is-starting", starting);
-  run.classList.toggle("is-running", !starting && doing !== null);
+  run.classList.toggle("is-stop", canStop());
+  run.querySelector(".words").textContent = canStop() ? "Stop" : "ZONK!";
   // He stands beside ZONK! while a project is open. The welcome has its own runner.
   at("runner").classList.toggle("is-shown", open !== null);
   at("runner").classList.toggle("is-moving", !starting && doing === "running");
-  run.title = !starting && doing ? "Start again with your newest blocks" : "";
   const state = starting ? "starting" : doing ?? "";
   const tag = at("running");
   tag.dataset.state = state;
@@ -173,6 +182,7 @@ async function openProject(id, takeOver = false) {
   live.watch(id);
   consolePanel.watch(id);
   debuggerPanel.watch(id);
+  side.restore();
 }
 
 function explainElsewhere() {
@@ -207,6 +217,7 @@ function leave(words) {
   live.watch(null);
   consolePanel.watch(null);
   debuggerPanel.watch(null);
+  side.close("debugger");
   blocks.load({}).then(() => blocks.setReadOnly(true));
   choose();
 }
@@ -337,14 +348,14 @@ function show(now) {
     state = current.live.phase === "keeping_on" ? "Keeping things on" : "Running";
     if (current.live.inside?.paused) state = "Paused";
   } else if (current.live) {
-    state = current.live.phase === "stopped" ? "Stopped." : "Finished.";
+    state = current.live.ended ?? (current.live.phase === "stopped" ? "Stopped." : "Finished.");
   }
   doing = running ? (current.live.inside?.paused ? "paused" : current.live.phase) : null;
   showRunning();
   if (starting) state = "Starting";
   at("state").textContent = state;
   if (!starting && running && (current.ran_revision !== current.revision || saver?.waiting)) {
-    at("state").textContent = "The Pi is running an earlier version. Press ZONK! to update it.";
+    at("state").textContent = "The Pi is running an earlier version. Press Stop, then ZONK!, to run your newest blocks.";
   }
   blocks.showBusy(current.live?.blocks ?? []);
   showReadings(current.live?.readings ?? []);
@@ -463,13 +474,17 @@ async function start() {
     return;
   }
   // Blockly measures words once, so the fonts have to be there first.
-  const [list, { Blocks }] = await Promise.all([
+  const [list, { Blocks, drawSample }] = await Promise.all([
     get("/api/blocks"),
     import("./workspace.js"),
     document.fonts.load("600 14px Rubik"),
   ]);
   blocks = new Blocks(at("blocks"), list, {
-    changed: (workspace) => saver?.changed(workspace),
+    changed: (workspace) => {
+      saver?.changed(workspace);
+      // Changed blocks stop a run on the Pi, so they go at once, not a moment later.
+      if (starting || doing !== null) saver?.flush().catch(() => {});
+    },
     openTune: (field, id) => openTune(field, id),
     refused: (words) => notice("refused", words),
   });
@@ -493,14 +508,14 @@ async function start() {
   at("projects").addEventListener("click", choose);
   at("undo").addEventListener("click", () => blocks.undo());
   at("redo").addEventListener("click", () => blocks.redo());
-  at("run").addEventListener("click", once(run));
-  at("stop").addEventListener("click", once(() => post(`/api/runs/${seen.project.live.run}/stop`)));
+  at("run").addEventListener("click", once(() => (canStop() ? post(`/api/runs/${seen.project.live.run}/stop`) : run())));
   at("start-with-pi").addEventListener("click", once(switchStart));
   at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
-  consolePanel = new ConsolePanel(at("console"));
+  consolePanel = new ConsolePanel();
   document.querySelector(".middle").append(consolePanel.element);
-  debuggerPanel = new DebuggerPanel(at("debugger"), blocks, {
+  debuggerPanel = new DebuggerPanel(blocks, {
+    opened: () => side.show("debugger"),
     fail: (error) => showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page.")),
     beforeStart: async () => {
       hide("problem");
@@ -508,7 +523,23 @@ async function start() {
       await saveAll();
     },
   });
-  document.querySelector(".building").append(debuggerPanel.element);
+  side = new Side(document.querySelector(".building"));
+  side.add(debuggerPanel.frame, { id: "debugger", needsProject: true });
+  const pointer = new Pointer();
+  // The lessons in a tab of their own ring parts here.
+  new BroadcastChannel(LESSON_CHANNEL).addEventListener("message", ({ data }) => {
+    if (typeof data?.show === "string") pointer.show(data.show);
+    else pointer.hide();
+  });
+  const lessons = new LessonsPanel({
+    draw: drawSample,
+    pointer,
+    popOut: (slug) => {
+      window.open(lessonsAddress(slug), "zonk-lessons");
+      side.show(null);
+    },
+  });
+  side.add(lessons.frame, { id: "lessons" });
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();
     if (await chooseCheckpoint(open.id, open.canChange)) await openProject(open.id);

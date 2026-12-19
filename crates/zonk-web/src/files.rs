@@ -30,6 +30,7 @@ macro_rules! files {
 const FILES: &[File] = files! {
     "/", HTML, "web/editor/index.html";
     "/status", HTML, "web/editor/status.html";
+    "/lessons", HTML, "web/editor/lessons.html";
     "/editor/editor.css", CSS, "web/editor/editor.css";
     "/editor/api.js", SCRIPT, "web/editor/api.js";
     "/editor/blockly-core.js", SCRIPT, "web/editor/blockly-core.js";
@@ -48,6 +49,10 @@ const FILES: &[File] = files! {
     "/editor/log.js", SCRIPT, "web/editor/log.js";
     "/editor/console.js", SCRIPT, "web/editor/console.js";
     "/editor/debugger.js", SCRIPT, "web/editor/debugger.js";
+    "/editor/side.js", SCRIPT, "web/editor/side.js";
+    "/editor/lessons.js", SCRIPT, "web/editor/lessons.js";
+    "/editor/lessons-page.js", SCRIPT, "web/editor/lessons-page.js";
+    "/editor/pointer.js", SCRIPT, "web/editor/pointer.js";
     "/editor/functions.js", SCRIPT, "web/editor/functions.js";
     "/editor/workspace.js", SCRIPT, "web/editor/workspace.js";
     "/brand/tokens.css", CSS, "brand/tokens.css";

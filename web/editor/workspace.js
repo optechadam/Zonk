@@ -159,6 +159,8 @@ const canPauseAt = (block) => Boolean(block) && !block.isInFlyout && !block.isSh
 
 const tunes = new WeakMap();
 const tunesIn = (workspace) => tunes.get(workspace?.targetWorkspace ?? workspace) ?? [];
+// Samples in the lessons name tunes too, without an editor to open them.
+useTunes(tunesIn, () => {});
 
 /** Saves a project's tunes along with its blocks. They load first, because blocks name them. */
 Blockly.serialization.registry.register("zonk_tunes", {
@@ -335,15 +337,18 @@ export class Blocks {
     const drawer = toolbox.getToolboxItems().find((item) => item.getName?.() === "Functions");
     if (toolbox.getSelectedItem() !== drawer) toolbox.setSelectedItem(drawer);
     const view = this.#workspace.getMetricsManager().getViewMetrics(true);
+    // The caller groups this with making the function, so one Undo takes both away.
+    const state = { type: DEFINE, fields: { FUNCTION: found.id }, x: view.left, y: view.top };
+    const block = Blockly.serialization.blocks.append(state, this.#workspace, { recordUndo: true });
+    // The drawer no longer offers the function block, which is in the project now, so it may be
+    // narrower. Only then is it measured.
+    toolbox.refreshSelection();
     // A drawer that closes by itself lies over the left of the blocks, so the block goes beside it.
     const flyout = toolbox.getFlyout();
     const covered = flyout.isVisible() && flyout.autoClose ? flyout.getWidth() / this.#workspace.scale : 0;
-    const spot = this.#freeSpot({ x: view.left + covered + 40, y: view.top + 40 });
-    const state = { type: DEFINE, fields: { FUNCTION: found.id }, ...spot };
-    const block = Blockly.serialization.blocks.append(state, this.#workspace, { recordUndo: true });
+    const spot = this.#freeSpot({ x: view.left + covered + 40, y: view.top + 40 }, block);
+    block.moveTo(new Blockly.utils.Coordinate(spot.x, spot.y));
     Blockly.common.setSelected(block);
-    // It no longer offers the function block, which is in the project now.
-    toolbox.refreshSelection();
   }
 
   /** `changed(ids)` is called when a breakpoint is added or removed here. */
@@ -751,13 +756,14 @@ export class Blocks {
   }
 
   /** A place in view where no other stack starts. */
-  #freeSpot({ x = 0, y = 0 }) {
+  #freeSpot({ x = 0, y = 0 }, leaving = null) {
     const view = this.#workspace.getMetricsManager().getViewMetrics(true);
     const inView = (across, down) =>
       across >= view.left && across < view.left + view.width - 80 &&
       down >= view.top && down < view.top + view.height - 80;
     if (!inView(x, y)) [x, y] = [view.left + 40, view.top + 40];
-    const tops = this.#workspace.getTopBlocks(false).map((block) => block.getRelativeToSurfaceXY());
+    const others = this.#workspace.getTopBlocks(false).filter((block) => block !== leaving);
+    const tops = others.map((block) => block.getRelativeToSurfaceXY());
     while (tops.some((top) => Math.abs(top.x - x) < 20 && Math.abs(top.y - y) < 20)) {
       x += 40;
       y += 40;
@@ -781,3 +787,57 @@ function useOwnDialogs() {
     askFor(words, { value }).then(done);
   });
 }
+
+/** How big blocks are in a lesson, where the editor's are 1. */
+const SAMPLE_SCALE = 0.75;
+/** Room around a sample's blocks, in pixels. */
+const SAMPLE_EDGE = 8;
+
+/** Gets this Pi's blocks ready on a page without the editor, such as the lessons page. */
+export function defineAlone({ blocks }) {
+  defineBlocks(blocks);
+  injectZonkBlockText();
+}
+
+/**
+ * Draws a sample in a lesson as blocks, sized to fit them. They can't be moved or reached: the
+ * page reads the sample's text to screen readers instead. Returns what puts the blocks away.
+ */
+export async function drawSample(element, project) {
+  // Blockly makes each new area the main one, which the editor's keys act on, so it goes back.
+  const main = Blockly.getMainWorkspace();
+  const workspace = Blockly.inject(element, {
+    theme: dark.matches ? zonkDark : zonkLight,
+    renderer: "zonk",
+    plugins: { connectionChecker: "zonk" },
+    media: "/blockly/media/",
+    sounds: false,
+    move: { scrollbars: false, drag: false, wheel: false },
+    zoom: { controls: false, wheel: false, pinch: false, startScale: SAMPLE_SCALE },
+  });
+  if (main && main !== workspace) Blockly.common.setMainWorkspace(main);
+  const follow = () => workspace.setTheme(dark.matches ? zonkDark : zonkLight);
+  dark.addEventListener("change", follow);
+  const putAway = () => {
+    dark.removeEventListener("change", follow);
+    workspace.dispose();
+  };
+  try {
+    Blockly.serialization.workspaces.load(project, workspace);
+    // One stack under the other. Only blocks that can move are moved, so this comes first.
+    workspace.cleanUp();
+    workspace.setIsReadOnly(true);
+    await Blockly.renderManagement.finishQueuedRenders();
+    const box = workspace.getBlocksBoundingBox();
+    const { scale } = workspace;
+    element.style.width = `${Math.ceil((box.right - box.left) * scale + 2 * SAMPLE_EDGE)}px`;
+    element.style.height = `${Math.ceil((box.bottom - box.top) * scale + 2 * SAMPLE_EDGE)}px`;
+    Blockly.svgResize(workspace);
+    workspace.translate(SAMPLE_EDGE - box.left * scale, SAMPLE_EDGE - box.top * scale);
+  } catch (error) {
+    putAway();
+    throw error;
+  }
+  return putAway;
+}
+

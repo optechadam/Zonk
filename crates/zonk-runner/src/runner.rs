@@ -89,6 +89,19 @@ struct Active {
     live: Live,
     /// When its thread last showed something.
     heard: Instant,
+    /// What it runs, to know whether changed blocks would do something else.
+    program: Program,
+}
+
+/// What a change to a project's blocks did to its run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edited {
+    /// The project wasn't running.
+    NotRunning,
+    /// The blocks still do what is running, such as when a stack was only moved.
+    Same,
+    /// The blocks do something else now, so the run was asked to stop.
+    Stopped,
 }
 
 impl Runner {
@@ -153,6 +166,7 @@ impl Runner {
                     ask,
                     live: Live::new(id),
                     heard: Instant::now(),
+                    program: program.clone(),
                 },
             );
             id
@@ -252,6 +266,26 @@ impl Runner {
             // Nobody listening means it is ending already.
             active.ask.send(ask).unwrap_or_default();
         }
+    }
+
+    /// Stops a project's run if its blocks no longer do what it runs. Blocks that can't run at all
+    /// stop it too. Moving a stack, or anything else that changes nothing that runs, leaves it.
+    #[must_use]
+    pub fn stop_if_changed(&self, project: &str, workspace: &str) -> Edited {
+        let now = Program::read(workspace, &self.catalog).ok();
+        let state = self.shared.state();
+        let mut runs = state.runs.values();
+        let Some(active) = runs.find(|active| active.project == project) else {
+            return Edited::NotRunning;
+        };
+        if now.as_ref() == Some(&active.program) {
+            return Edited::Same;
+        }
+        active
+            .ask
+            .send(Ask::Stop(StoppedBy::Changed))
+            .unwrap_or_default();
+        Edited::Stopped
     }
 
     /// Asks every project to stop.

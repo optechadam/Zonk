@@ -4,7 +4,7 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors, for students aged 10 to 12. Students build programs in a web browser, and the programs run on a Raspberry Pi. You don't need to know how to code to teach with it.
 
-Students have their own [user guide](user-guide.md), written for them to read by themselves.
+Students have their own [user guide](user-guide.md), written for them to read by themselves. It's in Zonk too: **Lessons**, at the right edge of the editor, shows it one section at a time, and works without the internet.
 
 ## What you need
 
@@ -69,6 +69,8 @@ Zonk works like Scratch wherever it can. There are no sprites or stage; the part
 | Dividing by zero stops that stack with a message | The answer is "Infinity" |
 | Only stacks with an event block on top can run | Clicking any block runs it |
 | A project keeps running after the page is closed | Closing the page stops it |
+| Changing what the blocks of a running project do stops it. ZONK! runs the new ones | Changes take effect while it runs |
+| ZONK! turns into Stop while the project runs | The green flag and the stop sign are both always there |
 | "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
 | Every value has a type: number, string or boolean | Values change type without a word |
 | Strings are compared exactly, so capitals count | Comparing ignores capitals |
@@ -132,7 +134,7 @@ Some things that can surprise students:
 - **One stack stopped but the others are still going.** That's on purpose. The block with the problem is marked.
 - **A sensor's stack started again by itself.** When a sensor that was unplugged answers again, its stack restarts from the top.
 - **A light stayed on after the blocks finished.** It stays on until they press Stop.
-- **The project is still running after they closed the page.** Opening the page again shows it, with a Stop button.
+- **The project is still running after they closed the page.** Opening the page again shows it, with ZONK! turned into Stop.
 - **A project won't start because another one has the sensor.** Two projects can't share a part. Zonk names the one that has it.
 
 ## Saved work

@@ -1,7 +1,9 @@
 // The run console, pinned under the blocks. It shows what the project prints while it runs, and
-// stays open while you work. Nothing in it is saved: that is what the log is for.
+// stays open while you work. Closed, it is a bar with its title, which opens it again. Nothing in
+// it is saved: that is what the log is for.
 
 import { make } from "./page.js";
+import { sign } from "./side.js";
 
 const SIZE = "zonk-console-size";
 const OPEN = "zonk-console-open";
@@ -14,6 +16,9 @@ const MOST_LINES = 1000;
 /** Within this much of the end, the list counts as following the newest line. */
 const NEAR_END = 8;
 const EMPTY = "Nothing printed yet. Use a print block, then press ZONK!";
+/** The sign on its title: it points the way the console goes. */
+const TO_OPEN = "M5 15l7-7 7 7";
+const TO_CLOSE = "M5 9l7 7 7-7";
 
 export class ConsolePanel {
   #panel;
@@ -23,9 +28,16 @@ export class ConsolePanel {
   #run = null;
   #printed = 0;
 
-  /** `toggle` is the button that opens and closes it. It is the only one, so the console keeps its room for lines. */
-  constructor(toggle) {
-    this.#toggle = toggle;
+  /** It is shown only while a project is open, and starts closed. */
+  constructor() {
+    this.#toggle = make("button", {
+      type: "button",
+      id: "console",
+      class: "console-toggle",
+      "aria-expanded": "false",
+      "aria-controls": "console-lines",
+      onclick: () => this.show(!this.isOpen),
+    }, sign(TO_OPEN), "Console");
     this.#edge = make("div", {
       id: "console-edge",
       role: "separator",
@@ -36,18 +48,18 @@ export class ConsolePanel {
       onkeydown: (event) => this.#key(event),
       onpointerdown: (event) => this.#grab(event),
     });
-    this.#list = make("ol", { class: "console", role: "log" });
-    this.#panel = make("section", { id: "console-panel", "aria-labelledby": "console-title", hidden: "" },
-      // The strip lies under the title, so the title takes no room of its own and grabbing it works too.
+    this.#list = make("ol", { id: "console-lines", class: "console", role: "log" });
+    this.#panel = make("section", { id: "console-panel", class: "is-closed", "aria-labelledby": "console-title", hidden: "" },
+      // The strip lies under the title, so the title row takes no room of its own, and grabbing
+      // the row beside the title works too.
       make("div", { class: "row console-head" },
         this.#edge,
-        make("h2", { id: "console-title" }, "Console"),
+        make("h2", { id: "console-title" }, this.#toggle),
         make("p", {}, "What your project prints while it runs. It isn't saved.")),
       this.#list);
-    toggle.setAttribute("aria-expanded", "false");
-    toggle.setAttribute("aria-controls", "console-panel");
-    toggle.addEventListener("click", () => this.show(this.#panel.hidden));
-    addEventListener("resize", () => this.#resize(this.#size()));
+    addEventListener("resize", () => {
+      if (this.isOpen) this.#resize(this.#size());
+    });
     this.#clear();
   }
 
@@ -55,12 +67,17 @@ export class ConsolePanel {
     return this.#panel;
   }
 
-  /** Starts again for another project, or for none. */
+  get isOpen() {
+    return !this.#panel.classList.contains("is-closed");
+  }
+
+  /** Starts again for another project, or for none. It is there only with a project. */
   watch(id) {
     this.#run = null;
     this.#printed = 0;
     this.#clear();
-    if (id && localStorage.getItem(OPEN) === "true") this.show(true);
+    this.#panel.hidden = !id;
+    if (id && localStorage.getItem(OPEN) === "true") this.#open();
     else this.#close();
   }
 
@@ -86,7 +103,7 @@ export class ConsolePanel {
     const fresh = Math.min(live.printed - this.#printed, live.console.length);
     this.#printed = live.printed;
     if (fresh <= 0) return;
-    if (this.#panel.hidden && localStorage.getItem(OPEN) === null) this.#open();
+    if (!this.isOpen && localStorage.getItem(OPEN) === null) this.#open();
     const list = this.#list;
     const following = list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_END;
     if (list.querySelector(".is-empty")) list.replaceChildren();
@@ -101,15 +118,19 @@ export class ConsolePanel {
   }
 
   #open() {
-    this.#panel.hidden = false;
+    this.#panel.classList.remove("is-closed");
     this.#toggle.setAttribute("aria-expanded", "true");
+    this.#toggle.querySelector("path").setAttribute("d", TO_CLOSE);
     this.#resize(this.#size());
     this.#list.scrollTop = this.#list.scrollHeight;
   }
 
+  /** Closed, only its title row is left, as a bar under the blocks. */
   #close() {
-    this.#panel.hidden = true;
+    this.#panel.classList.add("is-closed");
+    this.#panel.style.height = "";
     this.#toggle.setAttribute("aria-expanded", "false");
+    this.#toggle.querySelector("path").setAttribute("d", TO_OPEN);
   }
 
   /** The size it was given in this browser. On a short screen it starts smaller. */

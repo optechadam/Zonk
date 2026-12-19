@@ -19,7 +19,7 @@ Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You 
 2. **Turn on the Pi.**
 3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
 4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
-5. **Press Pick a project**, then **New project**, and give it a name.
+5. Press **Pick a project**, then **New project**, and give it a name.
 
 You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.
 
@@ -35,9 +35,9 @@ when button [D16] pressed
 
 Press **ZONK!**, then press the button on `D16`. You should hear two notes.
 
-ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, the tag beside ZONK! says **Running**, and Rev runs on the spot, swinging his arms. Pressing ZONK! again starts your newest blocks. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
+ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
 
-Press **Stop** when you're done. Stop turns off your lights and sounds too.
+Press **Stop** when you're done. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
 
 **Try this:** change the notes, or add a third one.
 
@@ -65,7 +65,7 @@ This alarm beeps when something gets close:
 ```text
 when started
   forever
-    if distance [D22] in [cm] < [20]
+    if distance [D22] in [cm] < [20] then
       play note [A5] for [0.1] seconds on [D5]
     wait [0.1] seconds
 ```
@@ -124,7 +124,7 @@ The temperature and humidity sensor measures once every two seconds, so give it 
 ```text
 when started
   forever
-    if temperature [D5] in [°C] > [25]
+    if temperature [D5] in [°C] > [25] then
       turn relay [D26] [on]
     else
       turn relay [D26] [off]
@@ -248,7 +248,7 @@ Two blocks at the top of the Variables drawer show what your project is doing. B
 
 Print what someone using your project should see, such as a score. Log what you'd want to know later if something went wrong. Real programmers do the same: Python has `print` for one and `logging` for the other.
 
-The console opens under your blocks the first time your project prints, and stays open while you work. Press **Console** at the bottom to open or close it, and drag its top edge to make it bigger or smaller.
+The console is a bar under your blocks. It opens the first time your project prints, and stays open while you work. Press its title, **Console**, to open or close it, and drag its top edge to make it bigger or smaller.
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
 
@@ -276,6 +276,7 @@ A function can use other functions, and even itself. If functions go more than 1
 
 - **Keep the drawer open:** turn on **Keep open**, below the list of block drawers. The drawer then stays there while you build. Turn it off to get more room.
 - **Move around your blocks:** turn the mouse wheel to go up and down, and hold Shift while you turn it to go left and right. You can also drag the empty space behind your blocks.
+- **Read the lessons:** press **Lessons** at the right edge of the page. Each lesson is one part of this guide, and shows its blocks just as they look in your drawers. You can't drag them out, so build them yourself. A word with a dotted line under it is a part of Zonk: press it, and a ring goes around that part on the page. Steps with numbers have **Show me step by step**, which goes through them one at a time with **Back** and **Next** and rings the part each step needs. The lessons and the debugger share that space, so opening one closes the other. The button with an arrow coming out of a box opens the lessons in a tab of their own, which you can put beside your blocks.
 - **Make blocks bigger or smaller:** press **+** or **−** at the bottom right, or hold Ctrl and turn the mouse wheel over your blocks. On a Mac, hold Cmd, or pinch on the trackpad. The blocks grow around the pointer, and the rest of the page stays the same size. Zonk remembers the size you pick.
 
 ## Your work is saved for you
@@ -302,7 +303,7 @@ If the page can't reach the Pi, keep building. Your blocks are safe on your comp
 
 Your project runs on the Pi, not on the web page. If you close the page, your project keeps going. Open the page again to see it or stop it.
 
-If you change blocks while your project runs, the Pi keeps running the old ones. Press ZONK! again to use the new ones.
+If you change what your blocks do while your project runs, it stops at once, and the line at the bottom of the page says **Stopped, because the blocks changed.** That way the Pi never runs blocks you can't see any more. Press ZONK! to run your new blocks. Moving a stack to another spot doesn't stop anything, because it still does the same.
 
 To make a project start by itself, turn on **Run when the Pi turns on** at the bottom of the page. After that, you don't even need a computer.
 
@@ -334,16 +335,16 @@ Zonk marks the block that had the problem and tells you what happened. Press **S
 
 If nothing happens at all:
 
-1. Did you press ZONK!?
+1. Did you press **ZONK!**?
 2. Does your stack have an event block on top?
 3. Does the socket on your block match the socket your part is plugged into?
-4. What does the log say?
+4. What does your project's **Log** say?
 
-Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day.
+Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day. The [debugger](#find-bugs-with-the-debugger) helps you do it.
 
 ## Find bugs with the debugger
 
-The debugger lets you watch your project one block at a time. Press **Debugger** at the bottom to open it on the right of your blocks.
+The debugger lets you watch your project one block at a time. Press **Debugger** at the right edge of the page to open it beside your blocks, and press it again to close it.
 
 - **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
 - **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
@@ -364,7 +365,7 @@ The debugger also shows:
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
 
-Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. The arrow button beside the title shrinks the debugger to a thin strip so your blocks get the room, and opens it out again. When your project reaches a breakpoint, the debugger opens out by itself.
+Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. When your project reaches a breakpoint, the debugger opens by itself, even if it was closed.
 
 Zonk remembers your breakpoints, slow motion and the debugger's size on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
 

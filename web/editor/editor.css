@@ -36,8 +36,12 @@ a.z-btn{text-decoration:none}
 #blocks.is-loading .blocklyBlockCanvas{display:none}
 #notices{display:grid;gap:var(--space-2);max-height:45vh;overflow:auto}
 #notices:not(:empty){padding:var(--space-2) var(--space-3)}
-/* With no project open there are no blocks to see, so this covers the block area. */
-#notices:has(.welcome){position:absolute;inset:0;z-index:80;max-height:none;align-content:start;background:var(--surface)}
+/* With no project open there are no blocks to see, so this takes the blocks' place. The strip and
+   its panels stay beside it, so the lessons can open before a project does. */
+.middle:has(>#notices .welcome){flex-direction:row}
+#notices:has(.welcome){flex:1;min-width:0;max-height:none;align-content:start;background:var(--surface)}
+.middle:has(>#notices .welcome)>.building{flex:none}
+.middle:has(>#notices .welcome) #blocks,.middle:has(>#notices .welcome) #keep-open{display:none}
 #notices .z-msg{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-2) var(--space-3);border:2px solid var(--line)}
 #notices .z-msg p{margin:0;font-weight:600}
 #notices .is-error{border-color:var(--error)}
@@ -102,21 +106,70 @@ small{font-size:15px;color:var(--ink-muted)}
 .log span{flex:1}
 .log time{min-width:5.5em;text-align:right;font-family:var(--font-code)}
 .log .is-problem span,.log .is-not_safe span{color:var(--error);font-weight:600}
-/* The debugger, on the right of the blocks as the drawer is on the left. */
-/* It can be made wider by its title strip, minimized to a strip, and its body scrolls. */
-#debugger-panel{flex:none;display:flex;flex-direction:column;min-height:0;width:340px;border-left:2px solid var(--line);background:var(--surface)}
-#debugger-panel[hidden]{display:none}
-.debug-head{flex:none;position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:64px;padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4)}
-.debug-head h2,.debug-head button{position:relative}
-.debug-head h2{margin:0;pointer-events:none;user-select:none}
-#debugger-edge{position:absolute;inset:0;cursor:ew-resize;touch-action:none}
-#debugger-edge::after{content:"";position:absolute;left:6px;top:calc(50% - 16px);width:5px;height:32px;border-radius:3px;background:var(--line)}
-#debugger-edge:focus-visible{outline-offset:-3px}
-.debug-body{flex:1;min-height:0;overflow-y:auto;padding:0 var(--space-3) var(--space-3)}
-#debugger-panel.is-small{width:auto!important}
-#debugger-panel.is-small .debug-body,#debugger-panel.is-small #debugger-edge{display:none}
-#debugger-panel.is-small .debug-head{flex-direction:column-reverse;justify-content:flex-end;padding:var(--space-1)}
-#debugger-panel.is-small h2{writing-mode:vertical-rl;transform:rotate(180deg)}
+/* The right of the blocks: a strip of sideways buttons, and the one panel they open beside it,
+   as the drawers are on the left. A panel is made wider by its title strip, and its body scrolls. */
+#side-strip{flex:none;display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-2) var(--space-1);border-left:2px solid var(--line);background:var(--surface)}
+.side-button{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);min-width:44px;padding:var(--space-3) var(--space-1);border:2px solid var(--line);border-radius:var(--radius-pill);background:var(--surface-tint);color:var(--ink);font:600 16px/1 var(--font-display);cursor:pointer}
+.side-button svg{flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.side-button span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}
+.side-button:hover{border-color:var(--ink)}
+.side-button[aria-expanded="true"]{border-color:var(--ink);background:var(--surface)}
+.side-button:disabled{cursor:not-allowed;opacity:.5}
+.side-panel{flex:none;display:flex;flex-direction:column;min-height:0;width:340px;border-left:2px solid var(--line);background:var(--surface)}
+.side-panel[hidden]{display:none}
+.side-head{flex:none;position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:64px;padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4)}
+.side-head h2,.side-head button{position:relative}
+.side-head h2{margin:0;pointer-events:none;user-select:none}
+.side-edge{position:absolute;inset:0;cursor:ew-resize;touch-action:none}
+.side-edge::after{content:"";position:absolute;left:6px;top:calc(50% - 16px);width:5px;height:32px;border-radius:3px;background:var(--line)}
+.side-edge:focus-visible{outline-offset:-3px}
+.side-body{flex:1;min-height:0;overflow-y:auto;padding:0 var(--space-3) var(--space-3)}
+/* The lessons: the user guide, one section at a time. */
+.lesson-text{line-height:1.5;overflow-wrap:anywhere}
+.lesson-text p,.lesson-text ul,.lesson-text ol,.lesson-text table,.lesson-text pre{margin:0 0 var(--space-3)}
+.lesson-text h3{font:700 19px/1.3 var(--font-display);margin:var(--space-4) 0 var(--space-2)}
+.lesson-text li{margin-bottom:var(--space-1)}
+.lesson-text blockquote{margin:0 0 var(--space-3);padding:var(--space-2) var(--space-3);border-left:5px solid var(--line);border-radius:var(--radius-block);background:var(--surface-tint)}
+.lesson-text blockquote p{margin:0}
+.lesson-text code{font-size:.92em;padding:0 3px;border-radius:4px;background:var(--surface-tint)}
+.lesson-text pre{overflow-x:auto;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block)}
+.lesson-text pre code{padding:0;background:none}
+/* A sample drawn as blocks. Wide ones scroll sideways, and the text stays for screen readers. */
+.lesson-text .lesson-blocks{margin:0 0 var(--space-3);overflow-x:auto}
+.lesson-blocks.is-drawn{border:2px solid var(--line);border-radius:var(--radius-block)}
+.lesson-blocks-drawn{pointer-events:none}
+.lesson-blocks-drawn .blocklyMainBackground{fill:none;stroke:none}
+/* A part of the editor that the lesson names. It is tall enough to tap without spreading the lines. */
+.lesson-part{display:inline-block;min-width:44px;margin:-10px 0;padding:10px 2px;border:0;background:none;color:inherit;font:inherit;line-height:inherit;text-align:center;text-decoration:underline dotted 2px;text-underline-offset:4px;cursor:pointer}
+.lesson-part:hover{text-decoration-style:solid}
+.lesson-said:not(.z-unseen){margin:var(--space-2) 0;color:var(--ink-muted)}
+/* A numbered list gone through one step at a time. The step on now has a bar, and says so. */
+.lesson-steps-start{margin:0 0 var(--space-2)}
+.lesson-text ol.is-stepping>li{cursor:pointer;color:var(--ink-muted)}
+.lesson-text ol.is-stepping>li.is-current{color:var(--ink);margin-left:calc(-5px - var(--space-2));padding:var(--space-1) var(--space-2);border-left:5px solid var(--ink);border-radius:var(--radius-block);background:var(--surface-tint)}
+.lesson-steps{display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);margin:0 0 var(--space-3)}
+.lesson-steps[hidden]{display:none}
+.lesson-steps-count{font-weight:600}
+/* The ring around a part a lesson names: ink, with a gap so it shows on any color. */
+.pointer-ring{position:fixed;z-index:900;box-sizing:border-box;pointer-events:none;border:4px solid var(--ink);outline:3px solid var(--surface);border-radius:var(--radius-block);animation:pointer-in .15s ease-out}
+@keyframes pointer-in{from{opacity:0;transform:scale(1.25)}}
+@media (prefers-reduced-motion:reduce){.pointer-ring{animation:none}}
+.lesson-text table{display:block;overflow-x:auto;border-collapse:collapse}
+.lesson-text th,.lesson-text td{padding:var(--space-1) var(--space-2);border:1px solid var(--line);text-align:left;vertical-align:top}
+.lesson-text th{background:var(--surface-tint)}
+.lesson-list{list-style:none;margin:0 0 var(--space-4);padding:0;display:grid;gap:var(--space-2);counter-reset:lesson}
+.lesson-list li{counter-increment:lesson}
+.lesson-pick{width:100%;border-radius:var(--radius-block);padding:var(--space-2) var(--space-3);justify-content:flex-start;text-align:left;border:2px solid var(--line);background:var(--surface-tint)}
+.lesson-pick::before{content:counter(lesson) ".";min-width:1.6em;font-family:var(--font-code);font-weight:400}
+.lesson-pick:hover{border-color:var(--ink)}
+.lesson-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);margin-bottom:var(--space-3)}
+.lesson-count{color:var(--ink-muted)}
+.lesson-title:focus{outline:none}
+.lesson-turn{display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-4);padding-top:var(--space-3);border-top:2px solid var(--line)}
+.lesson-turn .z-btn{justify-content:flex-start;text-align:left;border-radius:var(--radius-block);padding:var(--space-2) var(--space-3)}
+.lesson-footer{margin-top:var(--space-4);color:var(--ink-muted)}
+.lessons-heading{margin:0 0 0 var(--space-3);font-size:24px}
+.lesson-page{max-width:46em;margin:0 auto;padding:var(--space-4) var(--space-3)}
 #debugger-panel h3{margin-bottom:var(--space-2)}
 .debug-state{margin:0 0 var(--space-2);font-weight:600;overflow-wrap:anywhere}
 .debug-variables{margin:0;display:grid;gap:var(--space-1)}
@@ -145,14 +198,22 @@ small{font-size:15px;color:var(--ink-muted)}
 .slow-motion{display:grid;gap:var(--space-1);margin:var(--space-3) 0 0}
 .slow-motion label{font-weight:600}
 .slow-motion input{width:100%;min-height:44px;padding:0;border:0;background:transparent;accent-color:var(--ink)}
-/* The run console under the blocks. Its top edge is a strip that is easy to grab. */
+/* The run console under the blocks. Its top edge is a strip that is easy to grab. Closed, it is a
+   bar with its title, which opens it. */
 #console-panel{flex:none;display:flex;flex-direction:column;min-height:0;border-top:2px solid var(--line);background:var(--surface);padding:0 var(--space-3) var(--space-2)}
 #console-panel[hidden]{display:none}
+#console-panel.is-closed{padding-bottom:0}
+#console-panel.is-closed .console,#console-panel.is-closed #console-edge{display:none}
 #console-edge{position:absolute;inset:0 calc(-1 * var(--space-3));cursor:ns-resize;touch-action:none}
 #console-edge::after{content:"";position:absolute;top:5px;left:calc(50% - 32px);width:64px;height:5px;border-radius:3px;background:var(--line)}
 #console-edge:focus-visible{outline-offset:-3px}
-.console-head{flex:none;position:relative;min-height:48px;padding-top:6px}
-.console-head h2,.console-head p{position:relative;margin:0;pointer-events:none;user-select:none}
+.console-head{flex:none;position:relative;min-height:48px;padding-top:6px;flex-wrap:nowrap}
+#console-panel.is-closed .console-head{padding-top:0}
+.console-head h2,.console-head p{position:relative;margin:0}
+.console-head p{pointer-events:none;user-select:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-muted)}
+.console-toggle{display:inline-flex;align-items:center;gap:var(--space-2);min-height:44px;margin-left:calc(-1 * var(--space-2));padding:0 var(--space-2);border:2px solid transparent;border-radius:var(--radius-block);background:none;color:var(--ink);font:inherit;cursor:pointer}
+.console-toggle:hover{border-color:var(--line)}
+.console-toggle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .console{flex:1;min-height:0;overflow:auto;list-style:none;margin:var(--space-2) 0 0;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block);font-family:var(--font-code);white-space:pre-wrap;overflow-wrap:anywhere}
 .console .is-empty{font-family:var(--font-body);color:var(--ink-muted)}
 .status h2{margin-top:var(--space-4)}
@@ -191,7 +252,7 @@ small{font-size:15px;color:var(--ink-muted)}
 .zonk-part{fill:var(--on-deep)}
 .zonk-part.is-bright{fill:var(--on-bright)}
 .zonk-part mask{mask-type:alpha}
-#blocks .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
+:is(#blocks,.lesson-blocks-drawn) .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}
 .is-bright .blocklyToolboxSelected .blocklyToolboxCategoryLabel,.is-bright.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-bright)!important}
@@ -246,17 +307,19 @@ small{font-size:15px;color:var(--ink-muted)}
 .grid-cursor{width:44px;height:44px;border:3px solid var(--focus);pointer-events:none;display:none}
 .grid-surface:focus-visible .grid-cursor{display:block}
 @media (prefers-reduced-motion:reduce){.grid-scroller{scroll-behavior:auto}}
-/* ZONK! shows that it was pressed, and that the project runs. Never by color alone: a shape,
-   a word and a ring go with it. */
-/* One width for every state, the widest, so the buttons beside it never jump. */
+/* ZONK! shows that it was pressed, and while the project runs it is Stop. Never by color alone: a
+   shape and a word go with it. */
+/* One width for every state, the widest, so what is beside it never jumps. */
 #run{min-width:151px;justify-content:center}
-/* Stop, ZONK! and what shows beside them stay together on one line, even when the top bar wraps. */
+/* While a project runs, ZONK! is Stop, in Stop's own look: a square and the word. */
+#run.is-stop{background:var(--ink);color:var(--surface);font-style:normal;font-size:18px;font-weight:700}
+/* ZONK! and what shows beside it stay together on one line, even when the top bar wraps. */
 .go{display:flex;align-items:center;gap:var(--space-2);flex-wrap:nowrap;margin-left:auto}
 #run svg[data-icon]{display:none}
-#run:not(.is-starting) svg[data-icon=run],#run.is-starting svg[data-icon=bang]{display:block}
+#run:not(.is-starting,.is-stop) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-stop svg[data-icon=stop]{display:block}
 /* Rev, the brand's runner, stands beside ZONK! while a project is open, and runs on the spot
    while blocks run: two frames of legs and arms, switched at once. His place is kept on the
-   welcome page, which has its own runner, so ZONK! and Stop never move. */
+   welcome page, which has its own runner, so ZONK! never moves. */
 #runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0}
 #runner:not(.is-shown){visibility:hidden}
 #runner svg{width:62px;height:55px}
@@ -266,7 +329,6 @@ small{font-size:15px;color:var(--ink-muted)}
 @keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
 #run svg[data-icon=bang]{width:10px;height:20px}
 #run.is-starting{transform:translateY(2px);border-color:var(--night)}
-#run.is-running{border-color:var(--night)}
 #running{display:inline-flex;align-items:center;gap:var(--space-1);min-height:40px;box-sizing:border-box;padding:0 var(--space-3) 0 var(--space-2);border:3px solid var(--night);border-radius:var(--radius-pill);color:var(--night);font:700 16px/1.2 var(--font-display)}
 #running[data-state=""]{visibility:hidden}
 /* Every state's words sit in one place and only one shows, so the tag is always as wide as the

@@ -13,7 +13,7 @@ use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{
-    EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
+    Edited, EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
 };
 use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
 
@@ -21,6 +21,7 @@ use crate::{
     answer::Failure,
     blocks::editor_blocks,
     class_code::{Access, ClassCode, read_secret},
+    lessons::lessons_json,
 };
 
 /// How the page that starts a run wants it: where it pauses, and how slowly it goes. A project
@@ -74,6 +75,8 @@ pub struct App {
     pub(crate) runner: Runner,
     /// The answer to `/api/blocks`, which never changes while Zonk runs.
     pub(crate) blocks: String,
+    /// The answer to `/api/lessons`, with block samples in this Pi's blocks.
+    pub(crate) lessons: String,
     problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
 }
@@ -125,11 +128,13 @@ impl App {
         problems.extend(setup.runner.board_problem().cloned());
         problems.extend(modules.problems.iter().cloned());
         problems.extend(setup.store.problems());
+        let blocks = editor_blocks(modules, &setup.sockets);
         Ok(Self {
             name: setup.name,
             class_code: ClassCode::new(setup.access, read_secret(folder)?),
             on_network: setup.on_network,
-            blocks: editor_blocks(modules, &setup.sockets).to_string(),
+            lessons: lessons_json(&blocks),
+            blocks: blocks.to_string(),
             store: setup.store,
             runner: setup.runner,
             problems: Mutex::new(problems),
@@ -366,7 +371,13 @@ impl App {
             self.store.keep_aside(id, workspace.get())?;
             return Err(error);
         }
-        self.store.save(id, revision, workspace.get())
+        let saved = self.store.save(id, revision, workspace.get())?;
+        // What runs is always what the blocks say: blocks that do something else stop the run.
+        // Blocks that were only moved still do what runs, so pages say it is the newest version.
+        if self.runner.stop_if_changed(id, workspace.get()) == Edited::Same {
+            self.pages().ran.insert(id.to_owned(), saved);
+        }
+        Ok(saved)
     }
 
     /// Runs the version that is on disk, as the page watching it asks. Also gives what may keep

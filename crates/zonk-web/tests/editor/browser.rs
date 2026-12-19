@@ -323,6 +323,20 @@ impl Browser {
         old["value"].as_str().unwrap().to_owned()
     }
 
+    /// The names of the pages open in this browser.
+    pub fn pages(&self) -> Vec<String> {
+        let pages = ureq::get(format!("{}/window/handles", self.session))
+            .call()
+            .unwrap()
+            .into_body()
+            .read_json::<Json>()
+            .unwrap();
+        let names = pages["value"].as_array().unwrap().iter();
+        names
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect()
+    }
+
     pub fn use_page(&self, name: &str) {
         self.post("/window", &json!({ "handle": name }));
     }

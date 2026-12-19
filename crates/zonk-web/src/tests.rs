@@ -189,6 +189,7 @@ async fn only_someone_with_the_class_code_gets_in() {
     for path in [
         "/api/projects",
         "/api/blocks",
+        "/api/lessons",
         "/api/status",
         "/api/live",
         "/api/nothing",
@@ -506,6 +507,67 @@ async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
         bench.post("/api/stop-everything", json!({})).await.code(),
         "ok"
     );
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
+async fn the_lessons_are_the_user_guide() {
+    let bench = bench().await;
+    let reply = bench.get("/api/lessons").await;
+    assert_eq!(reply.code(), "ok");
+    assert_eq!(reply.headers["content-type"], "application/json");
+    let lessons = reply.json();
+    assert_eq!(lessons["lessons"][0]["title"], "Get started");
+    assert!(
+        lessons["lessons"][1]["html"]
+            .as_str()
+            .unwrap()
+            .contains("doorbell")
+    );
+}
+
+#[tokio::test]
+async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    let path = format!("/api/projects/{id}");
+    bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await;
+    let run = bench.post(&format!("{path}/run"), json!({})).await.json()["run"].clone();
+    let seen = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    let wait_for = async |ready: &dyn Fn(&Json) -> bool| {
+        for _ in 0..500 {
+            if ready(&seen()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still {:?}", seen());
+    };
+    wait_for(&|project| project["live"]["phase"] == "keeping_on").await;
+    // Moved, the blocks still do what runs, so it goes on and is the version that runs.
+    let moved = light().replacen(r#""id":"top""#, r#""id":"top","x":50,"y":20"#, 1);
+    assert_eq!(bench.save(&id, "a", 1, &moved).await.json()["revision"], 2);
+    let project = seen();
+    assert_eq!(project["live"]["run"], run);
+    assert_eq!(project["live"]["phase"], "keeping_on");
+    assert_eq!(project["ran_revision"], 2);
+    // The light turned off in the blocks does something else, so the run stops.
+    let off = moved.replace(r#""STATE":"on""#, r#""STATE":"off""#);
+    assert_eq!(bench.save(&id, "a", 2, &off).await.json()["revision"], 3);
+    wait_for(&|project| project["live"]["phase"] == "stopped").await;
+    let project = seen();
+    assert_eq!(
+        project["live"]["ended"],
+        "Stopped, because the blocks changed."
+    );
+    assert_eq!(project["ran_revision"], 2, "the version that ran");
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
+    bench.wait_for_log(&id, "stopped");
+    // Saving again with nothing running changes nothing that runs.
+    assert_eq!(bench.save(&id, "a", 3, &light()).await.code(), "ok");
+    assert_eq!(seen()["ran_revision"], 2);
     bench.app.shut_down().unwrap();
 }
 

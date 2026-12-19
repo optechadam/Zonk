@@ -1,4 +1,4 @@
-//! ZONK!, Stop, and seeing what happens.
+//! ZONK!, which is Stop while a project runs, and seeing what happens.
 
 use serde_json::{Value as Json, json};
 use zonk_errors::ZonkError;
@@ -27,17 +27,64 @@ fn zonk_runs_the_newest_blocks_and_stop_stops_them() {
     // Closing the page doesn't stop it, and opening it again shows it.
     browser.reopen(&id);
     browser.wait_for(RUNNING);
-    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('on', 'STATE')");
-    browser.wait_for_words("The Pi is running an earlier version");
-    browser.click("#stop");
+    browser.press("Stop");
     browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
     browser.wait_for("return !document.querySelector('.zonk-busy')");
     assert!(browser.board.taken().is_empty());
 }
 
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn changing_the_blocks_stops_the_run_at_once_but_moving_them_doesnt() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project(
+        "Change",
+        &started(&[light("light", "on"), wait("wait", 600.0)]),
+    );
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    // Moved, the stack still does what runs.
+    browser.run("Blockly.getMainWorkspace().getBlockById('top').moveBy(60, 40)");
+    browser.until("the move is saved", || {
+        browser.saved(&id)["blocks"]["blocks"][0]["x"] == 100
+    });
+    browser.wait_for(
+        "return document.querySelector('#state').textContent === 'Running'
+             && document.querySelector('#run').classList.contains('is-stop')",
+    );
+    assert_eq!(browser.board.told(), ["D16 on"]);
+    // A block taken away stops it, much sooner than the blocks would be saved by themselves.
+    let took = browser.run(
+        "const began = performance.now();
+         Blockly.getMainWorkspace().getBlockById('wait').dispose(true);
+         while (document.querySelector('#state').textContent !== 'Stopped, because the blocks changed.') {
+             if (performance.now() - began > 5000) return 'never';
+             await new Promise((done) => setTimeout(done, 20));
+         }
+         return performance.now() - began;",
+    );
+    assert!(
+        took.as_f64().is_some_and(|ms| ms < 1500.0),
+        "stopped after {took}"
+    );
+    assert_eq!(browser.board.told(), ["D16 on", "D16 off"]);
+    assert!(browser.board.taken().is_empty());
+    let button = zonk_button(&browser);
+    assert_eq!(
+        (button["look"].as_str(), button["tag"].as_str()),
+        (Some("ready"), Some(""))
+    );
+    // With nothing running, changes are only saved.
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
+    browser.until("the change is saved", || {
+        browser.saved_text(&id).contains(r#""STATE":"off""#)
+    });
+    assert_eq!(browser.board.told(), ["D16 on", "D16 off"]);
+}
+
 /// What ZONK! and what is beside it show: the button's look, the icon on it that can be seen,
-/// the tag's words, whether the runner is there and whether he runs, and the button's title.
-/// The tag's ! never moves, so only one thing does.
+/// its words, the tag's words, and whether the runner is there and whether he runs. The tag's !
+/// never moves, so only one thing does.
 fn zonk_button(browser: &Browser) -> Json {
     browser.run(
         "const run = document.querySelector('#run');
@@ -49,12 +96,12 @@ fn zonk_button(browser: &Browser) -> Json {
          const runner = seen(document.querySelector('#runner'));
          const moving = animated('#runner .frame-one');
          return {
-             look: run.classList.contains('is-starting') ? 'pressed' : run.classList.contains('is-running') ? 'running' : 'ready',
+             look: run.classList.contains('is-starting') ? 'pressed' : run.classList.contains('is-stop') ? 'stop' : 'ready',
              icon: icon.join(),
+             words: run.textContent.trim(),
              tag: seen(tag) ? [...tag.querySelectorAll('.words > span')].filter(seen).map((words) => words.textContent).join() : '',
              runner,
              moving,
-             title: run.title,
          };",
     )
 }
@@ -87,7 +134,7 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         );
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
+            json!({ "look": "ready", "icon": "run", "words": "ZONK!", "tag": "", "runner": true, "moving": false })
         );
         // ZONK! and the tag keep their place and size, so nothing jumps as they change. The
         // tag is as wide as its longest words even when empty, and the runner's place is kept.
@@ -98,16 +145,19 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         browser.click("#run");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "pressed", "icon": "bang", "tag": "Starting", "runner": true, "moving": false, "title": "" })
+            json!({ "look": "pressed", "icon": "bang", "words": "ZONK!", "tag": "Starting", "runner": true, "moving": false })
         );
         assert_eq!(
             browser.run("return document.querySelector('#state').textContent"),
             "Starting"
         );
+        // It isn't Stop until the page hears which run started: Stop would stop the one before.
+        browser.click("#run");
+        assert_eq!(zonk_button(&browser)["look"], "pressed");
         assert_eq!(
-            browser.run("return document.querySelector('#stop').disabled"),
-            true,
-            "until the page hears which run started, Stop would stop the one before"
+            browser.run("return document.querySelector('#stop')"),
+            Json::Null,
+            "there is no other Stop button"
         );
         assert_eq!(
             browser.run(size),
@@ -117,13 +167,11 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         if !dark {
             browser.take_picture("zonk-pressed");
         }
-        // Running: the tag says so, the runner beside ZONK! runs, and pressing again starts the
-        // newest blocks.
+        // Running: ZONK! is Stop, the tag says so, and the runner beside it runs.
         browser.wait_for(RUNNING);
-        let again = "Start again with your newest blocks";
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "running", "icon": "run", "tag": "Running", "runner": true, "moving": true, "title": again })
+            json!({ "look": "stop", "icon": "stop", "words": "Stop", "tag": "Running", "runner": true, "moving": true })
         );
         assert_eq!(
             browser.run("return document.querySelector('#running').getAttribute('aria-hidden')"),
@@ -141,7 +189,7 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         browser.wait_for("return document.querySelector('#running').dataset.state === 'paused'");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "running", "icon": "run", "tag": "Paused", "runner": true, "moving": false, "title": again })
+            json!({ "look": "stop", "icon": "stop", "words": "Stop", "tag": "Paused", "runner": true, "moving": false })
         );
         assert_eq!(
             browser.run(size),
@@ -167,25 +215,23 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         } else {
             "zonk-running"
         });
+        // Changed blocks stop it, and ZONK! runs them.
         browser
             .run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
-        browser.wait_for_words("The Pi is running an earlier version");
+        browser.wait_for_words("Stopped, because the blocks changed.");
         browser.click("#run");
         assert_eq!(zonk_button(&browser)["look"], "pressed");
-        browser.wait_for(
-            "return document.querySelector('#run').classList.contains('is-running')
-                 && !document.querySelector('#state').textContent.includes('earlier version')",
-        );
+        browser.wait_for("return document.querySelector('#run').classList.contains('is-stop')");
         assert_eq!(
             browser.board.told().last().map(String::as_str),
             Some("D16 off")
         );
         // Stopped: back to ready.
-        browser.click("#stop");
+        browser.press("Stop");
         browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
+            json!({ "look": "ready", "icon": "run", "words": "ZONK!", "tag": "", "runner": true, "moving": false })
         );
     }
 }
@@ -206,10 +252,10 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     // Its blocks are done, so nothing moves, but it still says so.
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "running", "icon": "run", "tag": "Still on", "runner": true, "moving": false, "title": "Start again with your newest blocks" })
+        json!({ "look": "stop", "icon": "stop", "words": "Stop", "tag": "Still on", "runner": true, "moving": false })
     );
-    browser.click("#stop");
-    browser.wait_for("return !document.querySelector('#run').classList.contains('is-running')");
+    browser.press("Stop");
+    browser.wait_for("return !document.querySelector('#run').classList.contains('is-stop')");
     // A project the Pi can't start isn't shown as pressed or running.
     let sum = json!({
         "type": "zonk_log", "id": "write", "inputs": { "TEXT": { "block": {
@@ -230,7 +276,7 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     browser.wait_for_words("Add a");
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
+        json!({ "look": "ready", "icon": "run", "words": "ZONK!", "tag": "", "runner": true, "moving": false })
     );
 }
 
@@ -246,11 +292,11 @@ fn the_runner_stays_beside_zonk_when_the_top_bar_is_full() {
     browser.wait_for(RUNNING);
     let together = browser.run(
         "const box = (place) => document.querySelector(place).getBoundingClientRect();
-         const [tag, stop, run, runner] = ['#running', '#stop', '#run', '#runner'].map(box);
+         const [tag, run, runner] = ['#running', '#run', '#runner'].map(box);
          const row = (one, other) => Math.abs((one.top + one.bottom) / 2 - (other.top + other.bottom) / 2) < 10;
-         return [row(tag, stop), row(stop, run), row(run, runner), runner.left >= run.right, runner.right <= innerWidth];",
+         return [row(tag, run), row(run, runner), runner.left >= run.right, runner.right <= innerWidth];",
     );
-    assert_eq!(together, json!([true, true, true, true, true]));
+    assert_eq!(together, json!([true, true, true, true]));
 }
 
 #[test]
@@ -267,7 +313,7 @@ fn zonk_doesnt_say_running_when_the_pi_cant_be_reached() {
     browser.wait_for_words("I can't reach the Pi");
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
+        json!({ "look": "ready", "icon": "run", "words": "ZONK!", "tag": "", "runner": true, "moving": false })
     );
     assert_eq!(
         browser.run("return document.querySelector('#state').textContent"),
@@ -286,7 +332,7 @@ fn with_reduced_motion_the_running_tag_stays_still() {
     browser.wait_for(RUNNING);
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "running", "icon": "run", "tag": "Running", "runner": true, "moving": false, "title": "Start again with your newest blocks" })
+        json!({ "look": "stop", "icon": "stop", "words": "Stop", "tag": "Running", "runner": true, "moving": false })
     );
     browser.take_picture("zonk-running-calm");
 }
@@ -309,7 +355,7 @@ fn an_open_project_stays_open_when_zonk_restarts() {
         ""
     );
     // Nothing runs by itself, and the page can still change and run the project.
-    browser.wait_for("return document.querySelector('#stop').disabled");
+    browser.wait_for("return !document.querySelector('#run').classList.contains('is-stop')");
     browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
     browser.until("the change is saved", || {
         browser.saved_text(&id).contains("off")
@@ -533,7 +579,7 @@ fn a_project_can_be_set_to_start_with_the_pi() {
     browser.wait_for(RUNNING);
     browser.wait_for(ON);
     // Another project that needs the same light finds out before the Pi is turned off.
-    browser.click("#stop");
+    browser.press("Stop");
     browser.open_project("Doorbell", &blocks);
     browser.wait_for(
         "return document.querySelector('#start-with-pi').getAttribute('aria-checked') === 'false'",
@@ -589,7 +635,7 @@ fn the_start_order_can_be_changed_in_its_own_list() {
             browser.open_project(name, &blocks);
             browser.click("#run");
             browser.wait_for_words("Keeping things on");
-            browser.click("#stop");
+            browser.press("Stop");
             browser.wait_for_words("Stopped.");
             if name != "Quiet" {
                 browser.click("#start-with-pi");
@@ -751,5 +797,5 @@ fn a_block_that_ran_keeps_a_fading_outline_for_a_moment() {
         classes.as_array().unwrap().contains(&json!("zonk-fading")),
         "{classes}"
     );
-    browser.click("#stop");
+    browser.press("Stop");
 }

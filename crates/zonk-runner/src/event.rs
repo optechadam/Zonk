@@ -114,6 +114,8 @@ pub enum StoppedBy {
     Deleted,
     /// Zonk itself is stopping.
     Shutdown,
+    /// Its blocks were changed, so it no longer runs what they say.
+    Changed,
 }
 
 impl StoppedBy {
@@ -124,6 +126,7 @@ impl StoppedBy {
             Self::Restart => "Stopped, to start again.",
             Self::Deleted => "Stopped, because the project was deleted.",
             Self::Shutdown => "Stopped, because Zonk was turned off.",
+            Self::Changed => "Stopped, because the blocks changed.",
         }
     }
 }

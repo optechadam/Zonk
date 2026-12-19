@@ -98,6 +98,7 @@ impl<D: Devices> Job<D> {
         }
         audience.show(&mut |live| {
             live.phase = phase;
+            live.ended = Some(words.to_owned());
             live.inside = None;
             live.blocks.clear();
             live.readings.clear();

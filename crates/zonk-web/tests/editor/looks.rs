@@ -177,7 +177,9 @@ fn the_keep_open_switch_never_covers_a_drawer() {
              localStorage.setItem('zonk-console-size', '400');",
         );
         browser.reopen(&id);
-        browser.wait_for("return !document.querySelector('#console-panel').hidden");
+        browser.wait_for(
+            "return !document.querySelector('#console-panel').classList.contains('is-closed')",
+        );
         let places = browser.run(PLACES);
         browser.take_picture(&format!(
             "short-drawers-{}",
@@ -208,12 +210,17 @@ fn everything_is_big_enough_to_tap() {
         assert_eq!(browser.run(TOO_SMALL), json!([]), "{button}");
         browser.run("document.querySelector('dialog').close()");
     }
+    assert_eq!(browser.run(TOO_SMALL), json!([]), "closed console");
     browser.press("Console");
-    browser.wait_for("return !document.querySelector('#console-panel').hidden");
+    browser.wait_for(
+        "return !document.querySelector('#console-panel').classList.contains('is-closed')",
+    );
     browser.take_picture("console-open");
     assert_eq!(browser.run(TOO_SMALL), json!([]), "console");
     browser.press("Console");
-    browser.wait_for("return document.querySelector('#console-panel').hidden");
+    browser.wait_for(
+        "return document.querySelector('#console-panel').classList.contains('is-closed')",
+    );
     browser.open_drawer("Variables");
     let button = browser.run(
         "const box = document.querySelector('.blocklyFlyoutButton').getBoundingClientRect();
@@ -229,6 +236,22 @@ fn everything_is_big_enough_to_tap() {
     browser.wait_for_words("Nothing is running.");
     browser.take_picture("status");
     assert_eq!(browser.run(TOO_SMALL), json!([]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn buttons_on_the_edges_have_round_ends() {
+    const SQUARE: &str = "
+        return [...document.querySelectorAll('header button, footer button, footer a.z-btn, #side-strip button')]
+            .filter((part) => part.checkVisibility() && !part.classList.contains('switch'))
+            .map((part) => [part.textContent.trim() || part.id, part.getBoundingClientRect(),
+                parseFloat(getComputedStyle(part).borderTopLeftRadius)])
+            .filter(([, box, round]) => round < Math.min(box.width, box.height) / 2 - 0.5)
+            .map(([words, box, round]) => `${words}: ${round}px on ${box.width} by ${box.height}`);";
+    let browser = Browser::logged_in();
+    browser.open_project("Round", &started(&[light("light", "on")]));
+    browser.take_picture("round-buttons");
+    assert_eq!(browser.run(SQUARE), json!([]));
 }
 
 #[test]
