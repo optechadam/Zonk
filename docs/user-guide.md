@@ -72,6 +72,40 @@ when started
 
 It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
+## Loops
+
+A loop runs the blocks inside it again and again. Zonk has three:
+
+| Loop | Runs the blocks inside |
+|---|---|
+| repeat [10] | That many times |
+| repeat [while] < > | Again and again, as long as the space is true. Pick **until** to go on until it's true instead |
+| forever | Again and again, until the project stops |
+
+"repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
+
+This waits until something comes close, then beeps:
+
+```text
+when started
+  repeat [while] distance [D22] in [cm] > [20]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
+To leave a loop in the middle, use **stop [this loop]**. Programmers call this **break**. It leaves the closest loop around it, and the project goes on with the blocks under that loop. Inside a loop that is inside another loop, it leaves only the inner one. So a forever can end too:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      stop [this loop]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
+"stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+
 ## More parts
 
 Every block for a part starts with a small picture of that part, so you can match the block to the part in your hand. The button's blocks start with a button and the buzzer's with a buzzer, even when they sit beside other blocks of the same color.

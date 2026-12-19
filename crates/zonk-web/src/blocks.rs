@@ -37,8 +37,6 @@ enum Shape {
     Event,
     /// Goes in a stack.
     Step,
-    /// Goes at the end of a stack.
-    Last,
     /// Gives a value of this type.
     Gives(Kind),
 }
@@ -232,7 +230,19 @@ fn events() -> Vec<Offer> {
 
 fn control() -> Vec<Offer> {
     let step = |kind, words, slots, tip| offer(kind, "control", Shape::Step, words, slots, tip);
-    vec![
+    let repeat_while_until = step(
+        "zonk_repeat_while_until",
+        "repeat %1 %2 %3 %4",
+        vec![
+            choices("MODE", &[("while", "while"), ("until", "until")]),
+            boolean("CONDITION"),
+            new_line(),
+            inside("DO"),
+        ],
+        "Runs the blocks inside again and again, while this is true or until it is. \
+         It checks before each time.",
+    );
+    let mut offers = vec![
         with_numbers(
             step(
                 "zonk_wait",
@@ -251,13 +261,12 @@ fn control() -> Vec<Offer> {
             ),
             &[("TIMES", 10.0)],
         ),
-        offer(
+        step(
             "zonk_forever",
-            "control",
-            Shape::Last,
             "forever %1 %2",
             vec![new_line(), inside("DO")],
-            "Runs the blocks inside again and again until the project stops.",
+            "Runs the blocks inside again and again, until the project stops or a \
+             \"stop this loop\" inside it.",
         ),
         step(
             "zonk_if",
@@ -283,26 +292,28 @@ fn control() -> Vec<Offer> {
             vec![boolean("CONDITION")],
             "Waits until this is true.",
         ),
-        step(
-            "zonk_repeat_until",
-            "repeat until %1 %2 %3",
-            vec![boolean("CONDITION"), new_line(), inside("DO")],
-            "Runs the blocks inside again and again until this is true.",
-        ),
-        step(
-            "zonk_stop",
-            "stop %1",
-            vec![choices(
-                "WHAT",
-                &[
-                    ("this stack", "this"),
-                    ("other stacks", "others"),
-                    ("everything", "all"),
-                ],
-            )],
-            "Stops this stack, the other stacks, or the whole project.",
-        ),
-    ]
+    ];
+    offers.extend(one_for_each(
+        &repeat_while_until,
+        "MODE",
+        &["while", "until"],
+    ));
+    offers.push(step(
+        "zonk_stop",
+        "stop %1",
+        vec![choices(
+            "WHAT",
+            &[
+                ("this stack", "this"),
+                ("this loop", "loop"),
+                ("other stacks", "others"),
+                ("everything", "all"),
+            ],
+        )],
+        "Stops this stack, the loop it is in, the other stacks, or the whole project. \
+         This loop means the closest loop around it.",
+    ));
+    offers
 }
 
 fn math() -> Vec<Offer> {
@@ -758,7 +769,6 @@ fn offer(
             ("previousStatement", Json::Null),
             ("nextStatement", Json::Null),
         ],
-        Shape::Last => &[("previousStatement", Json::Null)],
         Shape::Gives(_) => &[],
     };
     for (end, joins) in ends {
@@ -1097,7 +1107,8 @@ mod tests {
             ("zonk_wait", vec![slot("SECONDS", &n)]),
             ("zonk_repeat", vec![slot("TIMES", &n)]),
             ("zonk_if", vec![slot("CONDITION", &b)]),
-            ("zonk_repeat_until", vec![slot("CONDITION", &b)]),
+            ("zonk_repeat_while_until", vec![slot("CONDITION", &b)]),
+            ("zonk_forever", vec![]),
             ("variables_set", vec![slot("VALUE", &Json::Null)]),
             ("math_change", vec![slot("DELTA", &n)]),
             ("zonk_log", vec![slot("TEXT", &Json::Null)]),
@@ -1107,6 +1118,10 @@ mod tests {
         ] {
             let found = definition(&blocks, kind);
             assert!(found.get("output").is_none(), "{kind}");
+            assert!(
+                found.get("nextStatement").is_some(),
+                "{kind} has a place below"
+            );
             assert_eq!(slots(found), takes, "{kind}");
         }
     }

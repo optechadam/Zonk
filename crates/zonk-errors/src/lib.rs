@@ -236,6 +236,9 @@ pub enum ZonkError {
     /// A return block that isn't inside a function.
     #[error("return_outside")]
     ReturnOutside,
+    /// A "stop this loop" block that isn't inside a loop.
+    #[error("stop_loop_outside")]
+    StopLoopOutside,
     /// A function that should give something back can reach its end without a return.
     #[error("missing_return function={function:?} kind={kind}")]
     MissingReturn {
@@ -557,6 +560,11 @@ impl ZonkError {
             Self::ReturnOutside => {
                 "return only works inside a function. Move it under a function block.".into()
             }
+            Self::StopLoopOutside => {
+                "stop this loop only works inside a loop. Move it inside a repeat or forever, \
+                 or pick another choice."
+                    .into()
+            }
             Self::MissingReturn { function, kind } => format!(
                 "{function} can reach its end without a return. Put a return with a {kind} at its end."
             ),
@@ -774,6 +782,7 @@ mod tests {
                 function: "blink the light".into(),
             },
             ZonkError::ReturnOutside,
+            ZonkError::StopLoopOutside,
             ZonkError::MissingReturn {
                 function: "average of two numbers".into(),
                 kind: "boolean".into(),

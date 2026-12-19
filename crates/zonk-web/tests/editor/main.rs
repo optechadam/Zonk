@@ -14,6 +14,7 @@ mod debugging;
 mod functions;
 mod lessons;
 mod looks;
+mod loops;
 mod opening;
 mod running;
 mod scripts;

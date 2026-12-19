@@ -17,10 +17,10 @@ Status: second draft, revised after an adversarial review.
 | Control | wait [1] seconds | same |
 | Control | wait until < > | same |
 | Control | repeat [10] | same |
-| Control | repeat until < > | same |
-| Control | forever | same |
+| Control | repeat [while, until] < > | repeat until ("while" **added**) |
+| Control | forever | same, but blocks can go under it, for "stop this loop" |
 | Control | if, if/else | same |
-| Control | stop [this script, other scripts, all] | same ("other scripts" **added**) |
+| Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
 | Operators | + − × ÷ | same |
 | Operators | remainder of [ ] ÷ [ ] | mod (**added**) |
 | Operators | round [ ] | same (**added**) |
@@ -177,7 +177,8 @@ All of Motion and Looks, clones, "when this sprite clicked", "when backdrop swit
 | Recorded sounds, sound effects, volume | The buzzer can't play them. |
 | Loudness | There is no microphone. |
 | username, online? | Privacy, and Zonk works offline. |
-| while | "repeat until" does the same job. |
+| for, counting from one number to another | A variable with "repeat" and "change" does the same, and kids already know it from Scratch. A second way to count makes it harder to pick a loop. Decided 2026-12-19. |
+| next pass (`continue`) | Rarely needed at this age. An "if" around the rest of the loop does the same. |
 
 ## How blocks behave
 
@@ -190,6 +191,8 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
 | A project starts | **Differs.** Every number variable is 0, every string is empty and every boolean is false, so a project behaves the same each time. Scratch keeps the old values |
 | A script starts again while the project is running | Variables keep their values |
+| "stop this loop" | **Zonk only.** Leaves the closest loop around it, like `break`. Inside a function it only leaves loops in that function. Outside a loop, the project doesn't run and the block is marked |
+| repeat while, repeat until | Check before each pass, so neither runs what is inside if it's already done. Lua's and Pascal's "repeat until" check after |
 | One script stops because of a problem | The others keep going, and the block with the problem is marked |
 | A button is already held down when the project starts | Doesn't fire until it is released and pressed again |
 | A value of the wrong type | **Differs.** It doesn't fit, so it can't be built. Scratch changes it without a word |

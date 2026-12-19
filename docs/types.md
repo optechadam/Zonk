@@ -53,7 +53,7 @@ Every block has its types. **Decided.**
 | length of (string) | a string | number |
 | (string) in lowercase | a string | string |
 | print [ ], log [ ] | any type | nothing |
-| if, repeat until, wait until | a boolean | nothing |
+| if, repeat while or until, wait until | a boolean | nothing |
 | repeat [ ] times, wait [ ] seconds, play note for [ ] seconds, start tone [ ] Hz, set tempo | a number | nothing |
 | show [ ] on line [ ] (LCD, later) | any type, and a number for the line | nothing |
 | distance, timer, light level and other readings | nothing | number |

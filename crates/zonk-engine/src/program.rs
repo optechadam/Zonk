@@ -203,6 +203,11 @@ pub(crate) enum Does {
     Repeat(usize),
     /// Counts one pass, and goes back to this step if there are more.
     RepeatAgain(usize),
+    /// Leaves a loop for the step after it, and forgets the count if the loop is a repeat.
+    LeaveLoop {
+        to: usize,
+        repeat: bool,
+    },
     Broadcast {
         message: usize,
         wait: bool,

@@ -470,6 +470,12 @@ impl ScriptRun {
                 }
                 return Ok(Some(TurnEnd::Paused));
             }
+            Does::LeaveLoop { to, repeat } => {
+                if repeat {
+                    self.repeats.pop();
+                }
+                self.step = to;
+            }
 
             Does::SetLight(device, true) => {
                 world.turn_on(devices, device, Act::Light(true))?;

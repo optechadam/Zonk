@@ -1884,6 +1884,43 @@ mod tests {
     }
 
     #[test]
+    fn repeat_while_goes_on_while_it_is_true_and_checks_first() {
+        let below = |limit: f64| {
+            let inputs = format!("{},{}", slot("A", &variable("n")), number("B", limit));
+            block("zonk_compare", "c", r#""OP":"less""#, &inputs)
+        };
+        let repeat = |limit: f64| {
+            let inputs = format!(
+                "{},{}",
+                slot("CONDITION", &below(limit)),
+                slot("DO", &with_next(&change("n", 1.0), &[log("pass")])),
+            );
+            block("zonk_repeat_while_until", "w", r#""MODE":"while""#, &inputs)
+        };
+        assert_eq!(
+            written(&[repeat(3.0), log_value(&variable("n"))]),
+            ["pass", "pass", "pass", "3"]
+        );
+        // False from the start, it never runs what is inside.
+        assert_eq!(written(&[repeat(0.0), log_value(&variable("n"))]), ["0"]);
+    }
+
+    #[test]
+    fn stop_this_loop_leaves_only_the_closest_loop() {
+        let stop = block("zonk_stop", "stop", r#""WHAT":"loop""#, "");
+        // The inner repeat ends at once each time; the outer one still counts its own passes.
+        let inner = repeat(5.0, &[log("in"), stop.clone(), log("never")]);
+        let outer = repeat(2.0, &[inner, log("out")]);
+        assert_eq!(
+            written(&[outer, log("done")]),
+            ["in", "out", "in", "out", "done"]
+        );
+        // A forever ends, and the blocks under it run.
+        let forever = around("zonk_forever", &[change("n", 1.0), stop]);
+        assert_eq!(written(&[forever, log_value(&variable("n"))]), ["1"]);
+    }
+
+    #[test]
     fn notes_have_a_short_silence_and_the_newest_sound_wins() {
         let mut bench = Bench::new(&[when_started(&[
             note("A4", 0.5),

@@ -229,8 +229,6 @@ enum Shape {
     Event,
     /// Goes in a stack.
     Step,
-    /// Goes at the end of a stack.
-    Last,
     /// Gives a value of this type, or of any type.
     Gives(Option<Type>),
 }
@@ -290,8 +288,6 @@ impl Template {
             Shape::Gives(output.as_str().and_then(Type::named))
         } else if definition.get("previousStatement").is_none() {
             Shape::Event
-        } else if definition.get("nextStatement").is_none() {
-            Shape::Last
         } else {
             Shape::Step
         };
@@ -641,21 +637,13 @@ impl<'a> Reader<'a> {
         let steps = self
             .templates
             .iter()
-            .filter(|template| matches!(template.shape, Shape::Step | Shape::Last));
+            .filter(|template| template.shape == Shape::Step);
         let mut ways = Vec::new();
         for template in steps {
             let readings = self.rows(&template.rows, lines, at, indent).into_iter();
             for (fills, after) in readings.filter(|(fills, _)| self.variable_fits(template, fills))
             {
                 let built = self.build(template, fills);
-                if template.shape == Shape::Last {
-                    // Nothing can go under it.
-                    match lines.get(after).filter(|next| next.indent >= indent) {
-                        Some(next) => self.stuck_at(next),
-                        None => ways.push((Some(built), after)),
-                    }
-                    continue;
-                }
                 for (next, end) in self.stack(lines, after, indent) {
                     let mut built = built.clone();
                     attach(&mut built, next);
@@ -1071,11 +1059,19 @@ mod tests {
     }
 
     #[test]
-    fn nothing_goes_under_forever() {
-        assert_eq!(
-            fail("when started\n  forever\n    wait [1] seconds\n  wait [1] seconds\n"),
-            (4, Problem::NoBlock)
-        );
+    fn blocks_go_under_forever_as_a_loop_can_be_stopped() {
+        let project = read(
+            "when started\n  forever\n    stop [this loop]\n  repeat [until] [true]\n    \
+             wait [1] seconds\n",
+        )
+        .unwrap();
+        let forever = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(forever["type"], "zonk_forever");
+        let stop = &forever["inputs"]["DO"]["block"];
+        assert_eq!(stop["fields"]["WHAT"], "loop");
+        let after = &forever["next"]["block"];
+        assert_eq!(after["type"], "zonk_repeat_while_until");
+        assert_eq!(after["fields"]["MODE"], "until");
     }
 
     #[test]
