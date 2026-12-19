@@ -8,6 +8,8 @@ Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberr
 
 > **Early development, not ready for classrooms.** The editor, the engine and the first three parts work, and Zonk can start with the Pi. There is no release to download yet.
 
+![The Zonk editor with a doorbell project, and the lesson on measuring distance open beside the blocks](docs/images/editor-lessons.png)
+
 ## Why "Zonk"?
 
 In the military, when a leader yells "Zonk!" during physical training, everyone takes off running. In Zonk you press the button and your code takes off.
@@ -41,8 +43,24 @@ when button [D16] pressed
 - **Distance in cm or inches.**
 - **No lost work:** projects save themselves, even if the network drops out, and earlier copies are kept.
 - **Plain messages:** when something goes wrong, Zonk says what happened and what to try. The rest of the project keeps going.
-- **Lessons built in:** the user guide, one lesson at a time, with its samples shown as real blocks, beside your blocks or in a tab of its own, with no internet needed.
+- **Lessons built in:** the user guide, one lesson at a time, beside your blocks or in a tab of its own, with no internet needed. Its samples are drawn as the same blocks you use in the editor.
+- **Lessons that point:** tap a part of the editor named in a lesson, such as **ZONK!** or **Functions**, and a ring shows where it is. Numbered directions go one step at a time with **Show me step by step**, ringing each part as you go. This works from the lessons tab too.
+- **ZONK! turns into Stop** while a project runs, so the same button starts and stops it.
 - **No internet or accounts needed** once it's installed.
+
+## A look at the lessons
+
+Each step of a lesson rings the part it talks about, here the **Functions** drawer:
+
+![A lesson on functions in step-by-step mode, with a ring around the Functions drawer and Back and Next buttons under the steps](docs/images/lesson-steps.png)
+
+In dark mode, with a ring around **ZONK!**:
+
+![The editor in dark mode, with the doorbell lesson open and a ring around the ZONK! button](docs/images/lesson-ring-dark.png)
+
+The lessons can also open in a tab of their own. Samples there are real blocks too:
+
+![The make music lesson in its own tab, with a sample that plays three tunes in order](docs/images/lessons-page.png)
 
 ## Guides
 
