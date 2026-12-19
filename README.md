@@ -34,7 +34,7 @@ when button [D16] pressed
 
 ## What it will do
 
-- **Real parts:** a button with a light, a buzzer, a distance sensor and a light sensor, tried on a Pi. Blocks for an LED, a relay, touch, motion, moisture, sound, temperature and humidity sensors, a knob and two LCD screens are in too, still to try on a Pi.
+- **Real parts:** a button with a light, a buzzer, a distance sensor, a light sensor and a moisture sensor, tried on a Pi. Blocks for an LED, a relay, touch, motion, sound, temperature and humidity sensors, a knob and two LCD screens are in too, still to try on a Pi.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
 - **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
 - **Functions:** name a group of blocks and use it like one block, with typed inputs and a value it can give back.
