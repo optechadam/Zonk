@@ -12,6 +12,8 @@ Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberr
 
 In the military, when a leader yells "Zonk!" during physical training, everyone takes off running. In Zonk you press the button and your code takes off.
 
+The mascot is **Rev**, a running block with big eyes and teal sneakers. Rev stands beside the ZONK! button and runs while your project runs.
+
 ## How it will work
 
 1. The Pi serves the editor as a web page. Open it on the Pi, or let other computers on your network in, with or without a class code.
@@ -57,6 +59,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 - Code: [GNU AGPL, version 3 or later](LICENSE).
 - Lessons and guides: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
-- Fonts, and the Zonk name, logos and mascot: see [brand/NOTICE.md](brand/NOTICE.md).
+- Fonts, and the Zonk name, logos and mascot, Rev: see [brand/NOTICE.md](brand/NOTICE.md).
 
 Zonk is not affiliated with Seeed, Scratch or Raspberry Pi.

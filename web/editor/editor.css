@@ -232,7 +232,7 @@ small{font-size:15px;color:var(--ink-muted)}
 .go{display:flex;align-items:center;gap:var(--space-2);flex-wrap:nowrap;margin-left:auto}
 #run svg[data-icon]{display:none}
 #run:not(.is-starting) svg[data-icon=run],#run.is-starting svg[data-icon=bang]{display:block}
-/* The runner from the brand stands beside ZONK! while a project is open, and runs on the spot
+/* Rev, the brand's runner, stands beside ZONK! while a project is open, and runs on the spot
    while blocks run: two frames of legs and arms, switched at once. His place is kept on the
    welcome page, which has its own runner, so ZONK! and Stop never move. */
 #runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0}
