@@ -496,6 +496,12 @@ impl ScriptRun {
             Does::TurnServo(device) => {
                 let degrees = self.take_number(0.0, 180.0);
                 world.turn_on(devices, device, Act::Angle(degrees))?;
+                world.angles.insert(device, degrees);
+            }
+            Does::ServoAngle(device) => {
+                let degrees = world.angles.get(&device).copied();
+                let degrees = degrees.ok_or(ZonkError::ServoAngleUnknown)?;
+                self.give_number(to_places(degrees, 10.0));
             }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE);

@@ -480,6 +480,7 @@ impl Signal {
                 (Action::ScreenColor, &["socket", "red", "green", "blue"])
             }
             (Self::Servo(_), "turn") => (Action::TurnServo, &["socket", "degrees"]),
+            (Self::Servo(_), "angle") => (Action::ServoAngle, &["socket"]),
             _ => return None,
         })
     }
@@ -606,7 +607,8 @@ use = "bulb.set"
             ]
         );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 39);
+        assert_eq!(catalog.len(), 40);
+        assert_eq!(catalog["mod:servo:angle"].action, Action::ServoAngle);
         let digital = &catalog["mod:digital_reader:read"];
         assert_eq!((digital.action, digital.sockets.len()), (Action::IsOn, 6));
         // Off when nothing is plugged in, and on when the pin is high.

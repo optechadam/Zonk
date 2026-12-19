@@ -129,6 +129,8 @@ pub(crate) struct World {
     pub(crate) breakpoints: BTreeSet<String>,
     /// In slow motion, how long each stack waits before each block in it.
     pub(crate) slow: Option<Duration>,
+    /// The angle each servo was last told in this run. A servo can't say where its arm is.
+    pub(crate) angles: BTreeMap<DeviceId, f64>,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -154,6 +156,7 @@ impl World {
             stepping: false,
             breakpoints: BTreeSet::new(),
             slow: None,
+            angles: BTreeMap::new(),
             on: BTreeMap::new(),
             uses: 0,
             lines: Allowance::new(LINES_PER_SECOND),

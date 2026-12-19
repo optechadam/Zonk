@@ -103,6 +103,8 @@ Two blocks in the Sensors drawer read any socket, whatever is plugged in. "read 
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. A number past either end turns it all the way to that end. The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
 
+"servo [PWM] angle" gives the angle your project last told the servo, so you can sweep it a step at a time with "turn servo to (servo angle + 10)". A servo can't tell Zonk where its arm really is, so this is where the arm was sent: it may still be on its way, or something may be in the way. Ask for it before your project has turned the servo, and Zonk stops that stack and says to turn it first.
+
 A screen plugs into an `I2C` socket. Any of the three works. It shows two lines of 16 letters.
 
 | Screen | Blocks |

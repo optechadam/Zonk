@@ -629,9 +629,11 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let shape = match block.action {
         Action::TurnedOn | Action::CloserThan | Action::Passes => Shape::Event,
         Action::IsOn => Shape::Gives(Kind::Boolean),
-        Action::Distance | Action::Level | Action::Temperature | Action::Humidity => {
-            Shape::Gives(Kind::Number)
-        }
+        Action::Distance
+        | Action::Level
+        | Action::Temperature
+        | Action::Humidity
+        | Action::ServoAngle => Shape::Gives(Kind::Number),
         Action::Set
         | Action::FlashMorse
         | Action::PlayNote
@@ -1228,6 +1230,10 @@ mod tests {
         assert_eq!(note["fields"]["NOTE"], "C4");
         assert_eq!(find("mod:distance:distance").0["fields"]["SOCKET"], "D5");
         assert_eq!(find("mod:light_sensor:level").0["fields"]["SOCKET"], "A0");
+        let (angle, angle_definition) = find("mod:servo:angle");
+        assert_eq!(angle_definition["message0"], "servo %1 angle");
+        assert_eq!(angle_definition["output"], "Number");
+        assert_eq!(angle["fields"]["SOCKET"], "PWM");
         let extra = r#"schema = 1
             id = "lamp"
             name = "lamp"

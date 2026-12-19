@@ -148,16 +148,18 @@ pub fn catalog() -> Catalog {
                 (format!("mod:screen:{id}"), block)
             }),
         )
-        .chain([(
-            "mod:servo:turn".to_owned(),
-            ModuleBlock {
-                module: "servo".into(),
-                name: "servo".into(),
-                signal: "arm".into(),
-                action: Action::TurnServo,
-                sockets: vec!["PWM".into()],
-            },
-        )])
+        .chain(
+            [("turn", Action::TurnServo), ("angle", Action::ServoAngle)].map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "servo".into(),
+                    name: "servo".into(),
+                    signal: "arm".into(),
+                    action,
+                    sockets: vec!["PWM".into()],
+                };
+                (format!("mod:servo:{id}"), block)
+            }),
+        )
         .collect()
 }
 

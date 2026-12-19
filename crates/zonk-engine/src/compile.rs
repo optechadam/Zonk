@@ -79,6 +79,8 @@ pub enum Action {
     ScreenColor,
     /// Turns a servo to an angle.
     TurnServo,
+    /// Gives the angle a servo was last told.
+    ServoAngle,
 }
 
 /// The module blocks that are available, by block type.
@@ -615,6 +617,7 @@ impl<'a> Compiler<'a> {
             | Action::Distance
             | Action::CloserThan
             | Action::Level
+            | Action::ServoAngle
             | Action::Temperature
             | Action::Humidity
             | Action::Passes => {
@@ -768,6 +771,9 @@ impl<'a> Compiler<'a> {
                     Number,
                 ),
                 Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
+                Some((found, Action::ServoAngle)) => {
+                    (Does::ServoAngle(self.device(block, found)?), Number)
+                }
                 Some((found, Action::Temperature)) => (
                     Does::Temperature(self.device(block, found)?, scale(block)?),
                     Number,

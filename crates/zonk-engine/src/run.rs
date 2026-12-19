@@ -1663,6 +1663,27 @@ mod tests {
     }
 
     #[test]
+    fn a_servos_angle_is_the_one_it_was_last_told_and_unknown_before_that() {
+        let angle = block("mod:servo:angle", "where", r#""SOCKET":"PWM""#, "");
+        let number = |degrees: f64| block("zonk_number", "n", &format!(r#""NUM":{degrees}"#), "");
+        let mut bench = Bench::new(&[when_started(&[
+            turn_servo(&number(30.0)),
+            log_value(&angle),
+            turn_servo(&number(500.0)),
+            log_value(&angle),
+            turn_servo(&number(12.34)),
+            log_value(&angle),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(bench.lines(), ["30", "180", "12.3"]);
+
+        let mut early = Bench::new(&[when_started(&[log_value(&angle), log("never")])]);
+        assert_eq!(early.until(100), Next::Finished);
+        assert_eq!(early.problems(), ["0 where servo_angle_unknown"]);
+        assert_eq!(early.lines(), Vec::<&str>::new());
+    }
+
+    #[test]
     fn going_above_happens_once_until_the_level_drops_back() {
         let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
         let mut now = 0;

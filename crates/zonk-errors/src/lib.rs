@@ -170,6 +170,9 @@ pub enum ZonkError {
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
+    /// A block asked for a servo's angle before the project turned it.
+    #[error("servo_angle_unknown")]
+    ServoAngleUnknown,
     /// A block in a space for another type.
     #[error("wrong_type needs={needs} found={found}")]
     WrongType {
@@ -515,6 +518,10 @@ impl ZonkError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
+            Self::ServoAngleUnknown => {
+                "I don't know which way the servo points yet. Turn it to an angle first, then ask."
+                    .into()
+            }
             Self::WrongType { needs, found } => format!(
                 "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
             ),
@@ -714,6 +721,7 @@ mod tests {
             },
             ZonkError::ProjectTooBig { detail: detail() },
             ZonkError::StackTooLong { most: 500 },
+            ZonkError::ServoAngleUnknown,
             ZonkError::NothingToStart,
             ZonkError::EmptySlot,
             ZonkError::UnknownBlock {

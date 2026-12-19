@@ -119,7 +119,7 @@ Each comes with Zonk as a module file. They work in the tests. Only the light an
 | Lights | button light [D16] on? | Grove LED button |
 | Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
 | Motion | turn relay [D26] [on], relay [D26] on? | Grove relay |
-| Motion | turn servo [PWM] to [90] degrees | Grove servo |
+| Motion | turn servo [PWM] to [90] degrees, servo [PWM] angle | Grove servo |
 | Events | when light level [A0] [>, <] [50] | Grove light sensor |
 | Events | when moisture level [A2] [>, <] [50] | Grove moisture sensor |
 | Events | when sound level [A4] [>, <] [50] | Grove sound sensor |
@@ -138,7 +138,7 @@ The relay is in Motion because in class it mostly switches a fan, a pump or a mo
 
 "on?" blocks read the pin back from the Pi, for every light and relay. They say whether the pin is on, not whether the part did anything.
 
-The servo only fits the PWM socket, where the Pi's own PWM sends it a steady pulse without a thread timing it, so it doesn't twitch when the Pi is busy. "turn servo" takes a number of degrees from 0 to 180; past either end it goes to that end, like color numbers past 255. It doesn't wait for the arm to arrive. The arm holds its angle until the project ends, then goes limp. The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V too, with less strength.
+The servo only fits the PWM socket, where the Pi's own PWM sends it a steady pulse without a thread timing it, so it doesn't twitch when the Pi is busy. "turn servo" takes a number of degrees from 0 to 180; past either end it goes to that end, like color numbers past 255. It doesn't wait for the arm to arrive. The arm holds its angle until the project ends, then goes limp. "servo angle" gives the angle the servo was last told in this run, to one decimal place, because a hobby servo has no wire that says where its arm is. Asked before the first turn, it stops the stack with "I don't know which way the servo points yet." The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V too, with less strength.
 
 A screen shows two lines of 16 letters. "show" takes any type, like "print", so a number or true or false fits without a conversion block. Text longer than the line is cut off, and letters the screen doesn't have show as "?", except "°", which it has. Each color number runs from 0 to 255, so kids mix red, green and blue the way a real screen does. The plain screen's light is always on, so it has no color block. The two screens have different words on their blocks, so a block always says which screen it is for. Only one screen can be plugged in at a time, because both answer at the same I2C address.
 

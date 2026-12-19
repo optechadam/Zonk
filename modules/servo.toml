@@ -17,3 +17,9 @@ id = "turn"
 category = "motion"
 text = "turn servo {socket} to {degrees} degrees"
 use = "arm.turn"
+
+[[blocks]]
+id = "angle"
+category = "motion"
+text = "servo {socket} angle"
+use = "arm.angle"

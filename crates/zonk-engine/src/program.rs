@@ -130,6 +130,8 @@ pub(crate) enum Does {
     ScreenColor(DeviceId),
     /// Takes an angle and turns a servo to it.
     TurnServo(DeviceId),
+    /// Leaves the angle a servo was last told.
+    ServoAngle(DeviceId),
     /// Takes two values and leaves the answer.
     Math(Math),
     /// Takes a value and leaves the nearest whole number.
