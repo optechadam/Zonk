@@ -29,11 +29,17 @@
   </button>
   <button type="button" class="z-btn z-plain needs-project" id="checkpoints" disabled>Checkpoints</button>
   <button type="button" class="z-btn z-plain needs-project" id="log" disabled>Log</button>
+  <span id="running" aria-hidden="true" data-state="">
+    <svg class="bang" viewBox="66 28 38 72" aria-hidden="true"><g transform="skewX(-9)"><rect x="86" y="32" width="16" height="40"/><rect class="bang-shut" x="86" y="71" width="16" height="10"/><rect x="86" y="80" width="16" height="16"/></g></svg>
+    <span class="words"></span>
+  </span>
   <button type="button" class="z-btn z-stop" id="stop" disabled>
     <svg viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14"/></svg>Stop
   </button>
   <button type="button" class="z-btn z-run needs-project" id="run" disabled>
-    <svg viewBox="0 0 18 18" aria-hidden="true"><path d="M3 1l13 8-13 8z"/></svg>ZONK!
+    <svg data-icon="run" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 1l13 8-13 8z"/></svg>
+    <svg data-icon="bang" viewBox="66 28 38 72" aria-hidden="true"><g transform="skewX(-9)"><rect x="86" y="32" width="16" height="64"/></g></svg>
+    <svg data-icon="again" viewBox="0 0 18 18" aria-hidden="true"><path d="M14.6 10.5A6 6 0 1 1 13 4.6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M16.5 1.5v6.2h-6.2z"/></svg>ZONK!
   </button>
 </header>
 <main class="middle">

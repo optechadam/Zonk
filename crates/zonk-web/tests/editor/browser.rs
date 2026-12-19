@@ -329,8 +329,17 @@ impl Browser {
 
     /// Ends Zonk and starts it again, as if the Pi had been turned off and on.
     pub fn restart_zonk(&mut self) {
-        let port = self.server.address.port();
+        self.stop_zonk();
+        self.start_zonk();
+    }
+
+    /// Stops the Zonk server, as if the Pi were turned off. `start_zonk` starts it again.
+    pub fn stop_zonk(&mut self) {
         self.server.stop();
+    }
+
+    pub fn start_zonk(&mut self) {
+        let port = self.server.address.port();
         let (folder, access) = (self.folder.path(), self.access.clone());
         self.server = Server::start(&self.board, &self.store, folder, access, port);
     }

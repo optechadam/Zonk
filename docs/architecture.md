@@ -527,6 +527,8 @@ Live updates are combined and sent at most 10 times a second.
 - **Types.** A small renderer based on zelos gives strings square ends; zelos already makes numbers round and booleans six-sided. A connection checker remembers why a block was refused, so dropping it near a space it doesn't fit says why. A variable's get and set blocks take the shape of the variable's type, and a compare block's other side follows the first.
 - **Old projects.** Before an older project opens, `upgrade.js` gives untyped variables the number type and takes out each block that no longer fits. The block goes beside its old place with a note, and its space is left empty. The damage check compares against the upgraded project. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
 
+**ZONK! and Stop.** ZONK! stays pressed until the Pi answers and the page hears about the new run. Stop is off meanwhile, so it never stops the run before. A tag beside ZONK! says Running, Paused or Keeping things on, only as the Pi says, with the brand's two-frame ! that snaps while blocks run and stays still with reduced motion. The status line at the bottom says the same to screen readers. When the Pi can't be reached, nothing says running.
+
 **Undo, copy and paste.** Tested in the pinned Blockly: undo, redo, copy, cut, paste, duplicate and delete all work from the keyboard, and undo goes back up to 1,024 steps. The editor adds:
 
 - Undo and Redo buttons with words, because many kids don't know the shortcuts and tablets have no Ctrl key.
