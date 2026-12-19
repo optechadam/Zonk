@@ -156,12 +156,15 @@ Blockly.Blocks[DEFINE] = {
   },
 };
 
-/** A block that uses a function: in a stack, or in a space for what it gives back. */
+/**
+ * A block that calls a function. In a space it gives back the function's answer; in a stack it
+ * calls any function, and ignores the answer of one that gives something back.
+ */
 const useBlock = (value) => ({
   zonkShape: value ? "value" : "statement",
   zonkSlots: new Map(),
   init() {
-    this.appendDummyInput("NAME").appendField(functionField(), "FUNCTION");
+    this.appendDummyInput("NAME").appendField("call").appendField(functionField(), "FUNCTION");
     this.setStyle(STYLE);
     this.setInputsInline(true);
     if (value) {
@@ -173,7 +176,12 @@ const useBlock = (value) => ({
     this.setTooltip(() => {
       const found = findFunction(this.workspace, this.getFieldValue("FUNCTION"));
       if (!found) return "This project doesn't have this function any more.";
-      const gives = found.gives ? ` and gives back a ${nameOf(found.gives)}` : "";
+      let gives = "";
+      if (found.gives) {
+        gives = value
+          ? ` and gives back a ${nameOf(found.gives)}`
+          : `. The ${nameOf(found.gives)} it gives back is ignored. To use it, take the call block that fits in a space instead`;
+      }
       return `Runs ${found.name}${gives}. Each input gets a copy of what you put in it.`;
     });
   },
@@ -514,7 +522,9 @@ function drawer(newFunction) {
       items.push({ kind: "label", text: found.name });
       if (!definitionOf(workspace.targetWorkspace ?? workspace, found.id)) items.push({ kind: "block", type: DEFINE, fields });
       const inputs = Object.fromEntries(found.inputs.map((input) => [`IN_${input.id}`, { shadow: SHADOWS[input.type] }]));
-      items.push({ kind: "block", type: found.gives ? "zonk_call_value" : "zonk_call", fields, inputs });
+      // A function that gives something back can also be called in a stack, ignoring its answer.
+      if (found.gives) items.push({ kind: "block", type: "zonk_call_value", fields, inputs });
+      items.push({ kind: "block", type: "zonk_call", fields, inputs });
       items.push({ kind: "label", text: `Inside ${found.name}` });
       for (const input of found.inputs) items.push({ kind: "block", type: "zonk_input", fields: { INPUT: input.id } });
       const [first] = found.inputs;

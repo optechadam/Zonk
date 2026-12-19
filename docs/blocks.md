@@ -54,7 +54,7 @@ Status: second draft, revised after an adversarial review.
 | Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
 | Functions | **Make a function** button | Make a Block |
 | Functions | function [blink] ([times]: number) gives number | define (gives a value: **added**) |
-| Functions | [blink] [times] [3], in a stack or in a space for what it gives back | the custom block (giving a value: **added**) |
+| Functions | call [blink] [times] [3], in a stack for any function, or in a space for what it gives back | the custom block (giving a value: **added**) |
 | Functions, inside a function | [times] | the input's reporter |
 | Functions, inside a function | set [times] to [ ], change [times] by [1] | none (**added**) |
 | Functions, inside a function | return [ ], and return with no space | none (**added**) |

@@ -258,11 +258,11 @@ When you build the same blocks in more than one place, make them a **function** 
 4. Pick what it **gives back**: nothing, a number, a string or a boolean. Most functions give back nothing.
 5. Press **Make it**. A **function blink (times: number)** block appears. Build the function's blocks under it.
 
-The drawer now has a **blink times** block. Put it in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
+The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. To start a project with a function called `main`, put **call main** under **when started**. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
 
 An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this passing by value.
 
-A function that gives something back has the shape of its type, so `average a (2) b (4)` fits anywhere a number does. Inside it, **return** ends the function and gives back the answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
+A function that gives something back has a call block with the shape of its type, so `call average a (2) b (4)` fits anywhere a number does. It also has a call block for a stack, which runs the function and ignores its answer. Inside it, **return** ends the function and gives back the answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
 
 Right-click the function block and pick **Change name or inputs** to rename it or change its inputs. Every block that uses it changes too. An input's type, and what the function gives back, can't change: remove the input and add a new one instead. A function that something still uses can't go in the trash. Pick **Delete function** to delete it together with the blocks that use it, and press Undo if you didn't mean to.
 
@@ -384,6 +384,7 @@ Before you press Step, guess what will change. If a variable shows a value you d
 | Boolean | A value that is either true or false |
 | Broadcast | A message from one stack to the others |
 | Function | Blocks with a name, which you can use like one block |
+| Call | Using a function: its blocks run, then the stack carries on |
 | Input | A value a function gets each time it's used |
 | Return | Ends a function and gives back its answer |
 | Call stack | The functions a stack is inside right now, each inside the one that used it |

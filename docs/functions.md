@@ -18,7 +18,8 @@ Functions come after types and the debugger, on purpose. Types settle what an in
   - what it **gives back**: nothing, a number, a string or a boolean. Nothing is already picked. **Decided** in [types.md](types.md).
 - That puts a **function** block in the drawer, to build under, and a block that uses the function anywhere.
 - **Decided:** the block that makes a function says **function**, the full word, as in JavaScript and Lua. It reads like real code: `function blink(times: number)`, and `function average(a: number, b: number) gives number`.
-- The block that uses it shows each input's name next to its space: `blink times (3)`. Its shape is the shape of what it gives back, so `average a (2) b (4)` fits anywhere a number does, and `blink` goes in a stack.
+- Using a function is called calling it. The call block says "call" and shows each input's name next to its space: `call blink times (3)`. The word keeps a function with no inputs, such as `call main`, from looking like the label above it in the drawer, and teaches the real name.
+- A function that gives something back has a call block in the shape of what it gives back, so `call average a (2) b (4)` fits anywhere a number does. Every function also has a call block that goes in a stack. For a function that gives something back, that one ignores the answer, as a program can when it only wants what a function does.
 - Names follow the rules for variables: up to 40 letters, and no two functions with the same name. Two inputs of one function can't share a name.
 
 ## Inputs are passed by value

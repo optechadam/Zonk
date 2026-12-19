@@ -170,6 +170,7 @@ fn make_a_function_puts_its_block_out_and_its_blocks_in_the_drawer() {
             drawer,
             json!([
                 "zonk_call_value",
+                "zonk_call",
                 "zonk_input",
                 "zonk_input",
                 "zonk_set_input",
@@ -177,6 +178,12 @@ fn make_a_function_puts_its_block_out_and_its_blocks_in_the_drawer() {
                 "zonk_return_value"
             ])
         );
+        // The blocks that use it say "call", so they don't look like the label above them. One
+        // is in a stack and ignores the answer.
+        let call = browser.run(
+            "return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks(true)[0].toString();",
+        );
+        assert_eq!(call, json!("call average a 0 b 0"));
         browser.take_picture(if dark {
             "function-drawer-dark"
         } else {
@@ -219,8 +226,13 @@ fn averaging() -> Json {
         "type": "zonk_call_value", "id": "call", "fields": { "FUNCTION": "avg" },
         "inputs": { "IN_a": number("three", 3.0), "IN_b": number("four", 4.0) },
     });
+    // The same function in a stack, where its answer is ignored.
+    let ignored = json!({
+        "type": "zonk_call", "id": "ignored", "fields": { "FUNCTION": "avg" },
+        "inputs": { "IN_a": number("one", 1.0), "IN_b": number("five", 5.0) },
+    });
     project(
-        started(&[print("print", call)]),
+        started(&[ignored, print("print", call)]),
         &[function(
             "avg",
             "average",
@@ -237,7 +249,15 @@ fn a_function_runs_and_gives_back_its_answer() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Average", &averaging());
     // It opens as it was saved: nothing is added or called damaged.
-    assert_eq!(words(&browser, "call"), "average a 3 b 4");
+    assert_eq!(words(&browser, "call"), "call average a 3 b 4");
+    assert_eq!(words(&browser, "ignored"), "call average a 1 b 5");
+    assert_eq!(
+        browser.run(
+            "const block = Blockly.getMainWorkspace().getBlockById('ignored'); return [!!block.outputConnection, !!block.previousConnection];"
+        ),
+        json!([false, true]),
+        "a call in a stack has no output, even for a function that gives one"
+    );
     assert_eq!(
         words(&browser, "def-avg"),
         "function average (a: number, b: number) gives number"
@@ -307,7 +327,7 @@ fn changing_a_function_changes_every_block_that_uses_it() {
     browser.until("the function changed", || {
         functions(&browser, &id)[0]["name"] == "shout"
     });
-    assert_eq!(words(&browser, "call"), "shout words hi times 0");
+    assert_eq!(words(&browser, "call"), "call shout words hi times 0");
     assert_eq!(
         words(&browser, "def-say"),
         "function shout (words: string, times: number)"
@@ -332,7 +352,7 @@ fn changing_a_function_changes_every_block_that_uses_it() {
             == 1
     });
     assert_eq!(count(&browser, "zonk_input"), 0);
-    assert_eq!(words(&browser, "call"), "shout times 0");
+    assert_eq!(words(&browser, "call"), "call shout times 0");
     assert_eq!(
         browser.run("const hi = Blockly.getMainWorkspace().getBlockById('hi'); return [!!hi, hi?.getParent()?.id ?? null];"),
         json!([true, null])
