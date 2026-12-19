@@ -1,23 +1,53 @@
 // The lessons on a page of their own, opened from the panel beside the blocks. The address says
-// which lesson is open, so the browser's Back button goes to the one before.
+// which lesson is open, so the browser's Back button goes to the one before. Samples are drawn
+// with this Pi's blocks, as in the editor.
 
 import { get } from "./api.js";
 import { make } from "./page.js";
 import { LessonView } from "./lessons.js";
+import { LESSON_CHANNEL } from "./pointer.js";
 
 const place = document.querySelector("#lessons");
 const slugHere = () => decodeURIComponent(location.hash.slice(1)) || null;
 
-const view = new LessonView(place, {
-  moved: (slug) => {
-    const title = slug ? place.querySelector(".lesson-title")?.textContent : null;
-    document.title = title ? `${title} - Zonk lessons` : "Lessons - Zonk";
-    if (slug !== slugHere()) history.pushState(null, "", slug ? `#${slug}` : location.pathname);
+const moved = (slug) => {
+  const title = slug ? place.querySelector(".lesson-title")?.textContent : null;
+  document.title = title ? `${title} - Zonk lessons` : "Lessons - Zonk";
+  if (slug !== slugHere()) history.pushState(null, "", slug ? `#${slug}` : location.pathname);
+};
+
+/** Blocks for drawing samples. Without them the samples stay text, and the lessons still work. */
+async function blocksForSamples() {
+  try {
+    // Blockly measures words once, so the fonts have to be there first.
+    const [list, { defineAlone, drawSample }] = await Promise.all([
+      get("/api/blocks"),
+      import("./workspace.js"),
+      document.fonts.load("600 14px Rubik"),
+    ]);
+    defineAlone(list);
+    return drawSample;
+  } catch (error) {
+    console.error(error);
+    return null;
+  }
+}
+
+/** Rings parts in the editor's tab, which is beside this one. Whether it is open can't be known. */
+const channel = new BroadcastChannel(LESSON_CHANNEL);
+const pointer = {
+  show(words) {
+    channel.postMessage({ show: words });
+    return true;
   },
-});
+  hide() {
+    channel.postMessage({ hide: true });
+  },
+};
 
 const hello = await get("/api/hello");
 if (hello.logged_in) {
+  const view = new LessonView(place, { moved, draw: await blocksForSamples(), pointer });
   addEventListener("popstate", () => view.show(slugHere()));
   await view.show(slugHere());
 } else {

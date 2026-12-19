@@ -8,6 +8,7 @@ import { LessonsPanel, lessonsAddress } from "./lessons.js";
 import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
+import { LESSON_CHANNEL, Pointer } from "./pointer.js";
 import { Saver, forget, unsent } from "./saving.js";
 import { Side } from "./side.js";
 import { editTune } from "./tunes.js";
@@ -473,7 +474,7 @@ async function start() {
     return;
   }
   // Blockly measures words once, so the fonts have to be there first.
-  const [list, { Blocks }] = await Promise.all([
+  const [list, { Blocks, drawSample }] = await Promise.all([
     get("/api/blocks"),
     import("./workspace.js"),
     document.fonts.load("600 14px Rubik"),
@@ -524,7 +525,15 @@ async function start() {
   });
   side = new Side(document.querySelector(".building"));
   side.add(debuggerPanel.frame, { id: "debugger", needsProject: true });
+  const pointer = new Pointer();
+  // The lessons in a tab of their own ring parts here.
+  new BroadcastChannel(LESSON_CHANNEL).addEventListener("message", ({ data }) => {
+    if (typeof data?.show === "string") pointer.show(data.show);
+    else pointer.hide();
+  });
   const lessons = new LessonsPanel({
+    draw: drawSample,
+    pointer,
     popOut: (slug) => {
       window.open(lessonsAddress(slug), "zonk-lessons");
       side.show(null);

@@ -10,6 +10,7 @@ mod guard;
 mod lessons;
 mod live;
 mod recorder;
+mod samples;
 mod server;
 
 pub use app::{App, Setup};

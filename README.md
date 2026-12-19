@@ -41,7 +41,7 @@ when button [D16] pressed
 - **Distance in cm or inches.**
 - **No lost work:** projects save themselves, even if the network drops out, and earlier copies are kept.
 - **Plain messages:** when something goes wrong, Zonk says what happened and what to try. The rest of the project keeps going.
-- **Lessons built in:** the user guide, one lesson at a time, beside your blocks or in a tab of its own, with no internet needed.
+- **Lessons built in:** the user guide, one lesson at a time, with its samples shown as real blocks, beside your blocks or in a tab of its own, with no internet needed.
 - **No internet or accounts needed** once it's installed.
 
 ## Guides

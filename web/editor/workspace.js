@@ -159,6 +159,8 @@ const canPauseAt = (block) => Boolean(block) && !block.isInFlyout && !block.isSh
 
 const tunes = new WeakMap();
 const tunesIn = (workspace) => tunes.get(workspace?.targetWorkspace ?? workspace) ?? [];
+// Samples in the lessons name tunes too, without an editor to open them.
+useTunes(tunesIn, () => {});
 
 /** Saves a project's tunes along with its blocks. They load first, because blocks name them. */
 Blockly.serialization.registry.register("zonk_tunes", {
@@ -785,3 +787,57 @@ function useOwnDialogs() {
     askFor(words, { value }).then(done);
   });
 }
+
+/** How big blocks are in a lesson, where the editor's are 1. */
+const SAMPLE_SCALE = 0.75;
+/** Room around a sample's blocks, in pixels. */
+const SAMPLE_EDGE = 8;
+
+/** Gets this Pi's blocks ready on a page without the editor, such as the lessons page. */
+export function defineAlone({ blocks }) {
+  defineBlocks(blocks);
+  injectZonkBlockText();
+}
+
+/**
+ * Draws a sample in a lesson as blocks, sized to fit them. They can't be moved or reached: the
+ * page reads the sample's text to screen readers instead. Returns what puts the blocks away.
+ */
+export async function drawSample(element, project) {
+  // Blockly makes each new area the main one, which the editor's keys act on, so it goes back.
+  const main = Blockly.getMainWorkspace();
+  const workspace = Blockly.inject(element, {
+    theme: dark.matches ? zonkDark : zonkLight,
+    renderer: "zonk",
+    plugins: { connectionChecker: "zonk" },
+    media: "/blockly/media/",
+    sounds: false,
+    move: { scrollbars: false, drag: false, wheel: false },
+    zoom: { controls: false, wheel: false, pinch: false, startScale: SAMPLE_SCALE },
+  });
+  if (main && main !== workspace) Blockly.common.setMainWorkspace(main);
+  const follow = () => workspace.setTheme(dark.matches ? zonkDark : zonkLight);
+  dark.addEventListener("change", follow);
+  const putAway = () => {
+    dark.removeEventListener("change", follow);
+    workspace.dispose();
+  };
+  try {
+    Blockly.serialization.workspaces.load(project, workspace);
+    // One stack under the other. Only blocks that can move are moved, so this comes first.
+    workspace.cleanUp();
+    workspace.setIsReadOnly(true);
+    await Blockly.renderManagement.finishQueuedRenders();
+    const box = workspace.getBlocksBoundingBox();
+    const { scale } = workspace;
+    element.style.width = `${Math.ceil((box.right - box.left) * scale + 2 * SAMPLE_EDGE)}px`;
+    element.style.height = `${Math.ceil((box.bottom - box.top) * scale + 2 * SAMPLE_EDGE)}px`;
+    Blockly.svgResize(workspace);
+    workspace.translate(SAMPLE_EDGE - box.left * scale, SAMPLE_EDGE - box.top * scale);
+  } catch (error) {
+    putAway();
+    throw error;
+  }
+  return putAway;
+}
+

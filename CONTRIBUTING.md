@@ -79,6 +79,27 @@ Read [brand/README.md](brand/README.md) before changing anything people see. The
 - Never rely on color alone, and make everything people tap at least 44 pixels.
 - Don't use the logos or colors of Seeed, Scratch or Raspberry Pi.
 
+### Block samples in the user guide
+
+The lessons show each ```` ```text ```` sample in `docs/user-guide.md` as real blocks, so write it with the blocks' own words:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      play note [A5] for [0.1] seconds on [D5]
+    else
+      turn relay [D26] [off]
+```
+
+- One block on each line. Blocks under an event, or inside a block such as "forever", go two spaces further in. "else" lines up with its "if".
+- Put each slot in square or round brackets, and a string in quotes: `print ["Pressed " + ((presses as a string) + " times")]`. A block inside a slot can skip its brackets when there is only one way to read it.
+- `just test` checks that every sample reads as blocks the engine can run, and says which line doesn't.
+
+### Parts of the editor in the user guide
+
+Write the name of a button or other part in bold, with the words on it: **ZONK!**, **Keep open**, **Make a function**. In the lessons, a bold name that `web/editor/pointer.js` knows becomes a button that puts a ring around the part. Add a new part to the list there, and `just test-editor` checks that the guide names it and that it can be found.
+
 ## Keep private things out
 
 Everything here is public, including old commits. Never commit passwords, keys, private network addresses, or anything about a student or a school. Check screenshots and logs too.

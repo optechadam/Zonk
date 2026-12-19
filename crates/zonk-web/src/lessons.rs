@@ -1,16 +1,19 @@
 //! The user guide as lessons, for the editor and its own page. Each `##` section of
 //! `docs/user-guide.md` is one lesson, so the guide stays the only copy. The guide is read into the
 //! program when it is built, so the Pi always has the lessons for the Zonk it runs, without the
-//! internet.
+//! internet. Its block samples, written as text, are shown as blocks: see [`crate::samples`].
 
-use std::sync::LazyLock;
-
-use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, html};
+use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use serde::Serialize;
+use serde_json::Value as Json;
+
+use crate::samples::Samples;
 
 const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 /// Where links to the other documents go. They need the internet.
 const DOCUMENTS: &str = "https://github.com/optechadam/Zonk/blob/main/docs/";
+/// A code block in the guide with this language is a block sample.
+const SAMPLE: &str = "text";
 
 /// The user guide, cut into lessons.
 #[derive(Debug, Serialize)]
@@ -31,16 +34,16 @@ pub(crate) struct Lesson {
     pub(crate) html: String,
 }
 
-static LESSONS: LazyLock<String> =
-    LazyLock::new(|| serde_json::to_string(&read(GUIDE)).unwrap_or_default());
-
-/// The lessons, as `/api/lessons` gives them.
-pub(crate) fn lessons_json() -> String {
-    LESSONS.clone()
+/// The lessons, as `/api/lessons` gives them, with samples shown as the blocks in `blocks`, the
+/// editor's list. A sample that this Pi's blocks can't show stays text.
+pub(crate) fn lessons_json(blocks: &Json) -> String {
+    let definitions = blocks.get("blocks").and_then(Json::as_array);
+    let samples = Samples::new(definitions.map(Vec::as_slice).unwrap_or_default());
+    serde_json::to_string(&read(GUIDE, &samples)).unwrap_or_default()
 }
 
 /// Cuts a guide into lessons. Lines in a code block are never headings.
-fn read(markdown: &str) -> Lessons {
+fn read(markdown: &str, samples: &Samples) -> Lessons {
     let mut intro = String::new();
     let mut footer = String::new();
     let mut sections: Vec<(String, String)> = Vec::new();
@@ -74,16 +77,16 @@ fn read(markdown: &str) -> Lessons {
         into.push('\n');
     }
     Lessons {
-        intro: to_html(&intro),
+        intro: to_html(&intro, samples),
         lessons: sections
             .into_iter()
             .map(|(title, body)| Lesson {
                 slug: slug(&title),
-                html: to_html(&body),
+                html: to_html(&body, samples),
                 title,
             })
             .collect(),
-        footer: to_html(&footer),
+        footer: to_html(&footer, samples),
     }
 }
 
@@ -100,9 +103,36 @@ fn slug(title: &str) -> String {
 }
 
 /// Markdown as HTML. HTML written in the guide is shown as text, never used, and links to other
-/// documents go to them on GitHub.
-fn to_html(markdown: &str) -> String {
-    let events = Parser::new_ext(markdown, Options::ENABLE_TABLES).map(|event| match event {
+/// documents go to them on GitHub. Block samples carry their blocks.
+fn to_html(markdown: &str, samples: &Samples) -> String {
+    let mut events = Vec::new();
+    // A sample's events, kept until its end shows whether it can be blocks.
+    let mut sample: Option<Vec<Event<'_>>> = None;
+    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES).map(own_event) {
+        match (sample.as_mut(), event) {
+            (None, event @ Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))))
+                if starts_sample(&event) =>
+            {
+                sample = Some(vec![event]);
+            }
+            (Some(kept), event @ Event::End(TagEnd::CodeBlock)) => {
+                kept.push(event);
+                events.extend(as_blocks(kept, samples));
+                sample = None;
+            }
+            (Some(kept), event) => kept.push(event),
+            (None, event) => events.push(event),
+        }
+    }
+    events.extend(sample.into_iter().flatten());
+    let mut out = String::new();
+    html::push_html(&mut out, events.into_iter());
+    out
+}
+
+/// Shows HTML in the guide as text, and sends links to other documents to GitHub.
+fn own_event(event: Event<'_>) -> Event<'_> {
+    match event {
         Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
         Event::Start(Tag::Link {
             link_type,
@@ -116,10 +146,45 @@ fn to_html(markdown: &str) -> String {
             id,
         }),
         other => other,
-    });
-    let mut out = String::new();
-    html::push_html(&mut out, events);
-    out
+    }
+}
+
+fn starts_sample(event: &Event<'_>) -> bool {
+    matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) if language.as_ref() == SAMPLE)
+}
+
+/// A sample's code block, as a figure with its blocks and its text, which the page shows in
+/// place of the blocks to screen readers. One that can't be blocks stays as it was.
+fn as_blocks<'a>(kept: &mut Vec<Event<'a>>, samples: &Samples) -> Vec<Event<'a>> {
+    let text: String = kept
+        .iter()
+        .filter_map(|event| match event {
+            Event::Text(text) => Some(text.as_ref()),
+            _ => None,
+        })
+        .collect();
+    match samples.read(&text) {
+        Ok(project) => {
+            let figure = format!(
+                "<figure class=\"lesson-blocks\" data-blocks=\"{}\"><pre><code>{}</code></pre></figure>\n",
+                escape(&project.to_string()),
+                escape(&text),
+            );
+            vec![Event::Html(figure.into())]
+        }
+        Err(why) => {
+            tracing::warn!("a block sample in the lessons stays text, {why}: {text}");
+            std::mem::take(kept)
+        }
+    }
+}
+
+/// Text that is safe in HTML, in an element or an attribute in double quotes.
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// A link to another document in `docs/`, such as `teacher-guide.md`, goes to it on GitHub.
@@ -134,11 +199,30 @@ fn elsewhere(link: CowStr<'_>) -> CowStr<'_> {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::{Board, MemoryBoard};
+    use zonk_modules::Modules;
+
     use super::*;
+    use crate::blocks::editor_blocks;
+
+    /// The blocks of the editor, with every module.
+    fn editor() -> Json {
+        let sockets = MemoryBoard::new().sockets();
+        editor_blocks(&Modules::read(&[], &sockets), &sockets)
+    }
+
+    fn samples() -> Samples {
+        Samples::new(editor()["blocks"].as_array().unwrap())
+    }
+
+    /// No blocks, so every sample stays text.
+    fn no_samples() -> Samples {
+        Samples::new(&[])
+    }
 
     #[test]
     fn each_section_of_the_guide_is_a_lesson_in_order() {
-        let lessons = read(GUIDE);
+        let lessons = read(GUIDE, &no_samples());
         let titles: Vec<&str> = GUIDE
             .lines()
             .filter_map(|line| line.strip_prefix("## "))
@@ -183,6 +267,7 @@ mod tests {
     fn a_heading_in_a_code_block_is_not_a_lesson() {
         let lessons = read(
             "# Guide\n\nHello.\n\n## One\n\n```text\n## not a heading\n---\n```\n\n### Part\n\n## Two\n\nBye.\n\n---\n\nLicense.\n",
+            &no_samples(),
         );
         let titles: Vec<&str> = lessons
             .lessons
@@ -198,7 +283,10 @@ mod tests {
 
     #[test]
     fn html_in_the_guide_is_shown_as_text() {
-        let lessons = read("## One\n\n<script>alert(1)</script>\n\nA <b>bold</b> try.\n");
+        let lessons = read(
+            "## One\n\n<script>alert(1)</script>\n\nA <b>bold</b> try.\n",
+            &no_samples(),
+        );
         let html = &lessons.lessons[0].html;
         assert!(!html.contains("<script") && !html.contains("<b>"), "{html}");
         assert!(
@@ -211,6 +299,7 @@ mod tests {
     fn links_to_other_documents_go_to_github_and_others_stay() {
         let lessons = read(
             "## One\n\n[teachers](teacher-guide.md), [types](./types.md), [web](https://example.com/a.md), [here](#two)\n",
+            &no_samples(),
         );
         let html = &lessons.lessons[0].html;
         assert!(
@@ -232,7 +321,7 @@ mod tests {
 
     #[test]
     fn every_link_in_the_guide_goes_to_a_lesson_or_the_web() {
-        let lessons = read(GUIDE);
+        let lessons = read(GUIDE, &no_samples());
         let slugs: Vec<&str> = lessons
             .lessons
             .iter()
@@ -264,8 +353,97 @@ mod tests {
 
     #[test]
     fn the_lessons_are_ready_as_json() {
-        let json: serde_json::Value = serde_json::from_str(&lessons_json()).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&lessons_json(&editor())).unwrap();
         assert_eq!(json["lessons"][0]["slug"], "get-started");
         assert!(json["intro"].is_string() && json["footer"].is_string());
+    }
+
+    #[test]
+    fn a_sample_carries_its_blocks_and_keeps_its_text() {
+        let lessons = read(
+            "## One\n\n```text\nwhen started\n  print [\"a < b & c\"]\n```\n",
+            &samples(),
+        );
+        let html = &lessons.lessons[0].html;
+        assert!(
+            html.starts_with(r#"<figure class="lesson-blocks" data-blocks="{"#),
+            "{html}"
+        );
+        let data = html
+            .split("data-blocks=\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let data = data
+            .replace("&quot;", "\"")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&");
+        let project: Json = serde_json::from_str(&data).unwrap();
+        assert_eq!(project["blocks"]["blocks"][0]["type"], "zonk_when_started");
+        assert!(
+            html.contains("<pre><code>when started\n  print [&quot;a &lt; b &amp; c&quot;]\n</code></pre></figure>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn a_sample_that_cant_be_blocks_stays_text() {
+        let lessons = read(
+            "## One\n\n```text\nwhen started\n  dance\n```\n\n```json\n{}\n```\n",
+            &samples(),
+        );
+        let html = &lessons.lessons[0].html;
+        assert!(!html.contains("figure"), "{html}");
+        assert!(
+            html.contains(
+                "<pre><code class=\"language-text\">when started\n  dance\n</code></pre>"
+            ),
+            "{html}"
+        );
+        assert!(html.contains("<code class=\"language-json\">{}"), "{html}");
+    }
+
+    #[test]
+    fn an_unfinished_sample_at_the_end_stays_text() {
+        let lessons = read("## One\n\n```text\nwhen started\n", &samples());
+        assert!(
+            lessons.lessons[0].html.contains("when started"),
+            "{}",
+            lessons.lessons[0].html
+        );
+    }
+
+    #[test]
+    fn every_sample_in_the_guide_is_shown_as_blocks() {
+        let lessons = read(GUIDE, &samples());
+        let samples = GUIDE
+            .lines()
+            .filter(|line| line.trim() == "```text")
+            .count();
+        let figures: usize = lessons
+            .lessons
+            .iter()
+            .map(|lesson| {
+                lesson
+                    .html
+                    .matches("<figure class=\"lesson-blocks\"")
+                    .count()
+            })
+            .sum();
+        assert_eq!(figures, samples);
+        assert!(samples >= 8);
+    }
+
+    #[test]
+    fn without_the_blocks_samples_are_text() {
+        let json: Json = serde_json::from_str(&lessons_json(&serde_json::json!({}))).unwrap();
+        let first = json["lessons"][1]["html"].as_str().unwrap();
+        assert!(
+            first.contains("<code class=\"language-text\">when button"),
+            "{first}"
+        );
     }
 }

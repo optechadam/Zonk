@@ -109,9 +109,9 @@ async fn blocks(State(app): Shared) -> Answer {
     Ok((json, app.blocks.clone()).into_response())
 }
 
-async fn lessons() -> Answer {
+async fn lessons(State(app): Shared) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
-    Ok((json, crate::lessons::lessons_json()).into_response())
+    Ok((json, app.lessons.clone()).into_response())
 }
 
 async fn status(State(app): Shared) -> Answer {

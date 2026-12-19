@@ -21,6 +21,7 @@ use crate::{
     answer::Failure,
     blocks::editor_blocks,
     class_code::{Access, ClassCode, read_secret},
+    lessons::lessons_json,
 };
 
 /// How the page that starts a run wants it: where it pauses, and how slowly it goes. A project
@@ -74,6 +75,8 @@ pub struct App {
     pub(crate) runner: Runner,
     /// The answer to `/api/blocks`, which never changes while Zonk runs.
     pub(crate) blocks: String,
+    /// The answer to `/api/lessons`, with block samples in this Pi's blocks.
+    pub(crate) lessons: String,
     problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
 }
@@ -125,11 +128,13 @@ impl App {
         problems.extend(setup.runner.board_problem().cloned());
         problems.extend(modules.problems.iter().cloned());
         problems.extend(setup.store.problems());
+        let blocks = editor_blocks(modules, &setup.sockets);
         Ok(Self {
             name: setup.name,
             class_code: ClassCode::new(setup.access, read_secret(folder)?),
             on_network: setup.on_network,
-            blocks: editor_blocks(modules, &setup.sockets).to_string(),
+            lessons: lessons_json(&blocks),
+            blocks: blocks.to_string(),
             store: setup.store,
             runner: setup.runner,
             problems: Mutex::new(problems),

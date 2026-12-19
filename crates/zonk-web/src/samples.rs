@@ -1,0 +1,1277 @@
+//! Block samples in the user guide. The guide writes each one as text, so it reads well anywhere,
+//! and the lessons show it as real blocks. The text is read with the blocks' own words, so a
+//! sample that stops matching its blocks is found by a test, not by a kid.
+//!
+//! Each line is one block. Blocks under an event, or inside a block such as "forever", are
+//! indented two spaces more. A block with a second space for blocks, such as "if then else", has
+//! its second line ("else") at its own indent. A slot is written in square brackets or round
+//! ones, such as `[D16]` or `(presses as a string)`, and a string in quotes. A block in a slot
+//! can go without brackets, as long as there is only one way to read it.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+
+use serde_json::{Map, Value as Json, json};
+
+/// How much further in a line goes for the blocks inside the one above it.
+const INDENT: usize = 2;
+
+/// Why a sample can't be shown as blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Unreadable {
+    /// The line of the sample, counted from 1.
+    pub(crate) line: usize,
+    pub(crate) problem: Problem,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Problem {
+    /// A bracket or a quote isn't closed, or is closed without being opened.
+    Unclosed,
+    /// The line isn't indented by a whole step, or more than one step past the line above.
+    Indent,
+    /// No block has these words.
+    NoBlock,
+    /// The text could be read as blocks in more than one way.
+    TwoWays,
+    /// A variable is used as more than one type.
+    TwoTypes,
+}
+
+impl fmt::Display for Unreadable {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let problem = match self.problem {
+            Problem::Unclosed => "a bracket or a quote isn't closed",
+            Problem::Indent => "it is indented wrongly",
+            Problem::NoBlock => "no block has these words",
+            Problem::TwoWays => "it can be read as blocks in more than one way",
+            Problem::TwoTypes => "a variable is used as more than one type",
+        };
+        write!(out, "line {}: {problem}", self.line)
+    }
+}
+
+/// The type of a value, as blocks name it in their checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Type {
+    Number,
+    String,
+    Boolean,
+}
+
+impl Type {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "Number" => Some(Self::Number),
+            "String" => Some(Self::String),
+            "Boolean" => Some(Self::Boolean),
+            _ => None,
+        }
+    }
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Number => "Number",
+            Self::String => "String",
+            Self::Boolean => "Boolean",
+        }
+    }
+}
+
+/// A value of type `gives` fits a slot that wants `wanted`. `None` is any type.
+fn fits(wanted: Option<Type>, gives: Option<Type>) -> bool {
+    wanted.is_none() || gives.is_none() || wanted == gives
+}
+
+/// One piece of a line of text.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Token {
+    Word(String),
+    /// What is between a pair of brackets, without them.
+    Group(String),
+    /// What is between a pair of quotes, without them.
+    Quote(String),
+}
+
+impl Token {
+    /// The words a slot for a choice or a name gets: a word, or one in brackets.
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::Word(text) | Self::Group(text) => Some(text),
+            Self::Quote(_) => None,
+        }
+    }
+}
+
+/// Cuts a line into words, groups in brackets and strings in quotes.
+fn tokens(line: &str) -> Option<Vec<Token>> {
+    let mut found = Vec::new();
+    let mut rest = line.trim_start();
+    while let Some(first) = rest.chars().next() {
+        let (token, after) = match first {
+            '[' | '(' => {
+                let end = closing(rest)?;
+                let inside = rest.get(1..end)?.trim().to_owned();
+                (Token::Group(inside), rest.get(end + 1..)?)
+            }
+            '"' => {
+                let end = rest.get(1..)?.find('"')? + 1;
+                (
+                    Token::Quote(rest.get(1..end)?.to_owned()),
+                    rest.get(end + 1..)?,
+                )
+            }
+            ']' | ')' => return None,
+            _ => {
+                let end = rest
+                    .find(|letter: char| letter.is_whitespace() || "[]()\"".contains(letter))
+                    .unwrap_or(rest.len());
+                (Token::Word(rest.get(..end)?.to_owned()), rest.get(end..)?)
+            }
+        };
+        found.push(token);
+        rest = after.trim_start();
+    }
+    Some(found)
+}
+
+/// Where the bracket that `text` starts with is closed. Brackets in quotes don't count.
+fn closing(text: &str) -> Option<usize> {
+    let mut open = Vec::new();
+    let mut quoted = false;
+    for (at, letter) in text.char_indices() {
+        match letter {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
+            '[' => open.push(']'),
+            '(' => open.push(')'),
+            ']' | ')' => {
+                if open.pop()? != letter {
+                    return None;
+                }
+                if open.is_empty() {
+                    return Some(at);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// What fills a slot of a block.
+#[derive(Debug, Clone, PartialEq)]
+enum Slot {
+    /// A block that gives a value of this type, or of any type.
+    Value(Option<Type>),
+    /// One choice from a list, by the words people see or the value that is saved.
+    Choice(Vec<(String, String)>),
+    Number,
+    /// A string in quotes.
+    Text,
+    /// A variable, of one of these types, or any for none.
+    Variable(Vec<Type>),
+    Message,
+    Tune,
+    /// Morse code.
+    Code,
+}
+
+impl Slot {
+    fn from_definition(kind: &str, arg: &Json) -> Option<Self> {
+        Some(match kind {
+            "input_value" => Self::Value(
+                arg.get("check")
+                    .and_then(Json::as_str)
+                    .and_then(Type::named),
+            ),
+            "field_dropdown" | "field_zonk_socket" => {
+                let options = arg.get("options")?.as_array()?.iter().map(|option| {
+                    let words = option.get(0)?.as_str()?;
+                    Some((words.to_owned(), option.get(1)?.as_str()?.to_owned()))
+                });
+                Self::Choice(options.collect::<Option<_>>()?)
+            }
+            "field_number" => Self::Number,
+            "field_input" => Self::Text,
+            "field_zonk_variable" => {
+                let types = arg.get("variableTypes").and_then(Json::as_array);
+                let types = types.into_iter().flatten().filter_map(Json::as_str);
+                Self::Variable(types.filter_map(Type::named).collect())
+            }
+            "field_zonk_message" => Self::Message,
+            "field_zonk_tune" => Self::Tune,
+            "field_zonk_morse" => Self::Code,
+            _ => return None,
+        })
+    }
+}
+
+/// A word of a block, or a slot in it.
+#[derive(Debug, Clone, PartialEq)]
+enum Part {
+    Word(String),
+    Slot { name: String, slot: Slot },
+}
+
+/// One line of a block, and the space for blocks under it, if it has one.
+#[derive(Debug, Clone, PartialEq)]
+struct Row {
+    parts: Vec<Part>,
+    inside: Option<String>,
+}
+
+/// How a block fits with others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    /// Starts a stack.
+    Event,
+    /// Goes in a stack.
+    Step,
+    /// Goes at the end of a stack.
+    Last,
+    /// Gives a value of this type, or of any type.
+    Gives(Option<Type>),
+}
+
+/// A block, as the text writes it.
+#[derive(Debug, Clone, PartialEq)]
+struct Template {
+    kind: String,
+    shape: Shape,
+    rows: Vec<Row>,
+    /// Its variable has the type of the value it gives or is set to.
+    typed_variable: bool,
+}
+
+impl Template {
+    /// Reads a block's definition. A block with a slot that can't be written as text has none.
+    fn from_definition(definition: &Json) -> Option<Self> {
+        let kind = definition.get("type")?.as_str()?.to_owned();
+        let args = definition.get("args0").and_then(Json::as_array);
+        let args = args.map(Vec::as_slice).unwrap_or_default();
+        let mut rows = Vec::new();
+        let mut parts = Vec::new();
+        for word in definition.get("message0")?.as_str()?.split_whitespace() {
+            let place = word
+                .strip_prefix('%')
+                .and_then(|place| place.parse::<usize>().ok());
+            let Some(place) = place else {
+                // A real percent sign is written twice.
+                parts.push(Part::Word(word.replace("%%", "%")));
+                continue;
+            };
+            let arg = args.get(place.checked_sub(1)?)?;
+            let name = arg
+                .get("name")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            match arg.get("type")?.as_str()? {
+                "input_end_row" => {}
+                "input_statement" => rows.push(Row {
+                    parts: std::mem::take(&mut parts),
+                    inside: Some(name),
+                }),
+                other => parts.push(Part::Slot {
+                    slot: Slot::from_definition(other, arg)?,
+                    name,
+                }),
+            }
+        }
+        if !parts.is_empty() || rows.is_empty() {
+            rows.push(Row {
+                parts,
+                inside: None,
+            });
+        }
+        let shape = if let Some(output) = definition.get("output") {
+            Shape::Gives(output.as_str().and_then(Type::named))
+        } else if definition.get("previousStatement").is_none() {
+            Shape::Event
+        } else if definition.get("nextStatement").is_none() {
+            Shape::Last
+        } else {
+            Shape::Step
+        };
+        let extensions = definition.get("extensions").and_then(Json::as_array);
+        let typed_variable =
+            extensions.is_some_and(|all| all.iter().any(|name| name == "zonk_typed_variable"));
+        Some(Self {
+            kind,
+            shape,
+            rows,
+            typed_variable,
+        })
+    }
+
+    /// The only line of a block that gives a value.
+    fn value_row(&self) -> Option<&Row> {
+        match (self.shape, self.rows.as_slice()) {
+            (Shape::Gives(_), [row]) => Some(row),
+            _ => None,
+        }
+    }
+
+    /// Blocks that look the same in a slot when they are filled in, and can be typed over.
+    fn shadow(&self) -> bool {
+        matches!(self.kind.as_str(), "zonk_number" | "zonk_text")
+    }
+}
+
+/// Something a block names, which the project lists apart from its blocks.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    Variable(String),
+    Message(String),
+    Tune(String),
+}
+
+/// A block read from text, and what it names, with what's inside it.
+#[derive(Debug, Clone, PartialEq)]
+struct Built {
+    block: Json,
+    names: BTreeSet<Named>,
+}
+
+/// A block that gives a value.
+#[derive(Debug, Clone, PartialEq)]
+struct Value {
+    built: Built,
+    gives: Option<Type>,
+    shadow: bool,
+}
+
+/// What one slot gets.
+#[derive(Debug, Clone, PartialEq)]
+enum Filled {
+    Field(Json, Option<Named>),
+    Input(Value),
+    /// The blocks in a space for blocks.
+    Inside(Option<Built>),
+}
+
+/// The slots of a block, by name, in order.
+type Fills = Vec<(String, Filled)>;
+
+/// One line of a sample.
+#[derive(Debug, Clone, PartialEq)]
+struct Line {
+    /// Counted from 1.
+    number: usize,
+    indent: usize,
+    tokens: Vec<Token>,
+}
+
+/// Reads samples with the blocks of this Pi.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Samples {
+    templates: Vec<Template>,
+}
+
+impl Samples {
+    /// Learns the words of every block in the editor's list. Blocks that need something text
+    /// can't say are left out.
+    pub(crate) fn new(definitions: &[Json]) -> Self {
+        Self {
+            templates: definitions
+                .iter()
+                .filter_map(Template::from_definition)
+                .collect(),
+        }
+    }
+
+    /// A sample as a project that the editor can show: its blocks, variables, messages and tunes.
+    pub(crate) fn read(&self, text: &str) -> Result<Json, Unreadable> {
+        let lines = lines(text)?;
+        // A variable's type comes from the blocks that use it, so they are read once to learn it,
+        // with each variable fitting anywhere, then again with the types.
+        let learning = Reader::new(&self.templates, None);
+        // Nothing is kept from the first reading but the types, so whether it works doesn't
+        // matter here: the second one says.
+        drop(learning.sample(&lines));
+        let types = learning.types()?;
+        let stacks = Reader::new(&self.templates, Some(&types)).sample(&lines)?;
+        let names: BTreeSet<&Named> = stacks.iter().flat_map(|stack| &stack.names).collect();
+        let mut blocks: Vec<Json> = stacks.iter().map(|stack| stack.block.clone()).collect();
+        let mut count = 0;
+        for block in &mut blocks {
+            number_blocks(block, &mut count);
+        }
+        let mut variables = Vec::new();
+        let mut tunes = Vec::new();
+        for named in names {
+            match named {
+                Named::Variable(name) => {
+                    let kind = types.get(name).copied().unwrap_or(Type::Number);
+                    variables.push(
+                        json!({ "name": name, "id": variable_id(name), "type": kind.name() }),
+                    );
+                }
+                Named::Message(name) => {
+                    variables
+                        .push(json!({ "name": name, "id": message_id(name), "type": "message" }));
+                }
+                Named::Tune(name) => tunes.push(json!({ "id": name, "name": name, "notes": "" })),
+            }
+        }
+        let mut project = json!({
+            "blocks": { "languageVersion": 0, "blocks": blocks },
+            "variables": variables,
+        });
+        if !tunes.is_empty() {
+            put(&mut project, "zonk_tunes", Json::Array(tunes));
+        }
+        Ok(project)
+    }
+}
+
+fn variable_id(name: &str) -> String {
+    format!("variable:{name}")
+}
+
+fn message_id(name: &str) -> String {
+    format!("message:{name}")
+}
+
+/// Gives every block its own ID, in order.
+fn number_blocks(json: &mut Json, count: &mut usize) {
+    match json {
+        Json::Object(object) => {
+            if object.contains_key("type") {
+                *count += 1;
+                object.insert("id".to_owned(), json!(format!("b{count}")));
+            }
+            for (_, inside) in object.iter_mut() {
+                number_blocks(inside, count);
+            }
+        }
+        Json::Array(all) => all
+            .iter_mut()
+            .for_each(|inside| number_blocks(inside, count)),
+        _ => {}
+    }
+}
+
+/// The lines of a sample with blocks on them, with how far in each one is.
+fn lines(text: &str) -> Result<Vec<Line>, Unreadable> {
+    let lines = text
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| !line.trim().is_empty());
+    let mut found: Vec<Line> = Vec::new();
+    for (at, line) in lines {
+        let number = at + 1;
+        let fail = |problem| Unreadable {
+            line: number,
+            problem,
+        };
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let deepest = found.last().map_or(0, |above| above.indent + INDENT);
+        if indent % INDENT != 0 || indent > deepest {
+            return Err(fail(Problem::Indent));
+        }
+        let tokens = tokens(line).ok_or_else(|| fail(Problem::Unclosed))?;
+        found.push(Line {
+            number,
+            indent,
+            tokens,
+        });
+    }
+    Ok(found)
+}
+
+/// A variable name: a letter, then letters, digits or underscores. Never true or false.
+fn variable_name(text: &str) -> bool {
+    let mut letters = text.chars();
+    let starts = letters.next().is_some_and(char::is_alphabetic);
+    starts
+        && letters.all(|letter| letter.is_alphanumeric() || letter == '_')
+        && !matches!(text, "true" | "false")
+}
+
+/// A number as JSON: whole numbers without a point, as the editor saves them.
+fn number(text: &str) -> Option<Json> {
+    if let Ok(whole) = text.parse::<i64>() {
+        return Some(json!(whole));
+    }
+    let number = text
+        .parse::<f64>()
+        .ok()
+        .filter(|number| number.is_finite())?;
+    serde_json::Number::from_f64(number).map(Json::Number)
+}
+
+/// Reads blocks from text, one way of typing variables at a time.
+struct Reader<'a> {
+    templates: &'a [Template],
+    /// The type of each variable. Without them, a variable fits anywhere.
+    types: Option<&'a BTreeMap<String, Type>>,
+    /// The types that blocks need their variables to have.
+    needs: RefCell<BTreeSet<(String, Type)>>,
+    /// The furthest line where no block fit, to point at when nothing does.
+    stuck: RefCell<usize>,
+    /// The values that tokens were found to be, because the same ones are tried again and again.
+    known: RefCell<HashMap<Vec<Token>, Vec<Value>>>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(templates: &'a [Template], types: Option<&'a BTreeMap<String, Type>>) -> Self {
+        Self {
+            templates,
+            types,
+            needs: RefCell::default(),
+            stuck: RefCell::default(),
+            known: RefCell::default(),
+        }
+    }
+
+    /// Each variable's type, from what the blocks need. One that needs two types is a mistake.
+    fn types(&self) -> Result<BTreeMap<String, Type>, Unreadable> {
+        let mut types = BTreeMap::new();
+        for (name, kind) in self.needs.borrow().iter() {
+            if types.insert(name.clone(), *kind).is_some() {
+                return Err(Unreadable {
+                    line: 1,
+                    problem: Problem::TwoTypes,
+                });
+            }
+        }
+        Ok(types)
+    }
+
+    fn variable_type(&self, name: &str) -> Option<Type> {
+        self.types
+            .map(|types| types.get(name).copied().unwrap_or(Type::Number))
+    }
+
+    /// Every stack of the sample. A stack starts at each event, and at a block that isn't under
+    /// one.
+    fn sample(&self, lines: &[Line]) -> Result<Vec<Built>, Unreadable> {
+        let mut stacks = Vec::new();
+        let mut rest = lines;
+        while let Some(first) = rest.first() {
+            let event = self.starts_stack(first);
+            // An event's stack is everything under it. Blocks with no event go on until the next.
+            let end = rest
+                .iter()
+                .skip(1)
+                .position(|line| line.indent == 0 && (event || self.starts_stack(line)))
+                .map_or(rest.len(), |at| at + 1);
+            let (chunk, after) = rest.split_at(end);
+            let ways = if event {
+                self.event_stack(chunk)
+            } else {
+                self.stack(chunk, 0, 0)
+                    .into_iter()
+                    .filter_map(|(stack, end)| stack.filter(|_| end == chunk.len()))
+                    .collect()
+            };
+            stacks.push(self.only_way(ways, first)?);
+            rest = after;
+        }
+        Ok(stacks)
+    }
+
+    /// Whether a line at the left edge is an event.
+    fn starts_stack(&self, line: &Line) -> bool {
+        line.indent == 0
+            && self.templates.iter().any(|template| {
+                template.shape == Shape::Event
+                    && template
+                        .rows
+                        .first()
+                        .is_some_and(|row| !self.fill(&row.parts, &line.tokens).is_empty())
+            })
+    }
+
+    /// The one way a stack reads, or why there isn't one.
+    fn only_way(&self, ways: Vec<Built>, first: &Line) -> Result<Built, Unreadable> {
+        let mut different: Vec<Built> = Vec::new();
+        for way in ways {
+            if !different.contains(&way) {
+                different.push(way);
+            }
+        }
+        match different.len() {
+            1 => Ok(different.remove(0)),
+            0 => Err(Unreadable {
+                line: (*self.stuck.borrow()).max(first.number),
+                problem: Problem::NoBlock,
+            }),
+            _ => Err(Unreadable {
+                line: first.number,
+                problem: Problem::TwoWays,
+            }),
+        }
+    }
+
+    /// An event, with the blocks under it.
+    fn event_stack(&self, chunk: &[Line]) -> Vec<Built> {
+        let events = self
+            .templates
+            .iter()
+            .filter(|template| template.shape == Shape::Event);
+        let mut ways = Vec::new();
+        for template in events {
+            for (fills, after) in self.rows(&template.rows, chunk, 0, 0) {
+                for (next, end) in self.stack(chunk, after, INDENT) {
+                    if end == chunk.len() {
+                        let mut built = self.build(template, fills.clone());
+                        attach(&mut built, next);
+                        ways.push(built);
+                    }
+                }
+            }
+        }
+        ways
+    }
+
+    /// Each way to read the blocks from line `at` on, at `indent`, as one stack: its first block,
+    /// if any, and the line after it.
+    fn stack(&self, lines: &[Line], at: usize, indent: usize) -> Vec<(Option<Built>, usize)> {
+        let Some(line) = lines.get(at).filter(|line| line.indent >= indent) else {
+            return vec![(None, at)];
+        };
+        if line.indent > indent {
+            self.stuck_at(line);
+            return Vec::new();
+        }
+        let steps = self
+            .templates
+            .iter()
+            .filter(|template| matches!(template.shape, Shape::Step | Shape::Last));
+        let mut ways = Vec::new();
+        for template in steps {
+            let readings = self.rows(&template.rows, lines, at, indent).into_iter();
+            for (fills, after) in readings.filter(|(fills, _)| self.variable_fits(template, fills))
+            {
+                let built = self.build(template, fills);
+                if template.shape == Shape::Last {
+                    // Nothing can go under it.
+                    match lines.get(after).filter(|next| next.indent >= indent) {
+                        Some(next) => self.stuck_at(next),
+                        None => ways.push((Some(built), after)),
+                    }
+                    continue;
+                }
+                for (next, end) in self.stack(lines, after, indent) {
+                    let mut built = built.clone();
+                    attach(&mut built, next);
+                    ways.push((Some(built), end));
+                }
+            }
+        }
+        if ways.is_empty() {
+            self.stuck_at(line);
+        }
+        ways
+    }
+
+    /// Notes that no block fits here.
+    fn stuck_at(&self, line: &Line) {
+        let mut stuck = self.stuck.borrow_mut();
+        *stuck = (*stuck).max(line.number);
+    }
+
+    /// Each way the lines from `at` on are these rows of a block, with the blocks inside it, and
+    /// the line after them.
+    fn rows(&self, rows: &[Row], lines: &[Line], at: usize, indent: usize) -> Vec<(Fills, usize)> {
+        let Some((row, more)) = rows.split_first() else {
+            return vec![(Vec::new(), at)];
+        };
+        let Some(line) = lines.get(at).filter(|line| line.indent == indent) else {
+            return Vec::new();
+        };
+        let mut ways = Vec::new();
+        for fills in self.fill(&row.parts, &line.tokens) {
+            let insides = match &row.inside {
+                Some(name) => self
+                    .stack(lines, at + 1, indent + INDENT)
+                    .into_iter()
+                    .map(|(inside, after)| (vec![(name.clone(), Filled::Inside(inside))], after))
+                    .collect(),
+                None => vec![(Vec::new(), at + 1)],
+            };
+            for (inside, after) in insides {
+                for (rest, end) in self.rows(more, lines, after, indent) {
+                    let all = fills.iter().cloned().chain(inside.clone()).chain(rest);
+                    ways.push((all.collect(), end));
+                }
+            }
+        }
+        ways
+    }
+
+    /// Each way these words of a block fill its slots with these tokens, using all of them.
+    fn fill(&self, parts: &[Part], tokens: &[Token]) -> Vec<Fills> {
+        let Some((part, more)) = parts.split_first() else {
+            return if tokens.is_empty() {
+                vec![Vec::new()]
+            } else {
+                Vec::new()
+            };
+        };
+        match part {
+            Part::Word(word) => match tokens.split_first() {
+                Some((Token::Word(found), rest)) if found == word => self.fill(more, rest),
+                _ => Vec::new(),
+            },
+            Part::Slot {
+                name,
+                slot: Slot::Value(wanted),
+            } => {
+                let mut ways = Vec::new();
+                for end in 1..=tokens.len() {
+                    let (span, rest) = tokens.split_at(end);
+                    // The block's next word ends the slot, so only spans before it can fill it.
+                    let ends = match more.first() {
+                        Some(Part::Word(next)) => rest.first() == Some(&Token::Word(next.clone())),
+                        Some(Part::Slot { .. }) => true,
+                        None => rest.is_empty(),
+                    };
+                    if !ends {
+                        continue;
+                    }
+                    let tails = self.fill(more, rest);
+                    if tails.is_empty() {
+                        continue;
+                    }
+                    let values = self.values(span);
+                    for value in values
+                        .into_iter()
+                        .filter(|value| fits(*wanted, value.gives))
+                    {
+                        for tail in &tails {
+                            let mut way = vec![(name.clone(), Filled::Input(value.clone()))];
+                            way.extend(tail.iter().cloned());
+                            ways.push(way);
+                        }
+                    }
+                }
+                ways
+            }
+            Part::Slot { name, slot } => {
+                let Some((token, rest)) = tokens.split_first() else {
+                    return Vec::new();
+                };
+                let Some(filled) = self.field(slot, token) else {
+                    return Vec::new();
+                };
+                let tails = self.fill(more, rest).into_iter();
+                tails
+                    .map(|tail| {
+                        let mut way = vec![(name.clone(), filled.clone())];
+                        way.extend(tail);
+                        way
+                    })
+                    .collect()
+            }
+        }
+    }
+
+    /// What a slot that isn't for a block gets from one token.
+    fn field(&self, slot: &Slot, token: &Token) -> Option<Filled> {
+        let plain = |value: Json| Some(Filled::Field(value, None));
+        match slot {
+            Slot::Value(_) => None,
+            Slot::Text => match token {
+                Token::Quote(text) => plain(json!(text)),
+                Token::Word(_) | Token::Group(_) => None,
+            },
+            Slot::Choice(options) => {
+                let text = token.text()?;
+                let found = options
+                    .iter()
+                    .find(|(words, value)| words == text || value == text);
+                plain(json!(found?.1))
+            }
+            Slot::Number => plain(number(token.text()?)?),
+            Slot::Code => plain(json!(token.text()?)),
+            Slot::Variable(types) => {
+                let name = token.text().filter(|name| variable_name(name))?;
+                if let Some(kind) = self.variable_type(name) {
+                    if !types.is_empty() && !types.contains(&kind) {
+                        return None;
+                    }
+                } else if let [only] = types.as_slice() {
+                    self.needs.borrow_mut().insert((name.to_owned(), *only));
+                }
+                let id = json!({ "id": variable_id(name) });
+                Some(Filled::Field(id, Some(Named::Variable(name.to_owned()))))
+            }
+            Slot::Message => {
+                let name = token.text()?;
+                let id = json!({ "id": message_id(name) });
+                Some(Filled::Field(id, Some(Named::Message(name.to_owned()))))
+            }
+            Slot::Tune => {
+                let name = token.text()?;
+                Some(Filled::Field(
+                    json!(name),
+                    Some(Named::Tune(name.to_owned())),
+                ))
+            }
+        }
+    }
+
+    /// Each block that gives a value that these tokens can be. Brackets around one change
+    /// nothing.
+    fn values(&self, span: &[Token]) -> Vec<Value> {
+        if let Some(known) = self.known.borrow().get(span) {
+            return known.clone();
+        }
+        let found = if let [Token::Group(inside)] = span {
+            tokens(inside)
+                .map(|inside| self.values(&inside))
+                .unwrap_or_default()
+        } else {
+            let mut found = Vec::new();
+            for template in self.templates {
+                let Some(row) = template.value_row() else {
+                    continue;
+                };
+                let readings = self.fill(&row.parts, span).into_iter();
+                for fills in readings.filter(|fills| self.variable_fits(template, fills)) {
+                    found.extend(self.value(template, fills));
+                }
+            }
+            found
+        };
+        self.known.borrow_mut().insert(span.to_vec(), found.clone());
+        found
+    }
+
+    /// A block that gives a value, with its type.
+    fn value(&self, template: &Template, fills: Fills) -> Option<Value> {
+        let Shape::Gives(mut gives) = template.shape else {
+            return None;
+        };
+        let variable = self.typed_variable(template, &fills);
+        if let Some(name) = &variable {
+            gives = self.variable_type(name);
+        }
+        Some(Value {
+            shadow: template.shadow(),
+            gives,
+            built: self.build(template, fills),
+        })
+    }
+
+    /// Whether the value a block sets its variable to has the variable's type, once types are
+    /// known. Blocks that don't set a variable always fit.
+    fn variable_fits(&self, template: &Template, fills: &Fills) -> bool {
+        let Some(kind) = self
+            .typed_variable(template, fills)
+            .and_then(|name| self.variable_type(&name))
+        else {
+            return true;
+        };
+        fills.iter().all(|(_, filled)| match filled {
+            Filled::Input(value) => fits(Some(kind), value.gives),
+            Filled::Field(..) | Filled::Inside(_) => true,
+        })
+    }
+
+    /// The variable of a block whose variable has the type of its value or of what it is set
+    /// to.
+    fn typed_variable(&self, template: &Template, fills: &Fills) -> Option<String> {
+        if !template.typed_variable {
+            return None;
+        }
+        fills.iter().find_map(|(_, filled)| match filled {
+            Filled::Field(_, Some(Named::Variable(name))) => Some(name.clone()),
+            _ => None,
+        })
+    }
+
+    /// Puts a block together from what fills its slots.
+    fn build(&self, template: &Template, fills: Fills) -> Built {
+        let mut fields = Map::new();
+        let mut inputs = Map::new();
+        let mut names = BTreeSet::new();
+        let variable = self.typed_variable(template, &fills);
+        for (slot, filled) in fills {
+            match filled {
+                Filled::Field(value, named) => {
+                    fields.insert(slot, value);
+                    names.extend(named);
+                }
+                Filled::Input(value) => {
+                    if let (Some(name), Some(kind)) = (&variable, value.gives) {
+                        // "set" gives its variable the type of the value.
+                        if self.types.is_none() {
+                            self.needs.borrow_mut().insert((name.clone(), kind));
+                        }
+                    }
+                    names.extend(value.built.names);
+                    let place = if value.shadow { "shadow" } else { "block" };
+                    inputs.insert(slot, json!({ place: value.built.block }));
+                }
+                Filled::Inside(Some(inside)) => {
+                    names.extend(inside.names);
+                    inputs.insert(slot, json!({ "block": inside.block }));
+                }
+                Filled::Inside(None) => {}
+            }
+        }
+        let mut block = json!({ "type": template.kind });
+        if !fields.is_empty() {
+            put(&mut block, "fields", Json::Object(fields));
+        }
+        if !inputs.is_empty() {
+            put(&mut block, "inputs", Json::Object(inputs));
+        }
+        Built { block, names }
+    }
+}
+
+/// Puts a value in a JSON object.
+fn put(json: &mut Json, key: &str, value: Json) {
+    if let Some(object) = json.as_object_mut() {
+        object.insert(key.to_owned(), value);
+    }
+}
+
+/// Puts `next` under `built`.
+fn attach(built: &mut Built, next: Option<Built>) {
+    if let Some(next) = next {
+        built.names.extend(next.names);
+        put(&mut built.block, "next", json!({ "block": next.block }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_board::{Board, MemoryBoard};
+    use zonk_engine::Program;
+    use zonk_modules::Modules;
+
+    use super::*;
+    use crate::blocks::editor_blocks;
+
+    const GUIDE: &str = include_str!("../../../docs/user-guide.md");
+
+    fn everything() -> (Modules, Samples) {
+        let sockets = MemoryBoard::new().sockets();
+        let modules = Modules::read(&[], &sockets);
+        let blocks = editor_blocks(&modules, &sockets);
+        let samples = Samples::new(blocks["blocks"].as_array().unwrap());
+        (modules, samples)
+    }
+
+    /// The text of each sample in the guide.
+    fn guide_samples() -> Vec<String> {
+        let mut found = Vec::new();
+        let mut sample: Option<String> = None;
+        for line in GUIDE.lines() {
+            match (&mut sample, line.trim()) {
+                (None, "```text") => sample = Some(String::new()),
+                (Some(_), "```") => found.extend(sample.take()),
+                (Some(text), _) => {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+                (None, _) => {}
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_sample_in_the_guide_is_blocks_the_engine_can_run() {
+        let (modules, samples) = everything();
+        let catalog = modules.catalog(&MemoryBoard::new().sockets());
+        let all = guide_samples();
+        assert!(all.len() >= 8, "only {}", all.len());
+        for text in all {
+            let project = samples.read(&text);
+            let project = project.unwrap_or_else(|why| panic!("{why}\n{text}"));
+            let read = Program::read(&project.to_string(), &catalog);
+            assert!(read.is_ok(), "{read:?}\n{text}\n{project:#}");
+        }
+    }
+
+    fn read(text: &str) -> Result<Json, Unreadable> {
+        everything().1.read(text)
+    }
+
+    fn fail(text: &str) -> (usize, Problem) {
+        let why = read(text).unwrap_err();
+        (why.line, why.problem)
+    }
+
+    /// The type of each block, as the text puts them, in order.
+    fn kinds(project: &Json) -> Vec<String> {
+        let mut found = Vec::new();
+        fn walk(json: &Json, found: &mut Vec<String>) {
+            match json {
+                Json::Object(object) => {
+                    if let Some(Json::String(kind)) = object.get("type") {
+                        found.push(kind.clone());
+                    }
+                    object.values().for_each(|inside| walk(inside, found));
+                }
+                Json::Array(all) => all.iter().for_each(|inside| walk(inside, found)),
+                _ => {}
+            }
+        }
+        walk(&project["blocks"], &mut found);
+        found
+    }
+
+    #[test]
+    fn lines_are_cut_into_words_groups_and_strings() {
+        let word = |text: &str| Token::Word(text.to_owned());
+        assert_eq!(
+            tokens("play note [E5] for (1 + [2]) seconds").unwrap(),
+            [
+                word("play"),
+                word("note"),
+                Token::Group("E5".into()),
+                word("for"),
+                Token::Group("1 + [2]".into()),
+                word("seconds"),
+            ]
+        );
+        assert_eq!(
+            tokens(r#"print ["a ] (" + "b"]"#).unwrap(),
+            [word("print"), Token::Group(r#""a ] (" + "b""#.into())],
+            "brackets in quotes don't count"
+        );
+        assert_eq!(tokens(r#""""#).unwrap(), [Token::Quote(String::new())]);
+        assert_eq!(tokens("is [x] a number?").unwrap()[3], word("number?"));
+        for broken in ["print [x", "print x]", "print [x)", r#"print "x"#, "(]"] {
+            assert_eq!(tokens(broken), None, "{broken}");
+        }
+    }
+
+    #[test]
+    fn if_then_else_has_its_else_on_a_line_of_its_own() {
+        let project = read(
+            "when started\n  if [true] then\n    print [1]\n  else\n    print [2]\n  print [3]\n",
+        )
+        .unwrap();
+        let first = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(first["type"], "zonk_if_else");
+        assert_eq!(first["inputs"]["DO"]["block"]["type"], "zonk_print");
+        assert_eq!(first["inputs"]["ELSE"]["block"]["type"], "zonk_print");
+        assert_eq!(first["next"]["block"]["type"], "zonk_print", "after the if");
+        let lone = read("when started\n  if [true] then\n    print [1]\n").unwrap();
+        assert_eq!(kinds(&lone)[1], "zonk_if");
+    }
+
+    #[test]
+    fn a_block_can_have_nothing_inside_it() {
+        let project = read("when started\n  forever\n").unwrap();
+        let forever = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(forever["type"], "zonk_forever");
+        assert!(forever.get("inputs").is_none(), "{forever}");
+    }
+
+    #[test]
+    fn nothing_goes_under_forever() {
+        assert_eq!(
+            fail("when started\n  forever\n    wait [1] seconds\n  wait [1] seconds\n"),
+            (4, Problem::NoBlock)
+        );
+    }
+
+    #[test]
+    fn words_that_no_block_has_point_at_their_line() {
+        assert_eq!(
+            fail("when started\n  wait [1] seconds\n  wait for [1] seconds\n"),
+            (3, Problem::NoBlock)
+        );
+        assert_eq!(
+            fail("when started\n  print\n"),
+            (2, Problem::NoBlock),
+            "an empty slot"
+        );
+        assert_eq!(fail("dance\n"), (1, Problem::NoBlock));
+    }
+
+    #[test]
+    fn a_socket_that_this_pi_doesnt_have_is_not_a_block() {
+        assert_eq!(fail("when button [D99] pressed\n"), (1, Problem::NoBlock));
+    }
+
+    #[test]
+    fn lines_go_in_by_whole_steps_one_at_a_time() {
+        assert_eq!(
+            fail("when started\n   wait [1] seconds\n"),
+            (2, Problem::Indent)
+        );
+        assert_eq!(
+            fail("when started\n  forever\n      wait [1] seconds\n"),
+            (3, Problem::Indent)
+        );
+        assert_eq!(fail("  when started\n"), (1, Problem::Indent));
+        assert_eq!(
+            fail("when started\n  wait [1] seconds\n    wait [1] seconds\n"),
+            (3, Problem::NoBlock),
+            "only some blocks have room inside"
+        );
+    }
+
+    #[test]
+    fn an_unclosed_bracket_or_quote_is_found() {
+        assert_eq!(
+            fail("when started\n  print [\"hi]\n"),
+            (2, Problem::Unclosed)
+        );
+    }
+
+    #[test]
+    fn the_type_of_a_value_picks_the_block() {
+        let number = read("when started\n  print [(5) as a string]\n").unwrap();
+        assert!(kinds(&number).contains(&"zonk_number_as_string".to_owned()));
+        let boolean = read("when started\n  print [(true) as a string]\n").unwrap();
+        assert!(kinds(&boolean).contains(&"zonk_boolean_as_string".to_owned()));
+        let joined = read("when started\n  print [\"a\" + \"b\"]\n").unwrap();
+        assert!(kinds(&joined).contains(&"zonk_join".to_owned()));
+        let sum = read("when started\n  print [1 + 2]\n").unwrap();
+        assert!(kinds(&sum).contains(&"zonk_math".to_owned()));
+        assert_eq!(
+            fail("when started\n  wait [\"long\"] seconds\n"),
+            (2, Problem::NoBlock),
+            "a string doesn't fit a number's slot"
+        );
+    }
+
+    #[test]
+    fn a_reading_that_could_be_two_blocks_is_refused() {
+        // Without brackets, 1 + 2 + 3 could add either pair first.
+        assert_eq!(
+            fail("when started\n  print [1 + 2 + 3]\n"),
+            (1, Problem::TwoWays)
+        );
+        assert!(read("when started\n  print [(1 + 2) + 3]\n").is_ok());
+    }
+
+    #[test]
+    fn variables_get_their_type_from_the_blocks_that_use_them() {
+        let project =
+            read("when started\n  set [name] to [\"Sam\"]\n  print [(name) + \"!\"]\n  change [score] by [1]\n")
+                .unwrap();
+        assert_eq!(
+            project["variables"],
+            json!([
+                { "name": "name", "id": "variable:name", "type": "String" },
+                { "name": "score", "id": "variable:score", "type": "Number" },
+            ])
+        );
+        assert_eq!(
+            fail("when started\n  set [x] to [\"a\"]\n  change [x] by [1]\n"),
+            (1, Problem::TwoTypes)
+        );
+        let unknown = read("when started\n  print [x]\n").unwrap();
+        assert_eq!(
+            unknown["variables"][0]["type"], "Number",
+            "numbers unless a block says"
+        );
+        assert_eq!(
+            fail("when started\n  set [x] to [\"a\"]\n  print [x + 1]\n"),
+            (3, Problem::NoBlock),
+            "a string variable isn't a number"
+        );
+    }
+
+    #[test]
+    fn messages_and_tunes_are_listed_with_the_project() {
+        let project = read(
+            "when started\n  broadcast [game over]\nwhen I receive [game over]\n  play tune [intro] on [D5]\n",
+        )
+        .unwrap();
+        assert_eq!(project["blocks"]["blocks"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            project["variables"],
+            json!([{ "name": "game over", "id": "message:game over", "type": "message" }])
+        );
+        assert_eq!(
+            project["zonk_tunes"],
+            json!([{ "id": "intro", "name": "intro", "notes": "" }])
+        );
+        assert!(
+            read("when started\n  print [1]\n")
+                .unwrap()
+                .get("zonk_tunes")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn blocks_without_an_event_are_a_stack_of_their_own() {
+        let project =
+            read("wait [1] seconds\nwait [2] seconds\nwhen started\n  wait [3] seconds\n").unwrap();
+        let stacks = project["blocks"]["blocks"].as_array().unwrap();
+        assert_eq!(stacks.len(), 2);
+        assert_eq!(stacks[0]["type"], "zonk_wait");
+        assert_eq!(stacks[0]["next"]["block"]["type"], "zonk_wait");
+        assert_eq!(stacks[1]["type"], "zonk_when_started");
+    }
+
+    #[test]
+    fn every_block_has_its_own_id() {
+        let project = read("when started\n  wait [1] seconds\n  print [1 + 2]\n").unwrap();
+        let text = project.to_string();
+        for id in ["b1", "b2", "b3", "b4", "b5", "b6", "b7"] {
+            assert_eq!(
+                text.matches(&format!(r#""id":"{id}""#)).count(),
+                1,
+                "{id} in {text}"
+            );
+        }
+        assert!(!text.contains(r#""id":"b8""#), "{text}");
+    }
+
+    #[test]
+    fn choices_are_written_as_people_see_them_or_as_they_are_saved() {
+        let shown = read("when started\n  play note [C♯5] for [1] seconds on [D5]\n").unwrap();
+        let saved = read("when started\n  play note [C#5] for [1] seconds on [D5]\n").unwrap();
+        assert_eq!(shown, saved);
+        assert_eq!(
+            shown["blocks"]["blocks"][0]["next"]["block"]["fields"]["NOTE"],
+            "C#5"
+        );
+    }
+
+    #[test]
+    fn a_problem_says_its_line() {
+        let why = Unreadable {
+            line: 3,
+            problem: Problem::TwoWays,
+        };
+        assert_eq!(
+            why.to_string(),
+            "line 3: it can be read as blocks in more than one way"
+        );
+        for problem in [
+            Problem::Unclosed,
+            Problem::Indent,
+            Problem::NoBlock,
+            Problem::TwoWays,
+            Problem::TwoTypes,
+        ] {
+            let words = Unreadable { line: 1, problem }.to_string();
+            assert!(words.starts_with("line 1: ") && words.len() > 12, "{words}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_saved_as_the_editor_saves_them() {
+        assert_eq!(number("2"), Some(json!(2)));
+        assert_eq!(number("-0.5"), Some(json!(-0.5)));
+        assert_eq!(number("ten"), None);
+        assert_eq!(number("inf"), None);
+    }
+
+    #[test]
+    fn a_block_whose_slot_text_cant_write_is_left_out() {
+        let odd = json!({ "type": "odd", "message0": "odd %1", "args0": [{ "type": "field_colour", "name": "C" }] });
+        assert_eq!(Template::from_definition(&odd), None);
+        let samples = Samples::new(&[odd]);
+        assert!(samples.templates.is_empty());
+    }
+}

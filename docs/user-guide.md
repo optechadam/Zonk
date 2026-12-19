@@ -19,7 +19,7 @@ Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You 
 2. **Turn on the Pi.**
 3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
 4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
-5. **Press Pick a project**, then **New project**, and give it a name.
+5. Press **Pick a project**, then **New project**, and give it a name.
 
 You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.
 
@@ -65,7 +65,7 @@ This alarm beeps when something gets close:
 ```text
 when started
   forever
-    if distance [D22] in [cm] < [20]
+    if distance [D22] in [cm] < [20] then
       play note [A5] for [0.1] seconds on [D5]
     wait [0.1] seconds
 ```
@@ -124,7 +124,7 @@ The temperature and humidity sensor measures once every two seconds, so give it 
 ```text
 when started
   forever
-    if temperature [D5] in [°C] > [25]
+    if temperature [D5] in [°C] > [25] then
       turn relay [D26] [on]
     else
       turn relay [D26] [off]
@@ -276,7 +276,7 @@ A function can use other functions, and even itself. If functions go more than 1
 
 - **Keep the drawer open:** turn on **Keep open**, below the list of block drawers. The drawer then stays there while you build. Turn it off to get more room.
 - **Move around your blocks:** turn the mouse wheel to go up and down, and hold Shift while you turn it to go left and right. You can also drag the empty space behind your blocks.
-- **Read the lessons:** press **Lessons** at the right edge of the page. Each lesson is one part of this guide. The lessons and the debugger share that space, so opening one closes the other. The button with an arrow coming out of a box opens the lessons in a tab of their own, which you can put beside your blocks.
+- **Read the lessons:** press **Lessons** at the right edge of the page. Each lesson is one part of this guide, and shows its blocks just as they look in your drawers. You can't drag them out, so build them yourself. A word with a dotted line under it is a part of Zonk: press it, and a ring goes around that part on the page. Steps with numbers have **Show me step by step**, which goes through them one at a time with **Back** and **Next** and rings the part each step needs. The lessons and the debugger share that space, so opening one closes the other. The button with an arrow coming out of a box opens the lessons in a tab of their own, which you can put beside your blocks.
 - **Make blocks bigger or smaller:** press **+** or **−** at the bottom right, or hold Ctrl and turn the mouse wheel over your blocks. On a Mac, hold Cmd, or pinch on the trackpad. The blocks grow around the pointer, and the rest of the page stays the same size. Zonk remembers the size you pick.
 
 ## Your work is saved for you
@@ -335,10 +335,10 @@ Zonk marks the block that had the problem and tells you what happened. Press **S
 
 If nothing happens at all:
 
-1. Did you press ZONK!?
+1. Did you press **ZONK!**?
 2. Does your stack have an event block on top?
 3. Does the socket on your block match the socket your part is plugged into?
-4. What does the log say?
+4. What does your project's **Log** say?
 
 Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day. The [debugger](#find-bugs-with-the-debugger) helps you do it.
 
