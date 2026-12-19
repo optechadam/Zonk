@@ -40,20 +40,24 @@ let doing = null;
 
 const DOING = { running: "Running", paused: "Paused", keeping_on: "Keeping things on" };
 
+/** Whether ZONK! is Stop now: the project runs, as the Pi says. */
+const canStop = () => !starting && doing !== null;
+
 /**
  * Shows on ZONK! and the tag beside it whether it was pressed and whether the project runs,
- * only as the Pi says. The status line at the bottom says it to screen readers.
+ * only as the Pi says. While it runs, ZONK! is Stop. The status line at the bottom says it to
+ * screen readers.
  */
 function showRunning() {
   const run = at("run");
-  // While ZONK! is pressed the page doesn't know the new run yet, so Stop would stop the old one.
-  at("stop").disabled = starting || doing === null;
+  // While ZONK! is pressed the page doesn't know the new run yet, so it isn't Stop until then:
+  // Stop would stop the run before.
   run.classList.toggle("is-starting", starting);
-  run.classList.toggle("is-running", !starting && doing !== null);
+  run.classList.toggle("is-stop", canStop());
+  run.querySelector(".words").textContent = canStop() ? "Stop" : "ZONK!";
   // He stands beside ZONK! while a project is open. The welcome has its own runner.
   at("runner").classList.toggle("is-shown", open !== null);
   at("runner").classList.toggle("is-moving", !starting && doing === "running");
-  run.title = !starting && doing ? "Start again with your newest blocks" : "";
   const state = starting ? "starting" : doing ?? "";
   const tag = at("running");
   tag.dataset.state = state;
@@ -350,7 +354,7 @@ function show(now) {
   if (starting) state = "Starting";
   at("state").textContent = state;
   if (!starting && running && (current.ran_revision !== current.revision || saver?.waiting)) {
-    at("state").textContent = "The Pi is running an earlier version. Press ZONK! to update it.";
+    at("state").textContent = "The Pi is running an earlier version. Press Stop, then ZONK!, to run your newest blocks.";
   }
   blocks.showBusy(current.live?.blocks ?? []);
   showReadings(current.live?.readings ?? []);
@@ -503,8 +507,7 @@ async function start() {
   at("projects").addEventListener("click", choose);
   at("undo").addEventListener("click", () => blocks.undo());
   at("redo").addEventListener("click", () => blocks.redo());
-  at("run").addEventListener("click", once(run));
-  at("stop").addEventListener("click", once(() => post(`/api/runs/${seen.project.live.run}/stop`)));
+  at("run").addEventListener("click", once(() => (canStop() ? post(`/api/runs/${seen.project.live.run}/stop`) : run())));
   at("start-with-pi").addEventListener("click", once(switchStart));
   at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));

@@ -35,9 +35,9 @@ when button [D16] pressed
 
 Press **ZONK!**, then press the button on `D16`. You should hear two notes.
 
-ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, the tag beside ZONK! says **Running**, and Rev runs on the spot, swinging his arms. Pressing ZONK! again starts your newest blocks. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
+ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
 
-Press **Stop** when you're done. Stop turns off your lights and sounds too.
+Press **Stop** when you're done. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
 
 **Try this:** change the notes, or add a third one.
 

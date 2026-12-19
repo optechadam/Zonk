@@ -171,7 +171,7 @@ fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
     // Closing the debugger doesn't stop the project, and Stop works while it is paused.
     browser.click("#debugger");
     browser.wait_for("return document.querySelector('#debugger-panel').hidden;");
-    browser.click("#stop");
+    browser.press("Stop");
     browser.wait_for_words("Stopped.");
 }
 

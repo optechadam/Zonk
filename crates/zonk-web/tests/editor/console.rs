@@ -85,7 +85,11 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
              return [bar.height < 60, title.height >= 44, document.querySelector('#console').getAttribute('aria-expanded')];",
         );
         assert_eq!(bar, json!([true, true, "false"]));
-        browser.take_picture(if dark { "console-closed-dark" } else { "console-closed" });
+        browser.take_picture(if dark {
+            "console-closed-dark"
+        } else {
+            "console-closed"
+        });
         let full = height(&browser, "#blocks");
         // Until someone chooses, it opens by itself when something is printed.
         browser.click("#run");
@@ -104,7 +108,10 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
             "the blocks are still there: {beside} of {full}"
         );
         browser.take_picture(if dark { "console-dark" } else { "console" });
-        // Each run starts with an empty console.
+        // Each run starts with an empty console. While it runs ZONK! is Stop, so it is stopped
+        // first.
+        browser.press("Stop");
+        browser.wait_for("return !document.body.classList.contains('is-running')");
         browser.click("#run");
         browser.wait_for(
             "const lines = [...document.querySelectorAll('#console-panel .console li')].map((line) => line.textContent);
@@ -115,7 +122,7 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
              return lines.length === 2 && lines[1] === 'again';",
         );
         assert_eq!(printed(&browser), json!(["hello", "again"]));
-        browser.click("#stop");
+        browser.press("Stop");
         browser.wait_for("return !document.body.classList.contains('is-running')");
         // Its title closes it again, and the blocks get the room back.
         browser.press("Console");
@@ -132,7 +139,7 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
         browser.wait_for(SHOWN);
         browser.press("Console");
         browser.wait_for(HIDDEN);
-        browser.click("#stop");
+        browser.press("Stop");
     }
 }
 
@@ -165,7 +172,7 @@ fn the_console_keeps_to_the_newest_line_unless_scrolled_up() {
         "const list = document.querySelector('#console-panel .console'); list.scrollTop = list.scrollHeight;",
     );
     browser.wait_for(at_bottom);
-    browser.click("#stop");
+    browser.press("Stop");
 }
 
 #[test]
@@ -188,7 +195,7 @@ fn a_project_that_prints_very_fast_doesnt_slow_the_page() {
     browser.wait_for(HIDDEN);
     browser.press("Console");
     browser.wait_for(SHOWN);
-    browser.click("#stop");
+    browser.press("Stop");
     browser.wait_for("return !document.body.classList.contains('is-running')");
     assert!(count(&browser) <= 1_000);
 }
@@ -286,5 +293,5 @@ fn the_log_window_shows_new_lines_by_itself() {
     browser.take_picture("log-window");
     browser.press("Close");
     browser.wait_for("return !document.querySelector('dialog')");
-    browser.click("#stop");
+    browser.press("Stop");
 }

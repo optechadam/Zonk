@@ -177,7 +177,9 @@ fn the_keep_open_switch_never_covers_a_drawer() {
              localStorage.setItem('zonk-console-size', '400');",
         );
         browser.reopen(&id);
-        browser.wait_for("return !document.querySelector('#console-panel').hidden");
+        browser.wait_for(
+            "return !document.querySelector('#console-panel').classList.contains('is-closed')",
+        );
         let places = browser.run(PLACES);
         browser.take_picture(&format!(
             "short-drawers-{}",
@@ -208,12 +210,17 @@ fn everything_is_big_enough_to_tap() {
         assert_eq!(browser.run(TOO_SMALL), json!([]), "{button}");
         browser.run("document.querySelector('dialog').close()");
     }
+    assert_eq!(browser.run(TOO_SMALL), json!([]), "closed console");
     browser.press("Console");
-    browser.wait_for("return !document.querySelector('#console-panel').hidden");
+    browser.wait_for(
+        "return !document.querySelector('#console-panel').classList.contains('is-closed')",
+    );
     browser.take_picture("console-open");
     assert_eq!(browser.run(TOO_SMALL), json!([]), "console");
     browser.press("Console");
-    browser.wait_for("return document.querySelector('#console-panel').hidden");
+    browser.wait_for(
+        "return document.querySelector('#console-panel').classList.contains('is-closed')",
+    );
     browser.open_drawer("Variables");
     let button = browser.run(
         "const box = document.querySelector('.blocklyFlyoutButton').getBoundingClientRect();

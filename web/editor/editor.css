@@ -287,17 +287,19 @@ small{font-size:15px;color:var(--ink-muted)}
 .grid-cursor{width:44px;height:44px;border:3px solid var(--focus);pointer-events:none;display:none}
 .grid-surface:focus-visible .grid-cursor{display:block}
 @media (prefers-reduced-motion:reduce){.grid-scroller{scroll-behavior:auto}}
-/* ZONK! shows that it was pressed, and that the project runs. Never by color alone: a shape,
-   a word and a ring go with it. */
-/* One width for every state, the widest, so the buttons beside it never jump. */
+/* ZONK! shows that it was pressed, and while the project runs it is Stop. Never by color alone: a
+   shape and a word go with it. */
+/* One width for every state, the widest, so what is beside it never jumps. */
 #run{min-width:151px;justify-content:center}
-/* Stop, ZONK! and what shows beside them stay together on one line, even when the top bar wraps. */
+/* While a project runs, ZONK! is Stop, in Stop's own look: a square and the word. */
+#run.is-stop{background:var(--ink);color:var(--surface);font-style:normal;font-size:18px;font-weight:700}
+/* ZONK! and what shows beside it stay together on one line, even when the top bar wraps. */
 .go{display:flex;align-items:center;gap:var(--space-2);flex-wrap:nowrap;margin-left:auto}
 #run svg[data-icon]{display:none}
-#run:not(.is-starting) svg[data-icon=run],#run.is-starting svg[data-icon=bang]{display:block}
+#run:not(.is-starting,.is-stop) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-stop svg[data-icon=stop]{display:block}
 /* Rev, the brand's runner, stands beside ZONK! while a project is open, and runs on the spot
    while blocks run: two frames of legs and arms, switched at once. His place is kept on the
-   welcome page, which has its own runner, so ZONK! and Stop never move. */
+   welcome page, which has its own runner, so ZONK! never moves. */
 #runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0}
 #runner:not(.is-shown){visibility:hidden}
 #runner svg{width:62px;height:55px}
@@ -307,7 +309,6 @@ small{font-size:15px;color:var(--ink-muted)}
 @keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
 #run svg[data-icon=bang]{width:10px;height:20px}
 #run.is-starting{transform:translateY(2px);border-color:var(--night)}
-#run.is-running{border-color:var(--night)}
 #running{display:inline-flex;align-items:center;gap:var(--space-1);min-height:40px;box-sizing:border-box;padding:0 var(--space-3) 0 var(--space-2);border:3px solid var(--night);border-radius:var(--radius-pill);color:var(--night);font:700 16px/1.2 var(--font-display)}
 #running[data-state=""]{visibility:hidden}
 /* Every state's words sit in one place and only one shows, so the tag is always as wide as the
