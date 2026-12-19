@@ -47,7 +47,7 @@ fn zonk_button(browser: &Browser) -> Json {
          const animated = (selector) => getComputedStyle(document.querySelector(selector)).animationName !== 'none';
          if (animated('#running .bang-shut')) return 'the tag moves too';
          const runner = seen(document.querySelector('#runner'));
-         const moving = animated('#runner .legs-one');
+         const moving = animated('#runner .frame-one');
          return {
              look: run.classList.contains('is-starting') ? 'pressed' : run.classList.contains('is-running') ? 'running' : 'ready',
              icon: icon.join(),
@@ -81,7 +81,7 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         );
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
+            json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
         );
         // ZONK! keeps its place and size, so Stop and the rest don't jump as it changes. The
         // runner's place beside it is kept even when he isn't there.
@@ -93,7 +93,7 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         browser.click("#run");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "pressed", "icon": "bang", "tag": "Starting", "runner": false, "moving": false, "title": "" })
+            json!({ "look": "pressed", "icon": "bang", "tag": "Starting", "runner": true, "moving": false, "title": "" })
         );
         assert_eq!(
             browser.run("return document.querySelector('#state').textContent"),
@@ -164,7 +164,7 @@ fn zonk_shows_it_was_pressed_and_that_the_project_runs() {
         browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
         assert_eq!(
             zonk_button(&browser),
-            json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
+            json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
         );
     }
 }
@@ -203,7 +203,7 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     browser.wait_for_words("Add a");
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
+        json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
     );
 }
 
@@ -221,7 +221,7 @@ fn zonk_doesnt_say_running_when_the_pi_cant_be_reached() {
     browser.wait_for_words("I can't reach the Pi");
     assert_eq!(
         zonk_button(&browser),
-        json!({ "look": "ready", "icon": "run", "tag": "", "runner": false, "moving": false, "title": "" })
+        json!({ "look": "ready", "icon": "run", "tag": "", "runner": true, "moving": false, "title": "" })
     );
     assert_eq!(
         browser.run("return document.querySelector('#state').textContent"),

@@ -230,15 +230,15 @@ small{font-size:15px;color:var(--ink-muted)}
 #run{min-width:151px;justify-content:center}
 #run svg[data-icon]{display:none}
 #run:not(.is-starting) svg[data-icon=run],#run.is-starting svg[data-icon=bang]{display:block}
-/* The runner from the brand stands beside ZONK! while a project runs, and runs on the spot while
-   blocks run: two frames of legs, switched at once. His place is kept when he isn't there, so
-   ZONK! and Stop never move. */
+/* The runner from the brand stands beside ZONK! while a project is open, and runs on the spot
+   while blocks run: two frames of legs and arms, switched at once. His place is kept on the
+   welcome page, which has its own runner, so ZONK! and Stop never move. */
 #runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0}
 #runner:not(.is-shown){visibility:hidden}
 #runner svg{width:62px;height:55px}
-#runner .legs-two{opacity:0}
-#runner.is-moving .legs-one{animation:zonk-stride .36s steps(1,end) infinite}
-#runner.is-moving .legs-two{animation:zonk-stride .36s steps(1,end) -.18s infinite}
+#runner .frame-two{opacity:0}
+#runner.is-moving .frame-one{animation:zonk-stride .36s steps(1,end) infinite}
+#runner.is-moving .frame-two{animation:zonk-stride .36s steps(1,end) -.18s infinite}
 @keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
 #run svg[data-icon=bang]{width:10px;height:20px}
 #run.is-starting{transform:translateY(2px);border-color:var(--night)}
@@ -249,4 +249,4 @@ small{font-size:15px;color:var(--ink-muted)}
 /* The ! is snapped shut while ZONK! is pressed, and open after. It doesn't move: the runner does. */
 #running .bang-shut{opacity:0}
 #running[data-state=starting] .bang-shut{opacity:1}
-@media (prefers-reduced-motion:reduce){#runner.is-moving .legs-one,#runner.is-moving .legs-two{animation:none}#run.is-starting{transform:none}}
+@media (prefers-reduced-motion:reduce){#runner.is-moving .frame-one,#runner.is-moving .frame-two{animation:none}#run.is-starting{transform:none}}

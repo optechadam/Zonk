@@ -84,7 +84,7 @@ The ZONK! burst is the Z! mark on a yellow comic starburst with a night outline.
 
 ## The mascot
 
-The running block is for welcome screens, empty pages, stickers and classroom posters, and beside the ZONK! button while a project runs. There it stands on the `yellow` bar to the right of ZONK!, a little taller than the button, runs on the spot in two frames while blocks run, and stands still with reduced motion. It's a `blaze` block with the notch and tab, big eyes, a yelling mouth and teal sneakers. Use one per page. It always runs to the right. Use the dark version on night, because its arms and legs are cream. Keep it away from error messages.
+The running block is for welcome screens, empty pages, stickers and classroom posters, and beside the ZONK! button while a project is open. There it stands on the `yellow` bar to the right of ZONK!, a little taller than the button. While blocks run it runs on the spot in two frames, one arm up and the other down, then the other way round, each arm against its leg. It stands still with reduced motion. The welcome page has its own runner, so it isn't beside ZONK! there. It's a `blaze` block with the notch and tab, big eyes, a yelling mouth and teal sneakers. Use one per page. It always runs to the right. Use the dark version on night, because its arms and legs are cream. Keep it away from error messages.
 
 ## Layout and motion
 

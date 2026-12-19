@@ -24,7 +24,12 @@ fn the_class_code_opens_the_editor() {
 fn without_a_class_code_the_editor_just_opens() {
     let browser = Browser::open(Access::Open, false);
     browser.wait_for_words("Pick a project");
+    // The welcome has the runner, so he isn't beside ZONK! too: one on a page.
+    let beside =
+        "return document.querySelector('#runner').checkVisibility({ visibilityProperty: true })";
+    assert_eq!(browser.run(beside), false);
     browser.open_project("Open", &started(&[light("light", "on")]));
+    browser.wait_for(beside);
     browser.click("#run");
     browser.until("the light is told", || !browser.board.told().is_empty());
     browser.go("/status");

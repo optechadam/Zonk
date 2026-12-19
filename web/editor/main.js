@@ -46,7 +46,8 @@ function showRunning() {
   at("stop").disabled = starting || doing === null;
   run.classList.toggle("is-starting", starting);
   run.classList.toggle("is-running", !starting && doing !== null);
-  at("runner").classList.toggle("is-shown", !starting && doing !== null);
+  // He stands beside ZONK! while a project is open. The welcome has its own runner.
+  at("runner").classList.toggle("is-shown", open !== null);
   at("runner").classList.toggle("is-moving", !starting && doing === "running");
   run.title = !starting && doing ? "Start again with your newest blocks" : "";
   const state = starting ? "starting" : doing ?? "";
@@ -130,6 +131,7 @@ async function openProject(id, takeOver = false) {
   at("name").textContent = about.name;
   document.title = `${about.name} - Zonk`;
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
+  showRunning();
   at("undo").disabled = at("redo").disabled = !canChange;
   // It is saved in the project, which an older Zonk can't change.
   at("start-with-pi").disabled = about.read_only;
@@ -201,6 +203,7 @@ function leave(words) {
   at("name").textContent = "My projects";
   at("saved").textContent = "";
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = true;
+  showRunning();
   at("start-with-pi").setAttribute("aria-checked", false);
   live.watch(null);
   consolePanel.watch(null);
