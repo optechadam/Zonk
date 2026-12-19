@@ -49,8 +49,11 @@ fn height(browser: &Browser, selector: &str) -> f64 {
         .unwrap()
 }
 
-const SHOWN: &str = "return !document.querySelector('#console-panel').hidden";
-const HIDDEN: &str = "return document.querySelector('#console-panel').hidden";
+const SHOWN: &str = "const panel = document.querySelector('#console-panel');
+    return !panel.hidden && !panel.classList.contains('is-closed');";
+/// Closed, it is a bar under the blocks with its title.
+const HIDDEN: &str = "const panel = document.querySelector('#console-panel');
+    return !panel.hidden && panel.classList.contains('is-closed');";
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
@@ -64,9 +67,26 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
             print("second", "again"),
             wait("long", 600.0),
         ]);
+        // With no project open there is no console, and the bottom bar has no button for it.
+        assert_eq!(
+            browser.run("return document.querySelector('#console-panel').hidden"),
+            true
+        );
+        assert_eq!(
+            browser.run("return [...document.querySelectorAll('footer button')].map((button) => button.textContent.trim())"),
+            json!(["Run when the Pi turns on", "Start order"])
+        );
         browser.open_project("Greeter", &blocks);
+        // It starts closed: a bar with its title under the blocks.
+        browser.wait_for(HIDDEN);
+        let bar = browser.run(
+            "const bar = document.querySelector('#console-panel').getBoundingClientRect();
+             const title = document.querySelector('#console').getBoundingClientRect();
+             return [bar.height < 60, title.height >= 44, document.querySelector('#console').getAttribute('aria-expanded')];",
+        );
+        assert_eq!(bar, json!([true, true, "false"]));
+        browser.take_picture(if dark { "console-closed-dark" } else { "console-closed" });
         let full = height(&browser, "#blocks");
-        assert_eq!(browser.run(SHOWN), false);
         // Until someone chooses, it opens by itself when something is printed.
         browser.click("#run");
         browser.wait_for(SHOWN);
@@ -97,17 +117,14 @@ fn the_console_shows_what_a_run_prints_and_stays_open_under_the_blocks() {
         assert_eq!(printed(&browser), json!(["hello", "again"]));
         browser.click("#stop");
         browser.wait_for("return !document.body.classList.contains('is-running')");
-        // The Console button closes it too: the panel has no buttons of its own, to keep its room for lines.
-        assert_eq!(
-            browser.run("return document.querySelectorAll('#console-panel button').length"),
-            0
-        );
+        // Its title closes it again, and the blocks get the room back.
         browser.press("Console");
         browser.wait_for(HIDDEN);
         assert_eq!(
             browser.run("return document.querySelector('#console').getAttribute('aria-expanded')"),
             "false"
         );
+        assert!(height(&browser, "#blocks") > beside);
         // Once closed, it stays closed until it is opened again.
         browser.click("#run");
         browser.wait_for("return document.body.classList.contains('is-running')");
@@ -221,12 +238,14 @@ fn the_console_can_be_made_bigger_or_smaller_and_keeps_its_size() {
         (dragged - smallest - 150.0).abs() < 10.0,
         "{dragged} after {smallest}"
     );
-    // The title shares the strip, so it takes no room of its own, and it can be grabbed too.
+    // The title row shares the strip, so it takes no room of its own, and the words beside the
+    // title can be grabbed too.
     let title = browser.run(
         "const title = document.querySelector('#console-title').getBoundingClientRect();
+         const words = document.querySelector('.console-head p').getBoundingClientRect();
          const edge = document.querySelector('#console-edge').getBoundingClientRect();
          return [title.top >= edge.top && title.bottom <= edge.bottom,
-                 Math.round(title.left + title.width / 2), Math.round(title.top + title.height / 2)];",
+                 Math.round(words.left + words.width / 2), Math.round(words.top + words.height / 2)];",
     );
     assert_eq!(title[0], json!(true), "the title is in the strip");
     let grab = (title[1].as_i64().unwrap(), title[2].as_i64().unwrap());

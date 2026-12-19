@@ -248,7 +248,7 @@ Two blocks at the top of the Variables drawer show what your project is doing. B
 
 Print what someone using your project should see, such as a score. Log what you'd want to know later if something went wrong. Real programmers do the same: Python has `print` for one and `logging` for the other.
 
-The console opens under your blocks the first time your project prints, and stays open while you work. Press **Console** at the bottom to open or close it, and drag its top edge to make it bigger or smaller.
+The console is a bar under your blocks. It opens the first time your project prints, and stays open while you work. Press its title, **Console**, to open or close it, and drag its top edge to make it bigger or smaller.
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
 

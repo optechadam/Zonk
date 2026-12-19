@@ -178,14 +178,22 @@ small{font-size:15px;color:var(--ink-muted)}
 .slow-motion{display:grid;gap:var(--space-1);margin:var(--space-3) 0 0}
 .slow-motion label{font-weight:600}
 .slow-motion input{width:100%;min-height:44px;padding:0;border:0;background:transparent;accent-color:var(--ink)}
-/* The run console under the blocks. Its top edge is a strip that is easy to grab. */
+/* The run console under the blocks. Its top edge is a strip that is easy to grab. Closed, it is a
+   bar with its title, which opens it. */
 #console-panel{flex:none;display:flex;flex-direction:column;min-height:0;border-top:2px solid var(--line);background:var(--surface);padding:0 var(--space-3) var(--space-2)}
 #console-panel[hidden]{display:none}
+#console-panel.is-closed{padding-bottom:0}
+#console-panel.is-closed .console,#console-panel.is-closed #console-edge{display:none}
 #console-edge{position:absolute;inset:0 calc(-1 * var(--space-3));cursor:ns-resize;touch-action:none}
 #console-edge::after{content:"";position:absolute;top:5px;left:calc(50% - 32px);width:64px;height:5px;border-radius:3px;background:var(--line)}
 #console-edge:focus-visible{outline-offset:-3px}
-.console-head{flex:none;position:relative;min-height:48px;padding-top:6px}
-.console-head h2,.console-head p{position:relative;margin:0;pointer-events:none;user-select:none}
+.console-head{flex:none;position:relative;min-height:48px;padding-top:6px;flex-wrap:nowrap}
+#console-panel.is-closed .console-head{padding-top:0}
+.console-head h2,.console-head p{position:relative;margin:0}
+.console-head p{pointer-events:none;user-select:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink-muted)}
+.console-toggle{display:inline-flex;align-items:center;gap:var(--space-2);min-height:44px;margin-left:calc(-1 * var(--space-2));padding:0 var(--space-2);border:2px solid transparent;border-radius:var(--radius-block);background:none;color:var(--ink);font:inherit;cursor:pointer}
+.console-toggle:hover{border-color:var(--line)}
+.console-toggle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .console{flex:1;min-height:0;overflow:auto;list-style:none;margin:var(--space-2) 0 0;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block);font-family:var(--font-code);white-space:pre-wrap;overflow-wrap:anywhere}
 .console .is-empty{font-family:var(--font-body);color:var(--ink-muted)}
 .status h2{margin-top:var(--space-4)}

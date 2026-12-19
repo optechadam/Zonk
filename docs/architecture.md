@@ -323,7 +323,7 @@ Each project has its own log, readable and downloadable from the editor after th
 
 ### The run console
 
-What "print" writes goes to the run console, a panel under the blocks. It is never written to disk.
+What "print" writes goes to the run console, a panel under the blocks. It is never written to disk. While a project is open the console is there, closed to a bar with its title until it is opened. Its title opens and closes it, and its top edge is a grip for its height. Until someone opens or closes it in this browser, it opens by itself the first time a run prints. The page keeps its height and whether it is open.
 
 - Each run keeps its newest 100 printed lines and a count of every line, in what live updates carry. A page adds the lines it hasn't shown yet, and keeps at most 1,000.
 - Each run starts with an empty console. The last run's lines stay until the next one starts.

@@ -508,7 +508,7 @@ async function start() {
   at("start-with-pi").addEventListener("click", once(switchStart));
   at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
-  consolePanel = new ConsolePanel(at("console"));
+  consolePanel = new ConsolePanel();
   document.querySelector(".middle").append(consolePanel.element);
   debuggerPanel = new DebuggerPanel(blocks, {
     opened: () => side.show("debugger"),
