@@ -109,7 +109,7 @@ small{font-size:15px;color:var(--ink-muted)}
 /* The right of the blocks: a strip of sideways buttons, and the one panel they open beside it,
    as the drawers are on the left. A panel is made wider by its title strip, and its body scrolls. */
 #side-strip{flex:none;display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-2) var(--space-1);border-left:2px solid var(--line);background:var(--surface)}
-.side-button{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);min-width:44px;padding:var(--space-3) var(--space-1);border:2px solid var(--line);border-radius:var(--radius-block);background:var(--surface-tint);color:var(--ink);font:600 16px/1 var(--font-display);cursor:pointer}
+.side-button{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);min-width:44px;padding:var(--space-3) var(--space-1);border:2px solid var(--line);border-radius:var(--radius-pill);background:var(--surface-tint);color:var(--ink);font:600 16px/1 var(--font-display);cursor:pointer}
 .side-button svg{flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .side-button span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}
 .side-button:hover{border-color:var(--ink)}

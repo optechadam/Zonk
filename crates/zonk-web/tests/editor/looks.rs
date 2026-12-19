@@ -240,6 +240,22 @@ fn everything_is_big_enough_to_tap() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn buttons_on_the_edges_have_round_ends() {
+    const SQUARE: &str = "
+        return [...document.querySelectorAll('header button, footer button, footer a.z-btn, #side-strip button')]
+            .filter((part) => part.checkVisibility() && !part.classList.contains('switch'))
+            .map((part) => [part.textContent.trim() || part.id, part.getBoundingClientRect(),
+                parseFloat(getComputedStyle(part).borderTopLeftRadius)])
+            .filter(([, box, round]) => round < Math.min(box.width, box.height) / 2 - 0.5)
+            .map(([words, box, round]) => `${words}: ${round}px on ${box.width} by ${box.height}`);";
+    let browser = Browser::logged_in();
+    browser.open_project("Round", &started(&[light("light", "on")]));
+    browser.take_picture("round-buttons");
+    assert_eq!(browser.run(SQUARE), json!([]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn undo_and_redo_are_bendy_arrows_that_still_say_their_names() {
     for dark in [false, true] {
         let browser = Browser::logged_in_with(dark);
