@@ -5,7 +5,7 @@ sockets = "analog"
 default_socket = "A0"
 icon = "light"
 works_at = ["3.3V", "5V"]
-tested = false
+tested = true
 
 # 0 in the dark, up to 100 in bright light.
 [signals]
