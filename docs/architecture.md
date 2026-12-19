@@ -545,6 +545,7 @@ Stock Blockly doesn't meet the brand book in these places, so the editor overrid
 | Fields are 36 px high | On a touchscreen, start at a zoom where they are at least 44 px. With a mouse, blocks open at their normal size |
 | Every page opens at the same zoom | The browser remembers the last size used |
 | Zooming changes the size of the blocks in the drawer too | The drawer keeps one size |
+| Ctrl and the wheel scroll the blocks, and the browser zooms the whole page | They zoom the blocks around the pointer, one button step for each turn of a mouse wheel, and a pinch on a trackpad does too. The page keeps its size, and the browser's own zoom still works from its menu or Ctrl and + or − |
 | The drawer closes after each block, and covers the blocks behind it | A "Keep open" switch. The block area then moves over to make room |
 | The toolbox uses a system font | Rubik |
 

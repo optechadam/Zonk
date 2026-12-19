@@ -269,11 +269,13 @@ export class Blocks {
       trashcan: true,
       collapse: false,
       comments: true,
+      // The wheel scrolls the blocks. With Ctrl it zooms them: see #zoomWithWheel.
       move: { scrollbars: true, drag: true, wheel: true },
       zoom: { controls: true, pinch: true, startScale: START_SCALE, maxScale: LARGEST, minScale: SMALLEST },
     });
     this.#setUpDrawer();
     this.#rememberSize();
+    this.#zoomWithWheel();
     for (const [place, item] of this.#workspace.getToolbox().getToolboxItems().entries()) {
       const blocksStyle = toolbox.contents[place].categorystyle.replace("_category", "_blocks");
       item.getDiv().classList.toggle("is-bright", zonkBlockTextCss.includes(`.${blocksStyle} `));
@@ -420,6 +422,31 @@ export class Blocks {
       toolbox.setSelectedItem(toolbox.getPreviouslySelectedItem() ?? toolbox.getToolboxItems()[0]);
     }
     this.resize();
+  }
+
+  /**
+   * Ctrl and the wheel, or Cmd on a Mac, zoom the blocks around the pointer, and not the whole
+   * page. A trackpad pinch arrives the same way. Blockly's own wheel zoom takes two of the
+   * buttons' steps for each turn of a mouse wheel, so one turn here is one step at most, and a
+   * pinch's small moves stay smooth.
+   */
+  #zoomWithWheel() {
+    const workspace = this.#workspace;
+    const svg = workspace.getParentSvg();
+    svg.addEventListener(
+      "wheel",
+      (event) => {
+        if (!(event.ctrlKey || event.metaKey)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (Blockly.Gesture.inProgress()) return;
+        const turned = -Blockly.browserEvents.getScrollDeltaPixels(event).y / 50;
+        const step = Math.max(-1, Math.min(1, turned));
+        const at = Blockly.browserEvents.mouseToSvg(event, svg, workspace.getInverseScreenCTM());
+        workspace.zoom(at.x, at.y, step);
+      },
+      { capture: true, passive: false },
+    );
   }
 
   /** Opens with the size that was last chosen in this browser. */
