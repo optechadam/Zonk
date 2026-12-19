@@ -17,4 +17,4 @@ Custom blocks use `style: "<category>_blocks"` (events, control, math, variables
 ## Licenses
 
 - Fonts in `fonts/` are under the SIL Open Font License 1.1. Their license files sit beside them and must stay with the fonts.
-- The Zonk name, logos, burst icon and mascot are the project's brand. They are not covered by the code license. All rights reserved. You may use the name and logo to refer to Zonk, as long as you don't suggest that the project made or endorses your work.
+- The Zonk name, logos, burst icon and mascot, Rev, are the project's brand. They are not covered by the code license. All rights reserved. You may use the name and logo to refer to Zonk, as long as you don't suggest that the project made or endorses your work.

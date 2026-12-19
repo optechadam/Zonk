@@ -226,17 +226,34 @@ small{font-size:15px;color:var(--ink-muted)}
 @media (prefers-reduced-motion:reduce){.grid-scroller{scroll-behavior:auto}}
 /* ZONK! shows that it was pressed, and that the project runs. Never by color alone: a shape,
    a word and a ring go with it. */
+/* One width for every state, the widest, so the buttons beside it never jump. */
+#run{min-width:151px;justify-content:center}
+/* Stop, ZONK! and what shows beside them stay together on one line, even when the top bar wraps. */
+.go{display:flex;align-items:center;gap:var(--space-2);flex-wrap:nowrap;margin-left:auto}
 #run svg[data-icon]{display:none}
-#run:not(.is-starting,.is-running) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-running svg[data-icon=again]{display:block}
+#run:not(.is-starting) svg[data-icon=run],#run.is-starting svg[data-icon=bang]{display:block}
+/* Rev, the brand's runner, stands beside ZONK! while a project is open, and runs on the spot
+   while blocks run: two frames of legs and arms, switched at once. His place is kept on the
+   welcome page, which has its own runner, so ZONK! and Stop never move. */
+#runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0}
+#runner:not(.is-shown){visibility:hidden}
+#runner svg{width:62px;height:55px}
+#runner .frame-two{opacity:0}
+#runner.is-moving .frame-one{animation:zonk-stride .36s steps(1,end) infinite}
+#runner.is-moving .frame-two{animation:zonk-stride .36s steps(1,end) -.18s infinite}
+@keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
 #run svg[data-icon=bang]{width:10px;height:20px}
 #run.is-starting{transform:translateY(2px);border-color:var(--night)}
 #run.is-running{border-color:var(--night)}
 #running{display:inline-flex;align-items:center;gap:var(--space-1);min-height:40px;box-sizing:border-box;padding:0 var(--space-3) 0 var(--space-2);border:3px solid var(--night);border-radius:var(--radius-pill);color:var(--night);font:700 16px/1.2 var(--font-display)}
 #running[data-state=""]{visibility:hidden}
+/* Every state's words sit in one place and only one shows, so the tag is always as wide as the
+   longest and never moves what is beside it, even when it says nothing. */
+#running .words{display:grid;justify-items:center}
+#running .words>span{grid-area:1/1;visibility:hidden}
+#running[data-state=starting] [data-for=starting],#running[data-state=running] [data-for=running],#running[data-state=paused] [data-for=paused],#running[data-state=keeping_on] [data-for=keeping_on]{visibility:visible}
 #running .bang{width:11px;height:22px;fill:currentColor}
-/* The ! snaps shut and open while blocks run: the brand's two frames, switched at once. */
+/* The ! is snapped shut while ZONK! is pressed, and open after. It doesn't move: the runner does. */
 #running .bang-shut{opacity:0}
 #running[data-state=starting] .bang-shut{opacity:1}
-#running[data-state=running] .bang-shut{animation:zonk-snap .8s steps(1,end) infinite}
-@keyframes zonk-snap{0%{opacity:0}70%{opacity:1}}
-@media (prefers-reduced-motion:reduce){#running[data-state=running] .bang-shut{animation:none}#run.is-starting{transform:none}}
+@media (prefers-reduced-motion:reduce){#runner.is-moving .frame-one,#runner.is-moving .frame-two{animation:none}#run.is-starting{transform:none}}
