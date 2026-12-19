@@ -224,3 +224,19 @@ small{font-size:15px;color:var(--ink-muted)}
 .grid-cursor{width:44px;height:44px;border:3px solid var(--focus);pointer-events:none;display:none}
 .grid-surface:focus-visible .grid-cursor{display:block}
 @media (prefers-reduced-motion:reduce){.grid-scroller{scroll-behavior:auto}}
+/* ZONK! shows that it was pressed, and that the project runs. Never by color alone: a shape,
+   a word and a ring go with it. */
+#run svg[data-icon]{display:none}
+#run:not(.is-starting,.is-running) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-running svg[data-icon=again]{display:block}
+#run svg[data-icon=bang]{width:10px;height:20px}
+#run.is-starting{transform:translateY(2px);border-color:var(--night)}
+#run.is-running{border-color:var(--night)}
+#running{display:inline-flex;align-items:center;gap:var(--space-1);min-height:40px;box-sizing:border-box;padding:0 var(--space-3) 0 var(--space-2);border:3px solid var(--night);border-radius:var(--radius-pill);color:var(--night);font:700 16px/1.2 var(--font-display)}
+#running[data-state=""]{visibility:hidden}
+#running .bang{width:11px;height:22px;fill:currentColor}
+/* The ! snaps shut and open while blocks run: the brand's two frames, switched at once. */
+#running .bang-shut{opacity:0}
+#running[data-state=starting] .bang-shut{opacity:1}
+#running[data-state=running] .bang-shut{animation:zonk-snap .8s steps(1,end) infinite}
+@keyframes zonk-snap{0%{opacity:0}70%{opacity:1}}
+@media (prefers-reduced-motion:reduce){#running[data-state=running] .bang-shut{animation:none}#run.is-starting{transform:none}}

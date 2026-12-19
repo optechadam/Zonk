@@ -29,6 +29,29 @@ let open = null;
 /** What the Pi last said about the open project. */
 let seen = null;
 let busy = false;
+/** ZONK! was pressed and the Pi hasn't answered yet. */
+let starting = false;
+/** What the Pi says the open project is doing: `null`, or a key of `DOING`. */
+let doing = null;
+
+const DOING = { running: "Running", paused: "Paused", keeping_on: "Keeping things on" };
+
+/**
+ * Shows on ZONK! and the tag beside it whether it was pressed and whether the project runs,
+ * only as the Pi says. The status line at the bottom says it to screen readers.
+ */
+function showRunning() {
+  const run = at("run");
+  // While ZONK! is pressed the page doesn't know the new run yet, so Stop would stop the old one.
+  at("stop").disabled = starting || doing === null;
+  run.classList.toggle("is-starting", starting);
+  run.classList.toggle("is-running", !starting && doing !== null);
+  run.title = !starting && doing ? "Start again with your newest blocks" : "";
+  const state = starting ? "starting" : doing ?? "";
+  const tag = at("running");
+  tag.dataset.state = state;
+  tag.querySelector(".words").textContent = starting ? "Starting" : DOING[doing] ?? "";
+}
 
 /** Shows a message over the blocks. One with the same `key` takes the place of an older one. */
 function notice(key, words, { actions = [], error = false } = {}) {
@@ -208,16 +231,31 @@ function welcome() {
 // Running
 
 async function run() {
+  starting = true;
+  at("state").textContent = "Starting";
+  showRunning();
+  try {
+    await startRun();
+  } finally {
+    starting = false;
+    showRunning();
+    if (at("state").textContent === "Starting") at("state").textContent = DOING[doing] ?? "";
+  }
+}
+
+async function startRun() {
   hide("problem");
   hide("clash");
   blocks.showProblems([]);
   await saveAll();
   try {
-    const { warning, clash } = await post(project(open.id, "/run"), {
+    const { run: started, warning, clash } = await post(project(open.id, "/run"), {
       breakpoints: blocks.breakpoints,
       slow: debuggerPanel.slow,
     });
     if (warning) showStartWarning(warning, clash);
+    // Pressed until the page hears about the new run too, so Stop stops that one.
+    await until(() => seen?.project?.live?.run === started);
   } catch (error) {
     if (error.holder === null) throw error;
     showFailure("clash", error, [
@@ -279,8 +317,9 @@ function show(now) {
   let state = others === 0 ? "" : `${others} other ${others === 1 ? "project is" : "projects are"} running`;
   if (!open || current?.id !== open.id) {
     if (open && !current && now.asked === open.id) leave("This project was deleted.");
-    at("stop").disabled = true;
-    at("state").textContent = state;
+    at("state").textContent = starting ? "Starting" : state;
+    doing = null;
+    showRunning();
     at("readings").replaceChildren();
     debuggerPanel?.heard(null);
     return;
@@ -289,7 +328,6 @@ function show(now) {
   consolePanel.heard(current.live);
   debuggerPanel?.heard(current.live);
   const running = isActive(current.live);
-  at("stop").disabled = !running;
   document.body.classList.toggle("is-running", running);
   if (running) {
     state = current.live.phase === "keeping_on" ? "Keeping things on" : "Running";
@@ -297,8 +335,11 @@ function show(now) {
   } else if (current.live) {
     state = current.live.phase === "stopped" ? "Stopped." : "Finished.";
   }
+  doing = running ? (current.live.inside?.paused ? "paused" : current.live.phase) : null;
+  showRunning();
+  if (starting) state = "Starting";
   at("state").textContent = state;
-  if (running && (current.ran_revision !== current.revision || saver?.waiting)) {
+  if (!starting && running && (current.ran_revision !== current.revision || saver?.waiting)) {
     at("state").textContent = "The Pi is running an earlier version. Press ZONK! to update it.";
   }
   blocks.showBusy(current.live?.blocks ?? []);
@@ -437,6 +478,11 @@ async function start() {
     keepOpen.setAttribute("aria-checked", blocks.keepsOpen);
   });
   live = new Live(show, () => {
+    // Without the Pi, nobody knows what runs, so nothing says it does.
+    doing = null;
+    showRunning();
+    document.body.classList.remove("is-running");
+    at("state").textContent = "";
     notice("offline", "I can't reach the Pi. I'll keep trying, and your blocks are safe here. Projects on the Pi keep running.");
   });
   at("projects").disabled = false;
