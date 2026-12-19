@@ -12,6 +12,7 @@ mod building;
 mod console;
 mod debugging;
 mod functions;
+mod lessons;
 mod looks;
 mod opening;
 mod running;

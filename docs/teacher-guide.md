@@ -4,7 +4,7 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors, for students aged 10 to 12. Students build programs in a web browser, and the programs run on a Raspberry Pi. You don't need to know how to code to teach with it.
 
-Students have their own [user guide](user-guide.md), written for them to read by themselves.
+Students have their own [user guide](user-guide.md), written for them to read by themselves. It's in Zonk too: **Lessons**, at the right edge of the editor, shows it one section at a time, and works without the internet.
 
 ## What you need
 

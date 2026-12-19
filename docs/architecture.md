@@ -21,7 +21,7 @@ Status: second draft, revised after an adversarial review. The engine, module fi
  Browser                                Raspberry Pi: one "zonk" process
 +-----------------+   HTTP + WebSocket  +-------------------------------------+
 | Blockly editor  | <-----------------> | web server ---- project store       |
-| status page     |                     |     |                               |
+| status, lessons |                     |     |                               |
 +-----------------+                     | supervisor                          |
                                         |     |            |            |     |
                                         | project A    project B    project C |
@@ -332,7 +332,7 @@ What "print" writes goes to the run console, a panel under the blocks. It is nev
 
 ### The debugger
 
-The editor's debugger pauses a running project, steps through it one block at a time and shows what it holds. Its panel opens on the right of the blocks. Its title is a grip, as the console's top edge is: dragged, or moved with the arrow keys, Home and End, the panel is from 260 pixels to 70% of the room wide. Below the title it scrolls, and it can shrink to a strip and open out again; reaching a breakpoint opens it out. The page keeps its width and whether it is small in the browser. A variable whose value changes during a run pops: its row flashes the variable blocks' color and the value grows for a moment, or only flashes with reduced motion. A pop that is still going isn't started again, so a value that changes all the time can't make the panel flash, and the first values of a run, or those shown when the panel opens, don't pop.
+The editor's debugger pauses a running project, steps through it one block at a time and shows what it holds. Its panel opens on the right of the blocks, from the strip described under [Editor](#editor). Reaching a breakpoint opens it, in place of the lessons if they were open. A variable whose value changes during a run pops: its row flashes the variable blocks' color and the value grows for a moment, or only flashes with reduced motion. A pop that is still going isn't started again, so a value that changes all the time can't make the panel flash, and the first values of a run, or those shown when the panel opens, don't pop.
 
 - **Where it can pause.** When a project is compiled, each step lists every block whose work begins with it, from the outside in: an event block at the top of its stack, the block in the stack, then the blocks that fill its spaces. A loop's decision lists the loop, so a loop pauses on every round. A breakpoint can be any of these blocks: an event block pauses its stack before the first block under it each time it starts, and a block that fills a space pauses before it is worked out. Step stops only at blocks in a stack. While a paused stack goes on, it passes only the block it was paused at, so a breakpoint further in on the same step still holds it. When a "wait until" looks again, nothing in its condition pauses it, or a breakpoint there would hold it at every tick.
 - **Breakpoints** are block ids. The page sends them when it presses ZONK! or Step, and again whenever they change while the project runs. They live in the browser, not in the project, so a project that starts with the Pi never pauses.
@@ -506,7 +506,7 @@ A bad project or setting must never need a terminal to fix.
 
 | Request | Purpose |
 |---|---|
-| `GET /` and `GET /status` | Editor and status page |
+| `GET /`, `GET /status` and `GET /lessons` | Editor, status page and lessons page |
 | `GET /api/hello`, `POST /api/login` | The Pi's name; class code in, cookie out |
 | `GET /api/blocks` | Block definitions and toolbox, built from Rust and the module files |
 | `/api/projects`, `/api/projects/{id}` | List, create, open, close, rename, autosave, delete |
@@ -516,6 +516,7 @@ A bad project or setting must never need a terminal to fix.
 | `POST /api/projects/{id}/run`, `POST /api/runs/{run}/stop`, `POST /api/stop-everything` | Run and stop |
 | `POST /api/tune/play`, `POST /api/tune/stop` | Try a tune while drawing it |
 | `GET /api/status` | What a teacher should fix, the version and the source address |
+| `GET /api/lessons` | The user guide as lessons: its first words, each `##` section as HTML, and its last words |
 | `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
 
 Live updates are combined and sent at most 10 times a second.
@@ -529,6 +530,8 @@ Live updates are combined and sent at most 10 times a second.
 - Block definitions come from `/api/blocks`, each with the type it gives and the types its inputs take, as Blockly connection checks. JavaScript adds only what Blockly can't take as data: "New message", "New variable" with its type, placeholder blocks, the tune grid and the Morse buttons.
 - **Functions.** `functions.js` keeps the project's functions beside its variables, saved as `zonk_functions`. A change to one is an undoable event, and every block that makes, uses or reads it is rebuilt from that list, so a renamed input or a new one shows up everywhere at once. The Functions drawer is drawn each time it opens. A function's block can't be deleted while something uses it, and copying a block that uses a function takes the function along.
 - **Types.** A small renderer based on zelos gives strings square ends; zelos already makes numbers round and booleans six-sided. A connection checker remembers why a block was refused, so dropping it near a space it doesn't fit says why. A variable's get and set blocks take the shape of the variable's type, and a compare block's other side follows the first.
+- **The strip.** A strip of sideways buttons at the right edge opens one panel beside the blocks: the debugger or the lessons, never both, and more later. A button's arrow points the way its panel goes. Each panel's title is a grip, as the console's top edge is: dragged, or moved with the arrow keys, Home and End, the panel is from 260 pixels to 70% of the room wide. Below the title it scrolls. The page keeps which panel is open and each one's width in the browser. With no project open, the welcome takes the blocks' place and the strip stays beside it, so the lessons can open first; the debugger needs a project.
+- **Lessons.** `docs/user-guide.md` is built into the program. When it is first asked for, `pulldown-cmark` turns each `##` section into a lesson of HTML, with the guide's first and last words apart. HTML written in the guide becomes text. A lesson's name is made from its title as GitHub makes heading links, so `[the debugger](#find-bugs-with-the-debugger)` works on GitHub and in Zonk, and links to other files in `docs/` go to GitHub, marked as needing the internet. A test checks that every link goes to a lesson or the web. The panel keeps the open lesson in the browser, and its pop-out button opens the same lesson at `/lessons#name`, a page of its own that the browser's Back and Forward move through.
 - **Old projects.** Before an older project opens, `upgrade.js` gives untyped variables the number type and takes out each block that no longer fits. The block goes beside its old place with a note, and its space is left empty. The damage check compares against the upgraded project. Variable blocks keep the names Blockly looks for: `variables_get`, `variables_set` and `math_change`. Other built-in blocks start with `zonk_`.
 
 **ZONK! and Stop.** ZONK! stays pressed until the Pi answers and the page hears about the new run. Stop is off meanwhile, so it never stops the run before. A tag beside ZONK! says Starting, Running, Paused or Still on, only as the Pi says. All four words sit in one place and only one shows, so the tag is as wide as the longest even when empty and never moves what is beside it. Rev, the brand's runner, stands to the right of ZONK! while a project is open. The tag, Stop, ZONK! and the runner wrap together, to the right, when the top bar is full, so he never ends up alone. The welcome page has its own runner, so he steps aside there, but his place is kept, and the button keeps one width in every state, so ZONK! and Stop never move. He runs on the spot in two frames of legs and arms while blocks run, and stands still when they're paused, when things are only kept on, and with reduced motion. The status line at the bottom says the same to screen readers. When the Pi can't be reached, nothing says running.

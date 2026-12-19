@@ -32,6 +32,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/hello", get(hello))
         .route("/api/login", post(log_in))
         .route("/api/blocks", get(blocks))
+        .route("/api/lessons", get(lessons))
         .route("/api/status", get(status))
         .route("/api/live", get(live::connect))
         .route("/api/projects", get(list).post(create))
@@ -106,6 +107,11 @@ async fn log_in(
 async fn blocks(State(app): Shared) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
     Ok((json, app.blocks.clone()).into_response())
+}
+
+async fn lessons() -> Answer {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, crate::lessons::lessons_json()).into_response())
 }
 
 async fn status(State(app): Shared) -> Answer {

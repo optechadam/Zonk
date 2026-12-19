@@ -5,8 +5,8 @@
 
 import { post, project } from "./api.js";
 import { button, make } from "./page.js";
+import { SidePanel } from "./side.js";
 
-const OPEN = "zonk-debugger-open";
 const BREAKPOINTS = "zonk-breakpoints:";
 const SLOW_ON = "zonk-slow-on";
 const SLOW_SECONDS = "zonk-slow-seconds";
@@ -14,17 +14,6 @@ const SLOW_SECONDS = "zonk-slow-seconds";
 const SLOW_LEAST = 0.1;
 const SLOW_MOST = 2;
 const SLOW_START = 0.5;
-const SIZE = "zonk-debugger-size";
-const SMALL = "zonk-debugger-small";
-/** Its width: the least, and to start. The most is part of the room beside the blocks. */
-const NARROWEST = 260;
-const STARTING = 340;
-const WIDEST_SHARE = 0.7;
-/** How much one press of an arrow key changes the width. */
-const STEP = 40;
-/** The sign on the button that minimizes it, and on the one that opens it out again. */
-const TO_SMALL = "M9 5l7 7-7 7";
-const TO_BIG = "M15 5l-7 7 7 7";
 const TYPES = { number: "number", string: "string", boolean: "boolean" };
 const DOING = {
   not_running: "Not running",
@@ -36,8 +25,9 @@ const DOING = {
 };
 
 export class DebuggerPanel {
+  #frame;
   #panel;
-  #toggle;
+  #opened;
   #blocks;
   #fail;
   #state;
@@ -55,8 +45,6 @@ export class DebuggerPanel {
   #timer;
   #marks;
   #slowSwitch;
-  #edge;
-  #sizer;
   #speed;
   #speedWords;
   #project = null;
@@ -64,11 +52,11 @@ export class DebuggerPanel {
   #wasPaused = false;
 
   /**
-   * `toggle` opens and closes it. `blocks` is the block area. `fail(error)` shows what went
-   * wrong, and `beforeStart()` saves the blocks before Step starts a project.
+   * `blocks` is the block area. `fail(error)` shows what went wrong, `beforeStart()` saves the
+   * blocks before Step starts a project, and `opened()` asks for it to be opened, for a breakpoint.
    */
-  constructor(toggle, blocks, { fail, beforeStart }) {
-    this.#toggle = toggle;
+  constructor(blocks, { fail, beforeStart, opened }) {
+    this.#opened = opened;
     this.#blocks = blocks;
     this.#fail = fail;
     const act = (action) => async () => {
@@ -118,46 +106,26 @@ export class DebuggerPanel {
       }),
     });
     this.#sayHowSlow();
-    this.#edge = make("div", {
-      id: "debugger-edge",
-      role: "separator",
-      tabindex: "0",
-      "aria-orientation": "vertical",
-      "aria-label": "Debugger size",
-      "aria-valuemin": String(NARROWEST),
-      onkeydown: (event) => this.#key(event),
-      onpointerdown: (event) => this.#grab(event),
-    });
-    this.#sizer = make("button", { type: "button", class: "z-btn z-plain z-icon", onclick: () => this.#minimize(!this.#isSmall()) },
-      sign(TO_SMALL), make("span", { class: "z-unseen" }));
-    // The strip lies under the title, as the console's does, so the whole title is easy to grab.
-    this.#panel = make("section", { id: "debugger-panel", "aria-labelledby": "debugger-title", hidden: "" },
-      make("div", { class: "debug-head" },
-        this.#edge,
-        make("h2", { id: "debugger-title" }, "Debugger"),
-        this.#sizer),
-      make("div", { class: "debug-body" },
-        this.#state,
-        make("div", { class: "row" }, this.#pause, this.#step, this.#stepOver, this.#stepOut, this.#carryOn),
-        make("div", { class: "slow-motion" },
-          this.#slowSwitch,
-          make("label", { for: "slow-speed" }, "Wait before each block: ", this.#speedWords),
-          this.#speed),
-        make("h3", {}, "Variables"), this.#variables,
-        make("h3", {}, "Blocks"), this.#stacks,
-        make("h3", {}, "Timer"), this.#timer,
-        make("h3", {}, "Breakpoints"), this.#marks));
-    this.#minimize(localStorage.getItem(SMALL) === "true");
-    addEventListener("resize", () => this.#resize(this.#size()));
-    toggle.setAttribute("aria-expanded", "false");
-    toggle.setAttribute("aria-controls", "debugger-panel");
-    toggle.addEventListener("click", () => this.show(this.#panel.hidden));
+    const body = make("div", { class: "debug-body" },
+      this.#state,
+      make("div", { class: "row" }, this.#pause, this.#step, this.#stepOver, this.#stepOut, this.#carryOn),
+      make("div", { class: "slow-motion" },
+        this.#slowSwitch,
+        make("label", { for: "slow-speed" }, "Wait before each block: ", this.#speedWords),
+        this.#speed),
+      make("h3", {}, "Variables"), this.#variables,
+      make("h3", {}, "Blocks"), this.#stacks,
+      make("h3", {}, "Timer"), this.#timer,
+      make("h3", {}, "Breakpoints"), this.#marks);
+    this.#frame = new SidePanel({ name: "debugger", title: "Debugger", body, shown: (open) => this.#openedOrClosed(open) });
+    this.#panel = this.#frame.element;
     blocks.onBreakpoints((ids) => act(() => this.#keep(ids))());
     this.#draw();
   }
 
-  get element() {
-    return this.#panel;
+  /** Its frame, for the strip beside the blocks. */
+  get frame() {
+    return this.#frame;
   }
 
   /**
@@ -187,91 +155,16 @@ export class DebuggerPanel {
     this.#blocks.showPaused(null);
     this.#blocks.showSlow(null);
     if (id) this.#blocks.setBreakpoints(saved(id));
-    this.show(Boolean(id) && localStorage.getItem(OPEN) === "true");
-  }
-
-  /** Opens or closes it. The choice is kept in this browser. */
-  show(open) {
-    if (this.#project) localStorage.setItem(OPEN, String(open));
-    const wasOpen = !this.#panel.hidden;
-    this.#panel.hidden = !open;
-    this.#toggle.setAttribute("aria-expanded", String(open));
-    // Closing the debugger takes a running project out of slow motion, and opening it puts it back.
-    if (wasOpen !== open) this.#tellSlow().catch((error) => this.#fail(error));
-    if (open) this.#resize(this.#size());
-    // Values that changed while it was closed don't pop when it opens.
-    if (open && !wasOpen) this.#shown = new Map();
     this.#draw();
   }
 
-  #isSmall() {
-    return this.#panel.classList.contains("is-small");
-  }
-
-  /** Makes it a thin strip beside the blocks, or opens it out again. The choice is kept here. */
-  #minimize(small) {
-    localStorage.setItem(SMALL, String(small));
-    this.#panel.classList.toggle("is-small", small);
-    const words = small ? "Expand" : "Minimize";
-    this.#sizer.title = words;
-    this.#sizer.querySelector(".z-unseen").textContent = words;
-    this.#sizer.querySelector("path").setAttribute("d", small ? TO_BIG : TO_SMALL);
-    if (!small) this.#resize(this.#size());
-  }
-
-  /** The width it was given in this browser. */
-  #size() {
-    return Number(localStorage.getItem(SIZE)) || STARTING;
-  }
-
-  #widest() {
-    const room = this.#panel.parentElement?.clientWidth || NARROWEST;
-    return Math.max(NARROWEST, Math.round(room * WIDEST_SHARE));
-  }
-
-  #resize(wanted) {
-    const widest = this.#widest();
-    const size = Math.round(Math.min(Math.max(wanted, NARROWEST), widest));
-    this.#panel.style.width = `${size}px`;
-    this.#edge.setAttribute("aria-valuemax", String(widest));
-    this.#edge.setAttribute("aria-valuenow", String(size));
-    return size;
-  }
-
-  #keepWidth(wanted) {
-    localStorage.setItem(SIZE, String(this.#resize(wanted)));
-  }
-
-  /** It is on the right, so the left arrow makes it wider. */
-  #key(event) {
-    const now = this.#panel.getBoundingClientRect().width;
-    const sizes = {
-      ArrowLeft: now + STEP,
-      ArrowRight: now - STEP,
-      Home: NARROWEST,
-      End: this.#widest(),
-    };
-    if (!(event.key in sizes)) return;
-    event.preventDefault();
-    this.#keepWidth(sizes[event.key]);
-  }
-
-  #grab(event) {
-    event.preventDefault();
-    const edge = this.#edge;
-    edge.setPointerCapture(event.pointerId);
-    const { left, right } = this.#panel.getBoundingClientRect();
-    // Keeps the spot that was grabbed under the pointer.
-    const along = event.clientX - left;
-    const move = (moved) => this.#keepWidth(right - (moved.clientX - along));
-    const done = () => {
-      edge.removeEventListener("pointermove", move);
-      edge.removeEventListener("pointerup", done);
-      edge.removeEventListener("pointercancel", done);
-    };
-    edge.addEventListener("pointermove", move);
-    edge.addEventListener("pointerup", done);
-    edge.addEventListener("pointercancel", done);
+  /** When it opens or closes. */
+  #openedOrClosed(open) {
+    // Closing the debugger takes a running project out of slow motion, and opening it puts it back.
+    this.#tellSlow().catch((error) => this.#fail(error));
+    // Values that changed while it was closed don't pop when it opens.
+    if (open) this.#shown = new Map();
+    this.#draw();
   }
 
   /** Called with each live update about the open project's run, or nothing. */
@@ -279,8 +172,7 @@ export class DebuggerPanel {
     this.#live = live ?? null;
     const paused = Boolean(live?.inside?.paused && live.inside.next_block);
     // Reaching a breakpoint opens the debugger, so the kid sees why everything stopped.
-    if (paused && !this.#wasPaused && this.#panel.hidden) this.show(true);
-    if (paused && !this.#wasPaused && this.#isSmall()) this.#minimize(false);
+    if (paused && !this.#wasPaused && this.#panel.hidden) this.#opened();
     this.#wasPaused = paused;
     this.#blocks.showPaused(paused ? live.inside.next_block : null);
     this.#blocks.showSlow(live?.inside?.slow ?? null);
@@ -433,17 +325,6 @@ function changed(row) {
   row.addEventListener("animationend", done);
   row.addEventListener("animationcancel", done);
   row.classList.add("is-changed");
-}
-
-/** A drawn sign for a button, from one path. */
-function sign(path) {
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", "0 0 24 24");
-  svg.setAttribute("aria-hidden", "true");
-  const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  line.setAttribute("d", path);
-  svg.append(line);
-  return svg;
 }
 
 /** The box of a switch, with a tick in it when the switch is on. */

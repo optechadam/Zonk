@@ -346,7 +346,7 @@ fn panel_width(browser: &Browser) -> f64 {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn the_debugger_can_be_made_wider_scrolled_and_minimized() {
+fn the_debugger_can_be_made_wider_scrolled_and_closed() {
     const LEFT: &str = "\u{e012}";
     const HOME: &str = "\u{e011}";
     const END: &str = "\u{e010}";
@@ -401,30 +401,32 @@ fn the_debugger_can_be_made_wider_scrolled_and_minimized() {
                  document.querySelector('#debugger-title').getBoundingClientRect().top === title];",
     );
     assert_eq!(scrolled, json!(["auto", true, true]));
-    // Minimized, it is a thin strip. Expanded, it has the width it had.
-    browser.press("Minimize");
-    assert!(panel_width(&browser) < 80.0);
-    assert_eq!(
-        browser
-            .run("return document.querySelector('#debugger-panel .debug-body').checkVisibility();"),
-        json!(false)
+    // Closed, only the strip is left, with the button's sign pointing to open it again.
+    browser.click("#debugger");
+    browser.wait_for("return document.querySelector('#debugger-panel').hidden;");
+    let strip = browser.run(
+        "const strip = document.querySelector('#side-strip').getBoundingClientRect();
+         const button = document.querySelector('#debugger');
+         return [strip.width < 80, button.getAttribute('aria-expanded'),
+                 document.querySelector('#blocks').getBoundingClientRect().right === strip.left];",
     );
-    browser.take_picture("debugger-minimized");
-    // It stays small when the project opens again, and reaching a breakpoint opens it out.
+    assert_eq!(strip, json!([true, "false", true]));
+    browser.take_picture("debugger-closed");
+    // It stays closed when the project opens again, and reaching a breakpoint opens it.
     right_click(&browser, "first");
     browser.press("Add breakpoint");
     browser.reopen(&id);
-    browser.wait_for(
-        "return document.querySelector('#debugger-panel').classList.contains('is-small');",
+    browser.wait_for("return !!document.querySelector('#debugger:not(:disabled)');");
+    assert_eq!(
+        browser.run("return document.querySelector('#debugger-panel').hidden;"),
+        json!(true)
     );
     browser.click("#run");
     paused_on(&browser, "first");
-    browser.wait_for(
-        "return !document.querySelector('#debugger-panel').classList.contains('is-small');",
-    );
+    browser.wait_for("return !document.querySelector('#debugger-panel').hidden;");
     assert!((panel_width(&browser) - dragged).abs() < 1.0);
-    browser.press("Minimize");
-    browser.press("Expand");
+    browser.click("#debugger");
+    browser.click("#debugger");
     assert!((panel_width(&browser) - dragged).abs() < 1.0);
     browser.press("Continue");
 }

@@ -36,8 +36,12 @@ a.z-btn{text-decoration:none}
 #blocks.is-loading .blocklyBlockCanvas{display:none}
 #notices{display:grid;gap:var(--space-2);max-height:45vh;overflow:auto}
 #notices:not(:empty){padding:var(--space-2) var(--space-3)}
-/* With no project open there are no blocks to see, so this covers the block area. */
-#notices:has(.welcome){position:absolute;inset:0;z-index:80;max-height:none;align-content:start;background:var(--surface)}
+/* With no project open there are no blocks to see, so this takes the blocks' place. The strip and
+   its panels stay beside it, so the lessons can open before a project does. */
+.middle:has(>#notices .welcome){flex-direction:row}
+#notices:has(.welcome){flex:1;min-width:0;max-height:none;align-content:start;background:var(--surface)}
+.middle:has(>#notices .welcome)>.building{flex:none}
+.middle:has(>#notices .welcome) #blocks,.middle:has(>#notices .welcome) #keep-open{display:none}
 #notices .z-msg{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);padding:var(--space-2) var(--space-3);border:2px solid var(--line)}
 #notices .z-msg p{margin:0;font-weight:600}
 #notices .is-error{border-color:var(--error)}
@@ -102,21 +106,50 @@ small{font-size:15px;color:var(--ink-muted)}
 .log span{flex:1}
 .log time{min-width:5.5em;text-align:right;font-family:var(--font-code)}
 .log .is-problem span,.log .is-not_safe span{color:var(--error);font-weight:600}
-/* The debugger, on the right of the blocks as the drawer is on the left. */
-/* It can be made wider by its title strip, minimized to a strip, and its body scrolls. */
-#debugger-panel{flex:none;display:flex;flex-direction:column;min-height:0;width:340px;border-left:2px solid var(--line);background:var(--surface)}
-#debugger-panel[hidden]{display:none}
-.debug-head{flex:none;position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:64px;padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4)}
-.debug-head h2,.debug-head button{position:relative}
-.debug-head h2{margin:0;pointer-events:none;user-select:none}
-#debugger-edge{position:absolute;inset:0;cursor:ew-resize;touch-action:none}
-#debugger-edge::after{content:"";position:absolute;left:6px;top:calc(50% - 16px);width:5px;height:32px;border-radius:3px;background:var(--line)}
-#debugger-edge:focus-visible{outline-offset:-3px}
-.debug-body{flex:1;min-height:0;overflow-y:auto;padding:0 var(--space-3) var(--space-3)}
-#debugger-panel.is-small{width:auto!important}
-#debugger-panel.is-small .debug-body,#debugger-panel.is-small #debugger-edge{display:none}
-#debugger-panel.is-small .debug-head{flex-direction:column-reverse;justify-content:flex-end;padding:var(--space-1)}
-#debugger-panel.is-small h2{writing-mode:vertical-rl;transform:rotate(180deg)}
+/* The right of the blocks: a strip of sideways buttons, and the one panel they open beside it,
+   as the drawers are on the left. A panel is made wider by its title strip, and its body scrolls. */
+#side-strip{flex:none;display:flex;flex-direction:column;gap:var(--space-2);padding:var(--space-2) var(--space-1);border-left:2px solid var(--line);background:var(--surface)}
+.side-button{display:flex;flex-direction:column;align-items:center;gap:var(--space-2);min-width:44px;padding:var(--space-3) var(--space-1);border:2px solid var(--line);border-radius:var(--radius-block);background:var(--surface-tint);color:var(--ink);font:600 16px/1 var(--font-display);cursor:pointer}
+.side-button svg{flex:none;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.side-button span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap}
+.side-button:hover{border-color:var(--ink)}
+.side-button[aria-expanded="true"]{border-color:var(--ink);background:var(--surface)}
+.side-button:disabled{cursor:not-allowed;opacity:.5}
+.side-panel{flex:none;display:flex;flex-direction:column;min-height:0;width:340px;border-left:2px solid var(--line);background:var(--surface)}
+.side-panel[hidden]{display:none}
+.side-head{flex:none;position:relative;display:flex;align-items:center;justify-content:space-between;gap:var(--space-2);min-height:64px;padding:var(--space-2) var(--space-2) var(--space-2) var(--space-4)}
+.side-head h2,.side-head button{position:relative}
+.side-head h2{margin:0;pointer-events:none;user-select:none}
+.side-edge{position:absolute;inset:0;cursor:ew-resize;touch-action:none}
+.side-edge::after{content:"";position:absolute;left:6px;top:calc(50% - 16px);width:5px;height:32px;border-radius:3px;background:var(--line)}
+.side-edge:focus-visible{outline-offset:-3px}
+.side-body{flex:1;min-height:0;overflow-y:auto;padding:0 var(--space-3) var(--space-3)}
+/* The lessons: the user guide, one section at a time. */
+.lesson-text{line-height:1.5;overflow-wrap:anywhere}
+.lesson-text p,.lesson-text ul,.lesson-text ol,.lesson-text table,.lesson-text pre{margin:0 0 var(--space-3)}
+.lesson-text h3{font:700 19px/1.3 var(--font-display);margin:var(--space-4) 0 var(--space-2)}
+.lesson-text li{margin-bottom:var(--space-1)}
+.lesson-text blockquote{margin:0 0 var(--space-3);padding:var(--space-2) var(--space-3);border-left:5px solid var(--line);border-radius:var(--radius-block);background:var(--surface-tint)}
+.lesson-text blockquote p{margin:0}
+.lesson-text code{font-size:.92em;padding:0 3px;border-radius:4px;background:var(--surface-tint)}
+.lesson-text pre{overflow-x:auto;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block)}
+.lesson-text pre code{padding:0;background:none}
+.lesson-text table{display:block;overflow-x:auto;border-collapse:collapse}
+.lesson-text th,.lesson-text td{padding:var(--space-1) var(--space-2);border:1px solid var(--line);text-align:left;vertical-align:top}
+.lesson-text th{background:var(--surface-tint)}
+.lesson-list{list-style:none;margin:0 0 var(--space-4);padding:0;display:grid;gap:var(--space-2);counter-reset:lesson}
+.lesson-list li{counter-increment:lesson}
+.lesson-pick{width:100%;border-radius:var(--radius-block);padding:var(--space-2) var(--space-3);justify-content:flex-start;text-align:left;border:2px solid var(--line);background:var(--surface-tint)}
+.lesson-pick::before{content:counter(lesson) ".";min-width:1.6em;font-family:var(--font-code);font-weight:400}
+.lesson-pick:hover{border-color:var(--ink)}
+.lesson-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-2);margin-bottom:var(--space-3)}
+.lesson-count{color:var(--ink-muted)}
+.lesson-title:focus{outline:none}
+.lesson-turn{display:flex;flex-direction:column;gap:var(--space-2);margin-top:var(--space-4);padding-top:var(--space-3);border-top:2px solid var(--line)}
+.lesson-turn .z-btn{justify-content:flex-start;text-align:left;border-radius:var(--radius-block);padding:var(--space-2) var(--space-3)}
+.lesson-footer{margin-top:var(--space-4);color:var(--ink-muted)}
+.lessons-heading{margin:0 0 0 var(--space-3);font-size:24px}
+.lesson-page{max-width:46em;margin:0 auto;padding:var(--space-4) var(--space-3)}
 #debugger-panel h3{margin-bottom:var(--space-2)}
 .debug-state{margin:0 0 var(--space-2);font-weight:600;overflow-wrap:anywhere}
 .debug-variables{margin:0;display:grid;gap:var(--space-1)}

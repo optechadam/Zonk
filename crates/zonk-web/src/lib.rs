@@ -7,6 +7,7 @@ mod blocks;
 mod class_code;
 mod files;
 mod guard;
+mod lessons;
 mod live;
 mod recorder;
 mod server;

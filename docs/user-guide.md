@@ -276,6 +276,7 @@ A function can use other functions, and even itself. If functions go more than 1
 
 - **Keep the drawer open:** turn on **Keep open**, below the list of block drawers. The drawer then stays there while you build. Turn it off to get more room.
 - **Move around your blocks:** turn the mouse wheel to go up and down, and hold Shift while you turn it to go left and right. You can also drag the empty space behind your blocks.
+- **Read the lessons:** press **Lessons** at the right edge of the page. Each lesson is one part of this guide. The lessons and the debugger share that space, so opening one closes the other. The button with an arrow coming out of a box opens the lessons in a tab of their own, which you can put beside your blocks.
 - **Make blocks bigger or smaller:** press **+** or **−** at the bottom right, or hold Ctrl and turn the mouse wheel over your blocks. On a Mac, hold Cmd, or pinch on the trackpad. The blocks grow around the pointer, and the rest of the page stays the same size. Zonk remembers the size you pick.
 
 ## Your work is saved for you
@@ -339,11 +340,11 @@ If nothing happens at all:
 3. Does the socket on your block match the socket your part is plugged into?
 4. What does the log say?
 
-Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day.
+Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day. The [debugger](#find-bugs-with-the-debugger) helps you do it.
 
 ## Find bugs with the debugger
 
-The debugger lets you watch your project one block at a time. Press **Debugger** at the bottom to open it on the right of your blocks.
+The debugger lets you watch your project one block at a time. Press **Debugger** at the right edge of the page to open it beside your blocks, and press it again to close it.
 
 - **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
 - **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
@@ -364,7 +365,7 @@ The debugger also shows:
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
 
-Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. The arrow button beside the title shrinks the debugger to a thin strip so your blocks get the room, and opens it out again. When your project reaches a breakpoint, the debugger opens out by itself.
+Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. When your project reaches a breakpoint, the debugger opens by itself, even if it was closed.
 
 Zonk remembers your breakpoints, slow motion and the debugger's size on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
 

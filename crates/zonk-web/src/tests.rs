@@ -189,6 +189,7 @@ async fn only_someone_with_the_class_code_gets_in() {
     for path in [
         "/api/projects",
         "/api/blocks",
+        "/api/lessons",
         "/api/status",
         "/api/live",
         "/api/nothing",
@@ -507,6 +508,22 @@ async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
         "ok"
     );
     bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
+async fn the_lessons_are_the_user_guide() {
+    let bench = bench().await;
+    let reply = bench.get("/api/lessons").await;
+    assert_eq!(reply.code(), "ok");
+    assert_eq!(reply.headers["content-type"], "application/json");
+    let lessons = reply.json();
+    assert_eq!(lessons["lessons"][0]["title"], "Get started");
+    assert!(
+        lessons["lessons"][1]["html"]
+            .as_str()
+            .unwrap()
+            .contains("doorbell")
+    );
 }
 
 #[tokio::test]

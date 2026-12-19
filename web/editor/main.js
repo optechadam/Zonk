@@ -4,10 +4,12 @@ import { ask, get, page, post, project } from "./api.js";
 import { Live } from "./live.js";
 import { ConsolePanel } from "./console.js";
 import { DebuggerPanel } from "./debugger.js";
+import { LessonsPanel, lessonsAddress } from "./lessons.js";
 import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
 import { Saver, forget, unsent } from "./saving.js";
+import { Side } from "./side.js";
 import { editTune } from "./tunes.js";
 
 const at = (id) => document.getElementById(id);
@@ -23,6 +25,8 @@ let blocks;
 let live;
 let consolePanel;
 let debuggerPanel;
+/** The strip on the right of the blocks, and the panels it opens. */
+let side;
 let saver = null;
 /** The open project: its ID, name, and whether this page may change it and why not. */
 let open = null;
@@ -173,6 +177,7 @@ async function openProject(id, takeOver = false) {
   live.watch(id);
   consolePanel.watch(id);
   debuggerPanel.watch(id);
+  side.restore();
 }
 
 function explainElsewhere() {
@@ -207,6 +212,7 @@ function leave(words) {
   live.watch(null);
   consolePanel.watch(null);
   debuggerPanel.watch(null);
+  side.close("debugger");
   blocks.load({}).then(() => blocks.setReadOnly(true));
   choose();
 }
@@ -504,7 +510,8 @@ async function start() {
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
   consolePanel = new ConsolePanel(at("console"));
   document.querySelector(".middle").append(consolePanel.element);
-  debuggerPanel = new DebuggerPanel(at("debugger"), blocks, {
+  debuggerPanel = new DebuggerPanel(blocks, {
+    opened: () => side.show("debugger"),
     fail: (error) => showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page.")),
     beforeStart: async () => {
       hide("problem");
@@ -512,7 +519,15 @@ async function start() {
       await saveAll();
     },
   });
-  document.querySelector(".building").append(debuggerPanel.element);
+  side = new Side(document.querySelector(".building"));
+  side.add(debuggerPanel.frame, { id: "debugger", needsProject: true });
+  const lessons = new LessonsPanel({
+    popOut: (slug) => {
+      window.open(lessonsAddress(slug), "zonk-lessons");
+      side.show(null);
+    },
+  });
+  side.add(lessons.frame, { id: "lessons" });
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();
     if (await chooseCheckpoint(open.id, open.canChange)) await openProject(open.id);
