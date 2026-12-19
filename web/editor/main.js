@@ -53,7 +53,6 @@ function showRunning() {
   const state = starting ? "starting" : doing ?? "";
   const tag = at("running");
   tag.dataset.state = state;
-  tag.querySelector(".words").textContent = starting ? "Starting" : DOING[doing] ?? "";
 }
 
 /** Shows a message over the blocks. One with the same `key` takes the place of an older one. */

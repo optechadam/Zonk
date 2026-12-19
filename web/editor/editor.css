@@ -228,6 +228,8 @@ small{font-size:15px;color:var(--ink-muted)}
    a word and a ring go with it. */
 /* One width for every state, the widest, so the buttons beside it never jump. */
 #run{min-width:151px;justify-content:center}
+/* Stop, ZONK! and what shows beside them stay together on one line, even when the top bar wraps. */
+.go{display:flex;align-items:center;gap:var(--space-2);flex-wrap:nowrap;margin-left:auto}
 #run svg[data-icon]{display:none}
 #run:not(.is-starting) svg[data-icon=run],#run.is-starting svg[data-icon=bang]{display:block}
 /* The runner from the brand stands beside ZONK! while a project is open, and runs on the spot
@@ -245,6 +247,11 @@ small{font-size:15px;color:var(--ink-muted)}
 #run.is-running{border-color:var(--night)}
 #running{display:inline-flex;align-items:center;gap:var(--space-1);min-height:40px;box-sizing:border-box;padding:0 var(--space-3) 0 var(--space-2);border:3px solid var(--night);border-radius:var(--radius-pill);color:var(--night);font:700 16px/1.2 var(--font-display)}
 #running[data-state=""]{visibility:hidden}
+/* Every state's words sit in one place and only one shows, so the tag is always as wide as the
+   longest and never moves what is beside it, even when it says nothing. */
+#running .words{display:grid;justify-items:center}
+#running .words>span{grid-area:1/1;visibility:hidden}
+#running[data-state=starting] [data-for=starting],#running[data-state=running] [data-for=running],#running[data-state=paused] [data-for=paused],#running[data-state=keeping_on] [data-for=keeping_on]{visibility:visible}
 #running .bang{width:11px;height:22px;fill:currentColor}
 /* The ! is snapped shut while ZONK! is pressed, and open after. It doesn't move: the runner does. */
 #running .bang-shut{opacity:0}
