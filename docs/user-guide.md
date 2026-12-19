@@ -248,6 +248,26 @@ The console opens under your blocks the first time your project prints, and stay
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
 
+## Make your own blocks with functions
+
+When you build the same blocks in more than one place, make them a **function** once and use it wherever you need it. Programmers do this all the time. If you change a function, every place that uses it changes too.
+
+1. Open the **Functions** drawer and press **Make a function**.
+2. Type a name, such as `blink`.
+3. Add any **inputs** the function needs, such as a number called `times`. Each input has a name and a type. A function can have no inputs at all.
+4. Pick what it **gives back**: nothing, a number, a string or a boolean. Most functions give back nothing.
+5. Press **Make it**. A **function blink (times: number)** block appears. Build the function's blocks under it.
+
+The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. To start a project with a function called `main`, put **call main** under **when started**. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
+
+An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this passing by value.
+
+A function that gives something back has a call block with the shape of its type, so `call average a (2) b (4)` fits anywhere a number does. It also has a call block for a stack, which runs the function and ignores its answer. Inside it, **return** ends the function and gives back the answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
+
+Right-click the function block and pick **Change name or inputs** to rename it or change its inputs. Every block that uses it changes too. An input's type, and what the function gives back, can't change: remove the input and add a new one instead. A function that something still uses can't go in the trash. Pick **Delete function** to delete it together with the blocks that use it, and press Undo if you didn't mean to.
+
+A function can use other functions, and even itself. If functions go more than 100 deep inside each other, Zonk stops that stack, because it probably never stops on its own.
+
 ## Set up your building space
 
 - **Keep the drawer open:** turn on **Keep open**, below the list of block drawers. The drawer then stays there while you build. Turn it off to get more room.
@@ -322,6 +342,8 @@ The debugger lets you watch your project one block at a time. Press **Debugger**
 
 - **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
 - **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
+- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
+- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
 - **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
 - **Continue:** runs on until the next breakpoint.
 - **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
@@ -333,7 +355,7 @@ The debugger also shows:
 | Part | What it shows |
 |---|---|
 | Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
-| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
+| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block. A stack inside a function also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first |
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
 
@@ -361,6 +383,11 @@ Before you press Step, guess what will change. If a variable shows a value you d
 | String | Text: letters, digits, spaces and symbols in a row |
 | Boolean | A value that is either true or false |
 | Broadcast | A message from one stack to the others |
+| Function | Blocks with a name, which you can use like one block |
+| Call | Using a function: its blocks run, then the stack carries on |
+| Input | A value a function gets each time it's used |
+| Return | Ends a function and gives back its answer |
+| Call stack | The functions a stack is inside right now, each inside the one that used it |
 
 ---
 

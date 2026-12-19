@@ -48,6 +48,7 @@ const FILES: &[File] = files! {
     "/editor/log.js", SCRIPT, "web/editor/log.js";
     "/editor/console.js", SCRIPT, "web/editor/console.js";
     "/editor/debugger.js", SCRIPT, "web/editor/debugger.js";
+    "/editor/functions.js", SCRIPT, "web/editor/functions.js";
     "/editor/workspace.js", SCRIPT, "web/editor/workspace.js";
     "/brand/tokens.css", CSS, "brand/tokens.css";
     "/brand/zonk.css", CSS, "brand/zonk.css";

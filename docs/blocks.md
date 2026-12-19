@@ -52,6 +52,12 @@ Status: second draft, revised after an adversarial review.
 | Lights | turn button light [D16] [on] | none |
 | Sound | set Morse dot to [0.15] seconds | none (**added**) |
 | Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
+| Functions | **Make a function** button | Make a Block |
+| Functions | function [blink] ([times]: number) gives number | define (gives a value: **added**) |
+| Functions | call [blink] [times] [3], in a stack for any function, or in a space for what it gives back | the custom block (giving a value: **added**) |
+| Functions, inside a function | [times] | the input's reporter |
+| Functions, inside a function | set [times] to [ ], change [times] by [1] | none (**added**) |
+| Functions, inside a function | return [ ], and return with no space | none (**added**) |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
 
@@ -60,6 +66,8 @@ The Operators drawer is Scratch's name for it too. Logic holds the blocks that g
 Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 
 Every hardware block has a dropdown for the socket it is plugged into.
+
+Functions are Scratch's "My Blocks" under their real name. Each input has a type, and a function can give back a value of one type, so it fits in a space like any value block. An input is a copy of what was put in, and a function can change its own copy. [functions.md](functions.md) explains how they work.
 
 ### Tunes
 
@@ -142,7 +150,6 @@ The temperature and humidity sensor goes in a D socket. "temperature" offers °C
 |---|---|
 | Network messages: send [message] with [value] to [Pi or team], when I get [message] from the network, network value, who sent it | Planned for a later revision. The engine has a place for them from the start. |
 | Web requests: get [web address], [name] from the web answer, send [value] to [web address] | Planned for a later revision. Needs internet and a teacher's list of allowed websites. |
-| Custom blocks: name a group of blocks, such as "police siren" or "blink [5] times", and use it like any other | A future feature. They save copying a stack and teach breaking a problem into parts. The engine's call stack is designed for them. |
 | Lists | Need an editor for their contents. |
 | letter of | Little use at first, even with a screen. |
 | abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
@@ -188,6 +195,9 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | A negative wait | No wait |
 | Dividing by zero, or the remainder of it | **Differs.** The script stops and says "I can't divide by zero." Scratch gives "Infinity" |
 | Loose blocks, with no event block on top | Ignored |
+| A function nothing uses | Ignored, even if it isn't finished |
+| A function that uses itself | Allowed. More than 100 functions running inside each other stops that stack with a message |
+| "stop this script" inside a function | Stops the whole stack, not only the function |
 | Two sounds on one buzzer | The newest wins |
 | A light is on when the scripts end | It stays on until Stop |
 | A sensor is missing or has failed | **Zonk only.** The script stops and the message names the socket. It starts again when the sensor answers |

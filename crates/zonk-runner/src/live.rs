@@ -6,7 +6,7 @@ use std::{
 };
 
 use serde::Serialize;
-use zonk_engine::{Doing, Inside, Reading, Value};
+use zonk_engine::{Call, Doing, Inside, Reading, Value};
 
 const MOST_PROBLEMS: usize = 20;
 const MOST_LINES: usize = 50;
@@ -105,6 +105,8 @@ pub struct InsideNow {
     pub timer: f64,
     /// In slow motion, the wait before each block, in seconds.
     pub slow: Option<f64>,
+    /// Whether the stack that does the next block is inside a function, so Step out can leave it.
+    pub can_step_out: bool,
 }
 
 /// A variable and what it holds now.
@@ -150,6 +152,36 @@ pub struct StackNow {
     pub seconds_left: Option<f64>,
     /// The block it is on, if it is running.
     pub block: Option<String>,
+    /// The functions it is in, the innermost first: its call stack.
+    pub calls: Vec<CallNow>,
+}
+
+/// A function that a stack is in: one frame of its call stack.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CallNow {
+    /// The function's name.
+    pub function: String,
+    /// The block that used it.
+    pub block: String,
+    /// The function's own copy of each input.
+    pub inputs: Vec<VariableNow>,
+}
+
+impl From<Call> for CallNow {
+    fn from(call: Call) -> Self {
+        Self {
+            function: call.function,
+            block: call.block,
+            inputs: call
+                .inputs
+                .into_iter()
+                .map(|(name, value)| VariableNow {
+                    name,
+                    value: value.into(),
+                })
+                .collect(),
+        }
+    }
 }
 
 /// What a stack is doing.
@@ -201,6 +233,7 @@ impl From<Inside> for InsideNow {
                         doing,
                         seconds_left,
                         block: stack.block,
+                        calls: stack.calls.into_iter().map(CallNow::from).collect(),
                     }
                 })
                 .collect(),
@@ -208,6 +241,7 @@ impl From<Inside> for InsideNow {
             slow: inside
                 .slow
                 .map(|gap| (gap.as_secs_f64() * 100.0).round() / 100.0),
+            can_step_out: inside.can_step_out,
         }
     }
 }

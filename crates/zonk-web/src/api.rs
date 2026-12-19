@@ -56,6 +56,8 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/runs/{run}/stop", post(stop))
         .route("/api/runs/{run}/pause", post(pause))
         .route("/api/runs/{run}/step", post(step))
+        .route("/api/runs/{run}/step-over", post(step_over))
+        .route("/api/runs/{run}/step-out", post(step_out))
         .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
         .route("/api/runs/{run}/slow", post(set_slow))
         .route("/api/runs/{run}/keep-going", post(keep_going))
@@ -323,6 +325,16 @@ async fn pause(State(app): Shared, Path(run): Path<RunId>) -> Answer {
 
 async fn step(State(app): Shared, Path(run): Path<RunId>) -> Answer {
     app.runner.step(run);
+    answer(&json!({}))
+}
+
+async fn step_over(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.step_over(run);
+    answer(&json!({}))
+}
+
+async fn step_out(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.step_out(run);
     answer(&json!({}))
 }
 

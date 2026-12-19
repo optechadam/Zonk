@@ -840,6 +840,12 @@ async fn a_project_can_be_stepped_through() {
     let pause = format!("/api/runs/{run}/pause");
     assert_eq!(bench.post(&pause, json!({})).await.code(), "ok");
     wait_for(&|live| live["inside"]["paused"] == true).await;
+    for also in ["step-over", "step-out"] {
+        let path = format!("/api/runs/{run}/{also}");
+        assert_eq!(bench.post(&path, json!({})).await.code(), "ok", "{also}");
+    }
+    assert_eq!(live()["live"]["inside"]["can_step_out"], false);
+    assert_eq!(live()["live"]["inside"]["stacks"][0]["calls"], json!([]));
     let breakpoints = format!("/api/runs/{run}/breakpoints");
     let set = bench
         .post(&breakpoints, json!({ "blocks": ["light"] }))

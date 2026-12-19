@@ -89,6 +89,10 @@ pub(crate) enum Ask {
     Pause,
     /// To do one block and pause, or only to pause if it isn't going step by step yet.
     Step,
+    /// Like `Step`, but a function the block uses runs whole.
+    StepOver,
+    /// To run to the end of the function the next block is in, and pause after it.
+    StepOut,
     /// To run on until the next breakpoint.
     KeepGoing,
     /// The blocks to pause before, in place of the ones before.

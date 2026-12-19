@@ -230,7 +230,10 @@ impl Bench {
     }
 
     pub fn from_text(text: &str) -> Self {
-        let program = Program::read(text, &catalog()).unwrap();
+        Self::from_program(Program::read(text, &catalog()).unwrap())
+    }
+
+    pub fn from_program(program: Program) -> Self {
         let sockets = program.devices.iter().map(|device| device.socket.clone());
         Self {
             devices: Pretend {

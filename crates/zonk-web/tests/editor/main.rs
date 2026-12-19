@@ -11,6 +11,7 @@ mod browser;
 mod building;
 mod console;
 mod debugging;
+mod functions;
 mod looks;
 mod opening;
 mod running;
