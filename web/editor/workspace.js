@@ -335,15 +335,18 @@ export class Blocks {
     const drawer = toolbox.getToolboxItems().find((item) => item.getName?.() === "Functions");
     if (toolbox.getSelectedItem() !== drawer) toolbox.setSelectedItem(drawer);
     const view = this.#workspace.getMetricsManager().getViewMetrics(true);
+    // The caller groups this with making the function, so one Undo takes both away.
+    const state = { type: DEFINE, fields: { FUNCTION: found.id }, x: view.left, y: view.top };
+    const block = Blockly.serialization.blocks.append(state, this.#workspace, { recordUndo: true });
+    // The drawer no longer offers the function block, which is in the project now, so it may be
+    // narrower. Only then is it measured.
+    toolbox.refreshSelection();
     // A drawer that closes by itself lies over the left of the blocks, so the block goes beside it.
     const flyout = toolbox.getFlyout();
     const covered = flyout.isVisible() && flyout.autoClose ? flyout.getWidth() / this.#workspace.scale : 0;
-    const spot = this.#freeSpot({ x: view.left + covered + 40, y: view.top + 40 });
-    const state = { type: DEFINE, fields: { FUNCTION: found.id }, ...spot };
-    const block = Blockly.serialization.blocks.append(state, this.#workspace, { recordUndo: true });
+    const spot = this.#freeSpot({ x: view.left + covered + 40, y: view.top + 40 }, block);
+    block.moveTo(new Blockly.utils.Coordinate(spot.x, spot.y));
     Blockly.common.setSelected(block);
-    // It no longer offers the function block, which is in the project now.
-    toolbox.refreshSelection();
   }
 
   /** `changed(ids)` is called when a breakpoint is added or removed here. */
@@ -751,13 +754,14 @@ export class Blocks {
   }
 
   /** A place in view where no other stack starts. */
-  #freeSpot({ x = 0, y = 0 }) {
+  #freeSpot({ x = 0, y = 0 }, leaving = null) {
     const view = this.#workspace.getMetricsManager().getViewMetrics(true);
     const inView = (across, down) =>
       across >= view.left && across < view.left + view.width - 80 &&
       down >= view.top && down < view.top + view.height - 80;
     if (!inView(x, y)) [x, y] = [view.left + 40, view.top + 40];
-    const tops = this.#workspace.getTopBlocks(false).map((block) => block.getRelativeToSurfaceXY());
+    const others = this.#workspace.getTopBlocks(false).filter((block) => block !== leaving);
+    const tops = others.map((block) => block.getRelativeToSurfaceXY());
     while (tops.some((top) => Math.abs(top.x - x) < 20 && Math.abs(top.y - y) < 20)) {
       x += 40;
       y += 40;
