@@ -65,7 +65,7 @@ The Operators drawer is Scratch's name for it too. Logic holds the blocks that g
 
 Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 
-Every hardware block has a dropdown for the socket it is plugged into.
+Every hardware block has a dropdown for the socket it is plugged into. A new block starts on the board's first socket of its kind: `D5` for digital parts, `A0` for analog parts and `I2C` for screens. The sockets in these tables are examples.
 
 Functions are Scratch's "My Blocks" under their real name. Each input has a type, and a function can give back a value of one type, so it fits in a space like any value block. An input is a copy of what was put in, and a function can change its own copy. [functions.md](functions.md) explains how they work.
 

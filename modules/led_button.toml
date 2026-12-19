@@ -2,7 +2,6 @@ schema = 1
 id = "led_button"
 name = "LED button"
 sockets = "digital"
-default_socket = "D16"
 icon = "button"
 works_at = ["3.3V", "5V"]
 tested = true

@@ -91,7 +91,8 @@ pub struct Module {
     pub name: String,
     /// The kind of socket it plugs into.
     pub sockets: SocketKind,
-    /// The socket its blocks start with.
+    /// The socket its blocks start with: the board's first socket of its kind, so every new
+    /// block of a kind starts on the same one.
     pub default_socket: String,
     /// Whether someone has tried it on a real board.
     pub tested: bool,
@@ -155,7 +156,6 @@ struct ModuleFile {
     id: String,
     name: String,
     sockets: SocketKind,
-    default_socket: String,
     #[serde(default)]
     icon: Option<String>,
     works_at: Vec<String>,
@@ -193,14 +193,6 @@ impl SocketKind {
             Self::Digital => "digital",
             Self::Analog => "analog",
             Self::I2c => "i2c",
-        }
-    }
-
-    const fn with_article(self) -> &'static str {
-        match self {
-            Self::Digital => "a digital",
-            Self::Analog => "an analog",
-            Self::I2c => "an I2C",
         }
     }
 }
@@ -329,13 +321,9 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
         ));
     }
     let kind = file.sockets;
-    if !kind.names(sockets).contains(&file.default_socket) {
-        return Err(format!(
-            "default_socket {} isn't {} socket",
-            file.default_socket,
-            kind.with_article()
-        ));
-    }
+    let Some(default_socket) = kind.names(sockets).first().cloned() else {
+        return Err(format!("this board has no {} sockets", kind.word()));
+    };
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
@@ -367,7 +355,7 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
     Ok(Module {
         id: file.id,
         name: file.name,
-        default_socket: file.default_socket,
+        default_socket,
         tested: file.tested,
         icon: file.icon,
         sockets: kind,
@@ -534,7 +522,6 @@ schema = 1
 id = "lamp"
 name = "Lamp"
 sockets = "digital"
-default_socket = "D5"
 works_at = ["3.3V"]
 
 [signals]
@@ -621,6 +608,46 @@ use = "bulb.set"
         "lcd",
         "lcd_rgb",
     ];
+
+    #[test]
+    fn new_blocks_start_on_the_boards_first_socket_of_their_kind() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(found.problems, []);
+        for module in &found.modules {
+            let first = match module.sockets {
+                SocketKind::Digital => "D5",
+                SocketKind::Analog => "A0",
+                SocketKind::I2c => "I2C",
+            };
+            assert_eq!(module.default_socket, first, "{}", module.id);
+        }
+        // Another board's first socket, not the HAT's.
+        let other = Sockets {
+            digital: vec!["G4".into(), "G17".into()],
+            ..sockets()
+        };
+        let lamp = Modules::read(&[("lamp.toml".into(), GOOD.into())], &other);
+        assert_eq!(lamp.problems, []);
+        let lamp = lamp.modules.iter().find(|module| module.id == "lamp");
+        assert_eq!(lamp.map(|lamp| lamp.default_socket.as_str()), Some("G4"));
+    }
+
+    #[test]
+    fn a_module_needs_a_socket_of_its_kind_on_the_board() {
+        let no_digital = Sockets {
+            digital: Vec::new(),
+            ..sockets()
+        };
+        let found = Modules::read(&[("lamp.toml".into(), GOOD.into())], &no_digital);
+        assert!(
+            found.problems.iter().any(|problem| matches!(problem,
+                ZonkError::BadModule { file, detail }
+                    if file == "lamp.toml" && detail.contains("no digital sockets"))),
+            "{:?}",
+            found.problems
+        );
+        assert!(found.modules.iter().all(|module| module.id != "lamp"));
+    }
 
     #[test]
     fn the_built_in_modules_have_been_tried_on_a_pi_or_are_named_as_still_to_try() {
@@ -759,7 +786,6 @@ schema = 1
 id = "panel"
 name = "Panel"
 sockets = "i2c"
-default_socket = "I2C"
 works_at = ["3.3V"]
 
 [signals]
@@ -783,32 +809,15 @@ use = "text.color"
             r#"{ type = "text_screen", backlight = true }"#,
         ));
         assert_eq!(lit.problems, []);
-        let in_d5 = read(&screen.replace(r#"default_socket = "I2C""#, r#"default_socket = "D5""#));
-        assert!(
-            matches!(in_d5.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("D5 isn't an I2C socket")),
-            "{:?}",
-            in_d5.problems
-        );
     }
 
     #[test]
     fn a_signal_must_fit_the_kind_of_socket() {
-        let analog = GOOD
-            .replace("sockets = \"digital\"", "sockets = \"analog\"")
-            .replace("default_socket = \"D5\"", "default_socket = \"A0\"");
+        let analog = GOOD.replace("sockets = \"digital\"", "sockets = \"analog\"");
         let found = read(&analog);
         assert!(
             matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
                 if detail.contains("needs sockets = \"digital\"")),
-            "{:?}",
-            found.problems
-        );
-        let wrong_socket = GOOD.replace("default_socket = \"D5\"", "default_socket = \"A0\"");
-        let found = read(&wrong_socket);
-        assert!(
-            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("A0 isn't a digital socket")),
             "{:?}",
             found.problems
         );
@@ -817,7 +826,6 @@ schema = 1
 id = "dial"
 name = "Dial"
 sockets = "analog"
-default_socket = "A2"
 works_at = ["3.3V"]
 
 [signals]
@@ -845,13 +853,7 @@ use = "dial.level"
             .find(|module| module.id == "dial")
             .unwrap();
         assert_eq!(dial.sockets, SocketKind::Analog);
-        let not_analog = read(&level.replace("\"A2\"", "\"D5\""));
-        assert!(
-            matches!(not_analog.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("D5 isn't an analog socket")),
-            "{:?}",
-            not_analog.problems
-        );
+        assert_eq!(dial.default_socket, "A0");
     }
 
     #[test]
@@ -925,7 +927,11 @@ use = "dial.level"
             ("\"lamp\"", "\"buzzer\"", "already has the id buzzer"),
             ("\"Lamp\"", "\" \"", "name is empty"),
             ("\"digital\"", "\"round\"", "unknown variant `round`"),
-            ("\"D5\"", "\"D7\"", "default_socket D7"),
+            (
+                "works_at",
+                "default_socket = \"D16\"\nworks_at",
+                "unknown field `default_socket`",
+            ),
             ("[\"3.3V\"]", "[\"5V\"]", "must include \"3.3V\""),
             ("works_at", "color = 1\nworks_at", "unknown field `color`"),
             (

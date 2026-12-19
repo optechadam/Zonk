@@ -21,7 +21,7 @@ Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You 
 4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
 5. Press **Pick a project**, then **New project**, and give it a name.
 
-You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.
+You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
 
 ## Make your first project
 

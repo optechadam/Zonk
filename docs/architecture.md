@@ -353,7 +353,6 @@ schema = 1
 id = "led_button"
 name = "LED button"
 sockets = "digital"
-default_socket = "D16"
 icon = "button"
 works_at = ["3.3V", "5V"]
 tested = true
@@ -374,6 +373,8 @@ category = "events"
 text = "when button {socket} pressed"
 use = "button.turned_on"
 ```
+
+A new block starts on the board's first socket of the module's kind: `D5` for digital, `A0` for analog and `I2C` on the Base HAT. Every part of a kind starts on the same socket, so a module file doesn't choose one.
 
 `use = "light.set"` means "this block sets the part called `light`". The action decides the block's shape and which slots its text must have, so a file can't describe a block that makes no sense.
 
@@ -405,7 +406,6 @@ schema = 1
 id = "light_sensor"
 name = "light sensor"
 sockets = "analog"
-default_socket = "A0"
 works_at = ["3.3V", "5V"]
 
 [signals]

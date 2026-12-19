@@ -2,7 +2,6 @@ schema = 1
 id = "touch_sensor"
 name = "touch sensor"
 sockets = "digital"
-default_socket = "D5"
 icon = "touch"
 works_at = ["3.3V", "5V"]
 tested = false

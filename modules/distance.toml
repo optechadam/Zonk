@@ -2,7 +2,6 @@ schema = 1
 id = "distance"
 name = "distance sensor"
 sockets = "digital"
-default_socket = "D22"
 icon = "distance"
 works_at = ["3.3V", "5V"]
 tested = true

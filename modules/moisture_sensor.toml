@@ -2,7 +2,6 @@ schema = 1
 id = "moisture_sensor"
 name = "moisture sensor"
 sockets = "analog"
-default_socket = "A2"
 icon = "moisture"
 works_at = ["3.3V", "5V"]
 tested = true

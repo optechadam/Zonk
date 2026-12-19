@@ -1209,7 +1209,7 @@ mod tests {
     }
 
     #[test]
-    fn a_module_block_starts_on_its_own_socket_and_keeps_its_words() {
+    fn a_module_block_starts_on_the_first_socket_of_its_kind_and_keeps_its_words() {
         let (_, blocks) = everything();
         let all = dragged_out(&blocks);
         let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
@@ -1217,12 +1217,12 @@ mod tests {
         assert_eq!(definition["message0"], "play note %1 for %2 seconds on %3");
         assert_eq!(note["fields"]["SOCKET"], "D5");
         assert_eq!(note["fields"]["NOTE"], "C4");
-        assert_eq!(find("mod:distance:distance").0["fields"]["SOCKET"], "D22");
+        assert_eq!(find("mod:distance:distance").0["fields"]["SOCKET"], "D5");
+        assert_eq!(find("mod:light_sensor:level").0["fields"]["SOCKET"], "A0");
         let extra = r#"schema = 1
             id = "lamp"
             name = "lamp"
             sockets = "digital"
-            default_socket = "D5"
             works_at = ["3.3V"]
             [signals]
             light = { type = "digital_out", pin = 1 }
