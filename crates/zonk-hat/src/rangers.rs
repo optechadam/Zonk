@@ -1,128 +1,78 @@
 //! Distance sensors that measure in the background. One thread pings them in turn, so they never
 //! hear each other's echoes.
 
-use std::{
-    sync::{
-        Arc, Mutex,
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
-    thread,
-    time::{Duration, Instant},
-};
+use std::time::Duration;
 
 use zonk_board::Distance;
 use zonk_errors::ZonkError;
-use zonk_util::sync::lock;
 
-use crate::ranger::{DistanceFilter, Ranger};
+use crate::{
+    background::{Background, Polling, Sensor, Turns},
+    ranger::{DistanceFilter, Ranger},
+};
 
 /// Echoes need this long to fade before the next ping.
 const BETWEEN_PINGS: Duration = Duration::from_millis(60);
-const REMOVE_LIMIT: Duration = Duration::from_millis(500);
 
-type Latest = Arc<Mutex<Result<Option<f64>, ZonkError>>>;
-
-enum Command {
-    Add(Box<Ranger>, Latest),
-    /// Gives a sensor's pin back, then confirms.
-    Remove(Latest, Sender<()>),
+/// A sensor, and the echoes it heard lately.
+pub(crate) struct Pinged {
+    ranger: Ranger,
+    filter: DistanceFilter,
 }
 
-/// The sensors in use. The thread starts with the first one, and ends with this.
-#[derive(Debug, Default)]
-pub(crate) struct Rangers(Mutex<Option<Sender<Command>>>);
+impl Sensor for Pinged {
+    type Value = f64;
+
+    fn read(&mut self) -> Result<Option<f64>, ZonkError> {
+        self.ranger.ping().and_then(|echo| self.filter.add(echo))
+    }
+
+    fn socket(&self) -> String {
+        self.ranger.socket().to_string()
+    }
+}
+
+/// The sensors in use.
+#[derive(Debug)]
+pub(crate) struct Rangers(Background<Pinged>);
+
+impl Default for Rangers {
+    fn default() -> Self {
+        Self(Background::new("rangers", Turns::OneEvery(BETWEEN_PINGS)))
+    }
+}
 
 impl Rangers {
     /// Starts measuring with a sensor.
     pub(crate) fn add(&self, ranger: Ranger) -> Result<Measuring, ZonkError> {
         let socket = ranger.socket().to_string();
-        let failed = |detail: String| ZonkError::PinFailed {
-            socket: socket.clone(),
-            detail,
-        };
-        let mut sender = lock(&self.0);
-        let commands = match sender.as_ref() {
-            Some(commands) => commands.clone(),
-            None => {
-                let (commands, inbox) = channel();
-                thread::Builder::new()
-                    .name("rangers".into())
-                    .spawn(move || measure(&inbox))
-                    .map_err(|error| failed(error.to_string()))?;
-                sender.insert(commands).clone()
-            }
-        };
-        let latest = Latest::new(Mutex::new(Ok(None)));
-        commands
-            .send(Command::Add(Box::new(ranger), Arc::clone(&latest)))
-            .map_err(|error| failed(error.to_string()))?;
-        Ok(Measuring { latest, commands })
+        let filter = DistanceFilter::new(ranger.socket());
+        let polling = self.0.add(Pinged { ranger, filter });
+        let polling = polling.map_err(|error| ZonkError::PinFailed {
+            socket,
+            detail: error.to_string(),
+        })?;
+        Ok(Measuring(polling))
     }
 }
 
 /// One sensor that is measuring. Its socket is free once this is dropped.
 #[derive(Debug)]
-pub(crate) struct Measuring {
-    latest: Latest,
-    commands: Sender<Command>,
-}
+pub(crate) struct Measuring(Polling<Pinged>);
 
 impl Distance for Measuring {
     fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
-        lock(&self.latest).clone()
-    }
-}
-
-impl Drop for Measuring {
-    fn drop(&mut self) {
-        let (confirm, confirmed) = channel();
-        let remove = Command::Remove(Arc::clone(&self.latest), confirm);
-        if self.commands.send(remove).is_ok() {
-            // Too late only means the socket is busy a little longer, and taking it says so.
-            confirmed.recv_timeout(REMOVE_LIMIT).unwrap_or_default();
-        }
-    }
-}
-
-/// The thread: pings each sensor in turn until everyone who could add one is gone.
-fn measure(inbox: &Receiver<Command>) {
-    let mut sensors: Vec<(Box<Ranger>, DistanceFilter, Latest)> = Vec::new();
-    let mut turn = 0;
-    let mut next_ping = Instant::now();
-    loop {
-        let command = if sensors.is_empty() {
-            inbox.recv().map_err(|_gone| RecvTimeoutError::Disconnected)
-        } else {
-            inbox.recv_timeout(next_ping.saturating_duration_since(Instant::now()))
-        };
-        match command {
-            Ok(Command::Add(ranger, latest)) => {
-                let filter = DistanceFilter::new(ranger.socket());
-                sensors.push((ranger, filter, latest));
-            }
-            Ok(Command::Remove(latest, confirm)) => {
-                sensors.retain(|(_, _, other)| !Arc::ptr_eq(other, &latest));
-                // Nobody listening means the sensor was dropped without waiting.
-                confirm.send(()).unwrap_or_default();
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                if turn >= sensors.len() {
-                    turn = 0;
-                }
-                if let Some((ranger, filter, latest)) = sensors.get_mut(turn) {
-                    next_ping = Instant::now() + BETWEEN_PINGS;
-                    let reading = ranger.ping().and_then(|echo| filter.add(echo));
-                    *lock(latest) = reading;
-                }
-                turn = turn.saturating_add(1);
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
+        self.0.latest()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
     use zonk_board::Wire;
 
     use super::*;
