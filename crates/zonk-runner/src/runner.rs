@@ -6,7 +6,7 @@ use std::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
         mpsc::{Sender, channel},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -35,6 +35,8 @@ pub struct Runner {
     shared: Arc<Shared>,
     /// Held while starting, so two starts can't both find the same socket free.
     starting: Mutex<()>,
+    /// The threads of runs that may not have ended, so shutting down can wait for them.
+    threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
 /// A project to run.
@@ -123,6 +125,7 @@ impl Runner {
                 events: Mutex::new(events),
             }),
             starting: Mutex::new(()),
+            threads: Mutex::default(),
         }
     }
 
@@ -197,19 +200,28 @@ impl Runner {
         let spawned = thread::Builder::new()
             .name(format!("project-{id}"))
             .spawn(move || {
+                let ending = Ending { shared, id };
                 job.work(&ToPages {
-                    shared: &shared,
+                    shared: &ending.shared,
                     id,
                 });
                 // The sockets are free before the lease ends, so the next project can take them.
+                // If giving one back panics, the lease still ends as `ending` is dropped.
                 drop(job);
-                shared.end(id);
             });
-        if spawned.is_err() {
-            self.shared.end(id);
-            return Err(refused(ZonkError::RunBroke));
+        match spawned {
+            Ok(thread) => {
+                let mut threads = lock(&self.threads);
+                threads.retain(|thread| !thread.is_finished());
+                threads.push(thread);
+                Ok(id)
+            }
+            Err(error) => {
+                tracing::error!(%error, "a project's thread couldn't start");
+                self.shared.end(id);
+                Err(refused(ZonkError::RunBroke))
+            }
         }
-        Ok(id)
     }
 
     /// What a project would use if it ran, without running it.
@@ -314,7 +326,13 @@ impl Runner {
     pub fn shut_down(&self) -> Result<(), ZonkError> {
         let _nothing_starts = lock(&self.starting);
         self.stop_everything(StoppedBy::Shutdown);
-        self.wait_for_end(None)
+        self.wait_for_end(None)?;
+        // Every run has ended, so each thread is done or about to be.
+        for thread in lock(&self.threads).drain(..) {
+            // A panic in it was already reported by the panic hook.
+            thread.join().unwrap_or_default();
+        }
+        Ok(())
     }
 
     /// Whether every running project was heard from lately. One that is stuck can't turn its
@@ -440,6 +458,18 @@ impl Runner {
         } else {
             Ok(())
         }
+    }
+}
+
+/// Ends a run when dropped, even if its thread panics.
+struct Ending {
+    shared: Arc<Shared>,
+    id: RunId,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        self.shared.end(self.id);
     }
 }
 

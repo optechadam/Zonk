@@ -27,6 +27,8 @@ struct State {
     levels: BTreeMap<String, Result<Option<f64>, ZonkError>>,
     air: BTreeMap<String, Result<Option<Air>, ZonkError>>,
     broken: BTreeSet<String>,
+    /// Sockets whose part panics, once, as it is given back.
+    panicky: BTreeSet<String>,
 }
 
 impl MemoryBoard {
@@ -76,6 +78,12 @@ impl MemoryBoard {
     /// Makes everything on a socket fail from now on.
     pub fn break_socket(&self, socket: &str) {
         self.state().broken.insert(socket.into());
+    }
+
+    /// Makes the next part given back from this socket panic once it is free, as a driver with a
+    /// bug might.
+    pub fn panic_when_freed(&self, socket: &str) {
+        self.state().panicky.insert(socket.into());
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -197,10 +205,22 @@ impl Taken {
 }
 
 impl Drop for Taken {
+    #[expect(
+        clippy::panic,
+        reason = "acts out a driver with a bug, for tests of what happens next"
+    )]
     fn drop(&mut self) {
         let mut state = self.board.state();
         state.taken.remove(&self.place);
         state.lit.remove(&self.place);
+        let panics = state.panicky.remove(&self.place.socket);
+        drop(state);
+        if panics {
+            panic!(
+                "{} panicked as it was given back, for a test",
+                self.place.socket
+            );
+        }
     }
 }
 
@@ -256,6 +276,7 @@ impl Servo for Taken {
 
 impl Distance for Taken {
     fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+        self.board.check(&self.place.socket)?;
         let state = self.board.state();
         let reading = state.distances.get(&self.place.socket).cloned();
         reading.unwrap_or(Ok(None))
@@ -421,5 +442,36 @@ mod tests {
         assert!(buzzer.stop().is_err());
         assert!(board.output(&place("D5", Wire::First)).is_err());
         assert_eq!(board.told(), ["D5 second wire 440", "D5 second wire quiet"]);
+    }
+
+    #[test]
+    fn a_part_can_panic_once_as_it_is_given_back() {
+        let board = MemoryBoard::new();
+        board.panic_when_freed("D16");
+        let light = board.output(&place("D16", Wire::First)).unwrap();
+        let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(light)));
+        assert!(dropped.is_err());
+        assert!(board.taken().is_empty());
+        drop(board.output(&place("D16", Wire::First)).unwrap());
+    }
+
+    #[test]
+    fn every_sensor_fails_once_its_socket_breaks() {
+        let board = MemoryBoard::new();
+        let broken = || ZonkError::PinFailed {
+            socket: "D22".into(),
+            detail: "broken for a test".into(),
+        };
+        let mut ranger = board.distance(&place("D22", Wire::First)).unwrap();
+        board.set_distance("D22", Ok(Some(12.0)));
+        assert_eq!(ranger.latest(), Ok(Some(12.0)));
+        let mut level = board.analog(&place("A0", Wire::First)).unwrap();
+        let mut air = board.climate(&place("D5", Wire::First)).unwrap();
+        board.break_socket("D22");
+        board.break_socket("A0");
+        board.break_socket("D5");
+        assert_eq!(ranger.latest(), Err(broken()));
+        assert!(level.latest().is_err());
+        assert!(air.latest().is_err());
     }
 }

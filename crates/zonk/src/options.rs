@@ -81,10 +81,8 @@ pub fn ask_password(
     mut prompt: impl FnMut(&str) -> io::Result<String>,
 ) -> Result<String, ZonkError> {
     let mut ask = |question: &str| {
-        prompt(question).map_err(|error| {
-            wrong(format!(
-                "I can't ask for a password here. Use class_code in settings.toml. ({error})"
-            ))
+        prompt(question).map_err(|error| ZonkError::NoPasswordPrompt {
+            detail: error.to_string(),
         })
     };
     let mut hint = "";
@@ -105,8 +103,8 @@ pub fn ask_password(
     ))
 }
 
-const fn wrong(detail: String) -> ZonkError {
-    ZonkError::BadCommand { detail }
+const fn wrong(hint: String) -> ZonkError {
+    ZonkError::BadCommand { hint }
 }
 
 #[cfg(test)]
@@ -197,7 +195,11 @@ mod tests {
         );
         // For example when no terminal is there to type in.
         let (_, password) = answer(&["a"]);
-        assert!(password.unwrap_err().message().contains("class_code"));
+        let error = password.unwrap_err();
+        assert!(error.message().contains("class_code"));
+        // What the system said is for the log only.
+        assert!(!error.message().contains("no terminal"));
+        assert!(error.to_string().contains("no terminal"));
     }
 
     #[test]

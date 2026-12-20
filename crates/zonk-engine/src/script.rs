@@ -8,7 +8,7 @@ use crate::{
     program::{Comparison, DeviceId, Does, Math, Program, Stop},
     run::Call,
     value::Value,
-    world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World},
+    world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World, wrong_reading},
 };
 
 /// The most steps in one turn, so other scripts get theirs.
@@ -290,20 +290,21 @@ impl ScriptRun {
             | Does::Level(device)
             | Does::Temperature(device, _)
             | Does::Humidity(device) => {
-                return Ok(self.read_sensor(&step.does, device, world, devices));
+                return self.read_sensor(&step.does, device, world, devices);
             }
 
             Does::Give(ref value) => self.values.push(value.clone()),
             Does::Variable(place) => {
                 let value = world.variables.get(place).cloned();
-                self.values.push(value.unwrap_or(Value::Number(0.0)));
+                let value = value.ok_or_else(|| internal(format!("no variable {place}")))?;
+                self.values.push(value);
             }
             Does::Timer => {
                 let time = world.now.saturating_sub(world.timer_start);
                 self.give_number(to_places(time.as_secs_f64(), 100.0));
             }
             Does::Math(math) => {
-                let (left, right) = self.take_two();
+                let (left, right) = self.take_two()?;
                 let answer = match math {
                     Math::Plus => left.plus(&right),
                     Math::Minus => left.minus(&right),
@@ -317,11 +318,11 @@ impl ScriptRun {
                 self.values.push(answer);
             }
             Does::Round => {
-                let rounded = self.take().rounded();
+                let rounded = self.take()?.rounded();
                 self.values.push(rounded);
             }
             Does::Compare(comparison) => {
-                let (left, right) = self.take_two();
+                let (left, right) = self.take_two()?;
                 let order = left.compare(&right);
                 self.give_truth(match comparison {
                     Comparison::Less => order == Some(Ordering::Less),
@@ -333,79 +334,83 @@ impl ScriptRun {
                 });
             }
             Does::And => {
-                let (left, right) = self.take_two();
+                let (left, right) = self.take_two()?;
                 self.give_truth(left.as_boolean() && right.as_boolean());
             }
             Does::Or => {
-                let (left, right) = self.take_two();
+                let (left, right) = self.take_two()?;
                 self.give_truth(left.as_boolean() || right.as_boolean());
             }
             Does::Not => {
-                let opposite = !self.take().as_boolean();
+                let opposite = !self.take()?.as_boolean();
                 self.give_truth(opposite);
             }
             Does::Join => {
-                let (left, right) = self.take_two();
+                let (left, right) = self.take_two()?;
                 self.values.push(left.joined(&right)?);
             }
             Does::RepeatString => {
-                let (text, times) = self.take_two();
+                let (text, times) = self.take_two()?;
                 self.values.push(text.repeated(&times)?);
             }
             Does::Contains => {
-                let (text, part) = self.take_two();
+                let (text, part) = self.take_two()?;
                 self.values.push(text.contains(&part));
             }
             Does::Length => {
-                let length = self.take().length();
+                let length = self.take()?.length();
                 self.values.push(length);
             }
             Does::Lowercase => {
-                let lowercase = self.take().lowercase()?;
+                let lowercase = self.take()?.lowercase()?;
                 self.values.push(lowercase);
             }
             Does::ToNumber => {
-                let number = self.take().to_number()?;
+                let number = self.take()?.to_number()?;
                 self.values.push(number);
             }
             Does::IsNumber => {
-                let is_number = self.take().is_number();
+                let is_number = self.take()?.is_number();
                 self.values.push(is_number);
             }
             Does::Written => {
-                let written = self.take().written();
+                let written = self.take()?.written();
                 self.values.push(written);
             }
             Does::Format => {
-                let (number, places) = self.take_two();
+                let (number, places) = self.take_two()?;
                 self.values.push(number.formatted(&places));
             }
 
             Does::SetVariable(place) => {
-                let value = self.take();
-                if let Some(variable) = world.variables.get_mut(place) {
-                    *variable = value;
-                }
+                let value = self.take()?;
+                let variable = world.variables.get_mut(place);
+                *variable.ok_or_else(|| internal(format!("no variable {place}")))? = value;
             }
             Does::ChangeVariable(place) => {
-                let change = self.take();
-                if let Some(variable) = world.variables.get_mut(place) {
-                    *variable = variable.plus(&change);
-                }
+                let change = self.take()?;
+                let variable = world.variables.get_mut(place);
+                let variable = variable.ok_or_else(|| internal(format!("no variable {place}")))?;
+                *variable = variable.plus(&change);
             }
             Does::Log => {
-                let line = self.take().to_string();
+                let line = self.take()?.to_string();
                 world.write(&line);
             }
             Does::Print => {
-                let line = self.take().to_string();
+                let line = self.take()?.to_string();
                 world.print(&line);
             }
             Does::Forget => {
-                self.take();
+                self.take()?;
             }
             Does::Ask { number } => {
-                let question: String = self.take().to_string().chars().take(LONGEST_LINE).collect();
+                let question: String = self
+                    .take()?
+                    .to_string()
+                    .chars()
+                    .take(LONGEST_LINE)
+                    .collect();
                 world.print(&question);
                 world.asked = world.asked.saturating_add(1);
                 self.waiting = Waiting::Answer {
@@ -417,22 +422,22 @@ impl ScriptRun {
             Does::Call(function) => self.call(program, function)?,
             Does::Input(place) => {
                 let value = self.frame_input(place).cloned();
-                self.values.push(value.unwrap_or(Value::Number(0.0)));
+                let value = value.ok_or_else(|| internal(format!("no input {place}")))?;
+                self.values.push(value);
             }
             Does::SetInput(place) => {
-                let value = self.take();
-                if let Some(input) = self.frame_input_mut(place) {
-                    *input = value;
-                }
+                let value = self.take()?;
+                let input = self.frame_input_mut(place);
+                *input.ok_or_else(|| internal(format!("no input {place}")))? = value;
             }
             Does::ChangeInput(place) => {
-                let change = self.take();
-                if let Some(input) = self.frame_input_mut(place) {
-                    *input = input.plus(&change);
-                }
+                let change = self.take()?;
+                let input = self.frame_input_mut(place);
+                let input = input.ok_or_else(|| internal(format!("no input {place}")))?;
+                *input = input.plus(&change);
             }
             Does::Return { value } => {
-                let answer = value.then(|| self.take());
+                let answer = value.then(|| self.take()).transpose()?;
                 let Some(frame) = self.frames.pop() else {
                     return Ok(Some(TurnEnd::Finished));
                 };
@@ -448,16 +453,16 @@ impl ScriptRun {
                 }
             }
             Does::ResetTimer => world.timer_start = world.now,
-            Does::SetTempo => world.beats_per_minute = self.take_number(20.0, 500.0),
-            Does::SetMorseDot => world.morse_dot = self.take_number(0.05, 1.0),
+            Does::SetTempo => world.beats_per_minute = self.take_number(20.0, 500.0)?,
+            Does::SetMorseDot => world.morse_dot = self.take_number(0.05, 1.0)?,
 
             Does::Wait => {
-                let seconds = self.take_number(0.0, LONGEST_WAIT);
+                let seconds = self.take_number(0.0, LONGEST_WAIT)?;
                 self.waiting = Waiting::Until(self.next_due(seconds, world));
             }
             Does::Jump(place) => self.step = place,
             Does::JumpIfFalse(place) => {
-                if !self.take().as_boolean() {
+                if !self.take()?.as_boolean() {
                     self.step = place;
                 }
             }
@@ -472,7 +477,7 @@ impl ScriptRun {
                 self.wait_for_tick(world);
             }
             Does::Repeat(end) => {
-                let times = self.take().rounded().as_number();
+                let times = self.take()?.rounded().as_number();
                 if times < 1.0 {
                     self.step = end;
                 } else {
@@ -480,7 +485,8 @@ impl ScriptRun {
                 }
             }
             Does::RepeatAgain(body) => {
-                let left = self.repeats.pop().unwrap_or(0.0) - 1.0;
+                let count = self.repeats.pop();
+                let left = count.ok_or_else(|| internal("a repeat has no count".into()))? - 1.0;
                 if left >= 1.0 {
                     self.repeats.push(left);
                     self.step = body;
@@ -501,23 +507,23 @@ impl ScriptRun {
                 world.turn_off(devices, device, Act::Light(false))?;
             }
             Does::StartTone(device) => {
-                let hz = self.take_number(20.0, 5_000.0);
+                let hz = self.take_number(20.0, 5_000.0)?;
                 world.turn_on(devices, device, Act::Tone(hz))?;
             }
             Does::StopTone(device) => world.turn_off(devices, device, Act::Silence)?,
             Does::Show(device, line) => {
-                let text = self.take().to_string();
+                let text = self.take()?.to_string();
                 world.turn_on(devices, device, Act::Show { line, text })?;
             }
             Does::ClearScreen(device) => world.turn_off(devices, device, Act::ClearScreen)?,
             Does::ScreenColor(device) => {
-                let blue = self.take_color();
-                let green = self.take_color();
-                let red = self.take_color();
+                let blue = self.take_color()?;
+                let green = self.take_color()?;
+                let red = self.take_color()?;
                 world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
             }
             Does::TurnServo(device) => {
-                let asked = self.take().as_number();
+                let asked = self.take()?.as_number();
                 let degrees = asked.clamp(0.0, 180.0);
                 // Said once for each block in a run, so a loop doesn't fill the console.
                 let place = self.step.saturating_sub(1);
@@ -533,7 +539,7 @@ impl ScriptRun {
                 self.give_number(to_places(degrees, 10.0));
             }
             Does::PlayNote(device, hz) => {
-                let seconds = self.take_number(0.0, LONGEST_NOTE);
+                let seconds = self.take_number(0.0, LONGEST_NOTE)?;
                 let note = Some((device, Act::Tone(hz)));
                 self.sound(note, seconds, gap(seconds), world, devices)?;
             }
@@ -659,7 +665,7 @@ impl ScriptRun {
         };
         self.waiting = Waiting::Sound {
             used,
-            quiet: due.saturating_sub(Duration::from_secs_f64(gap)),
+            quiet: due.saturating_sub(time_of(gap)),
             due,
         };
         Ok(())
@@ -672,7 +678,7 @@ impl ScriptRun {
             .due
             .filter(|due| world.now.saturating_sub(*due) <= LATEST)
             .unwrap_or(world.now);
-        let due = from.saturating_add(Duration::from_secs_f64(seconds));
+        let due = from.saturating_add(time_of(seconds));
         self.due = Some(due);
         due
     }
@@ -683,31 +689,31 @@ impl ScriptRun {
         device: DeviceId,
         world: &World,
         devices: &mut dyn Devices,
-    ) -> Option<TurnEnd> {
-        match devices.read(device) {
-            Ok(Reading::NotReady) => {
+    ) -> Result<Option<TurnEnd>, ZonkError> {
+        let reading = match devices.read(device) {
+            Ok(reading) => reading,
+            Err(error) => return Ok(Some(TurnEnd::SensorLost(device, error))),
+        };
+        match (does, reading) {
+            (_, Reading::NotReady) => {
                 self.step = self.step.saturating_sub(1);
                 self.wait_for_tick(world);
             }
-            Ok(Reading::On(on)) => self.give_truth(on),
-            Ok(Reading::Distance(centimeters)) => {
-                let unit = match does {
-                    Does::Distance(_, unit) => unit.centimeters(),
-                    _ => 1.0,
-                };
-                self.give_number(to_places(centimeters / unit, 10.0));
+            (Does::IsOn(_), Reading::On(on)) => self.give_truth(on),
+            (Does::Distance(_, unit), Reading::Distance(centimeters)) => {
+                self.give_number(to_places(centimeters / unit.centimeters(), 10.0));
             }
             // A whole number, so a level that wobbles a little doesn't fill the console.
-            Ok(Reading::Level(level)) => self.give_number(level.round()),
-            Ok(Reading::Air { celsius, humidity }) => match does {
-                Does::Temperature(_, scale) => {
-                    self.give_number(to_places(scale.degrees(celsius), 10.0));
-                }
-                _ => self.give_number(humidity.round()),
-            },
-            Err(error) => return Some(TurnEnd::SensorLost(device, error)),
+            (Does::Level(_), Reading::Level(level)) => self.give_number(level.round()),
+            (Does::Temperature(_, scale), Reading::Air { celsius, .. }) => {
+                self.give_number(to_places(scale.degrees(celsius), 10.0));
+            }
+            (Does::Humidity(_), Reading::Air { humidity, .. }) => {
+                self.give_number(humidity.round());
+            }
+            (does, reading) => return Err(wrong_reading(device, reading, does)),
         }
-        None
+        Ok(None)
     }
 
     /// Waits to go on with the same block at the next tick.
@@ -727,27 +733,30 @@ impl ScriptRun {
         self.values.push(Value::Boolean(truth));
     }
 
-    fn take(&mut self) -> Value {
-        self.values.pop().unwrap_or(Value::Number(0.0))
+    /// The newest value. Every step that takes one comes after the steps that give it, so none
+    /// there is a bug in Zonk, not something to answer with 0.
+    fn take(&mut self) -> Result<Value, ZonkError> {
+        let value = self.values.pop();
+        value.ok_or_else(|| internal("a step needed a value and none was there".into()))
     }
 
     /// The two newest values, oldest first.
-    fn take_two(&mut self) -> (Value, Value) {
-        let right = self.take();
-        (self.take(), right)
+    fn take_two(&mut self) -> Result<(Value, Value), ZonkError> {
+        let right = self.take()?;
+        Ok((self.take()?, right))
     }
 
-    fn take_number(&mut self, least: f64, most: f64) -> f64 {
-        self.take().as_number().clamp(least, most)
+    fn take_number(&mut self, least: f64, most: f64) -> Result<f64, ZonkError> {
+        Ok(self.take()?.as_number().clamp(least, most))
     }
 
     /// A number from 0 to 255, for one part of a color.
-    fn take_color(&mut self) -> u8 {
-        let number = self.take_number(0.0, 255.0).round();
+    fn take_color(&mut self) -> Result<u8, ZonkError> {
+        let number = self.take_number(0.0, 255.0)?.round();
         // The workspace allows no `as` casts, and there are only 256 to try.
-        (0..=255_u8)
+        Ok((0..=255_u8)
             .find(|whole| f64::from(*whole) >= number)
-            .unwrap_or(u8::MAX)
+            .unwrap_or(u8::MAX))
     }
 }
 
@@ -762,7 +771,37 @@ fn to_places(number: f64, parts: f64) -> f64 {
     (number * parts).round() / parts
 }
 
+/// Something the compiler promised isn't there.
+const fn internal(detail: String) -> ZonkError {
+    ZonkError::Internal { detail }
+}
+
 /// The silence at the end of a note, so repeated notes sound separate.
 fn gap(seconds: f64) -> f64 {
     NOTE_GAP.min(seconds / 5.0)
+}
+
+/// A number of seconds as a time. Numbers are clamped before they get here, but a time can't be
+/// less than nothing, and one too long to hold is as long as can be, rather than a panic.
+fn time_of(seconds: f64) -> Duration {
+    if seconds > 0.0 {
+        Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX)
+    } else {
+        Duration::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_number_of_seconds_is_a_time() {
+        assert_eq!(time_of(1.5), Duration::from_millis(1500));
+        assert_eq!(time_of(0.0), Duration::ZERO);
+        assert_eq!(time_of(-2.0), Duration::ZERO);
+        assert_eq!(time_of(f64::NAN), Duration::ZERO);
+        assert_eq!(time_of(f64::MAX), Duration::MAX);
+        assert_eq!(time_of(f64::INFINITY), Duration::MAX);
+    }
 }

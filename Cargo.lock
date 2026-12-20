@@ -1661,6 +1661,7 @@ name = "zonk-runner"
 version = "0.2.0"
 dependencies = [
  "serde",
+ "tracing",
  "zonk-board",
  "zonk-engine",
  "zonk-errors",
