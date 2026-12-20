@@ -6,7 +6,7 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's for 10 to 12 year olds and their teachers. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
-> **Early development, not ready for classrooms.** The editor, the engine and the first three parts work, and Zonk can start with the Pi. There is no release to download yet.
+> **Version 0.1.0, early development, not ready for classrooms.** There is no release to download yet.
 
 ![The Zonk editor with a doorbell project, and the lesson on measuring distance open beside the blocks](docs/images/editor-lessons.png)
 
@@ -16,7 +16,7 @@ In the military, when a leader yells "Zonk!" during physical training, everyone 
 
 The mascot is **Rev**, a running block with big eyes and teal sneakers. Rev stands beside the ZONK! button and runs while your project runs.
 
-## How it will work
+## How it works
 
 1. The Pi serves the editor as a web page. Open it on the Pi, or let other computers on your network in, with or without a class code.
 2. Snap blocks together and press ZONK!. Your project runs on the Pi, not in the browser.
@@ -32,10 +32,11 @@ when button [D16] pressed
   play note [C5] for [0.5] seconds on [D5]
 ```
 
-## What it will do
+## What it does
 
-- **Real parts:** a button with a light, a buzzer, a distance sensor, a light sensor, a moisture sensor and a relay, tried on a Pi. Blocks for an LED, touch, motion, sound, temperature and humidity sensors, a knob and two LCD screens are in too, still to try on a Pi. A servo turns to any angle through the Pi's own PWM, still to try from its block. "read digital" and "read analog" read any socket, whatever is plugged in.
+- **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
+- **Loops you can leave:** "repeat", "repeat while", "repeat until" and "forever", and "stop this loop" to get out of the closest one.
 - **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
 - **Functions:** name a group of blocks and use it like one block, with typed inputs and a value it can give back.
 - **A real debugger:** add breakpoints from a block's menu, then pause, step one block at a time, step into, over and out of functions, and watch every variable, stack and call stack. Slow motion grays every block but the one running, and leaves a fading trail behind.
@@ -46,6 +47,7 @@ when button [D16] pressed
 - **Lessons built in:** the user guide, one lesson at a time, beside your blocks or in a tab of its own, with no internet needed. Its samples are drawn as the same blocks you use in the editor.
 - **Lessons that point:** tap a part of the editor named in a lesson, such as **ZONK!** or **Functions**, and a ring shows where it is. Numbered directions go one step at a time with **Show me step by step**, ringing each part as you go. This works from the lessons tab too.
 - **ZONK! turns into Stop** while a project runs, so the same button starts and stops it.
+- **Several projects at once:** each one holds the sockets it uses, so two projects can't fight over a part. A project keeps running after its page closes, and has its own log to look back on.
 - **No internet or accounts needed** once it's installed.
 
 ## A look at the lessons
@@ -63,8 +65,6 @@ The lessons can also open in a tab of their own. Samples there are real blocks t
 ![The make music lesson in its own tab, with a sample that plays three tunes in order](docs/images/lessons-page.png)
 
 ## Guides
-
-These are drafts that describe the first version as planned.
 
 - [User guide](docs/user-guide.md), for the kids who use Zonk. It's also in the editor, under **Lessons**
 - [Teacher guide](docs/teacher-guide.md), for setting up and running lessons
