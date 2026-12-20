@@ -134,6 +134,18 @@ fn two_projects_run_at_once_and_each_is_stopped_alone() {
 }
 
 #[test]
+fn a_part_that_panics_as_it_is_given_back_still_ends_its_run_and_lease() {
+    let bench = bench();
+    bench.board.panic_when_freed("D16");
+    bench.start("a", &started(&light("D16"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
+    bench.runner.stop_project("a", StoppedBy::Stop).unwrap();
+    assert!(bench.runner.running().is_empty());
+    assert!(bench.start("b", &started(&light("D16"))).is_ok());
+    bench.runner.shut_down().unwrap();
+}
+
+#[test]
 fn a_clash_names_the_project_that_has_the_socket() {
     let bench = bench();
     let first = bench.start("a", &started(&light("D16"))).unwrap();

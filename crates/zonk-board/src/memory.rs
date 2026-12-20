@@ -27,6 +27,8 @@ struct State {
     levels: BTreeMap<String, Result<Option<f64>, ZonkError>>,
     air: BTreeMap<String, Result<Option<Air>, ZonkError>>,
     broken: BTreeSet<String>,
+    /// Sockets whose part panics, once, as it is given back.
+    panicky: BTreeSet<String>,
 }
 
 impl MemoryBoard {
@@ -76,6 +78,12 @@ impl MemoryBoard {
     /// Makes everything on a socket fail from now on.
     pub fn break_socket(&self, socket: &str) {
         self.state().broken.insert(socket.into());
+    }
+
+    /// Makes the next part given back from this socket panic once it is free, as a driver with a
+    /// bug might.
+    pub fn panic_when_freed(&self, socket: &str) {
+        self.state().panicky.insert(socket.into());
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -197,10 +205,22 @@ impl Taken {
 }
 
 impl Drop for Taken {
+    #[expect(
+        clippy::panic,
+        reason = "acts out a driver with a bug, for tests of what happens next"
+    )]
     fn drop(&mut self) {
         let mut state = self.board.state();
         state.taken.remove(&self.place);
         state.lit.remove(&self.place);
+        let panics = state.panicky.remove(&self.place.socket);
+        drop(state);
+        if panics {
+            panic!(
+                "{} panicked as it was given back, for a test",
+                self.place.socket
+            );
+        }
     }
 }
 
@@ -422,6 +442,17 @@ mod tests {
         assert!(buzzer.stop().is_err());
         assert!(board.output(&place("D5", Wire::First)).is_err());
         assert_eq!(board.told(), ["D5 second wire 440", "D5 second wire quiet"]);
+    }
+
+    #[test]
+    fn a_part_can_panic_once_as_it_is_given_back() {
+        let board = MemoryBoard::new();
+        board.panic_when_freed("D16");
+        let light = board.output(&place("D16", Wire::First)).unwrap();
+        let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(light)));
+        assert!(dropped.is_err());
+        assert!(board.taken().is_empty());
+        drop(board.output(&place("D16", Wire::First)).unwrap());
     }
 
     #[test]
