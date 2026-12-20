@@ -12,6 +12,8 @@ mod live;
 mod recorder;
 mod samples;
 mod server;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod testing;
 
 pub use app::{App, Setup};
 pub use class_code::Access;

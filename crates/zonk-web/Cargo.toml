@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `testing`, an app on a board in memory, for the tests in a real browser.
+test-fixtures = ["zonk-board/memory"]
+
 [dependencies]
 axum.workspace = true
 getrandom.workspace = true
@@ -35,3 +39,4 @@ tokio-tungstenite.workspace = true
 tower.workspace = true
 ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-web = { workspace = true, features = ["test-fixtures"] }

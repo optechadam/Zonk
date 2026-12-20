@@ -12,11 +12,9 @@ use std::{
 
 use serde_json::{Value as Json, json};
 use tokio::sync::oneshot;
-use zonk_board::{Board, MemoryBoard};
-use zonk_modules::Modules;
-use zonk_runner::Runner;
+use zonk_board::MemoryBoard;
 use zonk_store::Store;
-use zonk_web::{Access, App, Setup, record, serve};
+use zonk_web::{Access, App, serve, testing::app_on};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -472,20 +470,8 @@ impl Server {
         access: Access,
         port: u16,
     ) -> Self {
-        let sockets = board.sockets();
-        let (sender, events) = channel();
-        drop(record(events, Arc::clone(store), || {}).unwrap());
-        let modules = Modules::read(&[], &sockets);
-        let setup = Setup {
-            name: "zonk-07".into(),
-            access,
-            on_network: false,
-            runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
-            sockets,
-            store: Arc::clone(store),
-            problems: Vec::new(),
-        };
-        let app = Arc::new(App::new(setup, folder).unwrap());
+        // The recorder keeps writing logs on its own thread.
+        let (app, _recorder) = app_on(board, store, folder, access, &[]).unwrap();
         let (ready, address) = channel();
         let (stop, stopped) = oneshot::channel();
         let served = Arc::clone(&app);

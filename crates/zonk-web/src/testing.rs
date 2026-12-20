@@ -1,0 +1,48 @@
+//! The editor's app on a board in memory, for this crate's tests and for its tests in a real
+//! browser, which get it with the `test-fixtures` feature.
+
+use std::{
+    path::Path,
+    sync::{Arc, mpsc::channel},
+};
+
+use zonk_board::{Board, MemoryBoard};
+use zonk_errors::ZonkError;
+use zonk_modules::Modules;
+use zonk_runner::Runner;
+use zonk_store::Store;
+
+use crate::{Access, App, Recorder, Setup, record};
+
+/// The Pi's name in tests.
+pub const NAME: &str = "zonk-07";
+
+/// An app for a Pi called [`NAME`], with this board, these projects and these extra module
+/// files, and the recorder writing its logs. Nothing is served yet.
+///
+/// # Errors
+///
+/// What [`record`] or [`App::new`] gives.
+pub fn app_on(
+    board: &MemoryBoard,
+    store: &Arc<Store>,
+    folder: &Path,
+    access: Access,
+    module_files: &[(String, String)],
+) -> Result<(Arc<App>, Recorder), ZonkError> {
+    let sockets = board.sockets();
+    let (sender, events) = channel();
+    let recorder = record(events, Arc::clone(store), || {})?;
+    let modules = Modules::read(module_files, &sockets);
+    let setup = Setup {
+        name: NAME.into(),
+        access,
+        on_network: false,
+        runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
+        sockets,
+        store: Arc::clone(store),
+        problems: Vec::new(),
+    };
+    let app = App::new(setup, folder)?;
+    Ok((Arc::new(app), recorder))
+}

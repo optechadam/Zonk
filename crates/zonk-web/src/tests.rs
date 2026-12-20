@@ -2,7 +2,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, mpsc::channel},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -15,12 +15,10 @@ use axum::{
 };
 use serde_json::{Value as Json, json};
 use tower::ServiceExt;
-use zonk_board::{Board, MemoryBoard};
-use zonk_modules::Modules;
-use zonk_runner::Runner;
+use zonk_board::MemoryBoard;
 use zonk_store::Store;
 
-use crate::{Access, App, Recorder, Setup, record, router, serve};
+use crate::{Access, App, Recorder, router, serve, testing::app_on};
 
 const HOST: &str = "zonk-07.local";
 
@@ -55,22 +53,9 @@ impl Reply {
 fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
     let folder = tempfile::tempdir().unwrap();
     let board = MemoryBoard::new();
-    let sockets = board.sockets();
     let store = Arc::new(Store::open(folder.path()).unwrap());
-    let (sender, events) = channel();
-    let recorder = record(events, Arc::clone(&store), || {}).unwrap();
     let bad = ("bad.toml".to_owned(), "schema = 9".to_owned());
-    let modules = Modules::read(&[bad], &sockets);
-    let setup = Setup {
-        name: "zonk-07".into(),
-        access,
-        on_network: false,
-        runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
-        sockets,
-        store,
-        problems: Vec::new(),
-    };
-    let app = Arc::new(App::new(setup, folder.path()).unwrap());
+    let (app, recorder) = app_on(&board, &store, folder.path(), access, &[bad]).unwrap();
     (folder, board, app, recorder)
 }
 

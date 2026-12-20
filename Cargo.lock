@@ -1722,4 +1722,5 @@ dependencies = [
  "zonk-runner",
  "zonk-store",
  "zonk-util",
+ "zonk-web",
 ]
