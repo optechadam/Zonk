@@ -567,10 +567,11 @@ impl ZonkError {
                 "{input} is an input of {function}, so it only works inside {function}'s blocks."
             ),
             Self::ReturnOutside => {
-                "return only works inside a function. Move it under a function block.".into()
+                "The return block only works inside a function. Move it under a function block."
+                    .into()
             }
             Self::StopLoopOutside => {
-                "stop this loop only works inside a loop. Move it inside a repeat or forever, \
+                "\"Stop this loop\" only works inside a loop. Move it inside a repeat or forever, \
                  or pick another choice."
                     .into()
             }
@@ -676,7 +677,7 @@ impl ZonkError {
                 "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
             ),
             Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
-            Self::PrintFailed { .. } => "I couldn't show the answer. Try again.".into(),
+            Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
         }
     }
 }
@@ -875,6 +876,32 @@ mod tests {
                     "{word} in: {message}"
                 );
             }
+        }
+    }
+
+    /// Names a kid or teacher chose, which can start a message as they wrote them.
+    const CHOSEN_NAMES: [&str; 6] = [
+        "average of two numbers",
+        "blink the light",
+        "chorus",
+        "my greeting",
+        "times",
+        "Ms. Lee's Pi",
+    ];
+
+    #[test]
+    fn messages_are_in_sentence_case_with_no_exclamation_marks_but_zonks() {
+        for error in every_error() {
+            let message = error.message();
+            let first = message.chars().next().unwrap_or(' ');
+            assert!(
+                !first.is_lowercase() || CHOSEN_NAMES.iter().any(|name| message.starts_with(name)),
+                "starts in lowercase: {message}"
+            );
+            assert!(
+                !message.replace("ZONK!", "").contains('!'),
+                "an exclamation mark: {message}"
+            );
         }
     }
 
