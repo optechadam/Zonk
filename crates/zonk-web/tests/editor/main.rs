@@ -16,6 +16,7 @@ mod lessons;
 mod looks;
 mod loops;
 mod opening;
+mod popups;
 mod running;
 mod scripts;
 mod tunes;

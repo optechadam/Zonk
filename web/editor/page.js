@@ -24,6 +24,15 @@ export function dialog(title, fill, { wide = false } = {}) {
       box.close();
     };
     const heading = make("h2", { id: "dialog-title" }, title);
+    // A press outside closes it like Escape does, never like OK. Both the press and the
+    // letting go must be outside, so dragging out of a name being picked doesn't close it.
+    let pressedOutside = false;
+    const outside = (event) => {
+      if (event.target !== box) return false;
+      const edge = box.getBoundingClientRect();
+      return event.clientX < edge.left || event.clientX > edge.right
+        || event.clientY < edge.top || event.clientY > edge.bottom;
+    };
     const box = make(
       "dialog",
       {
@@ -35,6 +44,13 @@ export function dialog(title, fill, { wide = false } = {}) {
         },
         // Keys typed here are not for the blocks behind it.
         onkeydown: (event) => event.stopPropagation(),
+        onpointerdown: (event) => {
+          pressedOutside = outside(event);
+        },
+        onclick: (event) => {
+          if (pressedOutside && outside(event)) box.close();
+          pressedOutside = false;
+        },
       },
       heading,
     );

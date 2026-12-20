@@ -253,6 +253,11 @@ impl Browser {
         self.post("/actions", &json!({ "actions": [keys, wheel] }));
     }
 
+    /// Clicks the left mouse button at a place in the window.
+    pub fn click_at(&self, (x, y): (i64, i64)) {
+        self.drag((x, y), (x, y));
+    }
+
     /// Clicks the right mouse button at a place in the window.
     pub fn right_click_at(&self, (x, y): (i64, i64)) {
         let steps = json!([
