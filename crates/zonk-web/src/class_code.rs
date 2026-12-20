@@ -3,6 +3,7 @@
 use std::{
     collections::BTreeMap,
     fmt, fs,
+    io::{self, ErrorKind},
     net::IpAddr,
     path::Path,
     sync::{Mutex, PoisonError},
@@ -171,16 +172,43 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
 }
 
 /// This Pi's own secret, made the first time. With it, logging in lasts through a restart.
+///
+/// # Errors
+///
+/// `StorageFailed` if the secret is there but can't be read, or a new one can't be kept. One
+/// that can't be read is left as it is, because a new one would log everyone out.
 pub fn read_secret(folder: &Path) -> Result<[u8; 64], ZonkError> {
     let file = folder.join("secret");
-    if let Some(secret) = fs::read(&file).ok().and_then(|found| found.try_into().ok()) {
+    let failed = |error: &dyn fmt::Display| ZonkError::StorageFailed {
+        detail: format!("{}: {error}", file.display()),
+    };
+    if let Some(secret) = kept_secret(fs::read(&file)).map_err(|error| failed(&error))? {
         return Ok(secret);
     }
-    let failed = |detail: String| ZonkError::StorageFailed { detail };
     let mut secret = [0; 64];
-    getrandom::fill(&mut secret).map_err(|error| failed(error.to_string()))?;
-    write_whole(&file, &secret, Readers::Owner).map_err(|error| failed(error.to_string()))?;
+    getrandom::fill(&mut secret).map_err(|error| failed(&error))?;
+    write_whole(&file, &secret, Readers::Owner).map_err(|error| failed(&error))?;
     Ok(secret)
+}
+
+/// The kept secret, if there is one to use. A missing one is made. So is one of the wrong size,
+/// which is of no use. Any other failure is returned, so the secret isn't replaced.
+fn kept_secret(read: io::Result<Vec<u8>>) -> io::Result<Option<[u8; 64]>> {
+    match read {
+        Ok(found) => {
+            let size = found.len();
+            let secret = <[u8; 64]>::try_from(found).ok();
+            if secret.is_none() {
+                tracing::warn!(
+                    size,
+                    "the login secret is the wrong size, so a new one is made"
+                );
+            }
+            Ok(secret)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +319,27 @@ mod tests {
         assert_eq!(about.permissions().mode() & 0o777, 0o600);
         assert_ne!(secret, [0; 64]);
         assert!(read_secret(&folder.path().join("none")).is_err());
+    }
+
+    #[test]
+    fn only_a_missing_or_useless_secret_is_made_again() {
+        assert_eq!(kept_secret(Ok(vec![1; 64])).unwrap(), Some([1; 64]));
+        assert_eq!(kept_secret(Ok(vec![1; 10])).unwrap(), None);
+        assert_eq!(kept_secret(Err(ErrorKind::NotFound.into())).unwrap(), None);
+        for kind in [ErrorKind::PermissionDenied, ErrorKind::Other] {
+            assert!(kept_secret(Err(kind.into())).is_err(), "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_secret_that_cant_be_read_stays_as_it_is() {
+        let folder = tempfile::tempdir().unwrap();
+        // A folder can't be read as a secret.
+        let file = folder.path().join("secret");
+        fs::create_dir(&file).unwrap();
+        let result = read_secret(folder.path());
+        assert!(matches!(result, Err(ZonkError::StorageFailed { .. })));
+        assert!(file.is_dir());
     }
 
     #[test]
