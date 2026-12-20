@@ -230,6 +230,8 @@ A copy identical to the last one is skipped. The newest 20 automatic checkpoints
 
 **Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them. The copy of the teacher's settings and the login secret are written the same way.
 
+**Damaged projects.** A project file that is missing, or isn't a project, comes back from the newest checkpoint. The damaged file is kept beside it, and is never written over. The checkpoint doesn't say whether the project started with the Pi, so its "Run when the Pi turns on" switch is off until it's switched on again. A file that can't be read for any other reason, such as a card that fails for a moment, is left as it is. The status page names it, and it comes back at the first restart where it can be read.
+
 **Low space.** The oldest automatic checkpoints go first. Saving the current blocks always takes priority.
 
 ### Opening a project safely
