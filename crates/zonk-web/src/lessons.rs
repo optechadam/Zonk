@@ -4,8 +4,7 @@
 //! internet. Its block samples, written as text, are shown as blocks: see [`crate::samples`].
 
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
-use serde::Serialize;
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use crate::samples::Samples;
 
@@ -16,7 +15,7 @@ const DOCUMENTS: &str = "https://github.com/optechadam/Zonk/blob/main/docs/";
 const SAMPLE: &str = "text";
 
 /// The user guide, cut into lessons.
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub(crate) struct Lessons {
     /// What comes before the first lesson.
     pub(crate) intro: String,
@@ -26,7 +25,7 @@ pub(crate) struct Lessons {
 }
 
 /// One section of the guide.
-#[derive(Debug, Serialize)]
+#[derive(Debug)]
 pub(crate) struct Lesson {
     /// Its name in links, made from its title.
     pub(crate) slug: String,
@@ -39,7 +38,19 @@ pub(crate) struct Lesson {
 pub(crate) fn lessons_json(blocks: &Json) -> String {
     let definitions = blocks.get("blocks").and_then(Json::as_array);
     let samples = Samples::new(definitions.map(Vec::as_slice).unwrap_or_default());
-    serde_json::to_string(&read(GUIDE, &samples)).unwrap_or_default()
+    read(GUIDE, &samples).to_json().to_string()
+}
+
+impl Lessons {
+    /// Built by hand, as turning plain text into JSON can't fail, so there is no error to lose.
+    fn to_json(&self) -> Json {
+        let lessons: Vec<Json> = self
+            .lessons
+            .iter()
+            .map(|lesson| json!({"slug": lesson.slug, "title": lesson.title, "html": lesson.html}))
+            .collect();
+        json!({"intro": self.intro, "lessons": lessons, "footer": self.footer})
+    }
 }
 
 /// Cuts a guide into lessons. Lines in a code block are never headings.
@@ -354,8 +365,18 @@ mod tests {
     #[test]
     fn the_lessons_are_ready_as_json() {
         let json: serde_json::Value = serde_json::from_str(&lessons_json(&editor())).unwrap();
-        assert_eq!(json["lessons"][0]["slug"], "get-started");
-        assert!(json["intro"].is_string() && json["footer"].is_string());
+        let lessons = read(GUIDE, &samples());
+        assert_eq!(json["intro"], lessons.intro);
+        assert_eq!(json["footer"], lessons.footer);
+        assert_eq!(
+            json["lessons"].as_array().unwrap().len(),
+            lessons.lessons.len()
+        );
+        let first = lessons.lessons.first().unwrap();
+        assert_eq!(
+            json["lessons"][0],
+            json!({"slug": "get-started", "title": first.title, "html": first.html})
+        );
     }
 
     #[test]
