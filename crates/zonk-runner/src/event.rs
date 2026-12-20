@@ -99,6 +99,8 @@ pub(crate) enum Ask {
     Breakpoints(BTreeSet<String>),
     /// To go in slow motion, waiting this long before each block, or at full speed.
     Slow(Option<Duration>),
+    /// An answer typed in the console, for the oldest question.
+    Answer(String),
 }
 
 /// What stopped a project.

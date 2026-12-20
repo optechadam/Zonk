@@ -994,6 +994,64 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
 }
 
 #[tokio::test]
+async fn an_answer_typed_in_the_console_goes_to_the_question() {
+    let bench = bench().await;
+    let asks = json!({ "blocks": { "blocks": [{
+        "type": "zonk_when_started", "id": "top", "next": { "block": {
+            "type": "zonk_print", "id": "print", "inputs": { "TEXT": { "block": {
+                "type": "zonk_ask", "id": "ask", "inputs": { "QUESTION": { "shadow": {
+                    "type": "zonk_text", "id": "t", "fields": { "TEXT": "Name?" },
+                } } },
+            } } },
+            "next": { "block": {
+                "type": "mod:led_button:set_light", "id": "light",
+                "fields": { "SOCKET": "D16", "STATE": "on" },
+            } },
+        } },
+    }] } });
+    let id = bench.project("Hello", &asks.to_string()).await;
+    let ran = bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    let run = ran.json()["run"].clone();
+    let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    for _ in 0..500 {
+        if !live()["live"]["inside"]["asking"].is_null() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let inside = live()["live"]["inside"].take();
+    assert_eq!(
+        inside["asking"],
+        json!({ "text": "Name?", "number": false })
+    );
+    assert_eq!(inside["stacks"][0]["doing"], "asking");
+    let path = format!("/api/runs/{run}/answer");
+    for wrong in [json!({ "answer": "Sam" }), json!({ "text": 7 }), json!({})] {
+        assert_eq!(
+            bench.post(&path, wrong.clone()).await.code(),
+            "bad_request",
+            "{wrong}"
+        );
+    }
+    assert!(bench.board.told().is_empty(), "it waits for the answer");
+    assert_eq!(
+        bench.post(&path, json!({ "text": "Sam" })).await.code(),
+        "ok"
+    );
+    for _ in 0..500 {
+        if !bench.board.told().is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(bench.board.told(), ["D16 on"]);
+    assert_eq!(live()["live"]["console"], json!(["Name?", "Sam", "Sam"]));
+    bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
 async fn a_mistake_names_its_block_and_goes_in_no_log() {
     let bench = bench().await;
     let bad = light().replace("D16", "D99");

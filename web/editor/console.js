@@ -1,7 +1,9 @@
 // The run console, pinned under the blocks. It shows what the project prints while it runs, and
 // stays open while you work. Closed, it is a bar with its title, which opens it again. Nothing in
-// it is saved: that is what the log is for.
+// it is saved: that is what the log is for. When an "ask" block waits for an answer, a line to
+// type it in shows under the printed lines.
 
+import { post } from "./api.js";
 import { make } from "./page.js";
 import { sign } from "./side.js";
 
@@ -27,9 +29,19 @@ export class ConsolePanel {
   #toggle;
   #run = null;
   #printed = 0;
+  #answer;
+  #typed;
+  #canAnswer = false;
+  /** What the answer line is for now: the run, the question, and how many lines were printed. */
+  #asked = null;
+  #fail;
 
-  /** It is shown only while a project is open, and starts closed. */
-  constructor() {
+  /**
+   * It is shown only while a project is open, and starts closed. `fail(error)` shows an answer
+   * that couldn't be sent.
+   */
+  constructor({ fail = () => {} } = {}) {
+    this.#fail = fail;
     this.#toggle = make("button", {
       type: "button",
       id: "console",
@@ -49,6 +61,20 @@ export class ConsolePanel {
       onpointerdown: (event) => this.#grab(event),
     });
     this.#list = make("ol", { id: "console-lines", class: "console", role: "log" });
+    this.#typed = make("input", {
+      id: "console-answer-text", autocomplete: "off", spellcheck: "false", maxlength: 200,
+    });
+    this.#answer = make("form", {
+      id: "console-answer", class: "console-answer", hidden: "",
+      onsubmit: (event) => {
+        event.preventDefault();
+        this.#send();
+      },
+    },
+    // The prompt mark, as in a terminal. The question is the line's name for a screen reader.
+    make("label", { for: "console-answer-text", class: "prompt" }, make("span", { "aria-hidden": "true" }, ">")),
+    this.#typed,
+    make("button", { class: "z-btn z-plain" }, "Answer"));
     this.#panel = make("section", { id: "console-panel", class: "is-closed", "aria-labelledby": "console-title", hidden: "" },
       // The strip lies under the title, so the title row takes no room of its own, and grabbing
       // the row beside the title works too.
@@ -56,7 +82,8 @@ export class ConsolePanel {
         this.#edge,
         make("h2", { id: "console-title" }, this.#toggle),
         make("p", {}, "What your project prints while it runs. It isn't saved.")),
-      this.#list);
+      this.#list,
+      this.#answer);
     addEventListener("resize", () => {
       if (this.isOpen) this.#resize(this.#size());
     });
@@ -71,11 +98,16 @@ export class ConsolePanel {
     return !this.#panel.classList.contains("is-closed");
   }
 
-  /** Starts again for another project, or for none. It is there only with a project. */
-  watch(id) {
+  /**
+   * Starts again for another project, or for none. It is there only with a project. A page that
+   * is only looking can't answer.
+   */
+  watch(id, { canAnswer = true } = {}) {
     this.#run = null;
     this.#printed = 0;
+    this.#canAnswer = canAnswer;
     this.#clear();
+    this.#ask(null);
     this.#panel.hidden = !id;
     if (id && localStorage.getItem(OPEN) === "true") this.#open();
     else this.#close();
@@ -93,6 +125,7 @@ export class ConsolePanel {
 
   /** Called with each live update about the open project's run, or nothing. */
   heard(live) {
+    this.#ask(live?.inside?.asking && this.#canAnswer ? live : null);
     if (!live) return;
     if (live.run !== this.#run) {
       // Every run starts with an empty console.
@@ -111,6 +144,43 @@ export class ConsolePanel {
     while (list.childElementCount > MOST_LINES) list.firstElementChild.remove();
     // Someone reading older lines keeps their place.
     if (following) list.scrollTop = list.scrollHeight;
+  }
+
+  /**
+   * Shows the line to type an answer in while the run asks, or hides it. A new question, or the
+   * same one asked again, opens the console and makes the line pop, so it is seen.
+   */
+  #ask(live) {
+    const asking = live?.inside?.asking;
+    const asked = asking ? `${live.run} ${live.printed} ${asking.text}` : null;
+    if (asked === this.#asked) return;
+    this.#asked = asked;
+    this.#answer.hidden = !asking;
+    if (!asking) return;
+    this.#typed.setAttribute("aria-label", asking.text);
+    this.#typed.inputMode = asking.number ? "decimal" : "text";
+    if (!this.isOpen) this.#open();
+    this.#answer.classList.remove("is-new");
+    // Starts the pop again, even if it is still going.
+    void this.#answer.offsetWidth;
+    this.#answer.classList.add("is-new");
+    // Someone who just pressed ZONK! can type at once. Keys meant for the blocks stay there.
+    const focus = document.activeElement;
+    if (!focus || focus === document.body || focus.id === "run") this.#typed.focus();
+    this.#list.scrollTop = this.#list.scrollHeight;
+  }
+
+  async #send() {
+    const run = this.#run;
+    if (!run || this.#answer.hidden) return;
+    const text = this.#typed.value;
+    this.#typed.value = "";
+    try {
+      await post(`/api/runs/${run}/answer`, { text });
+    } catch (error) {
+      this.#typed.value = text;
+      this.#fail(error);
+    }
   }
 
   #clear() {

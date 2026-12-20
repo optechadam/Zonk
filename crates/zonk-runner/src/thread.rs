@@ -127,6 +127,11 @@ impl<D: Devices> Job<D> {
                     let look = began.elapsed().saturating_add(LOOK_EVERY);
                     (Some(look), Phase::Running)
                 }
+                // Time goes on while it waits for an answer, and the answer wakes it.
+                Next::Asking => {
+                    clock.go_on();
+                    (None, Phase::Running)
+                }
                 Next::KeepingOn => (None, Phase::KeepingOn),
                 Next::Finished => return None,
             };
@@ -149,6 +154,7 @@ impl<D: Devices> Job<D> {
                             Ask::KeepGoing => self.run.keep_going(),
                             Ask::Breakpoints(blocks) => self.run.set_breakpoints(blocks),
                             Ask::Slow(gap) => self.run.set_slow(gap),
+                            Ask::Answer(text) => self.run.answer(&text),
                             Ask::Stop(_) => {}
                         }
                         // Pages see what changed at once.
@@ -217,7 +223,9 @@ impl<D: Devices> Job<D> {
                 audience.tell(self.event(began, EventKind::LinesSkipped, TOO_MANY.into()));
             }
             // The console is only for pages to show. It never goes in the log.
-            Report::Printed(line) => audience.show(&mut |live| live.add_printed(line.clone())),
+            Report::Printed(line) | Report::Answered(line) => {
+                audience.show(&mut |live| live.add_printed(line.clone()));
+            }
             Report::PrintsSkipped => audience.show(&mut |live| live.add_printed(TOO_MANY.into())),
             Report::SensorBack(device) => {
                 let text = format!("The {} answers again.", self.part(device));
@@ -275,6 +283,7 @@ mod tests {
     use zonk_engine::{Act, Catalog, Program, Reading};
 
     use super::*;
+    use crate::live::{DoingNow, QuestionNow};
 
     /// Breaks in a way that only a bug could.
     struct Buggy;
@@ -378,6 +387,43 @@ mod tests {
             Some("I left out some lines, because there were too many.")
         );
         assert_eq!(events, [EventKind::Finished]);
+    }
+
+    #[test]
+    fn pages_see_the_question_and_an_answer_goes_in() {
+        let text = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
+            {"type":"zonk_print","id":"p","inputs":{"TEXT":{"block":
+                {"type":"zonk_ask_number","id":"ask","inputs":{"QUESTION":{"shadow":
+                    {"type":"zonk_text","id":"t","fields":{"TEXT":"How many?"}}}}}}}}}}]}}"#;
+        let mut job = job(false);
+        job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        let (answer, asked) = channel();
+        job.asked = asked;
+        let phase = std::thread::scope(|scope| {
+            let working = scope.spawn(|| job.work(&listener));
+            let asking = loop {
+                let inside = listener.0.lock().unwrap().0.inside.clone();
+                if let Some(inside) = inside.filter(|inside| inside.asking.is_some()) {
+                    break inside;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            };
+            assert_eq!(
+                asking.asking,
+                Some(QuestionNow {
+                    text: "How many?".into(),
+                    number: true
+                })
+            );
+            assert_eq!(asking.stacks[0].doing, DoingNow::Asking);
+            assert_eq!(listener.0.lock().unwrap().0.phase, Phase::Running);
+            answer.send(Ask::Answer("3".into())).unwrap();
+            working.join().unwrap()
+        });
+        assert_eq!(phase, Phase::Finished);
+        let (live, _) = listener.0.into_inner().unwrap();
+        assert_eq!(live.console, ["How many?", "3", "3"]);
     }
 
     #[test]

@@ -246,7 +246,9 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
             areas.as_i64().unwrap() + 2
         );
         browser.take_picture(&format!("lesson-samples-{look}"));
-        // Another lesson puts the blocks away.
+        // Another lesson puts the blocks away: two lessons on, as the next has a sample of its own.
+        browser.press("Next: Ask a question");
+        lesson_says(&browser, "Ask a question");
         browser.press("Next: Make your own blocks with functions");
         lesson_says(&browser, "Make your own blocks with functions");
         browser.wait_for(&format!("{} === {areas};", AREAS.trim_end_matches(';')));

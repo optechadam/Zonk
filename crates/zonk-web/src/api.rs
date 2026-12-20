@@ -61,6 +61,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/runs/{run}/step-out", post(step_out))
         .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
         .route("/api/runs/{run}/slow", post(set_slow))
+        .route("/api/runs/{run}/answer", post(give_answer))
         .route("/api/runs/{run}/keep-going", post(keep_going))
         .route("/api/stop-everything", post(stop_everything))
         .route("/api/tune/play", post(play_tune))
@@ -310,6 +311,22 @@ struct Slow {
 
 async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
     app.runner.set_slow(run, gap(slow.seconds)?);
+    answer(&json!({}))
+}
+
+/// An answer typed in the console, for the oldest question a run's "ask" printed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Typed {
+    text: String,
+}
+
+async fn give_answer(
+    State(app): Shared,
+    Path(run): Path<RunId>,
+    Body(typed): Body<Typed>,
+) -> Answer {
+    app.runner.answer(run, typed.text);
     answer(&json!({}))
 }
 

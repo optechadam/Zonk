@@ -7,6 +7,7 @@
     reason = "these are test helpers, and a test that can't go on should stop"
 )]
 
+mod asking;
 mod browser;
 mod building;
 mod console;

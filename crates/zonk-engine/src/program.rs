@@ -170,6 +170,11 @@ pub(crate) enum Does {
     Log,
     /// Takes what to print.
     Print,
+    /// Takes a question, prints it, and waits for an answer typed in the console. Leaves the
+    /// answer, as a number if `number`, or else as a string.
+    Ask {
+        number: bool,
+    },
     /// Takes a value and does nothing with it.
     Forget,
     /// Takes the function's inputs, oldest first, and goes into it.
