@@ -1609,6 +1609,7 @@ name = "zonk-board"
 version = "0.2.0"
 dependencies = [
  "zonk-errors",
+ "zonk-util",
 ]
 
 [[package]]
@@ -1644,6 +1645,7 @@ dependencies = [
  "i2cdev",
  "zonk-board",
  "zonk-errors",
+ "zonk-util",
 ]
 
 [[package]]
@@ -1666,6 +1668,7 @@ dependencies = [
  "zonk-engine",
  "zonk-errors",
  "zonk-modules",
+ "zonk-util",
 ]
 
 [[package]]

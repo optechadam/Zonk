@@ -8,7 +8,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -17,6 +17,7 @@ use std::{
 
 use zonk_board::{Place, Screen};
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::bus::{Answer, Bus};
 
@@ -207,10 +208,6 @@ pub(crate) fn characters(text: &str) -> [u8; WIDTH] {
         *place = letter;
     }
     row
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The light chip that answered, if any.

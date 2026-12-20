@@ -14,6 +14,7 @@ use zonk_board::{Board, Sockets};
 use zonk_engine::{Catalog, Problem, Program, Run};
 use zonk_errors::ZonkError;
 use zonk_modules::{Connected, Modules};
+use zonk_util::sync::lock;
 
 use crate::{
     event::{Ask, Event, EventKind, StartedBy, StoppedBy},
@@ -486,10 +487,6 @@ fn refused(error: ZonkError) -> Refused {
         problem: error.into(),
         holder: None,
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Phase {

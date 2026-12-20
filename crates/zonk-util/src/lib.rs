@@ -2,3 +2,4 @@
 //! nothing about Zonk itself, so any crate can use them.
 
 pub mod files;
+pub mod sync;

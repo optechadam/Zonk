@@ -140,7 +140,9 @@ fn percent(raw: u16) -> f64 {
 /// values it is given, one for each channel.
 #[cfg(test)]
 pub(crate) mod testing {
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
+
+    use zonk_util::sync::lock;
 
     use super::{Answer, Bus, FIRST_RAW_REGISTER, I2c, ZonkError};
 
@@ -163,23 +165,23 @@ pub(crate) mod testing {
         }
 
         pub(crate) fn set(&self, channel: usize, raw: u16) {
-            self.0.lock().unwrap_or_else(PoisonError::into_inner).raw[channel] = raw;
+            lock(&self.0).raw[channel] = raw;
         }
 
         /// Makes the chip stop answering, or start again.
         pub(crate) fn silence(&self, silent: bool) {
-            self.0.lock().unwrap_or_else(PoisonError::into_inner).silent = silent;
+            lock(&self.0).silent = silent;
         }
 
         /// Makes a chip at this address take what is written to it.
         pub(crate) fn listen(&self, address: u16) {
-            let mut chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut chip = lock(&self.0);
             chip.listening.push(address);
         }
 
         /// What was written to each address, oldest first, and forgets it.
         pub(crate) fn take_written(&self) -> Vec<(u16, Vec<u8>)> {
-            let mut chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut chip = lock(&self.0);
             std::mem::take(&mut chip.written)
         }
     }
@@ -190,7 +192,7 @@ pub(crate) mod testing {
         }
 
         fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
-            let chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let chip = lock(&self.0);
             if address != 0x04 || chip.silent {
                 return Ok(Answer::Nobody);
             }
@@ -202,7 +204,7 @@ pub(crate) mod testing {
         }
 
         fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
-            let mut chip = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut chip = lock(&self.0);
             if chip.silent || !chip.listening.contains(&address) {
                 return Ok(Answer::Nobody);
             }

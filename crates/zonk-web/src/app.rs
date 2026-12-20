@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     path::Path,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -16,6 +16,7 @@ use zonk_runner::{
     Edited, EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
 };
 use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
+use zonk_util::sync::lock;
 
 use crate::{
     answer::Failure,
@@ -547,8 +548,4 @@ impl App {
             *heard = long_ago.unwrap_or(*heard);
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

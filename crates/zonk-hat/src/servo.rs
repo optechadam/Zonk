@@ -4,12 +4,13 @@
 
 use std::{
     fmt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
 use zonk_board::{Place, Servo, Wire};
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::socket::Socket;
 
@@ -65,7 +66,7 @@ impl Servos {
                 socket: name,
             });
         }
-        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut taken = lock(&self.taken);
         if *taken {
             return Err(ZonkError::SocketBusy { socket: name });
         }
@@ -119,7 +120,7 @@ impl Drop for Arm {
     fn drop(&mut self) {
         // Whoever stops a project checks this with `relax`, so an error was already reported.
         drop(self.line.stop());
-        *self.taken.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        *lock(&self.taken) = false;
     }
 }
 

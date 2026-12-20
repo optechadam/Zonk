@@ -5,12 +5,12 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
 use zonk_errors::ZonkError;
-use zonk_util::files::sync_folder;
+use zonk_util::{files::sync_folder, sync::lock};
 
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
@@ -398,11 +398,11 @@ impl Store {
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.known)
     }
 
     fn unsaved(&self) -> MutexGuard<'_, Unsaved> {
-        self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.unsaved)
     }
 
     fn projects(&self) -> PathBuf {

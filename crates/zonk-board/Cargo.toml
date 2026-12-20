@@ -16,3 +16,4 @@ memory = []
 
 [dependencies]
 zonk-errors.workspace = true
+zonk-util.workspace = true
