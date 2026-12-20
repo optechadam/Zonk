@@ -35,6 +35,7 @@ when button [D16] pressed
 ## What it does
 
 - **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
+- **Sensor events:** "when light level > 50" starts a stack when a level crosses your number, with a choice of `>` or `<`. A level that wobbles near the line doesn't start it over and over.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
 - **Loops you can leave:** "repeat", "repeat while", "repeat until" and "forever", and "stop this loop" to get out of the closest one.
 - **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
@@ -43,11 +44,12 @@ when button [D16] pressed
 - **Music and Morse code:** draw a tune on a grid, or work out the dots and dashes while Zonk handles the timing.
 - **Distance in cm or inches.**
 - **No lost work:** projects save themselves, even if the network drops out, and earlier copies are kept.
-- **Plain messages:** when something goes wrong, Zonk says what happened and what to try. The rest of the project keeps going.
+- **Plain messages:** when something goes wrong, Zonk says what happened and what to try. The rest of the project keeps going, and a stack stopped by an unplugged sensor starts again when the sensor answers.
 - **Lessons built in:** the user guide, one lesson at a time, beside your blocks or in a tab of its own, with no internet needed. Its samples are drawn as the same blocks you use in the editor.
 - **Lessons that point:** tap a part of the editor named in a lesson, such as **ZONK!** or **Functions**, and a ring shows where it is. Numbered directions go one step at a time with **Show me step by step**, ringing each part as you go. This works from the lessons tab too.
 - **ZONK! turns into Stop** while a project runs, so the same button starts and stops it.
 - **Several projects at once:** each one holds the sockets it uses, so two projects can't fight over a part. A project keeps running after its page closes, and has its own log to look back on.
+- **Light and dark modes.**
 - **No internet or accounts needed** once it's installed.
 
 ## A look at the lessons
