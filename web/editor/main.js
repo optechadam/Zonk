@@ -240,10 +240,22 @@ function leave(words) {
   choose();
 }
 
+/** Whether the list of projects is open, so that it opens only once. */
+let choosing = false;
+
 async function choose() {
-  // Once the list is open, the project that is open may be deleted from it.
-  await saveAll().catch(() => {});
-  const chosen = await chooseProject(open?.id ?? null);
+  // Deleting the open project from the list closes it there, and the live view may notice it is
+  // gone first. Both ask for the list, and one is enough.
+  if (choosing) return;
+  choosing = true;
+  let chosen;
+  try {
+    // Once the list is open, the project that is open may be deleted from it.
+    await saveAll().catch(() => {});
+    chosen = await chooseProject(open?.id ?? null);
+  } finally {
+    choosing = false;
+  }
   if (chosen) await once(() => openProject(chosen))();
   else if (chosen === "") leave();
   else if (!open) welcome();
