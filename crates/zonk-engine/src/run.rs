@@ -800,7 +800,10 @@ impl SensorEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Bench, block, number, project, slot, with_next};
+    use crate::{
+        program::Does,
+        testing::{Bench, block, catalog, number, project, slot, with_next},
+    };
 
     fn when_started(blocks: &[String]) -> String {
         with_next(&block("zonk_when_started", "started", "", ""), blocks)
@@ -1816,6 +1819,68 @@ mod tests {
             bench.until(now);
         }
         assert_eq!(bench.lines(), ["above", "below", "above"]);
+    }
+
+    /// Runs a project after `change` edits its steps, as a bug in the compiler might, and gives
+    /// what it wrote and its problems.
+    fn broken(stack: &[String], change: impl Fn(usize, &Does) -> Option<Does>) -> Bench {
+        let mut program = Program::read(&project(&[when_started(stack)]), &catalog()).unwrap();
+        for (place, step) in program.steps.iter_mut().enumerate() {
+            if let Some(does) = change(place, &step.does) {
+                step.does = does;
+            }
+        }
+        let mut bench = Bench::from_program(program);
+        bench.until(1_000);
+        bench
+    }
+
+    fn stopped_inside(bench: &Bench) {
+        let problems = bench.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].ends_with(" internal"), "{problems:?}");
+        assert!(bench.lines().is_empty(), "{:?}", bench.lines());
+    }
+
+    #[test]
+    fn a_step_left_without_a_value_stops_rather_than_using_0() {
+        // The number is never given: its step only goes on to the next one.
+        let bench = broken(&[log_value(&text("t", "hi"))], |place, does| {
+            matches!(does, Does::Give(_)).then(|| Does::Jump(place + 1))
+        });
+        stopped_inside(&bench);
+    }
+
+    #[test]
+    fn a_variable_or_input_that_isnt_there_stops_rather_than_being_0() {
+        let missing =
+            |_, does: &Does| matches!(does, Does::Variable(_)).then_some(Does::Variable(99));
+        stopped_inside(&broken(&[log_value(&variable("n"))], missing));
+        // Outside any function there are no inputs.
+        let input = |_, does: &Does| matches!(does, Does::Variable(_)).then_some(Does::Input(0));
+        stopped_inside(&broken(&[log_value(&variable("n"))], input));
+        for setting in [
+            Does::SetVariable(99),
+            Does::ChangeVariable(99),
+            Does::SetInput(0),
+            Does::ChangeInput(0),
+        ] {
+            let swap =
+                |_, does: &Does| matches!(does, Does::ChangeVariable(_)).then(|| setting.clone());
+            stopped_inside(&broken(&[change("n", 1.0), log("x")], swap));
+        }
+    }
+
+    #[test]
+    fn a_repeat_that_lost_its_count_stops_rather_than_ending() {
+        // The repeat never counts, so going round again finds no count.
+        let bench = broken(&[repeat(2.0, &[log("x")])], |place, does| {
+            matches!(does, Does::Repeat(_)).then(|| Does::Jump(place + 1))
+        });
+        let problems = bench.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].ends_with(" internal"), "{problems:?}");
+        assert_eq!(bench.lines(), ["x"]);
     }
 
     #[test]
