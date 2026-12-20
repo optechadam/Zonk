@@ -206,23 +206,24 @@ fn air(socket: &str) -> Result<(), ZonkError> {
     let mut good = 0_u32;
     for _ in 0..AIR_TRIES {
         thread::sleep(BETWEEN_TRIES);
-        let Heard { edges, air } = sensor.ask()?;
+        let Heard { edges, missed, air } = sensor.ask()?;
+        let kernel = format!("({edges} edges, {missed} missed)");
         say(&match air {
             Ok(air) => {
                 good = good.saturating_add(1);
                 format!(
-                    "  {:.1} °C, humidity {:.0}%  ({edges} edges)",
+                    "  {:.1} °C, humidity {:.0}%  {kernel}",
                     air.celsius, air.humidity
                 )
             }
-            Err(Garbled::TooFewPulses(pulses)) => {
-                format!("  thrown away: {pulses} pulses of 40  ({edges} edges)")
+            Err(Garbled::TooFewBits(bits)) => {
+                format!("  thrown away: {bits} bits of 40  {kernel}")
             }
             Err(Garbled::Checksum) => {
-                format!("  thrown away: the check didn't match  ({edges} edges)")
+                format!("  thrown away: the check didn't match  {kernel}")
             }
             Err(Garbled::OutOfRange) => {
-                format!("  thrown away: numbers out of range  ({edges} edges)")
+                format!("  thrown away: numbers out of range  {kernel}")
             }
         })?;
     }

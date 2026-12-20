@@ -117,6 +117,7 @@ impl Line for Requested {
         Ok(Some(Edge {
             rising: event.kind == EdgeKind::Rising,
             at_ns: event.timestamp_ns,
+            number: event.line_seqno,
         }))
     }
 }
