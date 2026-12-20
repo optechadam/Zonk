@@ -15,6 +15,8 @@ use std::{
 
 /// How many times to say that all is well in the time systemd allows between two.
 const SPARE: u32 = 4;
+/// The shortest time between two, so a tiny watchdog time can't keep Zonk saying it nonstop.
+const SHORTEST: Duration = Duration::from_millis(1);
 
 /// The way to systemd. Does nothing if something else started Zonk.
 #[derive(Debug, Default)]
@@ -41,12 +43,15 @@ impl Systemd {
             _ => SocketAddr::from_pathname(&socket),
         };
         let to = address.and_then(|address| Ok((UnixDatagram::unbound()?, address)));
-        let microseconds = watchdog.and_then(|time| time.parse().ok());
+        // systemd says 0 means no watchdog.
+        let microseconds = watchdog
+            .and_then(|time| time.parse().ok())
+            .filter(|&time| time > 0);
         Self {
             to: to
                 .inspect_err(|error| tracing::warn!(%error, "systemd can't be told anything"))
                 .ok(),
-            every: microseconds.map(|time| Duration::from_micros(time) / SPARE),
+            every: microseconds.map(|time| (Duration::from_micros(time) / SPARE).max(SHORTEST)),
         }
     }
 
@@ -127,6 +132,18 @@ mod tests {
         let listener = UnixDatagram::bind_addr(&address).unwrap();
         Systemd::at(Some(format!("@{name}").into()), None).ready();
         assert_eq!(heard(&listener).as_deref(), Some("READY=1"));
+    }
+
+    #[test]
+    fn a_tiny_watchdog_time_still_leaves_time_between_pings() {
+        let at = |time: &str| Systemd::at(Some("/run/zonk-test".into()), Some(time.into())).every;
+        assert_eq!(at("4000"), Some(Duration::from_millis(1)));
+        assert_eq!(at("20000000"), Some(Duration::from_secs(5)));
+        assert_eq!(at("3"), Some(Duration::from_millis(1)));
+        assert_eq!(at("1"), Some(Duration::from_millis(1)));
+        // systemd says 0 means no watchdog.
+        assert_eq!(at("0"), None);
+        assert_eq!(at("soon"), None);
     }
 
     #[tokio::test]
