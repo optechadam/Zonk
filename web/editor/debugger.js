@@ -50,13 +50,17 @@ export class DebuggerPanel {
   #project = null;
   #live = null;
   #wasPaused = false;
+  #slowed;
 
   /**
    * `blocks` is the block area. `fail(error)` shows what went wrong, `beforeStart()` saves the
    * blocks before Step starts a project, and `opened()` asks for it to be opened, for a breakpoint.
+   * `slowed(seconds)` hears the wait before each block in slow motion, or null, whenever it
+   * changes, so Rev can run at the same pace.
    */
-  constructor(blocks, { fail, beforeStart, opened }) {
+  constructor(blocks, { fail, beforeStart, opened, slowed = () => {} }) {
     this.#opened = opened;
+    this.#slowed = slowed;
     this.#blocks = blocks;
     this.#fail = fail;
     const act = (action) => async () => {
@@ -91,6 +95,7 @@ export class DebuggerPanel {
         const on = this.#slowSwitch.getAttribute("aria-checked") !== "true";
         localStorage.setItem(SLOW_ON, String(on));
         this.#slowSwitch.setAttribute("aria-checked", String(on));
+        this.#slowed(this.slow);
         return this.#tellSlow();
       }),
     }, checkBox(), "Slow motion");
@@ -99,7 +104,10 @@ export class DebuggerPanel {
     this.#speedWords = make("output", { for: "slow-speed" });
     this.#speed = make("input", {
       type: "range", id: "slow-speed", min: SLOW_LEAST, max: SLOW_MOST, step: 0.1, value: seconds,
-      oninput: () => this.#sayHowSlow(),
+      oninput: () => {
+        this.#sayHowSlow();
+        this.#slowed(this.slow);
+      },
       onchange: act(() => {
         localStorage.setItem(SLOW_SECONDS, this.#speed.value);
         return this.#tellSlow();
@@ -120,6 +128,7 @@ export class DebuggerPanel {
     this.#frame = new SidePanel({ name: "debugger", title: "Debugger", body, shown: (open) => this.#openedOrClosed(open) });
     this.#panel = this.#frame.element;
     blocks.onBreakpoints((ids) => act(() => this.#keep(ids))());
+    this.#slowed(this.slow);
     this.#draw();
   }
 
@@ -162,6 +171,7 @@ export class DebuggerPanel {
   #openedOrClosed(open) {
     // Closing the debugger takes a running project out of slow motion, and opening it puts it back.
     this.#tellSlow().catch((error) => this.#fail(error));
+    this.#slowed(this.slow);
     // Values that changed while it was closed don't pop when it opens.
     if (open) this.#shown = new Map();
     this.#draw();
