@@ -10,6 +10,7 @@ use std::{
 
 use serde::Deserialize;
 use zonk_errors::ZonkError;
+use zonk_store::{Readers, write_whole};
 use zonk_web::Access;
 
 const MACHINE_FILE: &str = "/etc/zonk/zonk.toml";
@@ -88,7 +89,7 @@ impl Teacher {
         });
         match read {
             Ok((text, teacher)) => {
-                let kept = zonk_web::write_private(&copy, text.as_bytes());
+                let kept = write_whole(&copy, text.as_bytes(), Readers::Owner);
                 let access = teacher.access();
                 let kept = kept.err().map(|error| bad(&copy, &error));
                 let problem = kept.or_else(|| teacher.checked_name().err());
@@ -249,6 +250,26 @@ mod tests {
         fs::write(&file, "name = \"zonk-07\"").unwrap();
         let (_, access, problem) = Teacher::read(&machine);
         assert!(access == Access::Open && problem.is_none());
+    }
+
+    #[test]
+    fn the_copy_of_the_settings_is_only_for_zonk_to_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_folder, machine) = machine();
+        let file = machine.teacher_folder.join("settings.toml");
+        fs::write(&file, "class_code = \"rocket\"\n").unwrap();
+        // An older copy that anyone could read.
+        let copy = machine.data_folder.join(COPY);
+        fs::write(&copy, "").unwrap();
+        fs::set_permissions(&copy, fs::Permissions::from_mode(0o644)).unwrap();
+        let (_, _, problem) = Teacher::read(&machine);
+        assert_eq!(problem, None);
+        let mode = fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(
+            fs::read_to_string(&copy).unwrap(),
+            "class_code = \"rocket\"\n"
+        );
     }
 
     #[test]

@@ -7,6 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use zonk_errors::ZonkError;
+use zonk_store::{Readers, write_whole};
 
 const FILE: &str = "starts.json";
 /// Two bad ends this close together, in seconds, mean that starting projects is what does it.
@@ -91,8 +92,10 @@ impl Start {
             detail: error.to_string(),
         });
         let kept = text.and_then(|text| {
-            zonk_web::write_private(&self.file, &text).map_err(|error| ZonkError::StorageFailed {
-                detail: error.to_string(),
+            write_whole(&self.file, &text, Readers::Owner).map_err(|error| {
+                ZonkError::StorageFailed {
+                    detail: error.to_string(),
+                }
             })
         });
         if let Err(error) = kept {

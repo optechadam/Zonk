@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
@@ -12,7 +13,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
-    files::{failed, names_in, read, sync_folder, write_whole},
+    files::{failed, names_in, read, sync_folder, write_text},
     log::{Entry, Log},
     project::{FORMAT, Project, Summary, read_name, read_workspace},
     stamp::Stamp,
@@ -49,7 +50,8 @@ struct Known {
 
 impl Store {
     /// Opens the folder, and makes it if it isn't there. A damaged project comes back from its
-    /// newest checkpoint.
+    /// newest checkpoint. A project that can't be read for another reason, such as a card that
+    /// fails for a moment, is left as it is and named in [`Store::problems`].
     pub fn open(folder: &Path) -> Result<Self, ZonkError> {
         let store = Self {
             folder: folder.to_owned(),
@@ -61,7 +63,14 @@ impl Store {
         }
         let mut known = Known::default();
         for id in names_in(&store.projects())? {
-            match store.read(&id).or_else(|error| store.rescue(&id, error)) {
+            let read = store.read(&id).or_else(|error| {
+                if store.is_damaged(&id, &error) {
+                    store.rescue(&id, error)
+                } else {
+                    Err(error)
+                }
+            });
+            match read {
                 Ok(project) => {
                     known.projects.insert(id, project.summary());
                 }
@@ -440,7 +449,7 @@ impl Store {
         })?;
         let file = self.folder_of(&project.id).join(PROJECT_FILE);
         loop {
-            match write_whole(&file, &text) {
+            match write_text(&file, &text) {
                 Err(ZonkError::StorageFull { .. }) if self.make_room(known)? => {}
                 done => {
                     done?;
@@ -483,15 +492,29 @@ impl Store {
         Ok(number)
     }
 
-    /// Brings a project with a damaged file back from its newest checkpoint.
+    /// Whether a project that can't be read is damaged: its file isn't a project, or is gone.
+    /// Any other failure may pass, and a rescue would cost the project its settings.
+    fn is_damaged(&self, id: &str, error: &ZonkError) -> bool {
+        let file = self.folder_of(id).join(PROJECT_FILE);
+        matches!(error, ZonkError::ProjectUnreadable { .. })
+            || matches!(file.try_exists(), Ok(false))
+    }
+
+    /// Brings a project with a damaged file back from its newest checkpoint. The checkpoint
+    /// doesn't say whether the project started with the Pi, so it doesn't, until it is switched
+    /// on again.
     fn rescue(&self, id: &str, error: ZonkError) -> Result<Project, ZonkError> {
         let Some((number, saved)) = self.checkpoints_of(id).newest()? else {
             return Err(error);
         };
         let folder = self.folder_of(id);
         let damaged = folder.join(PROJECT_FILE);
-        // Kept for someone to look at. It may also not be there at all.
-        fs::rename(&damaged, folder.join("project.damaged.json")).unwrap_or_default();
+        // Kept for someone to look at, so it is never written over. It may also not be there.
+        if let Err(error) = fs::rename(&damaged, folder.join("project.damaged.json"))
+            && error.kind() != ErrorKind::NotFound
+        {
+            return Err(failed(&damaged, &error));
+        }
         let project = Project {
             format: FORMAT,
             id: id.to_owned(),
@@ -915,6 +938,62 @@ mod tests {
             problems[..],
             [ZonkError::ProjectUnreadable { .. }]
         ));
+    }
+
+    #[test]
+    fn a_project_whose_file_is_gone_comes_back_from_its_newest_checkpoint() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        fs::remove_file(store.folder_of(&id).join(PROJECT_FILE)).unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert!(store.problems().is_empty());
+    }
+
+    #[test]
+    fn a_project_that_cant_be_read_for_now_is_left_as_it_is() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        store.set_start_with_pi(&id, true).unwrap();
+        let file = store.folder_of(&id).join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        // A folder in its place can't be read, like a card that fails for a moment.
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        let opened = Store::open(folder.path()).unwrap();
+        assert!(opened.list().is_empty());
+        assert!(matches!(
+            opened.problems()[..],
+            [ZonkError::StorageFailed { .. }]
+        ));
+        assert!(!store.folder_of(&id).join("project.damaged.json").exists());
+        // When the card reads again, the project is as it was, and still starts with the Pi.
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, text).unwrap();
+        let opened = Store::open(folder.path()).unwrap();
+        assert!(opened.get(&id).unwrap().start_with_pi);
+    }
+
+    #[test]
+    fn a_damaged_file_that_cant_be_put_aside_is_not_written_over() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        let file = store.folder_of(&id).join(PROJECT_FILE);
+        fs::write(&file, "{\"form").unwrap();
+        // A folder that isn't empty can't be replaced by the damaged file.
+        let aside = store.folder_of(&id).join("project.damaged.json");
+        fs::create_dir(&aside).unwrap();
+        fs::write(aside.join("x"), "").unwrap();
+        let opened = Store::open(folder.path()).unwrap();
+        assert!(opened.list().is_empty());
+        assert!(matches!(
+            opened.problems()[..],
+            [ZonkError::StorageFailed { .. }]
+        ));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"form");
     }
 
     #[test]
