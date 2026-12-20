@@ -125,8 +125,11 @@ impl Devices for Connected {
                 Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) | Kind::Climate(_) => Ok(()),
             };
             let socket = &part.socket;
-            result = result.and(done.map_err(|_cause| ZonkError::OutputNotSafe {
-                socket: socket.clone(),
+            result = result.and(done.map_err(|cause| {
+                tracing::warn!(%cause, socket, "a part couldn't be made safe");
+                ZonkError::OutputNotSafe {
+                    socket: socket.clone(),
+                }
             }));
         }
         result
@@ -144,6 +147,7 @@ fn wrong_part(socket: &str) -> ZonkError {
 #[cfg(test)]
 mod tests {
     use zonk_board::MemoryBoard;
+    use zonk_util::log::logged;
 
     use super::*;
 
@@ -321,7 +325,11 @@ mod tests {
         let failed = ZonkError::OutputNotSafe {
             socket: "D16".into(),
         };
-        assert_eq!(connected.all_safe(), Err(failed));
+        let (done, notes) = logged(|| connected.all_safe());
+        assert_eq!(done, Err(failed));
+        assert!(notes.contains("a part couldn't be made safe"), "{notes}");
+        assert!(notes.contains("cause=pin_failed socket=D16"), "{notes}");
+        assert_eq!(notes.lines().count(), 1, "{notes}");
         assert_eq!(board.told().last().unwrap(), "PWM relaxed");
         assert_eq!(board.told().len(), 5);
     }

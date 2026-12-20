@@ -13,9 +13,11 @@ workspace = true
 [dependencies]
 serde.workspace = true
 toml.workspace = true
+tracing.workspace = true
 zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true
 
 [dev-dependencies]
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-util = { workspace = true, features = ["test-fixtures"] }

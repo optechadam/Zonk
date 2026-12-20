@@ -10,7 +10,7 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_util::{files::sync_folder, sync::lock};
+use zonk_util::{files::sync_folder, log::log_failure, sync::lock};
 
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
@@ -133,8 +133,11 @@ impl Store {
         let folder = self.folder_of(&project.id);
         fs::create_dir(&folder).map_err(|error| failed(&folder, &error))?;
         if let Err(error) = self.write(&mut known, &project) {
-            // Without its file, the folder is nothing.
-            fs::remove_dir_all(&folder).unwrap_or_default();
+            // Without its file, the folder is nothing. Left behind, it only takes up room.
+            log_failure(
+                fs::remove_dir_all(&folder),
+                "a half-made project wasn't cleared away",
+            );
             return Err(error);
         }
         Ok(project)
@@ -326,7 +329,10 @@ impl Store {
         let names = names_in(&self.trash())?;
         let found = names.iter().rev();
         Ok(found
-            .filter_map(|name| read_project(&self.trash().join(name)).ok())
+            .filter_map(|name| {
+                let read = read_project(&self.trash().join(name));
+                log_failure(read, "a deleted project was left out")
+            })
             .map(|project| project.summary())
             .collect())
     }
@@ -601,6 +607,8 @@ fn new_id() -> Result<String, ZonkError> {
 
 #[cfg(test)]
 mod tests {
+    use zonk_util::log::logged;
+
     use super::*;
 
     const EMPTY: &str = "{}";
@@ -946,6 +954,19 @@ mod tests {
         ));
         assert_eq!(store.deleted().unwrap().len(), 1);
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_project_in_the_trash_is_left_out_and_noted() {
+        let (_folder, store, undeleted) = undelete_changed(|_, _| "{".into());
+        assert!(matches!(
+            undeleted,
+            Err(ZonkError::ProjectUnreadable { .. })
+        ));
+        let (deleted, notes) = logged(|| store.deleted().unwrap());
+        assert!(deleted.is_empty());
+        assert!(notes.contains("a deleted project was left out"), "{notes}");
+        assert!(notes.contains("project_unreadable"), "{notes}");
     }
 
     #[test]
