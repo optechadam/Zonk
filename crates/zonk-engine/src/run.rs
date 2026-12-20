@@ -8,7 +8,7 @@ use crate::{
     program::{DeviceId, Event, Problem, Program, Stop},
     script::{ScriptRun, TurnEnd, Waiting},
     value::Value,
-    world::{Devices, Reading, Report, World},
+    world::{Devices, Reading, Report, World, wrong_reading},
 };
 
 /// What starting a script costs, so scripts that start each other can't use up all the time.
@@ -694,13 +694,18 @@ impl Run {
             }
         }
         for sensor in &mut self.sensors {
-            match devices.read(sensor.device) {
-                Ok(reading) => {
+            // A reading of the wrong kind counts as a sensor that isn't working, so it is
+            // reported once, and only a good reading brings the sensor back.
+            let read = devices
+                .read(sensor.device)
+                .and_then(|reading| Ok((reading, sensor.happened(reading)?)));
+            match read {
+                Ok((reading, happened)) => {
                     if reading != Reading::NotReady && sensor.lost {
                         sensor.lost = false;
                         self.world.sensor_back(sensor.device);
                     }
-                    if sensor.happened(reading) {
+                    if happened {
                         starting.push(sensor.script);
                     }
                 }
@@ -770,8 +775,9 @@ enum Trigger {
 
 impl SensorEvent {
     /// Whether this reading makes the event happen. It must first be seen not to be the case.
-    fn happened(&mut self, reading: Reading) -> bool {
+    fn happened(&mut self, reading: Reading) -> Result<bool, ZonkError> {
         let (is_so, can_rearm) = match (reading, self.trigger) {
+            (Reading::NotReady, _) => return Ok(false),
             (Reading::On(on), Trigger::TurnsOn) => (on, !on),
             (Reading::Distance(cm), Trigger::CloserThan(limit)) => {
                 (cm < limit, cm >= (limit + REARM_CM).min(FURTHEST_CM))
@@ -783,11 +789,11 @@ impl SensorEvent {
                 level < limit,
                 level >= (limit + REARM_LEVEL).min(HIGHEST_LEVEL),
             ),
-            _ => return false,
+            (reading, trigger) => return Err(wrong_reading(self.device, reading, &trigger)),
         };
         let armed = self.armed.unwrap_or(!is_so);
         self.armed = Some((armed && !is_so) || can_rearm);
-        armed && is_so
+        Ok(armed && is_so)
     }
 }
 
@@ -1810,6 +1816,35 @@ mod tests {
             bench.until(now);
         }
         assert_eq!(bench.lines(), ["above", "below", "above"]);
+    }
+
+    #[test]
+    fn a_reading_of_the_wrong_kind_stops_the_script_rather_than_being_converted() {
+        let mut bench = Bench::new(&[when_started(&[log_value(&light_level()), log("after")])]);
+        bench.set("A0", Ok(Reading::On(true)));
+        bench.until(200);
+        assert!(bench.lines().is_empty(), "{:?}", bench.lines());
+        let problems = bench.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].ends_with(" internal"), "{problems:?}");
+    }
+
+    #[test]
+    fn an_event_given_the_wrong_kind_of_reading_says_so_once_and_waits_for_a_good_one() {
+        let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
+        for now in [100, 200, 300] {
+            bench.set("A0", Ok(Reading::On(true)));
+            bench.until(now);
+        }
+        let problems = bench.problems();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].ends_with(" internal"), "{problems:?}");
+        assert!(bench.lines().is_empty());
+        for (now, level) in [(400, 10.0), (500, 90.0)] {
+            bench.set("A0", Ok(Reading::Level(level)));
+            bench.until(now);
+        }
+        assert_eq!(bench.lines(), ["bright"]);
     }
 
     #[test]

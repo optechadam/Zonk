@@ -8,7 +8,7 @@ use crate::{
     program::{Comparison, DeviceId, Does, Math, Program, Stop},
     run::Call,
     value::Value,
-    world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World},
+    world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World, wrong_reading},
 };
 
 /// The most steps in one turn, so other scripts get theirs.
@@ -290,7 +290,7 @@ impl ScriptRun {
             | Does::Level(device)
             | Does::Temperature(device, _)
             | Does::Humidity(device) => {
-                return Ok(self.read_sensor(&step.does, device, world, devices));
+                return self.read_sensor(&step.does, device, world, devices);
             }
 
             Does::Give(ref value) => self.values.push(value.clone()),
@@ -683,31 +683,31 @@ impl ScriptRun {
         device: DeviceId,
         world: &World,
         devices: &mut dyn Devices,
-    ) -> Option<TurnEnd> {
-        match devices.read(device) {
-            Ok(Reading::NotReady) => {
+    ) -> Result<Option<TurnEnd>, ZonkError> {
+        let reading = match devices.read(device) {
+            Ok(reading) => reading,
+            Err(error) => return Ok(Some(TurnEnd::SensorLost(device, error))),
+        };
+        match (does, reading) {
+            (_, Reading::NotReady) => {
                 self.step = self.step.saturating_sub(1);
                 self.wait_for_tick(world);
             }
-            Ok(Reading::On(on)) => self.give_truth(on),
-            Ok(Reading::Distance(centimeters)) => {
-                let unit = match does {
-                    Does::Distance(_, unit) => unit.centimeters(),
-                    _ => 1.0,
-                };
-                self.give_number(to_places(centimeters / unit, 10.0));
+            (Does::IsOn(_), Reading::On(on)) => self.give_truth(on),
+            (Does::Distance(_, unit), Reading::Distance(centimeters)) => {
+                self.give_number(to_places(centimeters / unit.centimeters(), 10.0));
             }
             // A whole number, so a level that wobbles a little doesn't fill the console.
-            Ok(Reading::Level(level)) => self.give_number(level.round()),
-            Ok(Reading::Air { celsius, humidity }) => match does {
-                Does::Temperature(_, scale) => {
-                    self.give_number(to_places(scale.degrees(celsius), 10.0));
-                }
-                _ => self.give_number(humidity.round()),
-            },
-            Err(error) => return Some(TurnEnd::SensorLost(device, error)),
+            (Does::Level(_), Reading::Level(level)) => self.give_number(level.round()),
+            (Does::Temperature(_, scale), Reading::Air { celsius, .. }) => {
+                self.give_number(to_places(scale.degrees(celsius), 10.0));
+            }
+            (Does::Humidity(_), Reading::Air { humidity, .. }) => {
+                self.give_number(humidity.round());
+            }
+            (does, reading) => return Err(wrong_reading(device, reading, does)),
         }
-        None
+        Ok(None)
     }
 
     /// Waits to go on with the same block at the next tick.
