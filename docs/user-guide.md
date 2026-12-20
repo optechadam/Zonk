@@ -104,7 +104,7 @@ when started
   play note [A5] for [0.5] seconds on [D5]
 ```
 
-"stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+"Stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
 
 ## More parts
 
