@@ -1581,7 +1581,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zonk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ctrlc",
  "rpassword",
@@ -1605,14 +1605,14 @@ dependencies = [
 
 [[package]]
 name = "zonk-board"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "zonk-errors",
 ]
 
 [[package]]
 name = "zonk-brand"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "zonk-engine"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1630,14 +1630,14 @@ dependencies = [
 
 [[package]]
 name = "zonk-errors"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "zonk-hat"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gpiocdev",
  "i2cdev",
@@ -1647,7 +1647,7 @@ dependencies = [
 
 [[package]]
 name = "zonk-modules"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "zonk-runner"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "zonk-board",
@@ -1669,7 +1669,7 @@ dependencies = [
 
 [[package]]
 name = "zonk-store"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "getrandom 0.4.4",
  "serde",
@@ -1680,7 +1680,7 @@ dependencies = [
 
 [[package]]
 name = "zonk-web"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "axum",
  "futures-util",
