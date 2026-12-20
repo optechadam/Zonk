@@ -111,21 +111,8 @@ impl Drop for Reading {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        thread,
-        time::{Duration, Instant},
-    };
-
     use super::*;
-    use crate::bus::testing::FakeBus;
-
-    fn wait_for(sensor: &mut Reading, wanted: Result<Option<f64>, ZonkError>) {
-        let until = Instant::now() + Duration::from_secs(2);
-        while sensor.latest() != wanted {
-            assert!(Instant::now() < until, "still {:?}", sensor.latest());
-            thread::sleep(Duration::from_millis(5));
-        }
-    }
+    use crate::{bus::testing::FakeBus, testing::wait_for};
 
     #[test]
     fn each_sensor_reads_its_own_channel_over_and_over() {
@@ -135,11 +122,11 @@ mod tests {
         fake.set(5, 0);
         let mut first = levels.add(&Place::new("A0", Wire::First)).unwrap();
         let mut second = levels.add(&Place::new("A4", Wire::Second)).unwrap();
-        wait_for(&mut first, Ok(Some(100.0)));
-        wait_for(&mut second, Ok(Some(0.0)));
+        wait_for(|| first.latest(), |latest| *latest == Ok(Some(100.0)));
+        wait_for(|| second.latest(), |latest| *latest == Ok(Some(0.0)));
         fake.set(5, 2_048);
         let half = 2_048.0 / 4_095.0 * 100.0;
-        wait_for(&mut second, Ok(Some(half)));
+        wait_for(|| second.latest(), |latest| *latest == Ok(Some(half)));
     }
 
     #[test]
@@ -172,13 +159,13 @@ mod tests {
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
         fake.set(6, 4_095);
         let mut sensor = levels.add(&Place::new("A6", Wire::First)).unwrap();
-        wait_for(&mut sensor, Ok(Some(100.0)));
+        wait_for(|| sensor.latest(), |latest| *latest == Ok(Some(100.0)));
         fake.silence(true);
         let gone = ZonkError::BusUnavailable {
             detail: "the analog chip doesn't answer".into(),
         };
-        wait_for(&mut sensor, Err(gone));
+        wait_for(|| sensor.latest(), |latest| *latest == Err(gone.clone()));
         fake.silence(false);
-        wait_for(&mut sensor, Ok(Some(100.0)));
+        wait_for(|| sensor.latest(), |latest| *latest == Ok(Some(100.0)));
     }
 }

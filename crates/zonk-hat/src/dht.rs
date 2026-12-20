@@ -338,13 +338,14 @@ impl Drop for Measuring {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::time::Instant;
-
     use zonk_board::{Place, Wire};
     use zonk_util::log::logged;
 
     use super::*;
-    use crate::{gpio::Gpio, testing::FakePins};
+    use crate::{
+        gpio::Gpio,
+        testing::{FakePins, wait_for},
+    };
 
     /// The edges of a whole answer, as rising and microseconds, with the sensor's "ready" first.
     pub(crate) fn answer(bytes: [u8; 5]) -> Vec<Option<(bool, u64)>> {
@@ -575,30 +576,30 @@ pub(crate) mod tests {
         retry: Duration::from_millis(1),
     };
 
-    fn wait_for(sensor: &mut Measuring, wanted: impl Fn(&Result<Option<Air>, ZonkError>) -> bool) {
-        let end = Instant::now() + Duration::from_secs(5);
-        while !wanted(&sensor.latest()) {
-            assert!(Instant::now() < end, "still {:?}", sensor.latest());
-            thread::sleep(Duration::from_millis(2));
-        }
-    }
-
     #[test]
     fn it_reads_by_itself_and_keeps_a_good_reading_through_a_few_misses() {
         let pins = FakePins::default();
         let mut sensor = Measuring::start(dht(&pins).unwrap(), FAST).unwrap();
         assert_eq!(sensor.latest(), Ok(None));
         pins.give_edges(&answer([45, 0, 23, 4, 72]));
-        wait_for(&mut sensor, |latest| *latest == Ok(Some(air(23.4, 45.0))));
-        wait_for(&mut sensor, |latest| {
-            matches!(latest, Err(ZonkError::ClimateNoAnswer { misses: 5.., .. }))
-        });
+        wait_for(
+            || sensor.latest(),
+            |latest| *latest == Ok(Some(air(23.4, 45.0))),
+        );
+        wait_for(
+            || sensor.latest(),
+            |latest| matches!(latest, Err(ZonkError::ClimateNoAnswer { misses: 5.., .. })),
+        );
         pins.give_edges(&answer([50, 0, 20, 0, 70]));
-        wait_for(&mut sensor, |latest| *latest == Ok(Some(air(20.0, 50.0))));
+        wait_for(
+            || sensor.latest(),
+            |latest| *latest == Ok(Some(air(20.0, 50.0))),
+        );
         pins.fail();
-        wait_for(&mut sensor, |latest| {
-            matches!(latest, Err(ZonkError::PinFailed { .. }))
-        });
+        wait_for(
+            || sensor.latest(),
+            |latest| matches!(latest, Err(ZonkError::PinFailed { .. })),
+        );
     }
 
     #[test]
