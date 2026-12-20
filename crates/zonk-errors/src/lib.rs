@@ -430,9 +430,21 @@ pub enum ZonkError {
         name: String,
     },
     /// A typed command wasn't understood.
-    #[error("bad_command detail={detail:?}")]
+    #[error("bad_command hint={hint:?}")]
     BadCommand {
-        /// What was wrong with it.
+        /// What to type instead, shown as it is. Never what the system said.
+        hint: String,
+    },
+    /// Ctrl+C couldn't be set up to stop Zonk safely.
+    #[error("ctrl_c_unavailable detail={detail:?}")]
+    CtrlCUnavailable {
+        /// What the system said.
+        detail: String,
+    },
+    /// There was no terminal to ask for a password in.
+    #[error("no_password_prompt detail={detail:?}")]
+    NoPasswordPrompt {
+        /// What the system said.
         detail: String,
     },
     /// Text couldn't be shown.
@@ -686,7 +698,13 @@ impl ZonkError {
             Self::BadPiName { name } => format!(
                 "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
             ),
-            Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
+            Self::BadCommand { hint } => format!("I don't understand that. {hint}"),
+            Self::CtrlCUnavailable { .. } => {
+                "I couldn't set up Ctrl+C to stop me safely. Try the command again.".into()
+            }
+            Self::NoPasswordPrompt { .. } => {
+                "I can't ask for a password here. Put class_code in settings.toml instead.".into()
+            }
             Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
         }
     }
@@ -739,8 +757,10 @@ mod tests {
                 detail: detail(),
             },
             ZonkError::BadCommand {
-                detail: "Try: zonk test sockets".into(),
+                hint: "Try: zonk test sockets".into(),
             },
+            ZonkError::CtrlCUnavailable { detail: detail() },
+            ZonkError::NoPasswordPrompt { detail: detail() },
             ZonkError::PrintFailed { detail: detail() },
             ZonkError::ProjectUnreadable { detail: detail() },
             ZonkError::BadModule {

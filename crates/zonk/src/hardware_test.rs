@@ -58,15 +58,13 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
-        _ => Err(ZonkError::BadCommand {
-            detail: USAGE.into(),
-        }),
+        _ => Err(ZonkError::BadCommand { hint: USAGE.into() }),
     }
 }
 
 fn number(text: &str) -> Result<f64, ZonkError> {
-    f64::from_str(text).map_err(|error| ZonkError::BadCommand {
-        detail: format!("{text} is not a number: {error}"),
+    f64::from_str(text).map_err(|_not_a_number| ZonkError::BadCommand {
+        hint: format!("{text} is not a number."),
     })
 }
 
@@ -267,4 +265,20 @@ fn bus() -> Result<(), ZonkError> {
             found.join(", ")
         }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_that_isnt_one_says_so_in_plain_words() {
+        assert_eq!(number("440"), Ok(440.0));
+        let error = number("loud").unwrap_err();
+        assert_eq!(
+            error.message(),
+            "I don't understand that. loud is not a number."
+        );
+        assert!(!error.message().contains("float"));
+    }
 }
