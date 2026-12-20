@@ -8,7 +8,7 @@ use crate::{
     program::{Comparison, DeviceId, Does, Math, Program, Stop},
     run::Call,
     value::Value,
-    world::{Act, Devices, Reading, Use, World},
+    world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World},
 };
 
 /// The most steps in one turn, so other scripts get theirs.
@@ -59,6 +59,13 @@ pub(crate) enum Waiting {
     Step,
     /// In slow motion, for the moment before its next block is due.
     Slow(Duration),
+    /// For an answer typed in the console. `order` counts questions, so the oldest is answered
+    /// first.
+    Answer {
+        order: u64,
+        question: String,
+        number: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -397,6 +404,16 @@ impl ScriptRun {
             Does::Forget => {
                 self.take();
             }
+            Does::Ask { number } => {
+                let question: String = self.take().to_string().chars().take(LONGEST_LINE).collect();
+                world.print(&question);
+                world.asked = world.asked.saturating_add(1);
+                self.waiting = Waiting::Answer {
+                    order: world.asked,
+                    question,
+                    number,
+                };
+            }
             Does::Call(function) => self.call(program, function)?,
             Does::Input(place) => {
                 let value = self.frame_input(place).cloned();
@@ -529,6 +546,33 @@ impl ScriptRun {
             }
         }
         Ok(None)
+    }
+
+    /// Takes an answer typed in the console, and shows it under the question. A number that
+    /// isn't one is asked for again. Returns whether it went in.
+    pub(crate) fn answer(&mut self, text: &str, world: &mut World) -> bool {
+        let Waiting::Answer { number, .. } = self.waiting else {
+            return false;
+        };
+        let text: String = text.chars().take(LONGEST_LINE).collect();
+        world.reports.push(Report::Answered(text.clone()));
+        let value = if number {
+            match Value::String(text.clone()).to_number() {
+                Ok(value) => value,
+                Err(_) => {
+                    let error = ZonkError::AnswerNotANumber {
+                        text: crate::value::start_of(&text),
+                    };
+                    world.print(&error.message());
+                    return false;
+                }
+            }
+        } else {
+            Value::String(text)
+        };
+        self.values.push(value);
+        self.waiting = Waiting::No;
+        true
     }
 
     /// Goes into a function, with its inputs. `TooDeep` if too many are running inside each other.

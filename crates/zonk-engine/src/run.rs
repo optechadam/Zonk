@@ -33,6 +33,9 @@ pub enum Next {
     /// Not until [`Run::step`] or [`Run::keep_going`]. Its time stands still meanwhile, but it has
     /// to be called again each tick with the same time, so it can notice what sensors say.
     Paused,
+    /// Not until [`Run::answer`]: a stack waits for an answer and nothing else is due. Its time
+    /// goes on meanwhile.
+    Asking,
     /// Not until Stop: its scripts are done, but a light or tone is still on.
     KeepingOn,
     /// Never: it is finished.
@@ -71,6 +74,17 @@ pub struct Inside {
     pub slow: Option<Duration>,
     /// Whether the stack that does the next block is inside a function.
     pub can_step_out: bool,
+    /// The question that the next answer typed in the console is for.
+    pub asking: Option<Question>,
+}
+
+/// A question that "ask" or "ask for a number" printed, waiting for an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// The question, as it was printed.
+    pub text: String,
+    /// Whether the answer must be a number.
+    pub number: bool,
 }
 
 /// One stack, as a debugger shows it.
@@ -112,6 +126,8 @@ pub enum Doing {
     Sound(Duration),
     /// It sent a message and waits for the stacks that got it.
     WaitingForStacks,
+    /// It asked a question and waits for an answer.
+    Asking,
 }
 
 /// An event that a sensor causes.
@@ -286,6 +302,7 @@ impl Run {
                             Doing::Sound(due.saturating_sub(self.world.now))
                         }
                         Waiting::Scripts(_) => Doing::WaitingForStacks,
+                        Waiting::Answer { .. } => Doing::Asking,
                     }
                 };
                 let block = if doing == Doing::Paused {
@@ -315,7 +332,38 @@ impl Run {
             timer,
             slow: self.world.slow,
             can_step_out: self.can_step_out(),
+            asking: self.asker().map(|(_, question)| question),
         }
+    }
+
+    /// Gives an answer typed in the console to the oldest question. Does nothing if no stack is
+    /// asking. Prints the answer, and if a number was wanted and this isn't one, says so and
+    /// keeps asking.
+    pub fn answer(&mut self, text: &str) {
+        if let Some((place, _)) = self.asker()
+            && let Some(script) = self.scripts.get_mut(place)
+        {
+            script.answer(text, &mut self.world);
+        }
+    }
+
+    /// The stack that asked the oldest question still waiting, and the question.
+    fn asker(&self) -> Option<(usize, Question)> {
+        let scripts = self.scripts.iter().enumerate();
+        let asking = scripts.filter_map(|(place, script)| match &script.waiting {
+            Waiting::Answer {
+                order,
+                question,
+                number,
+            } if script.running => Some((*order, place, question, *number)),
+            _ => None,
+        });
+        let (_, place, text, number) = asking.min_by_key(|(order, ..)| *order)?;
+        let question = Question {
+            text: text.clone(),
+            number,
+        };
+        Some((place, question))
     }
 
     /// Whether it goes step by step.
@@ -355,7 +403,11 @@ impl Run {
         let mut running = self.scripts.iter().filter(|script| script.running);
         self.next_to_step().is_some()
             && running.all(|script| {
-                !script.start_asked && matches!(script.waiting, Waiting::Step | Waiting::Scripts(_))
+                !script.start_asked
+                    && matches!(
+                        script.waiting,
+                        Waiting::Step | Waiting::Scripts(_) | Waiting::Answer { .. }
+                    )
             })
     }
 
@@ -689,13 +741,14 @@ impl Run {
                     used: None, due, ..
                 } => due,
                 Waiting::Sound { quiet, .. } => quiet,
-                Waiting::Scripts(_) | Waiting::Step => continue,
+                Waiting::Scripts(_) | Waiting::Step | Waiting::Answer { .. } => continue,
             };
             next = Some(next.map_or(at, |next| next.min(at)));
         }
         match next {
             Some(at) if self.world.steps_left == 0 => Next::At(at.max(self.world.next_tick())),
             Some(at) => Next::At(at),
+            None if self.asker().is_some() => Next::Asking,
             None if self.world.anything_on() => Next::KeepingOn,
             None => Next::Finished,
         }

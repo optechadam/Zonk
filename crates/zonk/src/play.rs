@@ -2,7 +2,9 @@
 
 use std::{
     fs,
+    io::{self, BufRead},
     sync::mpsc::{Receiver, RecvTimeoutError, channel},
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -14,17 +16,35 @@ use zonk_modules::{Connected, Modules};
 
 use crate::say;
 
-/// Runs a project file on this Pi. Ctrl+C stops it safely.
+/// What the person at the terminal did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Heard {
+    /// Pressed Ctrl+C.
+    Stop,
+    /// Typed a line and pressed Enter, to answer "ask".
+    Line(String),
+}
+
+/// Runs a project file on this Pi. Ctrl+C stops it safely, and lines typed answer "ask".
 pub fn run(file: &str) -> Result<(), ZonkError> {
     let text = fs::read_to_string(file).map_err(|error| ZonkError::ProjectUnreadable {
         detail: format!("{file}: {error}"),
     })?;
     let (stop, stopped) = channel();
-    ctrlc::set_handler(move || stop.send(()).unwrap_or_default()).map_err(|error| {
+    let typed = stop.clone();
+    ctrlc::set_handler(move || stop.send(Heard::Stop).unwrap_or_default()).map_err(|error| {
         ZonkError::BadCommand {
             detail: format!("Ctrl+C can't be used: {error}"),
         }
     })?;
+    // Ends with the program. Reading stops at the end of the input, or when nobody listens.
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if typed.send(Heard::Line(line)).is_err() {
+                break;
+            }
+        }
+    });
     let seed = SystemTime::now().duration_since(UNIX_EPOCH);
     let seed = seed.map_or(0, |since| u64::from(since.subsec_nanos()));
     play(&text, seed, &Hat::open()?, &stopped, &mut say)
@@ -35,7 +55,7 @@ fn play(
     text: &str,
     seed: u64,
     board: &dyn Board,
-    stopped: &Receiver<()>,
+    stopped: &Receiver<Heard>,
     show: &mut dyn FnMut(&str) -> Result<(), ZonkError>,
 ) -> Result<(), ZonkError> {
     let sockets = board.sockets();
@@ -53,6 +73,10 @@ fn play(
         loop {
             let next = run.advance(began.elapsed(), &mut devices);
             for report in run.reports() {
+                // What was typed is on the screen already.
+                if matches!(report, Report::Answered(_)) {
+                    continue;
+                }
                 show(&report_line(&report, |device| {
                     parts.get(device).map_or("?", |part| part.socket.as_str())
                 }))?;
@@ -61,11 +85,16 @@ fn play(
                 Next::At(at) => at.saturating_sub(began.elapsed()),
                 // Nothing here sets a breakpoint or asks for a pause, so a paused
                 // project only waits to be stopped, like one keeping a light on.
-                Next::KeepingOn | Next::Paused => Duration::from_secs(3_600),
+                Next::KeepingOn | Next::Paused | Next::Asking => Duration::from_secs(3_600),
                 Next::Finished => return Ok("Finished."),
             };
             match stopped.recv_timeout(wait) {
-                Ok(()) => return Ok("Stopped."),
+                Ok(Heard::Stop) => return Ok("Stopped."),
+                Ok(Heard::Line(line)) => run.answer(&line),
+                // Nobody is left to answer, so it would wait for ever.
+                Err(RecvTimeoutError::Disconnected) if next == Next::Asking => {
+                    return Ok("Stopped, because nothing is left to answer.");
+                }
                 // Without anyone to say stop, the project runs until it finishes.
                 Err(RecvTimeoutError::Disconnected) => std::thread::sleep(wait),
                 Err(RecvTimeoutError::Timeout) => {}
@@ -80,7 +109,7 @@ fn play(
 fn report_line<'a>(report: &Report, socket: impl Fn(usize) -> &'a str) -> String {
     match report {
         // Printing is the project's own output. Lines for the log are set in a little.
-        Report::Printed(line) => line.clone(),
+        Report::Printed(line) | Report::Answered(line) => line.clone(),
         Report::Wrote(line) => format!("  {line}"),
         Report::LinesSkipped | Report::PrintsSkipped => {
             "I left out some lines, because there were too many.".into()
@@ -117,7 +146,7 @@ mod tests {
     fn shown(text: &str, board: &MemoryBoard, stop: bool) -> (Result<(), ZonkError>, Vec<String>) {
         let (sender, stopped) = channel();
         if stop {
-            sender.send(()).unwrap();
+            sender.send(Heard::Stop).unwrap();
         }
         let mut lines = Vec::new();
         let result = play(text, 1, board, &stopped, &mut |line| {
@@ -210,6 +239,54 @@ mod tests {
         let (result, lines) = shown(&started(wait), &board, false);
         assert_eq!(result, Ok(()));
         assert_eq!(lines.last().unwrap(), "Finished.");
+    }
+
+    const ASK: &str = r#"{"type":"zonk_log","id":"log","inputs":{"TEXT":{"block":
+        {"type":"zonk_ask","id":"ask","inputs":{"QUESTION":{"shadow":
+        {"type":"zonk_text","id":"t","fields":{"TEXT":"Name?"}}}}}}}}"#;
+
+    #[test]
+    fn a_line_typed_in_the_terminal_answers_ask() {
+        let board = MemoryBoard::new();
+        let (sender, heard) = channel();
+        sender.send(Heard::Line("Sam".into())).unwrap();
+        let mut lines = Vec::new();
+        let result = play(&started(ASK), 1, &board, &heard, &mut |line| {
+            lines.push(line.to_owned());
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        // The answer isn't shown again: the terminal shows what was typed.
+        assert_eq!(
+            lines,
+            [
+                "Running. Press Ctrl+C to stop.",
+                "Name?",
+                "  Sam",
+                "Finished."
+            ]
+        );
+    }
+
+    #[test]
+    fn a_question_nobody_is_left_to_answer_stops_the_project() {
+        let board = MemoryBoard::new();
+        let (sender, heard) = channel();
+        drop(sender);
+        let mut lines = Vec::new();
+        let result = play(&started(ASK), 1, &board, &heard, &mut |line| {
+            lines.push(line.to_owned());
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            lines,
+            [
+                "Running. Press Ctrl+C to stop.",
+                "Name?",
+                "Stopped, because nothing is left to answer."
+            ]
+        );
     }
 
     #[test]

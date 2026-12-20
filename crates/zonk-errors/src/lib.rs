@@ -198,6 +198,12 @@ pub enum ZonkError {
         /// The start of the string.
         text: String,
     },
+    /// An answer typed for "ask for a number" that isn't one. It asks again.
+    #[error("answer_not_a_number text={text:?}")]
+    AnswerNotANumber {
+        /// The start of the answer.
+        text: String,
+    },
     /// A string longer than Zonk can hold.
     #[error("string_too_long most={most}")]
     StringTooLong {
@@ -538,6 +544,9 @@ impl ZonkError {
             Self::NotANumber { text } => format!(
                 "I can't turn \"{text}\" into a number. Use \"is it a number?\" to check first."
             ),
+            Self::AnswerNotANumber { text } => format!(
+                "\"{text}\" isn't a number. Type a number, such as 7, then press Enter."
+            ),
             Self::StringTooLong { most } => format!(
                 "That string would be longer than {most} letters, which is too long for me. Make it shorter."
             ),
@@ -764,6 +773,9 @@ mod tests {
                 kind: "string".into(),
             },
             ZonkError::NotANumber {
+                text: "twenty letters long…".into(),
+            },
+            ZonkError::AnswerNotANumber {
                 text: "twenty letters long…".into(),
             },
             ZonkError::StringTooLong { most: 10_000 },

@@ -623,6 +623,28 @@ fn variables() -> Vec<Offer> {
         ),
         with_strings(
             offer(
+                "zonk_ask",
+                "variables",
+                Shape::Gives(Kind::String),
+                "ask %1",
+                vec![string("QUESTION")],
+                "Prints this question in the console and waits for an answer typed there. Gives the answer as a string. The other stacks keep going.",
+            ),
+            &[("QUESTION", "What's your name?")],
+        ),
+        with_strings(
+            offer(
+                "zonk_ask_number",
+                "variables",
+                Shape::Gives(Kind::Number),
+                "ask for a number %1",
+                vec![string("QUESTION")],
+                "Prints this question in the console and waits for a number typed there. Asks again if the answer isn't a number.",
+            ),
+            &[("QUESTION", "How many?")],
+        ),
+        with_strings(
+            offer(
                 "zonk_log",
                 "variables",
                 Shape::Step,
@@ -1094,6 +1116,8 @@ mod tests {
             ("zonk_and", &b, vec![slot("A", &b), slot("B", &b)]),
             ("zonk_not", &b, vec![slot("A", &b)]),
             ("zonk_boolean_as_string", &s, vec![slot("VALUE", &b)]),
+            ("zonk_ask", &s, vec![slot("QUESTION", &s)]),
+            ("zonk_ask_number", &n, vec![slot("QUESTION", &s)]),
             ("variables_get", &Json::Null, vec![]),
             ("mod:led_button:is_pressed", &b, vec![]),
             ("mod:distance:distance", &n, vec![]),

@@ -824,6 +824,14 @@ impl<'a> Compiler<'a> {
                 self.takes(block, &[("NUMBER", Number), ("PLACES", Number)])?;
                 (Does::Format, String)
             }
+            "zonk_ask" => {
+                self.takes(block, &[("QUESTION", String)])?;
+                (Does::Ask { number: false }, String)
+            }
+            "zonk_ask_number" => {
+                self.takes(block, &[("QUESTION", String)])?;
+                (Does::Ask { number: true }, Number)
+            }
             kind => match self.catalog.get(kind).map(|found| (found, found.action)) {
                 Some((found, Action::IsOn)) => (Does::IsOn(self.device(block, found)?), Boolean),
                 Some((found, Action::Distance)) => (

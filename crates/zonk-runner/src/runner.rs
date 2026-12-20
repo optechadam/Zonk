@@ -261,6 +261,12 @@ impl Runner {
         self.ask(run, Ask::Slow(gap));
     }
 
+    /// Gives an answer typed in the console to a run's oldest question. Does nothing if it has
+    /// ended or nothing asks.
+    pub fn answer(&self, run: RunId, text: String) {
+        self.ask(run, Ask::Answer(text));
+    }
+
     fn ask(&self, run: RunId, ask: Ask) {
         if let Some(active) = self.shared.state().runs.get(&run) {
             // Nobody listening means it is ending already.

@@ -111,6 +111,7 @@ Each one builds on the last. Times are up to you and your group.
 | Our song | A song made from an intro, verse and chorus | Breaking a problem into parts |
 | Siren with a function | A siren made into a "siren" function, used by two buttons | Functions, inputs, not repeating yourself |
 | Reaction game | Press the button as soon as the light turns on | The timer, random numbers, variables |
+| Guess my number | Zonk picks a number, and students type guesses in the console until they get it, with "too high" or "too low" each time | Asking for input, repeat until, comparing |
 | Room alarm | An alarm that starts with the Pi | Planning, testing, running without a computer |
 
 **Predict, run, explain.** Before students press ZONK!, ask what they think will happen. Afterward, ask what really happened and why.

@@ -22,6 +22,7 @@ const DOING = {
   waiting: "Waiting",
   sound: "Playing",
   waiting_for_stacks: "Waiting for the stacks it sent a message to",
+  asking: "Waiting for an answer in the console",
 };
 
 export class DebuggerPanel {

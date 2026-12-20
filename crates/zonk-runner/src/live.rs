@@ -107,6 +107,17 @@ pub struct InsideNow {
     pub slow: Option<f64>,
     /// Whether the stack that does the next block is inside a function, so Step out can leave it.
     pub can_step_out: bool,
+    /// The question an answer typed in the console is for, if a stack is asking.
+    pub asking: Option<QuestionNow>,
+}
+
+/// A question that a stack printed in the console and waits for an answer to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct QuestionNow {
+    /// The question.
+    pub text: String,
+    /// Whether the answer must be a number.
+    pub number: bool,
 }
 
 /// A variable and what it holds now.
@@ -200,6 +211,8 @@ pub enum DoingNow {
     Sound,
     /// Waiting for the stacks that got its message.
     WaitingForStacks,
+    /// Waiting for an answer typed in the console.
+    Asking,
 }
 
 impl From<Inside> for InsideNow {
@@ -227,6 +240,7 @@ impl From<Inside> for InsideNow {
                         Doing::Waiting(left) => (DoingNow::Waiting, tenths(left)),
                         Doing::Sound(left) => (DoingNow::Sound, tenths(left)),
                         Doing::WaitingForStacks => (DoingNow::WaitingForStacks, None),
+                        Doing::Asking => (DoingNow::Asking, None),
                     };
                     StackNow {
                         top: stack.top,
@@ -242,6 +256,10 @@ impl From<Inside> for InsideNow {
                 .slow
                 .map(|gap| (gap.as_secs_f64() * 100.0).round() / 100.0),
             can_step_out: inside.can_step_out,
+            asking: inside.asking.map(|question| QuestionNow {
+                text: question.text,
+                number: question.number,
+            }),
         }
     }
 }

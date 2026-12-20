@@ -272,10 +272,27 @@ impl Bench {
                     assert!(next > self.next, "stuck at {at} ms");
                     self.next = next;
                 }
-                Next::Paused | Next::KeepingOn | Next::Finished => return last,
+                Next::Paused | Next::Asking | Next::KeepingOn | Next::Finished => return last,
             }
         }
         last
+    }
+
+    /// Types an answer in the console at this time, as a page does.
+    pub fn answer_at(&mut self, millis: u64, text: &str) {
+        self.run.answer(text);
+        self.reports.extend(
+            self.run
+                .reports()
+                .into_iter()
+                .map(|report| (u128::from(millis), report)),
+        );
+        self.wake_at(millis);
+    }
+
+    /// Presses Stop.
+    pub fn stop(&mut self) {
+        self.run.stop(&mut self.devices).unwrap();
     }
 
     /// Presses Step at this time, even if nothing is due then.
@@ -300,6 +317,17 @@ impl Bench {
         reports
             .filter_map(|(_, report)| match report {
                 Report::Printed(line) => Some(line.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// What the console shows: what "print" and "ask" printed, and the answers typed.
+    pub fn console(&self) -> Vec<&str> {
+        let reports = self.reports.iter();
+        reports
+            .filter_map(|(_, report)| match report {
+                Report::Printed(line) | Report::Answered(line) => Some(line.as_str()),
                 _ => None,
             })
             .collect()

@@ -40,6 +40,7 @@ Status: second draft, revised after an adversarial review.
 | Logic | [boolean] as a string | none (**added**) |
 | Variables, under "Print and log" | print [ ] | say (**added**) |
 | Variables, under "Print and log" | log [ ] | none (**added**) |
+| Variables, under "Print and log" | ask [ ], ask for a number [ ] | ask and wait, answer (**changed**: one block gives the answer, typed) |
 | Variables | set, change, read | same |
 | Sensors | timer, reset timer | same (**added**) |
 | Sensors | button [D16] pressed? | key pressed? |
@@ -163,7 +164,7 @@ The temperature and humidity sensor goes in a D socket. "temperature" offers °C
 | Lists | Need an editor for their contents. |
 | letter of | Little use at first, even with a screen. |
 | abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
-| ask and answer, key pressed, mouse | Need a browser, so they can't work in a project that starts with the Pi. |
+| key pressed, mouse | Need a browser, so they can't work in a project that starts with the Pi. |
 | Current time and date | The Pi 4 has no clock battery, so the time is wrong without internet. |
 
 ## With sprites

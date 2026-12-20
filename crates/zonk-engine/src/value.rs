@@ -214,13 +214,11 @@ impl Value {
     /// The number written in the string. `NotANumber` if it isn't one.
     pub fn to_number(&self) -> Result<Self, ZonkError> {
         let text = self.as_str();
-        read_number(text).map(Self::Number).ok_or_else(|| {
-            let mut shown: String = text.chars().take(SHOWN_LETTERS).collect();
-            if shown.len() < text.len() {
-                shown.push('…');
-            }
-            ZonkError::NotANumber { text: shown }
-        })
+        read_number(text)
+            .map(Self::Number)
+            .ok_or_else(|| ZonkError::NotANumber {
+                text: start_of(text),
+            })
     }
 
     /// Whether the string is a number that [`Value::to_number`] can read.
@@ -332,6 +330,15 @@ fn carry_one(digits: &mut [u8]) -> bool {
 }
 
 /// A number as students type it: `42`, `-2.5`, `.5` or `1e3`, with spaces around it allowed.
+/// The start of a string, to show in a message, with … if there is more.
+pub(crate) fn start_of(text: &str) -> String {
+    let mut shown: String = text.chars().take(SHOWN_LETTERS).collect();
+    if shown.len() < text.len() {
+        shown.push('…');
+    }
+    shown
+}
+
 fn read_number(text: &str) -> Option<f64> {
     let text = text.trim();
     let looks_like_a_number = text

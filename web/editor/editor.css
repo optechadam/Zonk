@@ -216,6 +216,15 @@ small{font-size:15px;color:var(--ink-muted)}
 .console-toggle svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .console{flex:1;min-height:0;overflow:auto;list-style:none;margin:var(--space-2) 0 0;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block);font-family:var(--font-code);white-space:pre-wrap;overflow-wrap:anywhere}
 .console .is-empty{font-family:var(--font-body);color:var(--ink-muted)}
+/* The line to type an answer in, under the printed lines, while an "ask" block waits. A new
+   question flashes it in the variable blocks' color, and its prompt mark pops. */
+.console-answer{flex:none;display:flex;align-items:center;gap:var(--space-2);margin-top:var(--space-2);padding:var(--space-1) var(--space-2);border-radius:var(--radius-block);background:var(--surface-tint)}
+.console-answer[hidden],#console-panel.is-closed .console-answer{display:none}
+.console-answer .prompt{font:700 20px/1 var(--font-code);color:var(--ink)}
+.console-answer input{flex:1;min-width:0;min-height:44px;box-sizing:border-box;font-family:var(--font-code)}
+.console-answer.is-new{animation:zonk-changed .8s ease-out}
+.console-answer.is-new .prompt{display:inline-block;animation:zonk-pop .4s ease-out,zonk-changed-words .8s ease-out}
+@media (prefers-reduced-motion:reduce){.console-answer.is-new .prompt{animation:zonk-changed-words .8s ease-out}}
 .status h2{margin-top:var(--space-4)}
 .status{max-width:50em;margin:0 auto;padding:var(--space-4) var(--space-3)}
 

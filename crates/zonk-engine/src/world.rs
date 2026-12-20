@@ -16,7 +16,8 @@ use crate::{
 /// Time is divided into ticks. Sensors are looked at, and the step limit starts again, each tick.
 pub(crate) const TICK: Duration = Duration::from_millis(10);
 const STEPS_PER_TICK: u32 = 2_000;
-const LONGEST_LINE: usize = 200;
+/// The most letters in a line of the log or the console, and in a question or an answer.
+pub(crate) const LONGEST_LINE: usize = 200;
 const LINES_PER_SECOND: u32 = 10;
 /// Printing isn't saved on the SD card, so it may be faster than the log.
 const PRINTS_PER_SECOND: u32 = 50;
@@ -90,6 +91,9 @@ pub enum Report {
     Printed(String),
     /// Printed lines were left out, because there were too many in one second.
     PrintsSkipped,
+    /// An answer typed in the console, to show there under its question. A terminal shows it
+    /// already.
+    Answered(String),
     /// A script stopped, or a sensor event stopped working.
     Problem(Problem),
     /// A lost sensor answers again.
@@ -133,6 +137,8 @@ pub(crate) struct World {
     pub(crate) angles: BTreeMap<DeviceId, f64>,
     /// The "turn servo" steps that have said, in this run, that their angle was past an end.
     pub(crate) servo_ends_said: BTreeSet<usize>,
+    /// How many questions have been asked, so they are answered in order.
+    pub(crate) asked: u64,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -160,6 +166,7 @@ impl World {
             slow: None,
             angles: BTreeMap::new(),
             servo_ends_said: BTreeSet::new(),
+            asked: 0,
             on: BTreeMap::new(),
             uses: 0,
             lines: Allowance::new(LINES_PER_SECOND),

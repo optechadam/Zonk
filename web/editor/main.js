@@ -198,7 +198,7 @@ async function openProject(id, takeOver = false) {
     });
   }
   live.watch(id);
-  consolePanel.watch(id);
+  consolePanel.watch(id, { canAnswer: open.canChange });
   debuggerPanel.watch(id);
   side.restore();
 }
@@ -530,7 +530,9 @@ async function start() {
   at("start-with-pi").addEventListener("click", once(switchStart));
   at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
-  consolePanel = new ConsolePanel();
+  consolePanel = new ConsolePanel({
+    fail: (error) => showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page.")),
+  });
   document.querySelector(".middle").append(consolePanel.element);
   debuggerPanel = new DebuggerPanel(blocks, {
     opened: () => side.show("debugger"),

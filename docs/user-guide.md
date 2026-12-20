@@ -294,6 +294,19 @@ The console is a bar under your blocks. It opens the first time your project pri
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
 
+## Ask a question
+
+Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
+
+```text
+when started
+  set [name] to [ask ["What's your name?"]]
+  print ["Hi " + name]
+  print [(ask for a number ["How old are you?"]) + 1]
+```
+
+The console opens by itself when a question is asked, and the line to type in flashes so you see it's waiting for you. Only the stack that asked waits: the others keep going. If two stacks ask at once, the first question is answered first. Stop ends the wait. A project that runs when the Pi turns on waits until someone opens it in Zonk and answers. Python's `input()` works the same way.
+
 ## Make your own blocks with functions
 
 When you build the same blocks in more than one place, make them a **function** once and use it wherever you need it. Programmers do this all the time. If you change a function, every place that uses it changes too.
