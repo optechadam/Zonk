@@ -4,7 +4,7 @@
 
 **Yell Zonk and everything runs!**
 
-Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's for 10 to 12 year olds and their teachers. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
+Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. Its intended to be a learning language for kids and adults. Zonk attempts to be simple to pick up, while still allowing for more complex programming topics. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
 > **Version 0.1.0, early development, not ready for classrooms.** There is no release to download yet.
 
@@ -14,7 +14,7 @@ Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberr
 
 In the military, when a leader yells "Zonk!" during physical training, everyone takes off running. In Zonk you press the button and your code takes off.
 
-The mascot is **Rev**, a running block with big eyes and teal sneakers. Rev stands beside the ZONK! button and runs while your project runs.
+The mascot is **Rev**, is a running block thats ready to cheer you on! Rev stands beside the ZONK! button and runs while your project runs.
 
 ## How it works
 
@@ -22,7 +22,7 @@ The mascot is **Rev**, a running block with big eyes and teal sneakers. Rev stan
 2. Snap blocks together and press ZONK!. Your project runs on the Pi, not in the browser.
 3. Turn on "Run when the Pi turns on" and a saved project starts by itself, with no screen or browser.
 
-The first version is for a Raspberry Pi 4 with a Grove Base HAT and Grove parts from [Seeed Studio](https://www.seeedstudio.com/). Zonk has no affiliation with Seeed Studio; we just use their parts.
+The first version is for a Raspberry Pi 4 with a Grove Base HAT and Grove parts from [Seeed Studio](https://www.seeedstudio.com/). Zonk has no affiliation with Seeed Studio; we just use their parts for solder free learning.
 
 A doorbell takes three blocks:
 
