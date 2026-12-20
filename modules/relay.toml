@@ -4,7 +4,7 @@ name = "relay"
 sockets = "digital"
 icon = "relay"
 works_at = ["3.3V", "5V"]
-tested = false
+tested = true
 
 # A switch that the Pi turns on and off, for a fan, a pump or a lamp on its own battery. Never for
 # mains power in class.

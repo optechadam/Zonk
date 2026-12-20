@@ -107,7 +107,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 
 ## More parts
 
-Each comes with Zonk as a module file. They work in the tests. Only the light and moisture sensors have been tried on a Pi so far. The servo turned on the Pi through the PWM, but not yet from its block.
+Each comes with Zonk as a module file. They work in the tests. Only the light sensor, moisture sensor and relay have been tried on a Pi so far. The servo turned on the Pi through the PWM, but not yet from its block.
 
 | Drawer | Block | Part |
 |---|---|---|

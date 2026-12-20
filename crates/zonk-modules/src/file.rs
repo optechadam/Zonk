@@ -658,11 +658,10 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 12] = [
+    const STILL_TO_TRY: [&str; 11] = [
         "led",
         "touch_sensor",
         "motion_sensor",
-        "relay",
         "servo",
         "sound_sensor",
         "knob",
