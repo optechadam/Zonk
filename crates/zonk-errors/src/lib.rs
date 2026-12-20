@@ -321,6 +321,12 @@ pub enum ZonkError {
         /// The format it is saved in.
         format: u32,
     },
+    /// A newer Zonk made a project in the trash, so it can't be brought back without losing parts.
+    #[error("trashed_project_newer format={format}")]
+    TrashedProjectNewer {
+        /// The format it is saved in.
+        format: u32,
+    },
     /// Another project has a lease on the socket.
     #[error("socket_leased socket={socket} module={module:?} project={project:?}")]
     SocketLeased {
@@ -616,6 +622,10 @@ impl ZonkError {
             Self::ProjectNewer { .. } => {
                 "This project was made with a newer Zonk. You can look, but not change it.".into()
             }
+            Self::TrashedProjectNewer { .. } => {
+                "This project was made with a newer Zonk, so it can't come out of the trash here. Update Zonk, then try again."
+                    .into()
+            }
             Self::SocketLeased {
                 project,
                 module,
@@ -820,6 +830,7 @@ mod tests {
             ZonkError::ProjectChanged,
             ZonkError::OpenElsewhere,
             ZonkError::ProjectNewer { format: 2 },
+            ZonkError::TrashedProjectNewer { format: 2 },
             ZonkError::SocketLeased {
                 project: "Motion alarm".into(),
                 module: "distance sensor".into(),

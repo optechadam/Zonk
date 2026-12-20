@@ -226,7 +226,7 @@ A copy identical to the last one is skipped. The newest 20 automatic checkpoints
 
 **Two pages, one project.** The first page edits. Another sees "This project is open somewhere else" and can look or take over. If both changed it while disconnected, the older edit becomes a checkpoint, so neither is lost.
 
-**Deleting** moves a project to a trash that keeps the last 20. It counts projects rather than days because the Pi's clock can be wrong.
+**Deleting** moves a project to a trash that keeps the last 20. It counts projects rather than days because the Pi's clock can be wrong. A project comes back from the trash only after the same checks as opening one: it must have the ID its folder is named for, and a project from a newer Zonk stays in the trash, as writing it back would lose what that Zonk added.
 
 **Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them.
 
