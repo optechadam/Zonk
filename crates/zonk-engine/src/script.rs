@@ -659,7 +659,7 @@ impl ScriptRun {
         };
         self.waiting = Waiting::Sound {
             used,
-            quiet: due.saturating_sub(Duration::from_secs_f64(gap)),
+            quiet: due.saturating_sub(time_of(gap)),
             due,
         };
         Ok(())
@@ -672,7 +672,7 @@ impl ScriptRun {
             .due
             .filter(|due| world.now.saturating_sub(*due) <= LATEST)
             .unwrap_or(world.now);
-        let due = from.saturating_add(Duration::from_secs_f64(seconds));
+        let due = from.saturating_add(time_of(seconds));
         self.due = Some(due);
         due
     }
@@ -765,4 +765,29 @@ fn to_places(number: f64, parts: f64) -> f64 {
 /// The silence at the end of a note, so repeated notes sound separate.
 fn gap(seconds: f64) -> f64 {
     NOTE_GAP.min(seconds / 5.0)
+}
+
+/// A number of seconds as a time. Numbers are clamped before they get here, but a time can't be
+/// less than nothing, and one too long to hold is as long as can be, rather than a panic.
+fn time_of(seconds: f64) -> Duration {
+    if seconds > 0.0 {
+        Duration::try_from_secs_f64(seconds).unwrap_or(Duration::MAX)
+    } else {
+        Duration::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_number_of_seconds_is_a_time() {
+        assert_eq!(time_of(1.5), Duration::from_millis(1500));
+        assert_eq!(time_of(0.0), Duration::ZERO);
+        assert_eq!(time_of(-2.0), Duration::ZERO);
+        assert_eq!(time_of(f64::NAN), Duration::ZERO);
+        assert_eq!(time_of(f64::MAX), Duration::MAX);
+        assert_eq!(time_of(f64::INFINITY), Duration::MAX);
+    }
 }
