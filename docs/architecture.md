@@ -679,13 +679,15 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | Light sensor, with a person | It worked, read through the analog chip |
 | Moisture sensor, with a person | It worked |
 | Relay, with a person: "turn relay" and "relay on?" | It clicked on and off, and "on?" gave the right answer |
+| Grove temperature and humidity sensor v1.2 (a DHT11) on D24, with `zonk test air` | The kernel lost edges of the short pulses and reported the next edge the wrong way, so none of 15 tries read. Read from the kernel's edge numbers, 27 of 30 did |
+| The same sensor from its blocks, with a person | They gave the temperature and humidity |
 | Grove servo in the PWM socket, at the sockets' 3.3 V, with pulses of 0.6 to 2.4 ms written to the PWM files by hand, and a person | It turned to the middle, each end and back |
 | `zonk test servo PWM` on the same servo | It ran without errors and gave the PWM back. Nobody watched the arm yet |
 | Turning the Pi off and on, twice, with a project set to start with it | It started by itself each time, about 11 seconds after power came on |
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
 
-Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, the two screens, and the LED, touch sensor, motion sensor, sound sensor, knob and temperature and humidity sensor. `zonk test analog A0` reads an analog socket the way a project does, and `zonk test air D5` asks a temperature sensor 15 times and says why any answer was thrown away. A test in `zonk-modules` names each built-in module that is still to try.
+Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --password`, unplugging the distance sensor while a project runs, the two screens, and the LED, touch sensor, motion sensor, sound sensor and knob. `zonk test analog A0` reads an analog socket the way a project does, and `zonk test air D5` asks a temperature sensor 15 times and says why any answer was thrown away. A test in `zonk-modules` names each built-in module that is still to try.
 
 ## Open questions
 
