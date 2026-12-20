@@ -279,3 +279,47 @@ fn undo_and_redo_are_bendy_arrows_that_still_say_their_names() {
         ));
     }
 }
+
+/// Each thing in the top bar that can be seen, with its left edge, width and middle.
+const TOP_BAR: &str = "return [...document.querySelectorAll('header.top > *, header.top .go > *')]
+         .filter((part) => part.checkVisibility({ visibilityProperty: true }) || part.id === 'running')
+         .map((part) => { const box = part.getBoundingClientRect();
+             return [part.id || part.className, Math.round(box.left), Math.round(box.width), Math.round(box.top + box.height / 2)]; });";
+
+/// Whether every part of the top bar is on one row: their middles are all within a few pixels.
+fn on_one_row(browser: &Browser, when: &str) {
+    let parts = browser.run(TOP_BAR);
+    let middles: Vec<i64> = parts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| part[3].as_i64().unwrap())
+        .collect();
+    let (least, most) = (middles.iter().min().unwrap(), middles.iter().max().unwrap());
+    assert!(
+        most - least < 20,
+        "{when}, the top bar has two rows: {parts}"
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_top_bar_fits_on_one_row_at_1280_wide_with_a_long_name() {
+    let browser = Browser::logged_in();
+    assert_eq!(browser.run("return innerWidth"), 1280);
+    browser.wait_for_words("Pick a project");
+    on_one_row(&browser, "On the welcome screen");
+    // The longest name a project can have, in wide letters.
+    browser.open_project(&"W".repeat(40), &started(&[light("light", "on")]));
+    browser.wait_for("return document.querySelector('#run').disabled === false");
+    on_one_row(&browser, "With a long name");
+    // It's cut short on the button, and whole in its tip.
+    let name = browser.run(
+        "const name = document.querySelector('#name');
+         return [name.scrollWidth > name.clientWidth, document.querySelector('#projects').title];",
+    );
+    assert_eq!(name, json!([true, "W".repeat(40)]));
+    browser.click("#run");
+    browser.wait_for("return document.querySelector('#running').dataset.state === 'keeping_on'");
+    on_one_row(&browser, "While it runs");
+}

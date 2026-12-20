@@ -61,6 +61,12 @@ function runAtPace(seconds) {
   else at("runner").style.removeProperty("--stride");
 }
 
+/** Puts the project's name on its button. A long one is cut short there, so it's whole in the tip. */
+function showName(name) {
+  at("name").textContent = name;
+  at("projects").title = name;
+}
+
 function showRunning() {
   const run = at("run");
   // While ZONK! is pressed the page doesn't know the new run yet, so it isn't Stop until then:
@@ -148,7 +154,7 @@ async function openProject(id, takeOver = false) {
   blocks.setReadOnly(!canChange);
   localStorage.setItem(LAST, id);
   history.replaceState(null, "", `#${id}`);
-  at("name").textContent = about.name;
+  showName(about.name);
   document.title = `${about.name} - Zonk`;
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
   showRunning();
@@ -221,7 +227,7 @@ function leave(words) {
   localStorage.removeItem(LAST);
   hideAll();
   if (words) notice("left", words);
-  at("name").textContent = "My projects";
+  showName("My projects");
   at("saved").textContent = "";
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = true;
   showRunning();
@@ -374,7 +380,7 @@ function show(now) {
   showProblems(before?.project?.live, current.live);
   if (current.name !== open.name) {
     open.name = current.name;
-    at("name").textContent = current.name;
+    showName(current.name);
   }
   if (!busy) at("start-with-pi").setAttribute("aria-checked", current.start_with_pi);
   noticeOthers(current);
