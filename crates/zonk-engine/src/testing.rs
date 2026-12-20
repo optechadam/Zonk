@@ -4,40 +4,13 @@ use std::{collections::BTreeMap, time::Duration};
 
 use zonk_errors::ZonkError;
 
+pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
     compile::{Action, Catalog, ModuleBlock},
     program::{DeviceId, Program},
     run::{Next, Run},
     world::{Act, Devices, Reading, Report},
 };
-
-/// One saved block, from the insides of its `fields` and `inputs`.
-pub fn block(kind: &str, id: &str, fields: &str, inputs: &str) -> String {
-    format!(r#"{{"type":"{kind}","id":"{id}","fields":{{{fields}}},"inputs":{{{inputs}}}}}"#)
-}
-
-/// A slot holding a number.
-pub fn number(slot: &str, number: f64) -> String {
-    format!(
-        r#""{slot}":{{"shadow":{{"type":"zonk_number","id":"n","fields":{{"NUM":{number}}}}}}}"#
-    )
-}
-
-/// A block with others below it.
-pub fn with_next(top: &str, below: &[String]) -> String {
-    match below.split_first() {
-        Some((next, rest)) => {
-            let open = top.strip_suffix('}').unwrap();
-            format!(r#"{open},"next":{{"block":{}}}}}"#, with_next(next, rest))
-        }
-        None => top.to_owned(),
-    }
-}
-
-/// A saved project with these stacks.
-pub fn project(stacks: &[String]) -> String {
-    format!(r#"{{"blocks":{{"blocks":[{}]}}}}"#, stacks.join(","))
-}
 
 /// The first three modules, a light sensor in the analog sockets, a temperature and humidity
 /// sensor, a screen on I2C and a servo.
@@ -161,11 +134,6 @@ pub fn catalog() -> Catalog {
             }),
         )
         .collect()
-}
-
-/// Any number slot filled with another block.
-pub fn slot(name: &str, inside: &str) -> String {
-    format!(r#""{name}":{{"block":{inside}}}"#)
 }
 
 /// Pretend devices that remember what they were told, and when.

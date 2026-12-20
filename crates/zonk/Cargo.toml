@@ -33,3 +33,4 @@ zonk-web.workspace = true
 tempfile.workspace = true
 ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-engine = { workspace = true, features = ["test-fixtures"] }

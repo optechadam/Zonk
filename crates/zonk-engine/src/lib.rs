@@ -5,6 +5,8 @@
 #[cfg(test)]
 mod ask_tests;
 mod compile;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fixtures;
 #[cfg(test)]
 mod function_tests;
 mod music;
