@@ -256,6 +256,7 @@ impl Servo for Taken {
 
 impl Distance for Taken {
     fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+        self.board.check(&self.place.socket)?;
         let state = self.board.state();
         let reading = state.distances.get(&self.place.socket).cloned();
         reading.unwrap_or(Ok(None))
@@ -421,5 +422,25 @@ mod tests {
         assert!(buzzer.stop().is_err());
         assert!(board.output(&place("D5", Wire::First)).is_err());
         assert_eq!(board.told(), ["D5 second wire 440", "D5 second wire quiet"]);
+    }
+
+    #[test]
+    fn every_sensor_fails_once_its_socket_breaks() {
+        let board = MemoryBoard::new();
+        let broken = || ZonkError::PinFailed {
+            socket: "D22".into(),
+            detail: "broken for a test".into(),
+        };
+        let mut ranger = board.distance(&place("D22", Wire::First)).unwrap();
+        board.set_distance("D22", Ok(Some(12.0)));
+        assert_eq!(ranger.latest(), Ok(Some(12.0)));
+        let mut level = board.analog(&place("A0", Wire::First)).unwrap();
+        let mut air = board.climate(&place("D5", Wire::First)).unwrap();
+        board.break_socket("D22");
+        board.break_socket("A0");
+        board.break_socket("D5");
+        assert_eq!(ranger.latest(), Err(broken()));
+        assert!(level.latest().is_err());
+        assert!(air.latest().is_err());
     }
 }
