@@ -17,6 +17,7 @@ zonk-hat = { path = "crates/zonk-hat" }
 zonk-modules = { path = "crates/zonk-modules" }
 zonk-runner = { path = "crates/zonk-runner" }
 zonk-store = { path = "crates/zonk-store" }
+zonk-util = { path = "crates/zonk-util" }
 zonk-web = { path = "crates/zonk-web" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }

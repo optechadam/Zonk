@@ -1600,6 +1600,7 @@ dependencies = [
  "zonk-modules",
  "zonk-runner",
  "zonk-store",
+ "zonk-util",
  "zonk-web",
 ]
 
@@ -1676,6 +1677,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zonk-errors",
+ "zonk-util",
+]
+
+[[package]]
+name = "zonk-util"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -1702,4 +1711,5 @@ dependencies = [
  "zonk-modules",
  "zonk-runner",
  "zonk-store",
+ "zonk-util",
 ]

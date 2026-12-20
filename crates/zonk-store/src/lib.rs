@@ -8,7 +8,6 @@ mod stamp;
 mod store;
 
 pub use checkpoints::{Checkpoint, Kind};
-pub use files::{Readers, write_whole};
 pub use log::{Entry, Log};
 pub use project::{Project, Summary};
 pub use stamp::Stamp;

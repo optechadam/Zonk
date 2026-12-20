@@ -10,10 +10,11 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
+use zonk_util::files::sync_folder;
 
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
-    files::{failed, names_in, read, sync_folder, write_text},
+    files::{failed, names_in, read, write_text},
     log::{Entry, Log},
     project::{FORMAT, Project, Summary, read_name, read_workspace},
     stamp::Stamp,

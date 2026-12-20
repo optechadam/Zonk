@@ -13,7 +13,7 @@ use std::{
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zonk_errors::ZonkError;
-use zonk_store::{Readers, write_whole};
+use zonk_util::files::{Readers, write_whole};
 
 const COOKIE: &str = "zonk";
 /// This many wrong guesses in a row are free. After that each one takes longer.

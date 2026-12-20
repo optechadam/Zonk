@@ -26,6 +26,7 @@ zonk-errors.workspace = true
 zonk-modules.workspace = true
 zonk-runner.workspace = true
 zonk-store.workspace = true
+zonk-util.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true

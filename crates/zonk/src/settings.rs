@@ -10,7 +10,7 @@ use std::{
 
 use serde::Deserialize;
 use zonk_errors::ZonkError;
-use zonk_store::{Readers, write_whole};
+use zonk_util::files::{Readers, write_whole};
 use zonk_web::Access;
 
 const MACHINE_FILE: &str = "/etc/zonk/zonk.toml";

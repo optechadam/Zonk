@@ -26,6 +26,7 @@ zonk-modules.workspace = true
 zonk-hat.workspace = true
 zonk-runner.workspace = true
 zonk-store.workspace = true
+zonk-util.workspace = true
 zonk-web.workspace = true
 
 [dev-dependencies]
