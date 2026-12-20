@@ -12,8 +12,11 @@ workspace = true
 
 [features]
 # A board in memory, for other crates' tests.
-memory = []
+memory = ["dep:zonk-util"]
 
 [dependencies]
 zonk-errors.workspace = true
+zonk-util = { workspace = true, optional = true }
+
+[dev-dependencies]
 zonk-util.workspace = true
