@@ -52,6 +52,18 @@ when button [D16] pressed
 - **Light and dark modes.**
 - **No internet or accounts needed** once it's installed.
 
+## For teachers
+
+- **No coding needed to teach it:** the [teacher guide](docs/teacher-guide.md) covers setting up and has a path of lesson ideas, from a doorbell to an alarm that starts with the Pi.
+- **One Pi for each student,** each with its own name, such as `http://zonk-07.local`.
+- **Locked down to start with:** only the Pi itself can open the editor until you let other computers in with one setting. A class code keeps classmates out of each other's projects.
+- **Settings on the SD card:** the Pi's name and class code are in a file you can change from any computer, so a forgotten code is easy to fix.
+- **A status page** shows every project running on a Pi and the sockets each one uses, lets you stop them, and lists anything to fix, such as a mistake in a settings file.
+- **Start order** lists the projects that start with the Pi, says which ones won't start and why, and lets you take them off. If a project makes Zonk end twice within a minute, Zonk starts without it.
+- **Logs and the debugger** for helping a student who is stuck: look back at what happened, keep a copy, or step through the blocks together.
+- **Deleted projects come back:** Zonk keeps the last 20.
+- **Private:** projects and logs stay on the Pi, and students don't enter a name, email address or password.
+
 ## A look at the lessons
 
 Each step of a lesson rings the part it talks about, here the **Functions** drawer:
