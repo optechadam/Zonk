@@ -344,7 +344,13 @@ impl Store {
             .iter()
             .find(|name| name.split_once('-').is_some_and(|(_, found)| found == id))
             .ok_or(ZonkError::ProjectMissing)?;
-        let mut project = read_project(&self.trash().join(name))?;
+        let mut project = with_id(read_project(&self.trash().join(name))?, id)?;
+        // Writing it back in this format would lose what the newer Zonk added.
+        if project.format > FORMAT {
+            return Err(ZonkError::TrashedProjectNewer {
+                format: project.format,
+            });
+        }
         project.name = free_name(&known, &project.name)?;
         // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
         project.start_with_pi = false;
@@ -422,14 +428,7 @@ impl Store {
     }
 
     fn read(&self, id: &str) -> Result<Project, ZonkError> {
-        let project = read_project(&self.folder_of(id))?;
-        if project.id == id {
-            Ok(project)
-        } else {
-            Err(ZonkError::ProjectUnreadable {
-                detail: format!("{id} has the ID of {}", project.id),
-            })
-        }
+        with_id(read_project(&self.folder_of(id))?, id)
     }
 
     fn read_to_change(&self, known: &Known, id: &str) -> Result<Project, ZonkError> {
@@ -544,6 +543,17 @@ fn move_folder(from: &Path, to: &Path) -> Result<(), ZonkError> {
         .and_then(|()| to.parent().map_or(Ok(()), sync_folder))
         .and_then(|()| from.parent().map_or(Ok(()), sync_folder))
         .map_err(|error| failed(from, &error))
+}
+
+/// The project, if it is the one its folder is named for.
+fn with_id(project: Project, id: &str) -> Result<Project, ZonkError> {
+    if project.id == id {
+        Ok(project)
+    } else {
+        Err(ZonkError::ProjectUnreadable {
+            detail: format!("{id} has the ID of {}", project.id),
+        })
+    }
 }
 
 fn trash_number(name: &str) -> Option<u64> {
@@ -907,6 +917,53 @@ mod tests {
         assert_eq!(left.len(), 20);
         assert_eq!(left[0].id, ids[21]);
         assert_eq!(left[19].id, ids[2]);
+    }
+
+    /// Deletes a new project, changes its file in the trash, and tries to bring it back.
+    fn undelete_changed(
+        change: impl Fn(&str, &str) -> String,
+    ) -> (tempfile::TempDir, Store, Result<Summary, ZonkError>) {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.delete(&id).unwrap();
+        let file = store
+            .trash()
+            .join(format!("00000001-{id}"))
+            .join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, change(&text, &id)).unwrap();
+        let undeleted = store.undelete(&id);
+        (folder, store, undeleted)
+    }
+
+    #[test]
+    fn a_trashed_project_with_another_id_stays_in_the_trash() {
+        let (_folder, store, undeleted) =
+            undelete_changed(|text, id| text.replace(id, "someone-else"));
+        assert!(matches!(
+            undeleted,
+            Err(ZonkError::ProjectUnreadable { .. })
+        ));
+        assert_eq!(store.deleted().unwrap().len(), 1);
+        assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn a_trashed_project_from_a_newer_zonk_stays_in_the_trash_as_it_is() {
+        let newer = |text: &str, _: &str| text.replace("\"format\":1", "\"format\":2,\"new\":true");
+        let (_folder, store, undeleted) = undelete_changed(newer);
+        assert_eq!(undeleted, Err(ZonkError::TrashedProjectNewer { format: 2 }));
+        assert!(store.list().is_empty());
+        let trash = store.trash().join(
+            fs::read_dir(store.trash())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+        );
+        let kept = fs::read_to_string(trash.join(PROJECT_FILE)).unwrap();
+        assert!(kept.contains("\"new\":true"));
     }
 
     #[test]

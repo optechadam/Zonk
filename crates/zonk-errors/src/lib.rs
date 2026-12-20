@@ -321,6 +321,12 @@ pub enum ZonkError {
         /// The format it is saved in.
         format: u32,
     },
+    /// A newer Zonk made a project in the trash, so it can't be brought back without losing parts.
+    #[error("trashed_project_newer format={format}")]
+    TrashedProjectNewer {
+        /// The format it is saved in.
+        format: u32,
+    },
     /// Another project has a lease on the socket.
     #[error("socket_leased socket={socket} module={module:?} project={project:?}")]
     SocketLeased {
@@ -424,9 +430,28 @@ pub enum ZonkError {
         name: String,
     },
     /// A typed command wasn't understood.
-    #[error("bad_command detail={detail:?}")]
+    #[error("bad_command hint={hint:?}")]
     BadCommand {
-        /// What was wrong with it.
+        /// What to type instead, shown as it is. Never what the system said.
+        hint: String,
+    },
+    /// Zonk found itself in a state its own code should never reach, such as a sensor giving the
+    /// wrong kind of reading. A bug in Zonk, never the project's fault.
+    #[error("internal detail={detail:?}")]
+    Internal {
+        /// What went wrong, for whoever fixes Zonk.
+        detail: String,
+    },
+    /// Ctrl+C couldn't be set up to stop Zonk safely.
+    #[error("ctrl_c_unavailable detail={detail:?}")]
+    CtrlCUnavailable {
+        /// What the system said.
+        detail: String,
+    },
+    /// There was no terminal to ask for a password in.
+    #[error("no_password_prompt detail={detail:?}")]
+    NoPasswordPrompt {
+        /// What the system said.
         detail: String,
     },
     /// Text couldn't be shown.
@@ -616,6 +641,10 @@ impl ZonkError {
             Self::ProjectNewer { .. } => {
                 "This project was made with a newer Zonk. You can look, but not change it.".into()
             }
+            Self::TrashedProjectNewer { .. } => {
+                "This project was made with a newer Zonk, so it can't come out of the trash here. Update Zonk, then try again."
+                    .into()
+            }
             Self::SocketLeased {
                 project,
                 module,
@@ -676,7 +705,16 @@ impl ZonkError {
             Self::BadPiName { name } => format!(
                 "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
             ),
-            Self::BadCommand { detail } => format!("I don't understand that. {detail}"),
+            Self::BadCommand { hint } => format!("I don't understand that. {hint}"),
+            Self::Internal { .. } => {
+                "Something inside me went wrong with this block. Press ZONK! to try again.".into()
+            }
+            Self::CtrlCUnavailable { .. } => {
+                "I couldn't set up Ctrl+C to stop me safely. Try the command again.".into()
+            }
+            Self::NoPasswordPrompt { .. } => {
+                "I can't ask for a password here. Put class_code in settings.toml instead.".into()
+            }
             Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
         }
     }
@@ -729,8 +767,11 @@ mod tests {
                 detail: detail(),
             },
             ZonkError::BadCommand {
-                detail: "Try: zonk test sockets".into(),
+                hint: "Try: zonk test sockets".into(),
             },
+            ZonkError::Internal { detail: detail() },
+            ZonkError::CtrlCUnavailable { detail: detail() },
+            ZonkError::NoPasswordPrompt { detail: detail() },
             ZonkError::PrintFailed { detail: detail() },
             ZonkError::ProjectUnreadable { detail: detail() },
             ZonkError::BadModule {
@@ -820,6 +861,7 @@ mod tests {
             ZonkError::ProjectChanged,
             ZonkError::OpenElsewhere,
             ZonkError::ProjectNewer { format: 2 },
+            ZonkError::TrashedProjectNewer { format: 2 },
             ZonkError::SocketLeased {
                 project: "Motion alarm".into(),
                 module: "distance sensor".into(),

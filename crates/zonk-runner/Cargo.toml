@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 serde.workspace = true
+tracing.workspace = true
 zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true

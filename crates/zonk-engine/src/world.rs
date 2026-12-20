@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     time::Duration,
 };
 
@@ -66,6 +67,18 @@ pub enum Reading {
         /// Relative humidity, from 0 to 100 percent.
         humidity: f64,
     },
+}
+
+/// A part gave a kind of reading that its block or event can't use, such as on or off for a
+/// level. The program was made for the part, so this is a bug, and nothing is converted.
+pub(crate) fn wrong_reading(
+    device: DeviceId,
+    reading: Reading,
+    wanted: &dyn fmt::Debug,
+) -> ZonkError {
+    ZonkError::Internal {
+        detail: format!("device {device} gave {reading:?} for {wanted:?}"),
+    }
 }
 
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).
