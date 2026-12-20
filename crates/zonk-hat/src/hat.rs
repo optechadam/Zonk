@@ -77,18 +77,12 @@ impl Hat {
 
     /// A distance sensor that measures only when asked, for testing one.
     pub fn ranger(&self, socket: &str) -> Result<Ranger, ZonkError> {
-        self.take_ranger(&Place {
-            socket: socket.to_owned(),
-            wire: Wire::First,
-        })
+        self.take_ranger(&Place::new(socket, Wire::First))
     }
 
     /// A temperature and humidity sensor that reads only when asked, for testing one.
     pub fn dht(&self, socket: &str) -> Result<Dht, ZonkError> {
-        self.take_dht(&Place {
-            socket: socket.to_owned(),
-            wire: Wire::First,
-        })
+        self.take_dht(&Place::new(socket, Wire::First))
     }
 
     fn take_dht(&self, place: &Place) -> Result<Dht, ZonkError> {
@@ -148,7 +142,7 @@ mod tests {
     use super::*;
     use crate::{
         bus::testing::FakeBus,
-        testing::{FakePins, FakePwms, place},
+        testing::{FakePins, FakePwms},
     };
 
     #[test]
@@ -168,11 +162,11 @@ mod tests {
         assert_eq!(hat.sockets().analog, ["A0", "A2", "A4", "A6"]);
         assert_eq!(hat.sockets().i2c, ["I2C"]);
         assert_eq!(hat.sockets().pwm, ["PWM"]);
-        let first = |socket| place(socket, Wire::First);
+        let first = |socket| Place::new(socket, Wire::First);
         for _ in 0..2 {
             let mut light = hat.output(&first("D16")).unwrap();
             let button = hat
-                .input(&place("D16", Wire::Second), Pull::Up, true)
+                .input(&Place::new("D16", Wire::Second), Pull::Up, true)
                 .unwrap();
             let mut buzzer = hat.tone(&first("D5")).unwrap();
             let mut servo = hat.servo(&first("PWM")).unwrap();

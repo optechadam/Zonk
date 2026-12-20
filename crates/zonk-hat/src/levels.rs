@@ -119,11 +119,6 @@ mod tests {
     use super::*;
     use crate::bus::testing::FakeBus;
 
-    fn place(socket: &str, wire: Wire) -> Place {
-        let socket = socket.into();
-        Place { socket, wire }
-    }
-
     fn wait_for(sensor: &mut Reading, wanted: Result<Option<f64>, ZonkError>) {
         let until = Instant::now() + Duration::from_secs(2);
         while sensor.latest() != wanted {
@@ -138,8 +133,8 @@ mod tests {
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
         fake.set(0, 4_095);
         fake.set(5, 0);
-        let mut first = levels.add(&place("A0", Wire::First)).unwrap();
-        let mut second = levels.add(&place("A4", Wire::Second)).unwrap();
+        let mut first = levels.add(&Place::new("A0", Wire::First)).unwrap();
+        let mut second = levels.add(&Place::new("A4", Wire::Second)).unwrap();
         wait_for(&mut first, Ok(Some(100.0)));
         wait_for(&mut second, Ok(Some(0.0)));
         fake.set(5, 2_048);
@@ -151,23 +146,23 @@ mod tests {
     fn a_socket_is_read_by_one_sensor_until_it_is_dropped() {
         let fake = FakeBus::default();
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
-        let first = levels.add(&place("A2", Wire::First)).unwrap();
-        let busy = levels.add(&place("A2", Wire::First)).err();
+        let first = levels.add(&Place::new("A2", Wire::First)).unwrap();
+        let busy = levels.add(&Place::new("A2", Wire::First)).err();
         assert_eq!(
             busy,
             Some(ZonkError::SocketBusy {
                 socket: "A2".into()
             })
         );
-        assert!(levels.add(&place("A2", Wire::Second)).is_ok());
+        assert!(levels.add(&Place::new("A2", Wire::Second)).is_ok());
         drop(first);
-        assert!(levels.add(&place("A2", Wire::First)).is_ok());
+        assert!(levels.add(&Place::new("A2", Wire::First)).is_ok());
     }
 
     #[test]
     fn a_digital_socket_is_not_analog() {
         let levels = Levels::new(Arc::new(Mutex::new(FakeBus::default().bus())));
-        let wrong = levels.add(&place("D5", Wire::First)).err();
+        let wrong = levels.add(&Place::new("D5", Wire::First)).err();
         assert_eq!(wrong, Some(ZonkError::UnknownSocket { name: "D5".into() }));
     }
 
@@ -176,7 +171,7 @@ mod tests {
         let fake = FakeBus::default();
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
         fake.set(6, 4_095);
-        let mut sensor = levels.add(&place("A6", Wire::First)).unwrap();
+        let mut sensor = levels.add(&Place::new("A6", Wire::First)).unwrap();
         wait_for(&mut sensor, Ok(Some(100.0)));
         fake.silence(true);
         let gone = ZonkError::BusUnavailable {

@@ -6,8 +6,6 @@ use std::{
     time::Duration,
 };
 
-use zonk_board::{Place, Wire};
-
 use crate::{
     gpio::{Edge, Line, PinFault, Pins, Setup},
     servo::{PwmFault, PwmLine, Pwms},
@@ -31,11 +29,6 @@ struct State {
     rising_next: bool,
     /// How many edges have been given out, to number the next one.
     counted: u32,
-}
-
-pub fn place(socket: &str, wire: Wire) -> Place {
-    let socket = socket.into();
-    Place { socket, wire }
 }
 
 impl FakePins {

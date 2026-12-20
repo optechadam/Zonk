@@ -73,18 +73,18 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use zonk_board::Wire;
+    use zonk_board::{Place, Wire};
 
     use super::*;
     use crate::{
         gpio::{Gpio, Setup},
-        testing::{FakePins, place},
+        testing::FakePins,
     };
 
     fn ranger(pins: &FakePins, socket: &str) -> Result<Ranger, ZonkError> {
         let gpio = Gpio::new(pins.clone());
         Ok(Ranger::new(
-            gpio.open(&place(socket, Wire::First), Setup::Output)?,
+            gpio.open(&Place::new(socket, Wire::First), Setup::Output)?,
         ))
     }
 

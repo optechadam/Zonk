@@ -340,14 +340,11 @@ impl Drop for Measuring {
 pub(crate) mod tests {
     use std::time::Instant;
 
-    use zonk_board::Wire;
+    use zonk_board::{Place, Wire};
     use zonk_util::log::logged;
 
     use super::*;
-    use crate::{
-        gpio::Gpio,
-        testing::{FakePins, place},
-    };
+    use crate::{gpio::Gpio, testing::FakePins};
 
     /// The edges of a whole answer, as rising and microseconds, with the sensor's "ready" first.
     pub(crate) fn answer(bytes: [u8; 5]) -> Vec<Option<(bool, u64)>> {
@@ -528,7 +525,7 @@ pub(crate) mod tests {
     fn dht(pins: &FakePins) -> Result<Dht, ZonkError> {
         let gpio = Gpio::new(pins.clone());
         Ok(Dht::new(
-            gpio.open(&place("D5", Wire::First), Setup::Pulses)?,
+            gpio.open(&Place::new("D5", Wire::First), Setup::Pulses)?,
         ))
     }
 
