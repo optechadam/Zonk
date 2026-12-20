@@ -12,6 +12,7 @@ use std::{
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zonk_errors::ZonkError;
+use zonk_store::{Readers, write_whole};
 
 const COOKIE: &str = "zonk";
 /// This many wrong guesses in a row are free. After that each one takes longer.
@@ -178,16 +179,8 @@ pub fn read_secret(folder: &Path) -> Result<[u8; 64], ZonkError> {
     let failed = |detail: String| ZonkError::StorageFailed { detail };
     let mut secret = [0; 64];
     getrandom::fill(&mut secret).map_err(|error| failed(error.to_string()))?;
-    write_private(&file, &secret).map_err(|error| failed(error.to_string()))?;
+    write_whole(&file, &secret, Readers::Owner).map_err(|error| failed(error.to_string()))?;
     Ok(secret)
-}
-
-/// Writes a file that only Zonk's own user can read.
-pub fn write_private(file: &Path, secret: &[u8]) -> std::io::Result<()> {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
-    let mut options = fs::OpenOptions::new();
-    let options = options.write(true).create(true).truncate(true).mode(0o600);
-    options.open(file)?.write_all(secret)
 }
 
 #[cfg(test)]
@@ -298,5 +291,17 @@ mod tests {
         assert_eq!(about.permissions().mode() & 0o777, 0o600);
         assert_ne!(secret, [0; 64]);
         assert!(read_secret(&folder.path().join("none")).is_err());
+    }
+
+    #[test]
+    fn a_secret_of_the_wrong_size_is_made_again_for_zonk_only() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("secret");
+        fs::write(&file, "short").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        let secret = read_secret(folder.path()).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), secret);
+        let about = fs::metadata(&file).unwrap();
+        assert_eq!(about.permissions().mode() & 0o777, 0o600);
     }
 }

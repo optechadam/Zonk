@@ -10,7 +10,7 @@ use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
 
 use crate::{
-    files::{failed, names_in, read, write_whole},
+    files::{failed, names_in, read, write_text},
     stamp::Stamp,
 };
 
@@ -131,7 +131,7 @@ impl Checkpoints {
         let text = serde_json::to_string(saved).map_err(|error| ZonkError::StorageFailed {
             detail: error.to_string(),
         })?;
-        write_whole(&self.file(number), &text)
+        write_text(&self.file(number), &text)
     }
 
     fn clear_old(&self, keep: Option<u64>) -> Result<(), ZonkError> {

@@ -228,7 +228,7 @@ A copy identical to the last one is skipped. The newest 20 automatic checkpoints
 
 **Deleting** moves a project to a trash that keeps the last 20. It counts projects rather than days because the Pi's clock can be wrong.
 
-**Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them.
+**Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them. The copy of the teacher's settings and the login secret are written the same way.
 
 **Low space.** The oldest automatic checkpoints go first. Saving the current blocks always takes priority.
 

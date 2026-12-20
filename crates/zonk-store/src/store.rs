@@ -12,7 +12,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
-    files::{failed, names_in, read, sync_folder, write_whole},
+    files::{failed, names_in, read, sync_folder, write_text},
     log::{Entry, Log},
     project::{FORMAT, Project, Summary, read_name, read_workspace},
     stamp::Stamp,
@@ -440,7 +440,7 @@ impl Store {
         })?;
         let file = self.folder_of(&project.id).join(PROJECT_FILE);
         loop {
-            match write_whole(&file, &text) {
+            match write_text(&file, &text) {
                 Err(ZonkError::StorageFull { .. }) if self.make_room(known)? => {}
                 done => {
                     done?;
