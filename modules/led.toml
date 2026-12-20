@@ -2,7 +2,6 @@ schema = 1
 id = "led"
 name = "LED"
 sockets = "digital"
-default_socket = "D24"
 icon = "led"
 works_at = ["3.3V", "5V"]
 tested = false
@@ -15,6 +14,12 @@ id = "set_led"
 category = "lights"
 text = "turn LED {socket} {on_off}"
 use = "light.set"
+
+[[blocks]]
+id = "is_on"
+category = "lights"
+text = "LED {socket} on?"
+use = "light.is_on"
 
 [[blocks]]
 id = "flash_morse"

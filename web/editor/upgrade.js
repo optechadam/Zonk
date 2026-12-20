@@ -1,6 +1,8 @@
 // Projects saved before Zonk had types still open. Before Blockly sees one, its variables become
 // numbers, and a block that doesn't fit its space any more is moved out beside it with a note.
-// Nothing else changes.
+// A "goes above" or "goes below" block, from before they became one block with a choice, becomes
+// that block, and so does "repeat until", from before it could be "repeat while". Nothing else
+// changes. The engine on the Pi upgrades those blocks the same way.
 
 import { everyBlock } from "./opening.js";
 
@@ -10,6 +12,13 @@ const SHADOWS = {
   String: { type: "zonk_text", fields: { TEXT: "" } },
   Boolean: { type: "zonk_boolean", fields: { BOOL: "true" } },
 };
+/** The ends of the types of blocks Zonk once had, and the choice of the block that took their place. */
+const OLDER_LEVEL_EVENTS = [[":when_above", "above"], [":when_below", "below"]];
+const LEVEL_EVENT = ":when_level";
+/** "repeat until" before it had a choice, and the block with "while" or "until" that took its place. */
+const OLDER_REPEAT_UNTIL = "zonk_repeat_until";
+const REPEAT_WHILE_UNTIL = "zonk_repeat_while_until";
+
 /** Only = and ≠ take booleans. The others put two values in order. */
 const inOrder = (op) => op !== "equal" && op !== "not_equal";
 
@@ -45,6 +54,22 @@ export function upgrade(saved, definitions) {
     const check = slot?.check ?? null;
     return check === null ? null : [check].flat();
   };
+
+  everyBlock(project, (block) => {
+    if (known.has(block.type)) return;
+    if (block.type === OLDER_REPEAT_UNTIL && known.has(REPEAT_WHILE_UNTIL)) {
+      block.type = REPEAT_WHILE_UNTIL;
+      block.fields = { ...block.fields, MODE: "until" };
+      return;
+    }
+    for (const [ending, compare] of OLDER_LEVEL_EVENTS) {
+      if (!block.type?.endsWith(ending)) continue;
+      const newer = block.type.slice(0, -ending.length) + LEVEL_EVENT;
+      if (!known.get(newer)?.args0?.some((arg) => arg.name === "COMPARE")) continue;
+      block.type = newer;
+      block.fields = { ...block.fields, COMPARE: compare };
+    }
+  });
 
   const misfits = [];
   const shadowsToMatch = [];

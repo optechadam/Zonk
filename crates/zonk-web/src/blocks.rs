@@ -37,8 +37,6 @@ enum Shape {
     Event,
     /// Goes in a stack.
     Step,
-    /// Goes at the end of a stack.
-    Last,
     /// Gives a value of this type.
     Gives(Kind),
 }
@@ -232,7 +230,19 @@ fn events() -> Vec<Offer> {
 
 fn control() -> Vec<Offer> {
     let step = |kind, words, slots, tip| offer(kind, "control", Shape::Step, words, slots, tip);
-    vec![
+    let repeat_while_until = step(
+        "zonk_repeat_while_until",
+        "repeat %1 %2 %3 %4",
+        vec![
+            choices("MODE", &[("while", "while"), ("until", "until")]),
+            boolean("CONDITION"),
+            new_line(),
+            inside("DO"),
+        ],
+        "Runs the blocks inside again and again, while this is true or until it is. \
+         It checks before each time.",
+    );
+    let mut offers = vec![
         with_numbers(
             step(
                 "zonk_wait",
@@ -251,13 +261,12 @@ fn control() -> Vec<Offer> {
             ),
             &[("TIMES", 10.0)],
         ),
-        offer(
+        step(
             "zonk_forever",
-            "control",
-            Shape::Last,
             "forever %1 %2",
             vec![new_line(), inside("DO")],
-            "Runs the blocks inside again and again until the project stops.",
+            "Runs the blocks inside again and again, until the project stops or a \
+             \"stop this loop\" inside it.",
         ),
         step(
             "zonk_if",
@@ -283,26 +292,28 @@ fn control() -> Vec<Offer> {
             vec![boolean("CONDITION")],
             "Waits until this is true.",
         ),
-        step(
-            "zonk_repeat_until",
-            "repeat until %1 %2 %3",
-            vec![boolean("CONDITION"), new_line(), inside("DO")],
-            "Runs the blocks inside again and again until this is true.",
-        ),
-        step(
-            "zonk_stop",
-            "stop %1",
-            vec![choices(
-                "WHAT",
-                &[
-                    ("this stack", "this"),
-                    ("other stacks", "others"),
-                    ("everything", "all"),
-                ],
-            )],
-            "Stops this stack, the other stacks, or the whole project.",
-        ),
-    ]
+    ];
+    offers.extend(one_for_each(
+        &repeat_while_until,
+        "MODE",
+        &["while", "until"],
+    ));
+    offers.push(step(
+        "zonk_stop",
+        "stop %1",
+        vec![choices(
+            "WHAT",
+            &[
+                ("this stack", "this"),
+                ("this loop", "loop"),
+                ("other stacks", "others"),
+                ("everything", "all"),
+            ],
+        )],
+        "Stops this stack, the loop it is in, the other stacks, or the whole project. \
+         This loop means the closest loop around it.",
+    ));
+    offers
 }
 
 fn math() -> Vec<Offer> {
@@ -627,11 +638,13 @@ fn variables() -> Vec<Offer> {
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
     let shape = match block.action {
-        Action::TurnedOn | Action::CloserThan | Action::Above | Action::Below => Shape::Event,
+        Action::TurnedOn | Action::CloserThan | Action::Passes => Shape::Event,
         Action::IsOn => Shape::Gives(Kind::Boolean),
-        Action::Distance | Action::Level | Action::Temperature | Action::Humidity => {
-            Shape::Gives(Kind::Number)
-        }
+        Action::Distance
+        | Action::Level
+        | Action::Temperature
+        | Action::Humidity
+        | Action::ServoAngle => Shape::Gives(Kind::Number),
         Action::Set
         | Action::FlashMorse
         | Action::PlayNote
@@ -641,7 +654,8 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         | Action::PlayMorse
         | Action::Show
         | Action::ClearScreen
-        | Action::ScreenColor => Shape::Step,
+        | Action::ScreenColor
+        | Action::TurnServo => Shape::Step,
     };
     let mut words = String::new();
     let mut slots = Vec::new();
@@ -684,11 +698,17 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 numbers.push(("HZ", 440.0));
                 number("HZ")
             }
+            // The middle, so the first try shows which way is which.
+            "degrees" => {
+                numbers.push(("DEGREES", 90.0));
+                number("DEGREES")
+            }
             "text" => {
                 strings.push(("TEXT", "hello"));
                 any("TEXT")
             }
             "line" => choices("LINE", &[("1", "1"), ("2", "2")]),
+            "compare" => choices("COMPARE", &[(">", "above"), ("<", "below")]),
             // A blue, so the first try shows that the numbers mix.
             "red" => {
                 numbers.push(("RED", 0.0));
@@ -749,7 +769,6 @@ fn offer(
             ("previousStatement", Json::Null),
             ("nextStatement", Json::Null),
         ],
-        Shape::Last => &[("previousStatement", Json::Null)],
         Shape::Gives(_) => &[],
     };
     for (end, joins) in ends {
@@ -1006,8 +1025,10 @@ mod tests {
                 format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{drawer}")
             );
         }
-        // The relay is the only part in Motion so far.
-        modules.modules.retain(|module| module.id != "relay");
+        // The relay and the servo are the only parts in Motion so far.
+        modules
+            .modules
+            .retain(|module| module.id != "relay" && module.id != "servo");
         let without = names(&editor_blocks(&modules, &sockets()));
         let expected: Vec<&str> = all.into_iter().filter(|name| *name != "Motion").collect();
         assert_eq!(without, expected);
@@ -1086,7 +1107,8 @@ mod tests {
             ("zonk_wait", vec![slot("SECONDS", &n)]),
             ("zonk_repeat", vec![slot("TIMES", &n)]),
             ("zonk_if", vec![slot("CONDITION", &b)]),
-            ("zonk_repeat_until", vec![slot("CONDITION", &b)]),
+            ("zonk_repeat_while_until", vec![slot("CONDITION", &b)]),
+            ("zonk_forever", vec![]),
             ("variables_set", vec![slot("VALUE", &Json::Null)]),
             ("math_change", vec![slot("DELTA", &n)]),
             ("zonk_log", vec![slot("TEXT", &Json::Null)]),
@@ -1096,6 +1118,10 @@ mod tests {
         ] {
             let found = definition(&blocks, kind);
             assert!(found.get("output").is_none(), "{kind}");
+            assert!(
+                found.get("nextStatement").is_some(),
+                "{kind} has a place below"
+            );
             assert_eq!(slots(found), takes, "{kind}");
         }
     }
@@ -1209,7 +1235,7 @@ mod tests {
     }
 
     #[test]
-    fn a_module_block_starts_on_its_own_socket_and_keeps_its_words() {
+    fn a_module_block_starts_on_the_first_socket_of_its_kind_and_keeps_its_words() {
         let (_, blocks) = everything();
         let all = dragged_out(&blocks);
         let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
@@ -1217,12 +1243,16 @@ mod tests {
         assert_eq!(definition["message0"], "play note %1 for %2 seconds on %3");
         assert_eq!(note["fields"]["SOCKET"], "D5");
         assert_eq!(note["fields"]["NOTE"], "C4");
-        assert_eq!(find("mod:distance:distance").0["fields"]["SOCKET"], "D22");
+        assert_eq!(find("mod:distance:distance").0["fields"]["SOCKET"], "D5");
+        assert_eq!(find("mod:light_sensor:level").0["fields"]["SOCKET"], "A0");
+        let (angle, angle_definition) = find("mod:servo:angle");
+        assert_eq!(angle_definition["message0"], "servo %1 angle");
+        assert_eq!(angle_definition["output"], "Number");
+        assert_eq!(angle["fields"]["SOCKET"], "PWM");
         let extra = r#"schema = 1
             id = "lamp"
             name = "lamp"
             sockets = "digital"
-            default_socket = "D5"
             works_at = ["3.3V"]
             [signals]
             light = { type = "digital_out", pin = 1 }
@@ -1327,11 +1357,16 @@ mod tests {
             options,
             &json!([["A0", "A0"], ["A2", "A2"], ["A4", "A4"], ["A6", "A6"]])
         );
-        let (_, above) = find("mod:light_sensor:when_above");
-        assert_eq!(above["message0"], "when light level %1 goes above %2");
-        assert_eq!(above["style"], "hat_blocks");
-        assert_eq!(above["args0"][1]["max"], 100);
-        assert_eq!(above["args0"][1]["value"], 50);
+        let (level_event, passes) = find("mod:light_sensor:when_level");
+        assert_eq!(passes["message0"], "when light level %1 %2 %3");
+        assert_eq!(passes["style"], "hat_blocks");
+        assert_eq!(
+            passes["args0"][1]["options"],
+            json!([[">", "above"], ["<", "below"]])
+        );
+        assert_eq!(passes["args0"][2]["max"], 100);
+        assert_eq!(passes["args0"][2]["value"], 50);
+        assert_eq!(level_event["fields"]["SOCKET"], "A0");
         let (_, closer) = find("mod:distance:when_closer");
         assert_eq!(
             closer["args0"][1]["max"], 350,

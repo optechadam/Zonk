@@ -139,6 +139,10 @@ impl Output for Light {
     fn set(&mut self, on: bool) -> Result<(), ZonkError> {
         self.0.turn(on)
     }
+
+    fn is_on(&mut self) -> Result<bool, ZonkError> {
+        self.0.reads_on()
+    }
 }
 
 impl Drop for Light {

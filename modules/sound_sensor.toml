@@ -2,7 +2,6 @@ schema = 1
 id = "sound_sensor"
 name = "sound sensor"
 sockets = "analog"
-default_socket = "A4"
 icon = "sound"
 works_at = ["3.3V", "5V"]
 tested = false
@@ -12,10 +11,10 @@ tested = false
 sound = { type = "analog", pin = 1 }
 
 [[blocks]]
-id = "when_above"
+id = "when_level"
 category = "events"
-text = "when sound level {socket} goes above {limit}"
-use = "sound.above"
+text = "when sound level {socket} {compare} {limit}"
+use = "sound.passes"
 
 [[blocks]]
 id = "level"

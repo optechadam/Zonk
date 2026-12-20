@@ -772,12 +772,9 @@ mod tests {
     }
 
     fn when_light(above: bool, limit: f64, blocks: &[String]) -> String {
-        let kind = if above { "when_above" } else { "when_below" };
-        let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
-        with_next(
-            &block(&format!("mod:light:{kind}"), kind, &fields, ""),
-            blocks,
-        )
+        let compare = if above { "above" } else { "below" };
+        let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
+        with_next(&block("mod:light:when_level", compare, &fields, ""), blocks)
     }
 
     fn show(line: u8, value: &str) -> String {
@@ -797,6 +794,15 @@ mod tests {
             number("BLUE", blue)
         );
         block("mod:screen:color", "color", r#""SOCKET":"I2C""#, &inputs)
+    }
+
+    fn turn_servo(degrees: &str) -> String {
+        block(
+            "mod:servo:turn",
+            "servo",
+            r#""SOCKET":"PWM""#,
+            &slot("DEGREES", degrees),
+        )
     }
 
     fn light_level() -> String {
@@ -1636,6 +1642,71 @@ mod tests {
     }
 
     #[test]
+    fn a_servo_turns_from_0_to_180_degrees_and_keeps_the_project_running() {
+        let angle = |degrees: f64| block("zonk_number", "n", &format!(r#""NUM":{degrees}"#), "");
+        let mut bench = Bench::new(&[when_started(&[
+            turn_servo(&angle(90.0)),
+            turn_servo(&angle(-30.0)),
+            turn_servo(&angle(400.0)),
+            turn_servo(&angle(12.5)),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.devices.told,
+            [
+                "0 PWM 90.0 degrees",
+                "0 PWM 0.0 degrees",
+                "0 PWM 180.0 degrees",
+                "0 PWM 12.5 degrees"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_servos_angle_is_the_one_it_was_last_told_and_unknown_before_that() {
+        let angle = block("mod:servo:angle", "where", r#""SOCKET":"PWM""#, "");
+        let number = |degrees: f64| block("zonk_number", "n", &format!(r#""NUM":{degrees}"#), "");
+        let mut bench = Bench::new(&[when_started(&[
+            turn_servo(&number(30.0)),
+            log_value(&angle),
+            turn_servo(&number(500.0)),
+            log_value(&angle),
+            turn_servo(&number(12.34)),
+            log_value(&angle),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(bench.lines(), ["30", "180", "12.3"]);
+
+        let mut early = Bench::new(&[when_started(&[log_value(&angle), log("never")])]);
+        assert_eq!(early.until(100), Next::Finished);
+        assert_eq!(early.problems(), ["0 where servo_angle_unknown"]);
+        assert_eq!(early.lines(), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_servo_angle_past_an_end_says_where_it_went_once_for_each_block() {
+        let number = |degrees: f64| block("zonk_number", "n", &format!(r#""NUM":{degrees}"#), "");
+        let mut bench = Bench::new(&[when_started(&[
+            turn_servo(&number(90.0)),
+            turn_servo(&number(180.0)),
+            turn_servo(&number(0.0)),
+            repeat(3.0, &[turn_servo(&number(270.0))]),
+            turn_servo(&number(-45.5)),
+            turn_servo(&number(-45.5)),
+        ])]);
+        assert!(matches!(bench.until(100), Next::KeepingOn));
+        assert_eq!(
+            bench.printed(),
+            [
+                "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270.",
+                "The servo turns from 0 to 180 degrees, so it went to 0 instead of -45.5.",
+                "The servo turns from 0 to 180 degrees, so it went to 0 instead of -45.5.",
+            ]
+        );
+        assert!(bench.problems().is_empty());
+    }
+
+    #[test]
     fn going_above_happens_once_until_the_level_drops_back() {
         let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
         let mut now = 0;
@@ -1810,6 +1881,43 @@ mod tests {
         );
         let until = block("zonk_repeat_until", "u", "", &inputs);
         assert_eq!(written(&[until, log_value(&variable("n"))]), ["3"]);
+    }
+
+    #[test]
+    fn repeat_while_goes_on_while_it_is_true_and_checks_first() {
+        let below = |limit: f64| {
+            let inputs = format!("{},{}", slot("A", &variable("n")), number("B", limit));
+            block("zonk_compare", "c", r#""OP":"less""#, &inputs)
+        };
+        let repeat = |limit: f64| {
+            let inputs = format!(
+                "{},{}",
+                slot("CONDITION", &below(limit)),
+                slot("DO", &with_next(&change("n", 1.0), &[log("pass")])),
+            );
+            block("zonk_repeat_while_until", "w", r#""MODE":"while""#, &inputs)
+        };
+        assert_eq!(
+            written(&[repeat(3.0), log_value(&variable("n"))]),
+            ["pass", "pass", "pass", "3"]
+        );
+        // False from the start, it never runs what is inside.
+        assert_eq!(written(&[repeat(0.0), log_value(&variable("n"))]), ["0"]);
+    }
+
+    #[test]
+    fn stop_this_loop_leaves_only_the_closest_loop() {
+        let stop = block("zonk_stop", "stop", r#""WHAT":"loop""#, "");
+        // The inner repeat ends at once each time; the outer one still counts its own passes.
+        let inner = repeat(5.0, &[log("in"), stop.clone(), log("never")]);
+        let outer = repeat(2.0, &[inner, log("out")]);
+        assert_eq!(
+            written(&[outer, log("done")]),
+            ["in", "out", "in", "out", "done"]
+        );
+        // A forever ends, and the blocks under it run.
+        let forever = around("zonk_forever", &[change("n", 1.0), stop]);
+        assert_eq!(written(&[forever, log_value(&variable("n"))]), ["1"]);
     }
 
     #[test]

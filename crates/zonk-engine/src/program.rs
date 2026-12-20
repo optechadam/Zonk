@@ -128,6 +128,10 @@ pub(crate) enum Does {
     ClearScreen(DeviceId),
     /// Takes three numbers, red, green and blue, and sets a screen's backlight to them.
     ScreenColor(DeviceId),
+    /// Takes an angle and turns a servo to it.
+    TurnServo(DeviceId),
+    /// Leaves the angle a servo was last told.
+    ServoAngle(DeviceId),
     /// Takes two values and leaves the answer.
     Math(Math),
     /// Takes a value and leaves the nearest whole number.
@@ -199,6 +203,11 @@ pub(crate) enum Does {
     Repeat(usize),
     /// Counts one pass, and goes back to this step if there are more.
     RepeatAgain(usize),
+    /// Leaves a loop for the step after it, and forgets the count if the loop is a repeat.
+    LeaveLoop {
+        to: usize,
+        repeat: bool,
+    },
     Broadcast {
         message: usize,
         wait: bool,

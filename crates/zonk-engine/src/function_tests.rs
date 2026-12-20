@@ -668,6 +668,55 @@ fn a_function_that_gives_something_back_must_always_return() {
         Ok(())
     );
     assert_eq!(check(&[stop("all")]), Ok(()));
+    // A forever that "stop this loop" can leave reaches what is under it.
+    let leave = around("zonk_if", "if2", &slot("CONDITION", &yes), &[stop("loop")]);
+    assert_eq!(
+        check(&[around("zonk_forever", "f", "", &[leave])]),
+        at_define
+    );
+    assert_eq!(
+        check(&[
+            around("zonk_forever", "f", "", &[stop("loop")]),
+            give_back("r", &num(1.0))
+        ]),
+        Ok(())
+    );
+    // One in a loop inside the forever leaves only that loop.
+    let inner = repeat("rep", 2.0, &[stop("loop")]);
+    assert_eq!(
+        check(&[around("zonk_forever", "f", "", &[inner, wait("w", 1.0)])]),
+        Ok(())
+    );
+}
+
+#[test]
+fn stop_this_loop_doesnt_reach_out_of_a_function() {
+    // The loop is around the block that uses the function, not around the function's blocks.
+    assert_eq!(
+        problem(
+            &[blink()],
+            &[
+                when_started(&[repeat("rep", 2.0, &[run("c", "blink", &[])])]),
+                define("blink", &[stop("loop")]),
+            ]
+        ),
+        (ZonkError::StopLoopOutside, Some("stop".to_owned()))
+    );
+    // A loop inside the function is fine, and it goes on to the function's next block.
+    let lines = logged(
+        &[blink()],
+        &[
+            when_started(&[run("c", "blink", &[]), log("after", &num(2.0))]),
+            define(
+                "blink",
+                &[
+                    around("zonk_forever", "f", "", &[stop("loop")]),
+                    log("in", &num(1.0)),
+                ],
+            ),
+        ],
+    );
+    assert_eq!(lines, ["1", "2"]);
 }
 
 #[test]

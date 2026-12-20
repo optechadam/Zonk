@@ -2,7 +2,6 @@ schema = 1
 id = "led_button"
 name = "LED button"
 sockets = "digital"
-default_socket = "D16"
 icon = "button"
 works_at = ["3.3V", "5V"]
 tested = true
@@ -28,6 +27,12 @@ id = "set_light"
 category = "lights"
 text = "turn button light {socket} {on_off}"
 use = "light.set"
+
+[[blocks]]
+id = "light_on"
+category = "lights"
+text = "button light {socket} on?"
+use = "light.is_on"
 
 [[blocks]]
 id = "flash_morse"

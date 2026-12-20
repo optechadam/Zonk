@@ -1,0 +1,18 @@
+schema = 1
+id = "digital_reader"
+name = "digital reader"
+sockets = "digital"
+icon = "digital"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# Reads whether a digital socket's first pin is on, whatever is plugged in, for a part Zonk has no
+# blocks for. Pulled down, so it reads off when nothing is plugged in.
+[signals]
+pin = { type = "digital_in", pin = 1, pull = "down" }
+
+[[blocks]]
+id = "read"
+category = "sensors"
+text = "read digital {socket}"
+use = "pin.is_on"

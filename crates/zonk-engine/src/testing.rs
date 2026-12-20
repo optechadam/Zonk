@@ -40,7 +40,7 @@ pub fn project(stacks: &[String]) -> String {
 }
 
 /// The first three modules, a light sensor in the analog sockets, a temperature and humidity
-/// sensor and a screen on I2C.
+/// sensor, a screen on I2C and a servo.
 pub fn catalog() -> Catalog {
     let blocks = [
         (
@@ -104,12 +104,7 @@ pub fn catalog() -> Catalog {
             (format!("mod:{module}:{id}"), block)
         })
         .chain(
-            [
-                ("level", Action::Level),
-                ("when_above", Action::Above),
-                ("when_below", Action::Below),
-            ]
-            .map(|(id, action)| {
+            [("level", Action::Level), ("when_level", Action::Passes)].map(|(id, action)| {
                 let block = ModuleBlock {
                     module: "light".into(),
                     name: "light sensor".into(),
@@ -153,6 +148,18 @@ pub fn catalog() -> Catalog {
                 (format!("mod:screen:{id}"), block)
             }),
         )
+        .chain(
+            [("turn", Action::TurnServo), ("angle", Action::ServoAngle)].map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "servo".into(),
+                    name: "servo".into(),
+                    signal: "arm".into(),
+                    action,
+                    sockets: vec!["PWM".into()],
+                };
+                (format!("mod:servo:{id}"), block)
+            }),
+        )
         .collect()
 }
 
@@ -193,6 +200,8 @@ impl Devices for Pretend {
             Act::Show { line, text } => format!("line {line} {text}"),
             Act::ScreenColor(red, green, blue) => format!("color {red} {green} {blue}"),
             Act::ClearScreen => "clear".into(),
+            Act::Angle(degrees) => format!("{degrees:.1} degrees"),
+            Act::Relax => "relaxed".into(),
         };
         self.told
             .push(format!("{} {socket} {what}", self.now.as_millis()));

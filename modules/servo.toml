@@ -1,0 +1,25 @@
+schema = 1
+id = "servo"
+name = "servo"
+sockets = "pwm"
+icon = "servo"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# Turns its arm from 0 to 180 degrees and holds it there. It needs the Pi's PWM, which Zonk turns on
+# when it is installed and which works after the Pi restarts. The Grove servo is made for 4.8 to 6 V,
+# and still turns at the 3.3 V the sockets give, with less strength.
+[signals]
+arm = { type = "servo", pin = 1 }
+
+[[blocks]]
+id = "turn"
+category = "motion"
+text = "turn servo {socket} to {degrees} degrees"
+use = "arm.turn"
+
+[[blocks]]
+id = "angle"
+category = "motion"
+text = "servo {socket} angle"
+use = "arm.angle"

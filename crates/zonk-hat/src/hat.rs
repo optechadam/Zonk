@@ -3,7 +3,8 @@
 use std::sync::{Arc, Mutex};
 
 use zonk_board::{
-    Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Sockets, Tone, Wire,
+    Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets, Tone,
+    Wire,
 };
 use zonk_errors::ZonkError;
 
@@ -12,11 +13,12 @@ use crate::{
     buzzer::Buzzer,
     dht::{Dht, Measuring, Pace},
     gpio::{Button, Gpio, Light, Setup},
-    hardware::Header,
+    hardware::{Header, SysfsPwm},
     lcd::Lcds,
     levels::Levels,
     ranger::Ranger,
     rangers::Rangers,
+    servo::Servos,
     socket::Socket,
 };
 
@@ -27,21 +29,27 @@ pub struct Hat {
     rangers: Rangers,
     levels: Levels,
     screens: Lcds,
+    servos: Servos,
 }
 
 impl Hat {
     /// Finds the sockets. `GpioUnavailable` if this isn't a Pi or access is denied.
     pub fn open() -> Result<Self, ZonkError> {
-        Ok(Self::with(Gpio::new(Header::open()?), Bus::default()))
+        Ok(Self::with(
+            Gpio::new(Header::open()?),
+            Bus::default(),
+            Servos::new(SysfsPwm),
+        ))
     }
 
-    fn with(gpio: Gpio, bus: Bus) -> Self {
+    fn with(gpio: Gpio, bus: Bus, servos: Servos) -> Self {
         let bus = Arc::new(Mutex::new(bus));
         Self {
             gpio,
             rangers: Rangers::default(),
             levels: Levels::new(Arc::clone(&bus)),
             screens: Lcds::new(bus),
+            servos,
         }
     }
 
@@ -49,10 +57,16 @@ impl Hat {
     #[must_use]
     pub fn all_sockets() -> Sockets {
         Sockets {
-            digital: Socket::ALL.iter().map(ToString::to_string).collect(),
+            // The PWM socket's first pin belongs to the Pi's PWM, which Zonk turns on for servos.
+            digital: Socket::ALL
+                .iter()
+                .filter(|&&socket| socket != Socket::Pwm)
+                .map(ToString::to_string)
+                .collect(),
             analog: AnalogSocket::ALL.iter().map(ToString::to_string).collect(),
             // The three I2C sockets are one bus, so modules on it are told apart by address.
             i2c: vec!["I2C".into()],
+            pwm: vec![Socket::Pwm.to_string()],
         }
     }
 
@@ -123,6 +137,10 @@ impl Board for Hat {
             Pace::DHT11,
         )?))
     }
+
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, ZonkError> {
+        Ok(Box::new(self.servos.add(place)?))
+    }
 }
 
 #[cfg(test)]
@@ -130,27 +148,35 @@ mod tests {
     use super::*;
     use crate::{
         bus::testing::FakeBus,
-        testing::{FakePins, place},
+        testing::{FakePins, FakePwms, place},
     };
 
     #[test]
     fn every_kind_of_part_uses_its_socket_and_gives_it_back() {
         let pins = FakePins::default();
         let chip = FakeBus::default();
-        let hat = Hat::with(Gpio::new(pins.clone()), chip.bus());
+        let pwms = FakePwms::default();
+        let hat = Hat::with(
+            Gpio::new(pins.clone()),
+            chip.bus(),
+            Servos::new(pwms.clone()),
+        );
         assert_eq!(
             hat.sockets().digital,
-            ["D5", "D16", "D18", "D22", "D24", "D26", "PWM"]
+            ["D5", "D16", "D18", "D22", "D24", "D26"]
         );
         assert_eq!(hat.sockets().analog, ["A0", "A2", "A4", "A6"]);
         assert_eq!(hat.sockets().i2c, ["I2C"]);
+        assert_eq!(hat.sockets().pwm, ["PWM"]);
         let first = |socket| place(socket, Wire::First);
         for _ in 0..2 {
             let mut light = hat.output(&first("D16")).unwrap();
             let button = hat
                 .input(&place("D16", Wire::Second), Pull::Up, true)
                 .unwrap();
-            let mut buzzer = hat.tone(&first("PWM")).unwrap();
+            let mut buzzer = hat.tone(&first("D5")).unwrap();
+            let mut servo = hat.servo(&first("PWM")).unwrap();
+            assert!(hat.servo(&first("PWM")).is_err());
             let ranger = hat.distance(&first("D22")).unwrap();
             assert!(hat.ranger("D22").is_err());
             let light_sensor = hat.analog(&first("A0")).unwrap();
@@ -160,10 +186,24 @@ mod tests {
             assert!(hat.analog(&first("D5")).is_err(), "not an analog socket");
             let air = hat.climate(&first("D18")).unwrap();
             assert!(hat.dht("D18").is_err());
+            assert_eq!(light.is_on(), Ok(false));
             light.set(true).unwrap();
+            assert_eq!(light.is_on(), Ok(true), "read back from the pin");
+            assert!(pins.level(16));
             buzzer.start(440.0).unwrap();
-            drop((light, button, buzzer, ranger, light_sensor, screen, air));
-            assert!(!pins.level(16) && !pins.level(12));
+            servo.turn(90.0).unwrap();
+            drop((
+                light,
+                button,
+                buzzer,
+                ranger,
+                light_sensor,
+                screen,
+                air,
+                servo,
+            ));
+            assert!(!pins.level(16) && !pins.level(5));
+            assert_eq!(pwms.log().last().map(String::as_str), Some("closed"));
         }
         assert!(hat.ranger("D22").is_ok());
         assert!(hat.dht("D18").is_ok());

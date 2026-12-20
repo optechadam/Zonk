@@ -13,7 +13,15 @@ use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 use crate::say;
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
-                     analog A0, air D5, screen, color screen or bus";
+                     analog A0, air D5, servo PWM, screen, color screen or bus";
+/// Where `zonk test servo` sends the arm, and what to see.
+const SWEEP: [(f64, &str); 5] = [
+    (90.0, "the middle"),
+    (0.0, "one end"),
+    (180.0, "the other end"),
+    (45.0, "a quarter of the way round"),
+    (90.0, "the middle again"),
+];
 const BETWEEN_PINGS: Duration = Duration::from_millis(60);
 const NOTE_GAP: Duration = Duration::from_millis(25);
 const PINGS: u32 = 100;
@@ -46,6 +54,7 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["distance", socket] => distance(socket),
         ["analog", socket] => analog(socket),
         ["air", socket] => air(socket),
+        ["servo", socket] => servo(socket),
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
@@ -104,6 +113,20 @@ fn button(socket: &str) -> Result<(), ZonkError> {
         }
     }
     say(&format!("Done. I counted {presses} presses."))
+}
+
+fn servo(socket: &str) -> Result<(), ZonkError> {
+    let mut servo = Hat::open()?.servo(&place(socket, Wire::First))?;
+    say(&format!(
+        "The servo on {socket} turns to 5 places, 2 seconds each."
+    ))?;
+    for (degrees, where_to) in SWEEP {
+        say(&format!("  {degrees:.0} degrees: {where_to}"))?;
+        servo.turn(degrees)?;
+        thread::sleep(Duration::from_secs(2));
+    }
+    servo.relax()?;
+    say("Done. The arm should turn by hand now.")
 }
 
 fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {

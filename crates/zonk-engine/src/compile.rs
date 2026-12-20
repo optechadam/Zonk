@@ -69,16 +69,18 @@ pub enum Action {
     Temperature,
     /// Gives the humidity.
     Humidity,
-    /// Starts a stack when a level goes above a number.
-    Above,
-    /// Starts a stack when a level goes below a number.
-    Below,
+    /// Starts a stack when a level goes above or below a number, as the block's choice says.
+    Passes,
     /// Shows text on a screen's line.
     Show,
     /// Clears a screen.
     ClearScreen,
     /// Sets a screen's backlight color.
     ScreenColor,
+    /// Turns a servo to an angle.
+    TurnServo,
+    /// Gives the angle a servo was last told.
+    ServoAngle,
 }
 
 /// The module blocks that are available, by block type.
@@ -87,8 +89,52 @@ pub type Catalog = BTreeMap<String, ModuleBlock>;
 impl Program {
     /// Reads a saved project and gets it ready to run.
     pub fn read(text: &str, catalog: &Catalog) -> Result<Self, Problem> {
-        let project = Project::read(text)?;
+        let mut project = Project::read(text)?;
+        upgrade_older_blocks(&mut project, catalog);
         with_room(|| Compiler::new(&project, catalog).compile())?
+    }
+}
+
+/// The ends of the types of blocks that Zonk once had, and the choice their newer block makes.
+const OLDER_LEVEL_EVENTS: [(&str, &str); 2] = [(":when_above", "above"), (":when_below", "below")];
+/// The end of the type of the block that took their place.
+const LEVEL_EVENT: &str = ":when_level";
+/// "repeat while" or "repeat until", with a choice.
+const REPEAT_WHILE_UNTIL: &str = "zonk_repeat_while_until";
+/// The block "repeat until" was before it had a choice.
+const OLDER_REPEAT_UNTIL: &str = "zonk_repeat_until";
+
+/// Projects saved when "goes above" and "goes below" were two blocks still run: each becomes the
+/// one block with its choice. So does "repeat until", from before it could be "repeat while". The
+/// editor does the same when it opens them.
+fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
+    for block in &mut project.blocks {
+        if block.kind == OLDER_REPEAT_UNTIL {
+            block.kind = REPEAT_WHILE_UNTIL.into();
+            block
+                .fields
+                .insert("MODE".into(), Field::Text("until".into()));
+            continue;
+        }
+        if catalog.contains_key(&block.kind) {
+            continue;
+        }
+        for (ending, compare) in OLDER_LEVEL_EVENTS {
+            let Some(module) = block.kind.strip_suffix(ending) else {
+                continue;
+            };
+            let newer = format!("{module}{LEVEL_EVENT}");
+            if catalog
+                .get(&newer)
+                .is_some_and(|found| found.action == Action::Passes)
+            {
+                block.kind = newer;
+                block
+                    .fields
+                    .insert("COMPARE".into(), Field::Text(compare.into()));
+                break;
+            }
+        }
     }
 }
 
@@ -113,6 +159,9 @@ struct Compiler<'a> {
     used: Vec<(&'a Function, &'a Block)>,
     /// The function whose blocks are being read, and its number.
     current: Option<(usize, &'a Function)>,
+    /// The loops around the block being read, innermost last: whether each is a repeat, and its
+    /// "stop this loop" steps, which go to the step after it.
+    loops: Vec<(bool, Vec<usize>)>,
 }
 
 /// One of a function's inputs, found for a block that uses it.
@@ -137,6 +186,7 @@ impl<'a> Compiler<'a> {
             function_numbers: BTreeMap::new(),
             used: Vec::new(),
             current: None,
+            loops: Vec::new(),
         }
     }
 
@@ -237,7 +287,8 @@ impl<'a> Compiler<'a> {
         while let Some(place) = next {
             let block = self.block(place)?;
             let ends = match block.kind.as_str() {
-                "zonk_return" | "zonk_return_value" | "zonk_forever" => true,
+                "zonk_return" | "zonk_return_value" => true,
+                "zonk_forever" => !self.leaves_loop(block.inputs.get("DO").copied())?,
                 "zonk_stop" => matches!(choice(block, "WHAT"), Ok("this" | "all")),
                 "zonk_if_else" => {
                     self.always_returns(block.inputs.get("DO").copied())?
@@ -246,6 +297,28 @@ impl<'a> Compiler<'a> {
                 _ => false,
             };
             if ends {
+                return Ok(true);
+            }
+            next = block.next;
+        }
+        Ok(false)
+    }
+
+    /// Whether a loop's blocks can stop it with "stop this loop". One inside a loop inside it
+    /// stops only that loop.
+    fn leaves_loop(&self, first: Option<usize>) -> Outcome<bool> {
+        let mut next = first;
+        while let Some(place) = next {
+            let block = self.block(place)?;
+            let leaves = match block.kind.as_str() {
+                "zonk_stop" => matches!(choice(block, "WHAT"), Ok("loop")),
+                "zonk_if" | "zonk_if_else" => {
+                    self.leaves_loop(block.inputs.get("DO").copied())?
+                        || self.leaves_loop(block.inputs.get("ELSE").copied())?
+                }
+                _ => false,
+            };
+            if leaves {
                 return Ok(true);
             }
             next = block.next;
@@ -355,13 +428,14 @@ impl<'a> Compiler<'a> {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
                     Event::CloserThan(self.device(block, found)?, limit.clamp(0.0, FURTHEST_CM))
                 }
-                Some((found, Action::Above)) => {
+                Some((found, Action::Passes)) => {
                     let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
-                    Event::Above(self.device(block, found)?, limit)
-                }
-                Some((found, Action::Below)) => {
-                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
-                    Event::Below(self.device(block, found)?, limit)
+                    let device = self.device(block, found)?;
+                    match choice(block, "COMPARE")? {
+                        "above" => Event::Above(device, limit),
+                        "below" => Event::Below(device, limit),
+                        other => return Err(unknown_choice(block, other)),
+                    }
                 }
                 _ => return Ok(None),
             },
@@ -402,29 +476,39 @@ impl<'a> Compiler<'a> {
                 self.value(block, "TIMES", Type::Number)?;
                 let start = self.step(block, Does::Repeat(0));
                 let body = self.here();
-                self.inside(block, "DO")?;
+                let leaves = self.loop_body(block, true)?;
                 let again = self.step(block, Does::RepeatAgain(body));
                 self.pause_at(again, block);
                 self.fix(start, Does::Repeat(self.here()));
+                self.leave_to_here(&leaves, true);
                 Ok(())
             }
-            "zonk_repeat_until" => {
+            REPEAT_WHILE_UNTIL => {
+                let until = match choice(block, "MODE")? {
+                    "while" => false,
+                    "until" => true,
+                    other => return Err(unknown_choice(block, other)),
+                };
                 let look = self.here();
                 self.condition(block)?;
-                self.step(block, Does::Not);
+                if until {
+                    self.step(block, Does::Not);
+                }
                 let check = self.step(block, Does::JumpIfFalse(0));
-                self.inside(block, "DO")?;
+                let leaves = self.loop_body(block, false)?;
                 self.step(block, Does::NextPass(look));
                 self.fix(check, Does::JumpIfFalse(self.here()));
+                self.leave_to_here(&leaves, false);
                 Ok(())
             }
             "zonk_forever" => {
                 // A step of its own, so there is a place to pause before what is inside.
                 let body = self.here().saturating_add(1);
                 self.step(block, Does::Jump(body));
-                self.inside(block, "DO")?;
+                let leaves = self.loop_body(block, false)?;
                 let again = self.step(block, Does::NextPass(body));
                 self.pause_at(again, block);
+                self.leave_to_here(&leaves, false);
                 Ok(())
             }
             "zonk_if" => {
@@ -446,6 +530,17 @@ impl<'a> Compiler<'a> {
             }
             "zonk_stop" => {
                 let what = match choice(block, "WHAT")? {
+                    "loop" => {
+                        let repeat = match self.loops.last() {
+                            Some(&(repeat, _)) => repeat,
+                            None => return Err(at(block, ZonkError::StopLoopOutside)),
+                        };
+                        let leave = self.step(block, Does::LeaveLoop { to: 0, repeat });
+                        if let Some((_, leaves)) = self.loops.last_mut() {
+                            leaves.push(leave);
+                        }
+                        return Ok(());
+                    }
                     "this" => Stop::This,
                     "others" => Stop::Others,
                     "all" => Stop::All,
@@ -566,6 +661,9 @@ impl<'a> Compiler<'a> {
                 Does::Show(device, line)
             }
             Action::ClearScreen => Does::ClearScreen(device),
+            Action::TurnServo => {
+                return self.with_number(block, "DEGREES", Does::TurnServo(device));
+            }
             Action::ScreenColor => {
                 use Type::Number;
                 self.takes(
@@ -579,10 +677,10 @@ impl<'a> Compiler<'a> {
             | Action::Distance
             | Action::CloserThan
             | Action::Level
+            | Action::ServoAngle
             | Action::Temperature
             | Action::Humidity
-            | Action::Above
-            | Action::Below => {
+            | Action::Passes => {
                 return Err(unknown_block(block));
             }
         };
@@ -733,6 +831,9 @@ impl<'a> Compiler<'a> {
                     Number,
                 ),
                 Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
+                Some((found, Action::ServoAngle)) => {
+                    (Does::ServoAngle(self.device(block, found)?), Number)
+                }
                 Some((found, Action::Temperature)) => (
                     Does::Temperature(self.device(block, found)?, scale(block)?),
                     Number,
@@ -807,6 +908,26 @@ impl<'a> Compiler<'a> {
 
     fn inside(&mut self, block: &Block, slot: &str) -> Outcome {
         self.stack(block.inputs.get(slot).copied())
+    }
+
+    /// Reads the blocks inside a loop. Returns its "stop this loop" steps, to point past its end.
+    fn loop_body(&mut self, block: &Block, repeat: bool) -> Outcome<Vec<usize>> {
+        self.loops.push((repeat, Vec::new()));
+        let read = self.inside(block, "DO");
+        let leaves = self
+            .loops
+            .pop()
+            .map(|(_, leaves)| leaves)
+            .unwrap_or_default();
+        read.map(|()| leaves)
+    }
+
+    /// Points "stop this loop" steps at the next step, which comes after their loop.
+    fn leave_to_here(&mut self, leaves: &[usize], repeat: bool) {
+        let to = self.here();
+        for &leave in leaves {
+            self.fix(leave, Does::LeaveLoop { to, repeat });
+        }
     }
 
     fn device(&mut self, block: &Block, found: &ModuleBlock) -> Outcome<DeviceId> {
@@ -1092,17 +1213,35 @@ mod tests {
                 Does::End
             ]
         );
+        let until = [
+            no.clone(),
+            Does::Not,
+            Does::JumpIfFalse(6),
+            give(1.0),
+            Does::Log,
+            Does::NextPass(0),
+            Does::End,
+        ];
+        let mode = |mode: &str| format!(r#""MODE":"{mode}""#);
+        let repeat = |mode: &str| block(REPEAT_WHILE_UNTIL, "u", mode, &body);
+        assert_eq!(steps(&[repeat(&mode("until"))]), until);
         assert_eq!(
-            steps(&[block("zonk_repeat_until", "u", "", &body)]),
+            steps(&[repeat(&mode("while"))]),
             [
                 no.clone(),
-                Does::Not,
-                Does::JumpIfFalse(6),
+                Does::JumpIfFalse(5),
                 give(1.0),
                 Does::Log,
                 Does::NextPass(0),
                 Does::End
             ]
+        );
+        // Saved before "repeat while", "repeat until" had no choice. It still runs.
+        assert_eq!(steps(&[block(OLDER_REPEAT_UNTIL, "u", "", &body)]), until);
+        assert_eq!(
+            steps(&[block(OLDER_REPEAT_UNTIL, "u", &mode("while"), &body)]),
+            until,
+            "an older block is always until"
         );
         assert_eq!(
             steps(&[block("zonk_wait_until", "w", "", "")]),
@@ -1114,6 +1253,76 @@ mod tests {
                 Does::End
             ]
         );
+    }
+
+    fn stop_loop(id: &str) -> String {
+        block("zonk_stop", id, r#""WHAT":"loop""#, "")
+    }
+
+    fn inside(blocks: &[String]) -> String {
+        let (first, rest) = blocks.split_first().unwrap();
+        format!(r#""DO":{{"block":{}}}"#, with_next(first, rest))
+    }
+
+    #[test]
+    fn stop_this_loop_goes_past_the_closest_loop() {
+        let times = |inside: &str| format!("{},{inside}", number("TIMES", 3.0));
+        // In a repeat, it forgets the count too.
+        let repeat = block(
+            "zonk_repeat",
+            "r",
+            "",
+            &times(&inside(&[stop_loop("s"), log("l")])),
+        );
+        assert_eq!(
+            steps(&[repeat, log("after")]),
+            [
+                give(3.0),
+                Does::Repeat(6),
+                Does::LeaveLoop {
+                    to: 6,
+                    repeat: true
+                },
+                give(1.0),
+                Does::Log,
+                Does::RepeatAgain(2),
+                give(1.0),
+                Does::Log,
+                Does::End
+            ]
+        );
+        // In an "if" in a forever in a repeat, it leaves the forever, and the repeat goes on.
+        let check = block("zonk_if", "i", "", &inside(&[stop_loop("s")]));
+        let forever = block("zonk_forever", "f", "", &inside(&[check]));
+        let repeat = block("zonk_repeat", "r", "", &times(&inside(&[forever])));
+        assert_eq!(
+            steps(&[repeat]),
+            [
+                give(3.0),
+                Does::Repeat(8),
+                Does::Jump(3),
+                Does::Give(Value::Boolean(false)),
+                Does::JumpIfFalse(6),
+                Does::LeaveLoop {
+                    to: 7,
+                    repeat: false
+                },
+                Does::NextPass(3),
+                Does::RepeatAgain(2),
+                Does::End
+            ]
+        );
+        // Outside a loop, or in an "if" that isn't in one, it can't work.
+        assert_eq!(
+            problem(stop_loop("s")),
+            (ZonkError::StopLoopOutside, "s".into())
+        );
+        let lone = block("zonk_if", "i", "", &inside(&[stop_loop("t")]));
+        assert_eq!(problem(lone), (ZonkError::StopLoopOutside, "t".into()));
+        // After a loop it has left, it is outside again.
+        let forever = block("zonk_forever", "f", "", &inside(&[stop_loop("s")]));
+        let program = read(&[started(&[forever, stop_loop("late")])]);
+        assert_eq!(program.unwrap_err().block.as_deref(), Some("late"));
     }
 
     #[test]
@@ -1167,6 +1376,7 @@ mod tests {
         );
         for (kind, fields) in [
             ("zonk_stop", r#""WHAT":"odd""#),
+            ("zonk_repeat_while_until", r#""MODE":"odd""#),
             (
                 "mod:led_button:set_light",
                 r#""SOCKET":"D16","STATE":"odd""#,
@@ -1239,16 +1449,19 @@ mod tests {
 
     #[test]
     fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
-        for (kind, limit, expected) in [
-            ("when_above", 40.0, Event::Above(0, 40.0)),
-            ("when_above", 150.0, Event::Above(0, 100.0)),
-            ("when_below", -5.0, Event::Below(0, 0.0)),
-            ("when_below", 12.5, Event::Below(0, 12.5)),
+        for (compare, limit, expected) in [
+            ("above", 40.0, Event::Above(0, 40.0)),
+            ("above", 150.0, Event::Above(0, 100.0)),
+            ("below", -5.0, Event::Below(0, 0.0)),
+            ("below", 12.5, Event::Below(0, 12.5)),
         ] {
-            let fields = format!(r#""SOCKET":"A0","LIMIT":{limit}"#);
-            let program = read(&[block(&format!("mod:light:{kind}"), "l", &fields, "")]).unwrap();
-            assert_eq!(program.scripts[0].event, expected, "{kind} {limit}");
+            let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
+            let program = read(&[block("mod:light:when_level", "l", &fields, "")]).unwrap();
+            assert_eq!(program.scripts[0].event, expected, "{compare} {limit}");
         }
+        let sideways = r#""SOCKET":"A0","COMPARE":"sideways","LIMIT":5"#;
+        let found = read(&[block("mod:light:when_level", "l", sideways, "")]).unwrap_err();
+        assert!(matches!(found.error, ZonkError::UnknownChoice { .. }));
         let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
         let log = block("zonk_log", "w", "", &slot("TEXT", &level));
         let found = read(&[started(&[log])]).unwrap_err();
@@ -1326,6 +1539,60 @@ mod tests {
         assert!(matches!(
             read(&[started(&[color])]).unwrap_err().error,
             ZonkError::WrongType { .. }
+        ));
+    }
+
+    #[test]
+    fn older_goes_above_and_goes_below_blocks_still_run() {
+        for (kind, expected) in [
+            ("mod:light:when_above", Event::Above(0, 40.0)),
+            ("mod:light:when_below", Event::Below(0, 40.0)),
+        ] {
+            let older = block(kind, "l", r#""SOCKET":"A0","LIMIT":40"#, "");
+            let program = read(&[older]).unwrap();
+            assert_eq!(program.scripts[0].event, expected, "{kind}");
+        }
+        // Only where the newer block is a level event with a choice. Otherwise it stays unknown,
+        // so it isn't an event and nothing starts.
+        let unknown = block("mod:air:when_above", "a", r#""SOCKET":"D5","LIMIT":4"#, "");
+        assert_eq!(
+            read(&[unknown]).unwrap_err().error,
+            ZonkError::NothingToStart
+        );
+    }
+
+    #[test]
+    fn a_servo_takes_a_number_of_degrees() {
+        let text = block("zonk_text", "t", r#""TEXT":"far""#, "");
+        let turn = |inside: &str| {
+            block(
+                "mod:servo:turn",
+                "s",
+                r#""SOCKET":"PWM""#,
+                &slot("DEGREES", inside),
+            )
+        };
+        let ninety = block("zonk_number", "n", r#""NUM":90"#, "");
+        let program = read(&[started(&[turn(&ninety)])]).unwrap();
+        assert!(
+            program
+                .steps
+                .iter()
+                .any(|step| step.does == Does::TurnServo(0))
+        );
+        assert!(matches!(
+            read(&[started(&[turn(&text)])]).unwrap_err().error,
+            ZonkError::WrongType { .. }
+        ));
+        let on_d5 = block(
+            "mod:servo:turn",
+            "s",
+            r#""SOCKET":"D5""#,
+            &number("DEGREES", 1.0),
+        );
+        assert!(matches!(
+            read(&[started(&[on_d5])]).unwrap_err().error,
+            ZonkError::WrongSocket { .. }
         ));
     }
 

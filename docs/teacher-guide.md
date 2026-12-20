@@ -13,9 +13,11 @@ For each student:
 - A Raspberry Pi 4 with its power supply and an SD card
 - A Seeed Grove Base HAT, the board with the sockets that sits on top of the Pi
 - A Grove LED button, buzzer and ultrasonic distance sensor, with cables
-- Optional: a Grove LED, touch sensor, mini PIR motion sensor, relay and temperature and humidity sensor (DHT11), a light sensor, moisture sensor, sound sensor and rotary angle sensor for the analog sockets, and a Grove 16 x 2 LCD or LCD RGB Backlight for an I2C socket. Zonk has blocks for each. They haven't been tried on a Pi yet
+- Optional: a Grove LED, touch sensor, mini PIR motion sensor, relay and temperature and humidity sensor (DHT11), a light sensor, moisture sensor, sound sensor and rotary angle sensor for the analog sockets, a Grove servo for the PWM socket, and a Grove 16 x 2 LCD or LCD RGB Backlight for an I2C socket. Zonk has blocks for each. Only the light sensor, moisture sensor and relay have been tried on a Pi so far
 
 Only let students switch low-voltage things with the relay, such as a fan or pump on its own battery pack. Never mains power.
+
+The servo only works in the PWM socket, and only after the Pi has restarted once since Zonk was installed: installing turns on the Pi's PWM, which starts with the Pi. Until then its block says to restart. The Pi's headphone jack shares that PWM, so it may go quiet; Zonk's sounds come from the buzzer, not the jack. The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V with less strength. `zonk test servo PWM` turns it to five places so you can check it.
 - A computer with a web browser, on the same network as the Pi
 
 Zonk doesn't need the internet once it's installed. Students don't need accounts.

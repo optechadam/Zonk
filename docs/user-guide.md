@@ -21,7 +21,7 @@ Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You 
 4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
 5. Press **Pick a project**, then **New project**, and give it a name.
 
-You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into.
+You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
 
 ## Make your first project
 
@@ -72,6 +72,40 @@ when started
 
 It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
+## Loops
+
+A loop runs the blocks inside it again and again. Zonk has three:
+
+| Loop | Runs the blocks inside |
+|---|---|
+| repeat [10] | That many times |
+| repeat [while] < > | Again and again, as long as the space is true. Pick **until** to go on until it's true instead |
+| forever | Again and again, until the project stops |
+
+"repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
+
+This waits until something comes close, then beeps:
+
+```text
+when started
+  repeat [while] distance [D22] in [cm] > [20]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
+To leave a loop in the middle, use **stop [this loop]**. Programmers call this **break**. It leaves the closest loop around it, and the project goes on with the blocks under that loop. Inside a loop that is inside another loop, it leaves only the inner one. So a forever can end too:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      stop [this loop]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
+"stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+
 ## More parts
 
 Every block for a part starts with a small picture of that part, so you can match the block to the part in your hand. The button's blocks start with a button and the buzzer's with a buzzer, even when they sit beside other blocks of the same color.
@@ -82,20 +116,28 @@ These parts plug into a digital socket, like the button. Pick the socket on the 
 |---|---|---|
 | Touch sensor | when touch sensor touched, touch sensor touched? | Notices a finger on its pad. Nothing needs to move |
 | Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
-| LED | turn LED on or off, flash Morse on LED | A light on its own |
-| Relay | turn relay on or off, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
+| LED | turn LED on or off, LED on?, flash Morse on LED | A light on its own |
+| Relay | turn relay on or off, relay on?, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
 | Temperature and humidity sensor | temperature in °C or °F, humidity | How warm the air is, and how much water is in it, from 0 to 100 percent |
 
 These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
 
 | Part | Blocks | What the number means |
 |---|---|---|
-| Light sensor | light level, when light level goes above or below | 0 in the dark, higher in brighter light |
-| Moisture sensor | moisture level, when moisture level goes above or below | 0 in dry air, higher in wetter soil |
-| Sound sensor | sound level, when sound level goes above | 0 when it's quiet. A clap jumps up for a moment |
-| Knob (rotary angle sensor) | knob position, when knob goes above or below | 0 turned all the way one way, 100 all the way the other |
+| Light sensor | light level, when light level > or < a number | 0 in the dark, higher in brighter light |
+| Moisture sensor | moisture level, when moisture level > or < a number | 0 in dry air, higher in wetter soil |
+| Sound sensor | sound level, when sound level > or < a number | 0 when it's quiet. A clap jumps up for a moment |
+| Knob (rotary angle sensor) | knob position, when knob > or < a number | 0 turned all the way one way, 100 all the way the other |
 
-Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "goes above" or "goes below" block.
+Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "when" block, and pick `>` to start when the level goes above it, or `<` to start when it goes below.
+
+Two blocks in the Sensors drawer read any socket, whatever is plugged in. "read digital [D5]" is true when the pin is on and false when it's off, or when nothing is plugged in. "read analog [A0]" gives a number from 0 to 100. Try one beside a part's own block, such as "read analog" next to "light level" on the same kind of sensor: the number is what the sensor really sends, and the named block puts words on it. A socket still holds one part, so a reader can't share a socket with another block in your project.
+
+"LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
+
+A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
+
+"servo [PWM] angle" gives the angle your project last told the servo, so you can sweep it a step at a time with "turn servo to (servo angle + 10)". A servo can't tell Zonk where its arm really is, so this is where the arm was sent: it may still be on its way, or something may be in the way. Ask for it before your project has turned the servo, and Zonk stops that stack and says to turn it first.
 
 A screen plugs into an `I2C` socket. Any of the three works. It shows two lines of 16 letters.
 

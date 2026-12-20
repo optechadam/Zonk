@@ -2,7 +2,6 @@ schema = 1
 id = "buzzer"
 name = "buzzer"
 sockets = "digital"
-default_socket = "D5"
 icon = "buzzer"
 works_at = ["3.3V", "5V"]
 tested = true

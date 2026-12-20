@@ -41,6 +41,10 @@ pub enum Act {
     ScreenColor(u8, u8, u8),
     /// Clears a screen and turns its color backlight off.
     ClearScreen,
+    /// Turns a servo to an angle from 0 to 180 degrees, and holds it there.
+    Angle(f64),
+    /// Lets a servo go limp.
+    Relax,
 }
 
 /// What a sensor says.
@@ -125,6 +129,10 @@ pub(crate) struct World {
     pub(crate) breakpoints: BTreeSet<String>,
     /// In slow motion, how long each stack waits before each block in it.
     pub(crate) slow: Option<Duration>,
+    /// The angle each servo was last told in this run. A servo can't say where its arm is.
+    pub(crate) angles: BTreeMap<DeviceId, f64>,
+    /// The "turn servo" steps that have said, in this run, that their angle was past an end.
+    pub(crate) servo_ends_said: BTreeSet<usize>,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -150,6 +158,8 @@ impl World {
             stepping: false,
             breakpoints: BTreeSet::new(),
             slow: None,
+            angles: BTreeMap::new(),
+            servo_ends_said: BTreeSet::new(),
             on: BTreeMap::new(),
             uses: 0,
             lines: Allowance::new(LINES_PER_SECOND),
@@ -202,6 +212,7 @@ impl World {
             Act::Light(_) => Act::Light(false),
             Act::Tone(_) | Act::Silence => Act::Silence,
             Act::Show { .. } | Act::ScreenColor(..) | Act::ClearScreen => Act::ClearScreen,
+            Act::Angle(_) | Act::Relax => Act::Relax,
         };
         devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);

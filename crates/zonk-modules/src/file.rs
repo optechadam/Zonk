@@ -7,7 +7,7 @@ use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, ModuleBlock};
 use zonk_errors::ZonkError;
 
-const BUILT_IN: [(&str, &str); 14] = [
+const BUILT_IN: [(&str, &str); 17] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -27,6 +27,7 @@ const BUILT_IN: [(&str, &str); 14] = [
         include_str!("../../../modules/motion_sensor.toml"),
     ),
     ("relay.toml", include_str!("../../../modules/relay.toml")),
+    ("servo.toml", include_str!("../../../modules/servo.toml")),
     (
         "light_sensor.toml",
         include_str!("../../../modules/light_sensor.toml"),
@@ -49,11 +50,19 @@ const BUILT_IN: [(&str, &str); 14] = [
         "lcd_rgb.toml",
         include_str!("../../../modules/lcd_rgb.toml"),
     ),
+    (
+        "digital_reader.toml",
+        include_str!("../../../modules/digital_reader.toml"),
+    ),
+    (
+        "analog_reader.toml",
+        include_str!("../../../modules/analog_reader.toml"),
+    ),
 ];
 const SCHEMA: u32 = 1;
 /// The parts Zonk has an icon for, in `brand/icons/parts/`. A module names one with `icon =`, so a
 /// new part can look like the one it is most like without a new program.
-pub const PART_ICONS: [&str; 14] = [
+pub const PART_ICONS: [&str; 17] = [
     "button",
     "led",
     "buzzer",
@@ -66,8 +75,11 @@ pub const PART_ICONS: [&str; 14] = [
     "touch",
     "temperature",
     "relay",
+    "servo",
     "lcd",
     "color_lcd",
+    "digital",
+    "analog",
 ];
 const CATEGORIES: [&str; 6] = ["events", "lights", "sound", "sensors", "motion", "screen"];
 /// What every socket on the board supplies.
@@ -91,7 +103,8 @@ pub struct Module {
     pub name: String,
     /// The kind of socket it plugs into.
     pub sockets: SocketKind,
-    /// The socket its blocks start with.
+    /// The socket its blocks start with: the board's first socket of its kind, so every new
+    /// block of a kind starts on the same one.
     pub default_socket: String,
     /// Whether someone has tried it on a real board.
     pub tested: bool,
@@ -131,6 +144,8 @@ pub enum Signal {
         /// Whether its light can change color.
         backlight: bool,
     },
+    /// A servo, which turns to an angle when given a steady pulse.
+    Servo(Wire),
 }
 
 /// How a block looks in the editor.
@@ -155,7 +170,6 @@ struct ModuleFile {
     id: String,
     name: String,
     sockets: SocketKind,
-    default_socket: String,
     #[serde(default)]
     icon: Option<String>,
     works_at: Vec<String>,
@@ -175,6 +189,8 @@ pub enum SocketKind {
     Analog,
     /// The I2C bus, for a module with its own address.
     I2c,
+    /// A socket with a steady pulse, for a servo.
+    Pwm,
 }
 
 impl SocketKind {
@@ -185,6 +201,7 @@ impl SocketKind {
             Self::Digital => &sockets.digital,
             Self::Analog => &sockets.analog,
             Self::I2c => &sockets.i2c,
+            Self::Pwm => &sockets.pwm,
         }
     }
 
@@ -193,14 +210,7 @@ impl SocketKind {
             Self::Digital => "digital",
             Self::Analog => "analog",
             Self::I2c => "i2c",
-        }
-    }
-
-    const fn with_article(self) -> &'static str {
-        match self {
-            Self::Digital => "a digital",
-            Self::Analog => "an analog",
-            Self::I2c => "an I2C",
+            Self::Pwm => "pwm",
         }
     }
 }
@@ -233,6 +243,9 @@ enum SignalFile {
     TextScreen {
         #[serde(default)]
         backlight: bool,
+    },
+    Servo {
+        pin: u8,
     },
 }
 
@@ -329,13 +342,9 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
         ));
     }
     let kind = file.sockets;
-    if !kind.names(sockets).contains(&file.default_socket) {
-        return Err(format!(
-            "default_socket {} isn't {} socket",
-            file.default_socket,
-            kind.with_article()
-        ));
-    }
+    let Some(default_socket) = kind.names(sockets).first().cloned() else {
+        return Err(format!("this board has no {} sockets", kind.word()));
+    };
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
@@ -367,7 +376,7 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
     Ok(Module {
         id: file.id,
         name: file.name,
-        default_socket: file.default_socket,
+        default_socket,
         tested: file.tested,
         icon: file.icon,
         sockets: kind,
@@ -411,6 +420,7 @@ fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
         SignalFile::TextScreen { backlight } => Signal::TextScreen {
             backlight: *backlight,
         },
+        SignalFile::Servo { pin } => Signal::Servo(wire(*pin)?),
     })
 }
 
@@ -422,7 +432,8 @@ impl Signal {
             | Self::Tone(wire)
             | Self::PulseEcho(wire)
             | Self::Analog(wire)
-            | Self::Climate(wire) => wire,
+            | Self::Climate(wire)
+            | Self::Servo(wire) => wire,
             // A module on the bus is found by its address, not by a wire.
             Self::TextScreen { .. } => Wire::First,
         }
@@ -433,6 +444,7 @@ impl Signal {
         match self {
             Self::Analog(_) => SocketKind::Analog,
             Self::TextScreen { .. } => SocketKind::I2c,
+            Self::Servo(_) => SocketKind::Pwm,
             Self::Output(_)
             | Self::Input { .. }
             | Self::Tone(_)
@@ -446,6 +458,7 @@ impl Signal {
         Some(match (self, name) {
             (Self::Output(_), "set") => (Action::Set, &["socket", "on_off"]),
             (Self::Output(_), "morse") => (Action::FlashMorse, &["code", "socket"]),
+            (Self::Output(_), "is_on") => (Action::IsOn, &["socket"]),
             (Self::Input { .. }, "is_on") => (Action::IsOn, &["socket"]),
             (Self::Input { .. }, "turned_on") => (Action::TurnedOn, &["socket"]),
             (Self::Tone(_), "play") => (Action::PlayNote, &["note", "seconds", "socket"]),
@@ -458,8 +471,7 @@ impl Signal {
                 (Action::CloserThan, &["socket", "limit", "unit"])
             }
             (Self::Analog(_), "level") => (Action::Level, &["socket"]),
-            (Self::Analog(_), "above") => (Action::Above, &["socket", "limit"]),
-            (Self::Analog(_), "below") => (Action::Below, &["socket", "limit"]),
+            (Self::Analog(_), "passes") => (Action::Passes, &["socket", "compare", "limit"]),
             (Self::Climate(_), "temperature") => (Action::Temperature, &["socket", "scale"]),
             (Self::Climate(_), "humidity") => (Action::Humidity, &["socket"]),
             (Self::TextScreen { .. }, "show") => (Action::Show, &["text", "socket", "line"]),
@@ -467,6 +479,8 @@ impl Signal {
             (Self::TextScreen { backlight: true }, "color") => {
                 (Action::ScreenColor, &["socket", "red", "green", "blue"])
             }
+            (Self::Servo(_), "turn") => (Action::TurnServo, &["socket", "degrees"]),
+            (Self::Servo(_), "angle") => (Action::ServoAngle, &["socket"]),
             _ => return None,
         })
     }
@@ -534,7 +548,6 @@ schema = 1
 id = "lamp"
 name = "Lamp"
 sockets = "digital"
-default_socket = "D5"
 works_at = ["3.3V"]
 
 [signals]
@@ -554,6 +567,7 @@ use = "bulb.set"
             digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
             analog: names(&["A0", "A2", "A4", "A6"]),
             i2c: names(&["I2C"]),
+            pwm: names(&["PWM"]),
         }
     }
 
@@ -580,17 +594,51 @@ use = "bulb.set"
                 "touch_sensor",
                 "motion_sensor",
                 "relay",
+                "servo",
                 "light_sensor",
                 "moisture_sensor",
                 "sound_sensor",
                 "knob",
                 "temp_humidity",
                 "lcd",
-                "lcd_rgb"
+                "lcd_rgb",
+                "digital_reader",
+                "analog_reader",
             ]
         );
         let catalog = found.catalog(&sockets());
-        assert_eq!(catalog.len(), 36);
+        assert_eq!(catalog.len(), 40);
+        assert_eq!(catalog["mod:servo:angle"].action, Action::ServoAngle);
+        let digital = &catalog["mod:digital_reader:read"];
+        assert_eq!((digital.action, digital.sockets.len()), (Action::IsOn, 6));
+        // Off when nothing is plugged in, and on when the pin is high.
+        assert_eq!(
+            found.signal("digital_reader", "pin"),
+            Some(Signal::Input {
+                wire: Wire::First,
+                pull: Pull::Down,
+                invert: false
+            })
+        );
+        assert_eq!(
+            found.signal("analog_reader", "level"),
+            Some(Signal::Analog(Wire::First))
+        );
+        let analog = &catalog["mod:analog_reader:read"];
+        assert_eq!((analog.action, analog.sockets.len()), (Action::Level, 4));
+        // Every light and relay can say whether it is on.
+        for kind in [
+            "mod:relay:is_on",
+            "mod:led:is_on",
+            "mod:led_button:light_on",
+        ] {
+            assert_eq!(catalog[kind].action, Action::IsOn, "{kind}");
+        }
+        let servo = &catalog["mod:servo:turn"];
+        assert_eq!(
+            (servo.action, servo.sockets.as_slice()),
+            (Action::TurnServo, ["PWM".to_owned()].as_slice())
+        );
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
@@ -614,15 +662,56 @@ use = "bulb.set"
         "led",
         "touch_sensor",
         "motion_sensor",
-        "relay",
-        "light_sensor",
-        "moisture_sensor",
+        "servo",
         "sound_sensor",
         "knob",
         "temp_humidity",
         "lcd",
         "lcd_rgb",
+        "digital_reader",
+        "analog_reader",
     ];
+
+    #[test]
+    fn new_blocks_start_on_the_boards_first_socket_of_their_kind() {
+        let found = Modules::read(&[], &sockets());
+        assert_eq!(found.problems, []);
+        for module in &found.modules {
+            let first = match module.sockets {
+                SocketKind::Digital => "D5",
+                SocketKind::Analog => "A0",
+                SocketKind::I2c => "I2C",
+                SocketKind::Pwm => "PWM",
+            };
+            assert_eq!(module.default_socket, first, "{}", module.id);
+        }
+        // Another board's first socket, not the HAT's.
+        let other = Sockets {
+            digital: vec!["G4".into(), "G17".into()],
+            ..sockets()
+        };
+        let lamp = Modules::read(&[("lamp.toml".into(), GOOD.into())], &other);
+        assert_eq!(lamp.problems, []);
+        let lamp = lamp.modules.iter().find(|module| module.id == "lamp");
+        assert_eq!(lamp.map(|lamp| lamp.default_socket.as_str()), Some("G4"));
+    }
+
+    #[test]
+    fn a_module_needs_a_socket_of_its_kind_on_the_board() {
+        let no_digital = Sockets {
+            digital: Vec::new(),
+            ..sockets()
+        };
+        let found = Modules::read(&[("lamp.toml".into(), GOOD.into())], &no_digital);
+        assert!(
+            found.problems.iter().any(|problem| matches!(problem,
+                ZonkError::BadModule { file, detail }
+                    if file == "lamp.toml" && detail.contains("no digital sockets"))),
+            "{:?}",
+            found.problems
+        );
+        assert!(found.modules.iter().all(|module| module.id != "lamp"));
+    }
 
     #[test]
     fn the_built_in_modules_have_been_tried_on_a_pi_or_are_named_as_still_to_try() {
@@ -692,12 +781,12 @@ use = "bulb.set"
         let catalog = found.catalog(&sockets());
         for (kind, action) in [
             ("mod:light_sensor:level", Action::Level),
-            ("mod:light_sensor:when_above", Action::Above),
-            ("mod:light_sensor:when_below", Action::Below),
+            ("mod:light_sensor:when_level", Action::Passes),
             ("mod:moisture_sensor:level", Action::Level),
-            ("mod:sound_sensor:when_above", Action::Above),
+            ("mod:moisture_sensor:when_level", Action::Passes),
+            ("mod:sound_sensor:when_level", Action::Passes),
             ("mod:knob:position", Action::Level),
-            ("mod:knob:when_below", Action::Below),
+            ("mod:knob:when_level", Action::Passes),
         ] {
             assert_eq!(catalog[kind].action, action, "{kind}");
         }
@@ -761,7 +850,6 @@ schema = 1
 id = "panel"
 name = "Panel"
 sockets = "i2c"
-default_socket = "I2C"
 works_at = ["3.3V"]
 
 [signals]
@@ -785,32 +873,15 @@ use = "text.color"
             r#"{ type = "text_screen", backlight = true }"#,
         ));
         assert_eq!(lit.problems, []);
-        let in_d5 = read(&screen.replace(r#"default_socket = "I2C""#, r#"default_socket = "D5""#));
-        assert!(
-            matches!(in_d5.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("D5 isn't an I2C socket")),
-            "{:?}",
-            in_d5.problems
-        );
     }
 
     #[test]
     fn a_signal_must_fit_the_kind_of_socket() {
-        let analog = GOOD
-            .replace("sockets = \"digital\"", "sockets = \"analog\"")
-            .replace("default_socket = \"D5\"", "default_socket = \"A0\"");
+        let analog = GOOD.replace("sockets = \"digital\"", "sockets = \"analog\"");
         let found = read(&analog);
         assert!(
             matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
                 if detail.contains("needs sockets = \"digital\"")),
-            "{:?}",
-            found.problems
-        );
-        let wrong_socket = GOOD.replace("default_socket = \"D5\"", "default_socket = \"A0\"");
-        let found = read(&wrong_socket);
-        assert!(
-            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("A0 isn't a digital socket")),
             "{:?}",
             found.problems
         );
@@ -819,7 +890,6 @@ schema = 1
 id = "dial"
 name = "Dial"
 sockets = "analog"
-default_socket = "A2"
 works_at = ["3.3V"]
 
 [signals]
@@ -847,13 +917,7 @@ use = "dial.level"
             .find(|module| module.id == "dial")
             .unwrap();
         assert_eq!(dial.sockets, SocketKind::Analog);
-        let not_analog = read(&level.replace("\"A2\"", "\"D5\""));
-        assert!(
-            matches!(not_analog.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("D5 isn't an analog socket")),
-            "{:?}",
-            not_analog.problems
-        );
+        assert_eq!(dial.default_socket, "A0");
     }
 
     #[test]
@@ -902,6 +966,7 @@ use = "dial.level"
                 ("touch_sensor", Some("touch")),
                 ("motion_sensor", Some("motion")),
                 ("relay", Some("relay")),
+                ("servo", Some("servo")),
                 ("light_sensor", Some("light")),
                 ("moisture_sensor", Some("moisture")),
                 ("sound_sensor", Some("sound")),
@@ -909,6 +974,8 @@ use = "dial.level"
                 ("temp_humidity", Some("temperature")),
                 ("lcd", Some("lcd")),
                 ("lcd_rgb", Some("color_lcd")),
+                ("digital_reader", Some("digital")),
+                ("analog_reader", Some("analog")),
             ]
         );
         // Every icon is some part's, so none is drawn for nothing.
@@ -927,7 +994,11 @@ use = "dial.level"
             ("\"lamp\"", "\"buzzer\"", "already has the id buzzer"),
             ("\"Lamp\"", "\" \"", "name is empty"),
             ("\"digital\"", "\"round\"", "unknown variant `round`"),
-            ("\"D5\"", "\"D7\"", "default_socket D7"),
+            (
+                "works_at",
+                "default_socket = \"D16\"\nworks_at",
+                "unknown field `default_socket`",
+            ),
             ("[\"3.3V\"]", "[\"5V\"]", "must include \"3.3V\""),
             ("works_at", "color = 1\nworks_at", "unknown field `color`"),
             (

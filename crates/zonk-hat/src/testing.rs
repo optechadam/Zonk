@@ -8,7 +8,10 @@ use std::{
 
 use zonk_board::{Place, Wire};
 
-use crate::gpio::{Edge, Line, PinFault, Pins, Setup};
+use crate::{
+    gpio::{Edge, Line, PinFault, Pins, Setup},
+    servo::{PwmFault, PwmLine, Pwms},
+};
 
 /// The pins. Copies share the same ones.
 #[derive(Debug, Clone, Default)]
@@ -149,5 +152,81 @@ impl Line for FakeLine {
 impl Drop for FakeLine {
     fn drop(&mut self) {
         self.pins.state().taken.remove(&self.pin);
+    }
+}
+
+/// A pretend PWM. Copies share the same one.
+#[derive(Debug, Clone, Default)]
+pub struct FakePwms(Arc<Mutex<PwmState>>);
+
+#[derive(Debug, Default)]
+struct PwmState {
+    log: Vec<String>,
+    off: bool,
+    failing: bool,
+}
+
+impl FakePwms {
+    /// What was asked of it, such as `20000 1500`: a pulse of 1500 µs every 20000 µs.
+    pub fn log(&self) -> Vec<String> {
+        self.state().log.clone()
+    }
+
+    /// As if the Pi hadn't restarted since Zonk was installed.
+    pub fn turn_off(&self) {
+        self.state().off = true;
+    }
+
+    pub fn turn_on(&self) {
+        self.state().off = false;
+    }
+
+    pub fn fail(&self) {
+        self.state().failing = true;
+    }
+
+    fn state(&self) -> MutexGuard<'_, PwmState> {
+        self.0.lock().unwrap()
+    }
+}
+
+impl Pwms for FakePwms {
+    fn open(&self, channel: u32) -> Result<Box<dyn PwmLine>, PwmFault> {
+        let mut state = self.state();
+        if state.off {
+            return Err(PwmFault("no PWM".into()));
+        }
+        state.log.push(format!("open {channel}"));
+        Ok(Box::new(FakePwmLine(self.clone())))
+    }
+}
+
+#[derive(Debug)]
+struct FakePwmLine(FakePwms);
+
+impl FakePwmLine {
+    fn tell(&self, what: String) -> Result<(), PwmFault> {
+        let mut state = self.0.state();
+        if state.failing {
+            return Err(PwmFault("unplugged".into()));
+        }
+        state.log.push(what);
+        Ok(())
+    }
+}
+
+impl PwmLine for FakePwmLine {
+    fn pulse(&mut self, period: Duration, high: Duration) -> Result<(), PwmFault> {
+        self.tell(format!("{} {}", period.as_micros(), high.as_micros()))
+    }
+
+    fn stop(&mut self) -> Result<(), PwmFault> {
+        self.tell("stop".into())
+    }
+}
+
+impl Drop for FakePwmLine {
+    fn drop(&mut self) {
+        self.0.state().log.push("closed".into());
     }
 }

@@ -79,6 +79,15 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
+    /// The Pi's PWM, which a servo needs, isn't turned on. It is, once the Pi restarts after
+    /// Zonk is installed.
+    #[error("pwm_off socket={socket} detail={detail:?}")]
+    PwmOff {
+        /// The name printed on the board.
+        socket: String,
+        /// What the system reported.
+        detail: String,
+    },
     /// A module file has a mistake in it.
     #[error("bad_module file={file:?} detail={detail:?}")]
     BadModule {
@@ -161,6 +170,9 @@ pub enum ZonkError {
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
+    /// A block asked for a servo's angle before the project turned it.
+    #[error("servo_angle_unknown")]
+    ServoAngleUnknown,
     /// A block in a space for another type.
     #[error("wrong_type needs={needs} found={found}")]
     WrongType {
@@ -224,6 +236,9 @@ pub enum ZonkError {
     /// A return block that isn't inside a function.
     #[error("return_outside")]
     ReturnOutside,
+    /// A "stop this loop" block that isn't inside a loop.
+    #[error("stop_loop_outside")]
+    StopLoopOutside,
     /// A function that should give something back can reach its end without a return.
     #[error("missing_return function={function:?} kind={kind}")]
     MissingReturn {
@@ -460,6 +475,10 @@ impl ZonkError {
                 "The screen on {socket} has no color light. Take out the color block, or use the \
                  LCD RGB Backlight screen."
             ),
+            Self::PwmOff { socket, .. } => format!(
+                "The {socket} socket isn't ready for a servo yet. Restart the Pi once, then try \
+                 again."
+            ),
             Self::BusUnavailable { .. } => {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
@@ -502,6 +521,10 @@ impl ZonkError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
+            Self::ServoAngleUnknown => {
+                "I don't know which way the servo points yet. Turn it to an angle first, then ask."
+                    .into()
+            }
             Self::WrongType { needs, found } => format!(
                 "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
             ),
@@ -536,6 +559,11 @@ impl ZonkError {
             ),
             Self::ReturnOutside => {
                 "return only works inside a function. Move it under a function block.".into()
+            }
+            Self::StopLoopOutside => {
+                "stop this loop only works inside a loop. Move it inside a repeat or forever, \
+                 or pick another choice."
+                    .into()
             }
             Self::MissingReturn { function, kind } => format!(
                 "{function} can reach its end without a return. Put a return with a {kind} at its end."
@@ -686,6 +714,10 @@ mod tests {
                 socket: "I2C".into(),
             },
             ZonkError::BusUnavailable { detail: detail() },
+            ZonkError::PwmOff {
+                socket: "PWM".into(),
+                detail: detail(),
+            },
             ZonkError::BadCommand {
                 detail: "Try: zonk test sockets".into(),
             },
@@ -697,6 +729,7 @@ mod tests {
             },
             ZonkError::ProjectTooBig { detail: detail() },
             ZonkError::StackTooLong { most: 500 },
+            ZonkError::ServoAngleUnknown,
             ZonkError::NothingToStart,
             ZonkError::EmptySlot,
             ZonkError::UnknownBlock {
@@ -749,6 +782,7 @@ mod tests {
                 function: "blink the light".into(),
             },
             ZonkError::ReturnOutside,
+            ZonkError::StopLoopOutside,
             ZonkError::MissingReturn {
                 function: "average of two numbers".into(),
                 kind: "boolean".into(),

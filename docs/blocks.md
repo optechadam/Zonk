@@ -17,10 +17,10 @@ Status: second draft, revised after an adversarial review.
 | Control | wait [1] seconds | same |
 | Control | wait until < > | same |
 | Control | repeat [10] | same |
-| Control | repeat until < > | same |
-| Control | forever | same |
+| Control | repeat [while, until] < > | repeat until ("while" **added**) |
+| Control | forever | same, but blocks can go under it, for "stop this loop" |
 | Control | if, if/else | same |
-| Control | stop [this script, other scripts, all] | same ("other scripts" **added**) |
+| Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
 | Operators | + − × ÷ | same |
 | Operators | remainder of [ ] ÷ [ ] | mod (**added**) |
 | Operators | round [ ] | same (**added**) |
@@ -65,7 +65,7 @@ The Operators drawer is Scratch's name for it too. Logic holds the blocks that g
 
 Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 
-Every hardware block has a dropdown for the socket it is plugged into.
+Every hardware block has a dropdown for the socket it is plugged into. A new block starts on the board's first socket of its kind: `D5` for digital parts, `A0` for analog parts and `I2C` for screens. The sockets in these tables are examples.
 
 Functions are Scratch's "My Blocks" under their real name. Each input has a type, and a function can give back a value of one type, so it fits in a space like any value block. An input is a copy of what was put in, and a function can change its own copy. [functions.md](functions.md) explains how they work.
 
@@ -107,7 +107,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 
 ## More parts
 
-Each comes with Zonk as a module file. They work in the tests, but haven't been tried on a Pi yet.
+Each comes with Zonk as a module file. They work in the tests. Only the light sensor, moisture sensor and relay have been tried on a Pi so far. The servo turned on the Pi through the PWM, but not yet from its block.
 
 | Drawer | Block | Part |
 |---|---|---|
@@ -115,24 +115,34 @@ Each comes with Zonk as a module file. They work in the tests, but haven't been 
 | Events | when motion sensor [D18] sees movement | Grove mini PIR motion sensor |
 | Sensors | touch sensor [D5] touched? | Grove touch sensor |
 | Sensors | motion sensor [D18] sees movement? | Grove mini PIR motion sensor |
-| Lights | turn LED [D24] [on] | Grove LED |
+| Lights | turn LED [D24] [on], LED [D24] on? | Grove LED |
+| Lights | button light [D16] on? | Grove LED button |
 | Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
-| Motion | turn relay [D26] [on] | Grove relay |
-| Events | when light level [A0] goes above [50], when light level [A0] goes below [50] | Grove light sensor |
-| Events | when moisture level [A2] goes above [50], goes below [50] | Grove moisture sensor |
-| Events | when sound level [A4] goes above [50] | Grove sound sensor |
-| Events | when knob [A6] goes above [50], goes below [50] | Grove rotary angle sensor |
+| Motion | turn relay [D26] [on], relay [D26] on? | Grove relay |
+| Motion | turn servo [PWM] to [90] degrees, servo [PWM] angle | Grove servo |
+| Events | when light level [A0] [>, <] [50] | Grove light sensor |
+| Events | when moisture level [A2] [>, <] [50] | Grove moisture sensor |
+| Events | when sound level [A4] [>, <] [50] | Grove sound sensor |
+| Events | when knob [A6] [>, <] [50] | Grove rotary angle sensor |
 | Sensors | light level [A0], moisture level [A2], sound level [A4], knob [A6] position | The same four |
 | Sensors | temperature [D5] in [°C], humidity [D5] | Grove temperature and humidity sensor (DHT11) |
+| Sensors | read digital [D5] | Anything in a digital socket |
+| Sensors | read analog [A0] | Anything in an analog socket |
 | Screen | show [hello] on screen [I2C] line [1], clear screen [I2C] | Grove 16 x 2 LCD, white on blue |
 | Screen | show [hello] on color screen [I2C] line [1], clear color screen [I2C] | Grove LCD RGB Backlight |
 | Screen | set color screen [I2C] light to red [0] green [128] blue [255] | Grove LCD RGB Backlight |
 
-The relay is in Motion because in class it mostly switches a fan, a pump or a motor.
+The relay is in Motion because in class it mostly switches a fan, a pump or a motor. The servo is in Motion too.
+
+"read digital" and "read analog" read a socket whatever is plugged in, for a part Zonk has no blocks for, and to show what a sensor really sends. "read digital" reads the first pin, pulled down, so it is false when nothing is plugged in. "read analog" gives 0 to 100 like the other analog blocks. Each takes its socket like any part, so it can't share one with another block in the project.
+
+"on?" blocks read the pin back from the Pi, for every light and relay. They say whether the pin is on, not whether the part did anything.
+
+The servo only fits the PWM socket, where the Pi's own PWM sends it a steady pulse without a thread timing it, so it doesn't twitch when the Pi is busy. "turn servo" takes a number of degrees from 0 to 180; past either end it goes to that end, like color numbers past 255, and the console says so once for each block in a run: "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The number is where the arm points, not how far it turns. It doesn't wait for the arm to arrive. The arm holds its angle until the project ends, then goes limp. "servo angle" gives the angle the servo was last told in this run, to one decimal place, because a hobby servo has no wire that says where its arm is. Asked before the first turn, it stops the stack with "I don't know which way the servo points yet." The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V too, with less strength.
 
 A screen shows two lines of 16 letters. "show" takes any type, like "print", so a number or true or false fits without a conversion block. Text longer than the line is cut off, and letters the screen doesn't have show as "?", except "°", which it has. Each color number runs from 0 to 255, so kids mix red, green and blue the way a real screen does. The plain screen's light is always on, so it has no color block. The two screens have different words on their blocks, so a block always says which screen it is for. Only one screen can be plugged in at a time, because both answer at the same I2C address.
 
-The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. "Goes above" and "goes below" happen when the level crosses the number, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over. The sound sensor has no "goes below", because quiet is what it says most of the time.
+The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. Each has one "when" block with a choice of `>` or `<`, like the comparison blocks, in place of separate "goes above" and "goes below" blocks; projects that have those still open and run. It starts when the level crosses the number, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over.
 
 The temperature and humidity sensor goes in a D socket. "temperature" offers °C or °F and gives one decimal place; "humidity" gives a whole number from 0 to 100, in percent. The sensor measures about once every two seconds, so a reading can be up to two seconds old. It has no event blocks yet: a "forever" with an "if" does the same job, and shows kids how an event works inside.
 
@@ -167,7 +177,8 @@ All of Motion and Looks, clones, "when this sprite clicked", "when backdrop swit
 | Recorded sounds, sound effects, volume | The buzzer can't play them. |
 | Loudness | There is no microphone. |
 | username, online? | Privacy, and Zonk works offline. |
-| while | "repeat until" does the same job. |
+| for, counting from one number to another | A variable with "repeat" and "change" does the same, and kids already know it from Scratch. A second way to count makes it harder to pick a loop. Decided 2026-12-19. |
+| next pass (`continue`) | Rarely needed at this age. An "if" around the rest of the loop does the same. |
 
 ## How blocks behave
 
@@ -180,6 +191,8 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
 | A project starts | **Differs.** Every number variable is 0, every string is empty and every boolean is false, so a project behaves the same each time. Scratch keeps the old values |
 | A script starts again while the project is running | Variables keep their values |
+| "stop this loop" | **Zonk only.** Leaves the closest loop around it, like `break`. Inside a function it only leaves loops in that function. Outside a loop, the project doesn't run and the block is marked |
+| repeat while, repeat until | Check before each pass, so neither runs what is inside if it's already done. Lua's and Pascal's "repeat until" check after |
 | One script stops because of a problem | The others keep going, and the block with the problem is marked |
 | A button is already held down when the project starts | Doesn't fire until it is released and pressed again |
 | A value of the wrong type | **Differs.** It doesn't fit, so it can't be built. Scratch changes it without a word |
