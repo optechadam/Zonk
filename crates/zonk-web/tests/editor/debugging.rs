@@ -337,6 +337,80 @@ fn slow_motion_grays_every_block_but_the_one_running() {
     }
 }
 
+/// Rev's stride and the second frame's start, and whether he runs, as the browser has them.
+fn rev(browser: &Browser) -> Json {
+    browser.run(
+        "const frame = (which) => getComputedStyle(document.querySelector(`#runner .frame-${which}`));
+         return [frame('one').animationDuration, frame('two').animationDelay,
+                 frame('one').animationName !== 'none'];",
+    )
+}
+
+/// Moves the slow-motion slider without letting go of it.
+fn slide_to(browser: &Browser, seconds: &str) {
+    browser.run(&format!(
+        "const speed = document.querySelector('#slow-speed');
+         speed.value = {};
+         speed.dispatchEvent(new Event('input'));",
+        json!(seconds)
+    ));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn rev_runs_at_the_pace_of_slow_motion() {
+    let browser = Browser::logged_in();
+    browser.open_project("Pace", &started(&[wait("long", 60.0)]));
+    browser.click("#run");
+    let normal = json!(["0.36s", "-0.18s", true]);
+    browser.wait_for("return document.querySelector('#runner').classList.contains('is-moving')");
+    assert_eq!(rev(&browser), normal);
+
+    // One stride for each block, and it follows the slider while it moves.
+    browser.click("#debugger");
+    panel_says(&browser, "Slow motion");
+    browser.click("#debugger-panel .slow-motion .switch");
+    slide_to(&browser, "2");
+    assert_eq!(rev(&browser), json!(["2s", "-1s", true]));
+    slide_to(&browser, "1.2");
+    assert_eq!(rev(&browser), json!(["1.2s", "-0.6s", true]));
+    // He never runs faster than in a normal run.
+    slide_to(&browser, "0.1");
+    assert_eq!(rev(&browser), normal);
+    slide_to(&browser, "2");
+
+    // Paused, he stands still.
+    browser.press("Pause");
+    browser.wait_for("return !document.querySelector('#runner').classList.contains('is-moving')");
+    assert_eq!(rev(&browser)[2], false);
+    browser.press("Continue");
+    browser.wait_for("return document.querySelector('#runner').classList.contains('is-moving')");
+    assert_eq!(rev(&browser), json!(["2s", "-1s", true]));
+
+    // Slow motion off, by its switch or by closing the debugger, and he's back to his pace.
+    browser.click("#debugger-panel .slow-motion .switch");
+    assert_eq!(rev(&browser), normal);
+    browser.click("#debugger-panel .slow-motion .switch");
+    assert_eq!(rev(&browser)[0], "2s");
+    browser.click("#debugger");
+    browser.wait_for("return document.querySelector('#debugger-panel').hidden");
+    assert_eq!(rev(&browser), normal);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn with_reduced_motion_rev_stands_still_in_slow_motion_too() {
+    let browser = Browser::logged_in_calm();
+    browser.open_project("Pace", &started(&[wait("long", 60.0)]));
+    browser.click("#debugger");
+    panel_says(&browser, "Slow motion");
+    browser.click("#debugger-panel .slow-motion .switch");
+    slide_to(&browser, "2");
+    browser.click("#run");
+    browser.wait_for("return document.querySelector('#runner').classList.contains('is-moving')");
+    assert_eq!(rev(&browser)[2], false);
+}
+
 fn panel_width(browser: &Browser) -> f64 {
     browser
         .run("return document.querySelector('#debugger-panel').getBoundingClientRect().width;")

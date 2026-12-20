@@ -319,13 +319,14 @@ small{font-size:15px;color:var(--ink-muted)}
 #run:not(.is-starting,.is-stop) svg[data-icon=run],#run.is-starting svg[data-icon=bang],#run.is-stop svg[data-icon=stop]{display:block}
 /* Rev, the brand's runner, stands beside ZONK! while a project is open, and runs on the spot
    while blocks run: two frames of legs and arms, switched at once. His place is kept on the
-   welcome page, which has its own runner, so ZONK! never moves. */
-#runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0}
+   welcome page, which has its own runner, so ZONK! never moves. In slow motion his stride, set
+   from main.js, takes as long as the wait before each block. */
+#runner{display:inline-flex;align-items:center;color:var(--night);margin:-6px 0;--stride:.36s}
 #runner:not(.is-shown){visibility:hidden}
 #runner svg{width:62px;height:55px}
 #runner .frame-two{opacity:0}
-#runner.is-moving .frame-one{animation:zonk-stride .36s steps(1,end) infinite}
-#runner.is-moving .frame-two{animation:zonk-stride .36s steps(1,end) -.18s infinite}
+#runner.is-moving .frame-one{animation:zonk-stride var(--stride) steps(1,end) infinite}
+#runner.is-moving .frame-two{animation:zonk-stride var(--stride) steps(1,end) calc(var(--stride) / -2) infinite}
 @keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
 #run svg[data-icon=bang]{width:10px;height:20px}
 #run.is-starting{transform:translateY(2px);border-color:var(--night)}
