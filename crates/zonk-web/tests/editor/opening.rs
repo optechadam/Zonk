@@ -82,6 +82,27 @@ fn a_project_is_made_renamed_deleted_and_brought_back() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_deleted_while_the_list_is_open_leaves_one_list() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    browser.click("#projects");
+    browser.wait_for("return !!document.querySelector('dialog[open]')");
+    // Deleted somewhere else, so the page hears of it before the list says anything.
+    browser.store.delete(&id).unwrap();
+    browser.wait_for_words("This project was deleted.");
+    let lists = browser.run(
+        "await new Promise((done) => setTimeout(done, 500));
+         return document.querySelectorAll('dialog').length;",
+    );
+    assert_eq!(lists, 1);
+    browser.press("New project");
+    browser.type_in("#answer", "Alarm\u{e007}");
+    browser.wait_for("return document.querySelector('#name').textContent === 'Alarm'");
+    browser.wait_for("return document.querySelectorAll('dialog').length === 0");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn blocks_this_pi_does_not_know_are_kept_exactly() {
     let browser = Browser::logged_in();
     let mystery = json!({
