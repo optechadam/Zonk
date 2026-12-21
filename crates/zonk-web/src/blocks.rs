@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
-use zonk_engine::Action;
+use zonk_engine::{self as engine, Action, Type};
 use zonk_modules::{BlockText, Module, Modules};
 
 /// The drawers, in order: the name in the theme, and the name people see.
@@ -49,6 +49,16 @@ enum Kind {
     Boolean,
     /// Any type: a variable's block takes the type of its variable, and the log writes anything.
     Any,
+}
+
+impl From<Type> for Kind {
+    fn from(kind: Type) -> Self {
+        match kind {
+            Type::Number => Self::Number,
+            Type::String => Self::String,
+            Type::Boolean => Self::Boolean,
+        }
+    }
 }
 
 impl Kind {
@@ -659,25 +669,10 @@ fn variables() -> Vec<Offer> {
 
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
-    let shape = match block.action {
-        Action::TurnedOn | Action::CloserThan | Action::Passes => Shape::Event,
-        Action::IsOn => Shape::Gives(Kind::Boolean),
-        Action::Distance
-        | Action::Level
-        | Action::Temperature
-        | Action::Humidity
-        | Action::ServoAngle => Shape::Gives(Kind::Number),
-        Action::Set
-        | Action::FlashMorse
-        | Action::PlayNote
-        | Action::StartTone
-        | Action::StopTone
-        | Action::PlayTune
-        | Action::PlayMorse
-        | Action::Show
-        | Action::ClearScreen
-        | Action::ScreenColor
-        | Action::TurnServo => Shape::Step,
+    let shape = match block.action.shape() {
+        engine::Shape::Event => Shape::Event,
+        engine::Shape::Step => Shape::Step,
+        engine::Shape::Gives(kind) => Shape::Gives(Kind::from(kind)),
     };
     let mut words = String::new();
     let mut slots = Vec::new();
@@ -961,6 +956,16 @@ mod tests {
                 (saved, definition)
             })
             .collect()
+    }
+
+    #[test]
+    fn each_engine_type_has_its_own_check() {
+        let checks: BTreeSet<String> = [Type::Number, Type::String, Type::Boolean]
+            .map(|kind| Kind::from(kind).check().to_string())
+            .into_iter()
+            .collect();
+        assert_eq!(checks.len(), 3, "{checks:?}");
+        assert!(!checks.contains(&Kind::Any.check().to_string()));
     }
 
     #[test]

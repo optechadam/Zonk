@@ -6,7 +6,7 @@ use zonk_errors::ZonkError;
 
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
-    compile::{Action, Catalog, ModuleBlock},
+    catalog::{Action, Catalog, ModuleBlock},
     program::{DeviceId, Program},
     run::{Next, Run},
     world::{Act, Devices, Reading, Report},

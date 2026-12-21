@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use zonk_errors::ZonkError;
 
 use crate::{
+    catalog::{Action, Catalog, ModuleBlock, Shape},
     music::{note_hz, read_morse, read_tune},
     program::{
         Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program, Scale,
@@ -22,69 +23,6 @@ const MOST_SCRIPTS: usize = 200;
 const LONGEST_TEXT: usize = 200;
 /// The block that makes a function. Students build its blocks under it.
 const FUNCTION_BLOCK: &str = "zonk_function";
-
-/// A block that a module file describes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModuleBlock {
-    /// The module's ID.
-    pub module: String,
-    /// The module's name, for messages.
-    pub name: String,
-    /// The part of the module it uses.
-    pub signal: String,
-    /// What it does with that part.
-    pub action: Action,
-    /// The sockets the module can be plugged into.
-    pub sockets: Vec<String>,
-}
-
-/// What a module's block can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// Turns a light or relay on or off.
-    Set,
-    /// Flashes Morse code.
-    FlashMorse,
-    /// Says whether something is on or pressed.
-    IsOn,
-    /// Starts a stack when something turns on.
-    TurnedOn,
-    /// Plays a note for a time.
-    PlayNote,
-    /// Starts a tone.
-    StartTone,
-    /// Stops the sound.
-    StopTone,
-    /// Plays a tune.
-    PlayTune,
-    /// Plays Morse code.
-    PlayMorse,
-    /// Measures distance.
-    Distance,
-    /// Starts a stack when something comes closer.
-    CloserThan,
-    /// Gives a level from 0 to 100.
-    Level,
-    /// Gives the temperature.
-    Temperature,
-    /// Gives the humidity.
-    Humidity,
-    /// Starts a stack when a level goes above or below a number, as the block's choice says.
-    Passes,
-    /// Shows text on a screen's line.
-    Show,
-    /// Clears a screen.
-    ClearScreen,
-    /// Sets a screen's backlight color.
-    ScreenColor,
-    /// Turns a servo to an angle.
-    TurnServo,
-    /// Gives the angle a servo was last told.
-    ServoAngle,
-}
-
-/// The module blocks that are available, by block type.
-pub type Catalog = BTreeMap<String, ModuleBlock>;
 
 impl Program {
     /// Reads a saved project and gets it ready to run.
@@ -422,7 +360,12 @@ impl<'a> Compiler<'a> {
         Ok(Some(match block.kind.as_str() {
             "zonk_when_started" => Event::Started,
             "zonk_when_received" => Event::Message(self.message(block)?),
-            kind => match self.catalog.get(kind).map(|found| (found, found.action)) {
+            kind => match self
+                .catalog
+                .get(kind)
+                .filter(|found| found.action.shape() == Shape::Event)
+                .map(|found| (found, found.action))
+            {
                 Some((found, Action::TurnedOn)) => Event::TurnedOn(self.device(block, found)?),
                 Some((found, Action::CloserThan)) => {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
@@ -623,7 +566,8 @@ impl<'a> Compiler<'a> {
     }
 
     fn module_statement(&mut self, block: &'a Block) -> Outcome {
-        let Some(found) = self.catalog.get(&block.kind) else {
+        let found = self.catalog.get(&block.kind);
+        let Some(found) = found.filter(|found| found.action.shape() == Shape::Step) else {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
@@ -672,6 +616,7 @@ impl<'a> Compiler<'a> {
                 )?;
                 Does::ScreenColor(device)
             }
+            // Their shape isn't a step, so they never get here.
             Action::IsOn
             | Action::TurnedOn
             | Action::Distance
@@ -832,25 +777,39 @@ impl<'a> Compiler<'a> {
                 self.takes(block, &[("QUESTION", String)])?;
                 (Does::Ask { number: true }, Number)
             }
-            kind => match self.catalog.get(kind).map(|found| (found, found.action)) {
-                Some((found, Action::IsOn)) => (Does::IsOn(self.device(block, found)?), Boolean),
-                Some((found, Action::Distance)) => (
-                    Does::Distance(self.device(block, found)?, unit(block)?),
-                    Number,
-                ),
-                Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
-                Some((found, Action::ServoAngle)) => {
-                    (Does::ServoAngle(self.device(block, found)?), Number)
-                }
-                Some((found, Action::Temperature)) => (
-                    Does::Temperature(self.device(block, found)?, scale(block)?),
-                    Number,
-                ),
-                Some((found, Action::Humidity)) => {
-                    (Does::Humidity(self.device(block, found)?), Number)
-                }
-                _ => return Err(unknown_block(block)),
-            },
+            kind => {
+                let found = self.catalog.get(kind);
+                let Some((found, gives)) =
+                    found.and_then(|found| Some((found, found.action.gives()?)))
+                else {
+                    return Err(unknown_block(block));
+                };
+                let device = self.device(block, found)?;
+                let does = match found.action {
+                    Action::IsOn => Does::IsOn(device),
+                    Action::Distance => Does::Distance(device, unit(block)?),
+                    Action::Level => Does::Level(device),
+                    Action::ServoAngle => Does::ServoAngle(device),
+                    Action::Temperature => Does::Temperature(device, scale(block)?),
+                    Action::Humidity => Does::Humidity(device),
+                    // Their shape isn't a value, so they never get here.
+                    Action::Set
+                    | Action::FlashMorse
+                    | Action::TurnedOn
+                    | Action::PlayNote
+                    | Action::StartTone
+                    | Action::StopTone
+                    | Action::PlayTune
+                    | Action::PlayMorse
+                    | Action::CloserThan
+                    | Action::Passes
+                    | Action::Show
+                    | Action::ClearScreen
+                    | Action::ScreenColor
+                    | Action::TurnServo => return Err(unknown_block(block)),
+                };
+                (does, gives)
+            }
         };
         self.step(block, does);
         self.begins(first, block);
