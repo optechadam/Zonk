@@ -27,6 +27,7 @@ getrandom = "0.4"
 gpiocdev = "0.8"
 hmac = "0.13"
 i2cdev = "0.6"
+libc = "0.2"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }

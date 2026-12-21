@@ -35,7 +35,6 @@ const DEBOUNCE: Duration = Duration::from_millis(20);
 const BUS: &str = "/dev/i2c-1";
 /// Edges the kernel keeps for a line that answers in pulses: a DHT11 sends about 85.
 const PULSE_EDGES: u32 = 128;
-const TIMED_OUT: i32 = 110;
 const PWM_CHIPS: &str = "/sys/class/pwm";
 /// The Pi 4's PWM. Its first channel is GPIO 12, the PWM socket, once the `pwm` overlay that Zonk's
 /// package adds to `config.txt` is loaded at startup.
@@ -193,7 +192,7 @@ fn device(address: u16) -> Result<LinuxI2CDevice, ZonkError> {
 fn answer(result: Result<u16, LinuxI2CError>) -> Answer {
     match result {
         Ok(value) => Answer::Value(value),
-        Err(LinuxI2CError::Errno(TIMED_OUT)) => Answer::TimedOut,
+        Err(LinuxI2CError::Errno(libc::ETIMEDOUT)) => Answer::TimedOut,
         Err(_nobody) => Answer::Nobody,
     }
 }
@@ -209,7 +208,9 @@ impl Pwms for SysfsPwm {
         if !folder.exists() {
             // Busy if Zonk was stopped before it could give the channel back, which is fine.
             match fs::write(chip.join("export"), channel.to_string()) {
-                Err(error) if error.raw_os_error() != Some(BUSY) => return Err(pwm_fault(&error)),
+                Err(error) if error.raw_os_error() != Some(libc::EBUSY) => {
+                    return Err(pwm_fault(&error));
+                }
                 _ => {}
             }
         }
@@ -230,8 +231,6 @@ impl Pwms for SysfsPwm {
         }))
     }
 }
-
-const BUSY: i32 = 16;
 
 fn pwm_chip() -> Result<PathBuf, PwmFault> {
     let chips = fs::read_dir(PWM_CHIPS).map_err(|error| pwm_fault(&error))?;

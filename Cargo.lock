@@ -1644,6 +1644,7 @@ version = "0.2.0"
 dependencies = [
  "gpiocdev",
  "i2cdev",
+ "libc",
  "tracing",
  "zonk-board",
  "zonk-errors",
