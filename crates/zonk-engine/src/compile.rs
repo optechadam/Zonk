@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL};
 use zonk_errors::ZonkError;
 
 use crate::{
@@ -16,9 +17,6 @@ use crate::{
     value::{Type, Value},
 };
 
-const FURTHEST_CM: f64 = 350.0;
-/// Levels, such as light or moisture, run from 0 to this.
-const HIGHEST_LEVEL: f64 = 100.0;
 const MOST_SCRIPTS: usize = 200;
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
@@ -368,10 +366,13 @@ impl<'a> Compiler<'a> {
                 Some((found, Action::TurnedOn)) => Event::TurnedOn(self.device(block, found)?),
                 Some((found, Action::CloserThan)) => {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
-                    Event::CloserThan(self.device(block, found)?, limit.clamp(0.0, FURTHEST_CM))
+                    Event::CloserThan(
+                        self.device(block, found)?,
+                        limit.clamp(0.0, f64::from(FURTHEST_CM)),
+                    )
                 }
                 Some((found, Action::Passes)) => {
-                    let limit = number_field(block, "LIMIT")?.clamp(0.0, HIGHEST_LEVEL);
+                    let limit = number_field(block, "LIMIT")?.clamp(0.0, f64::from(HIGHEST_LEVEL));
                     let device = self.device(block, found)?;
                     match choice(block, "COMPARE")? {
                         "above" => Event::Above(device, limit),

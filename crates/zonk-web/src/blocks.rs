@@ -1,7 +1,7 @@
 //! The blocks the editor offers, in the form Blockly reads. Module blocks come from their files.
 
 use serde_json::{Map, Value as Json, json};
-use zonk_board::Sockets;
+use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, Sockets};
 use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type};
 use zonk_modules::{BlockText, Module, Modules, Part};
 
@@ -13,8 +13,6 @@ const BUTTONS: [(Drawer, &str, &str); 2] = [
 const NOTES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
-const FURTHEST_CM: u32 = 350;
-const HIGHEST_LEVEL: u32 = 100;
 
 /// How a block fits with others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

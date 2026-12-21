@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
+use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL};
 use zonk_errors::ZonkError;
 
 use crate::{
@@ -19,8 +20,6 @@ const KEPT_FOR_OTHERS: u32 = 1_000;
 const REARM_CM: f64 = 2.0;
 /// A level must go back this far past its line before its event can happen again.
 const REARM_LEVEL: f64 = 2.0;
-const HIGHEST_LEVEL: f64 = 100.0;
-const FURTHEST_CM: f64 = 350.0;
 /// The shortest and longest wait before each block in slow motion.
 const SLOW_LEAST: Duration = Duration::from_millis(100);
 const SLOW_MOST: Duration = Duration::from_secs(2);
@@ -779,15 +778,16 @@ impl SensorEvent {
         let (is_so, can_rearm) = match (reading, self.trigger) {
             (Reading::NotReady, _) => return Ok(false),
             (Reading::On(on), Trigger::TurnsOn) => (on, !on),
-            (Reading::Distance(cm), Trigger::CloserThan(limit)) => {
-                (cm < limit, cm >= (limit + REARM_CM).min(FURTHEST_CM))
-            }
+            (Reading::Distance(cm), Trigger::CloserThan(limit)) => (
+                cm < limit,
+                cm >= (limit + REARM_CM).min(f64::from(FURTHEST_CM)),
+            ),
             (Reading::Level(level), Trigger::Above(limit)) => {
                 (level > limit, level <= (limit - REARM_LEVEL).max(0.0))
             }
             (Reading::Level(level), Trigger::Below(limit)) => (
                 level < limit,
-                level >= (limit + REARM_LEVEL).min(HIGHEST_LEVEL),
+                level >= (limit + REARM_LEVEL).min(f64::from(HIGHEST_LEVEL)),
             ),
             (reading, trigger) => return Err(wrong_reading(self.device, reading, &trigger)),
         };
