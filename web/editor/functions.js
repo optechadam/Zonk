@@ -4,7 +4,8 @@
 // ID, so renaming one changes nothing else in the saved file.
 
 import { button, confirmWith, dialog, make } from "./page.js";
-import { SHADOWS, TYPES, isOpening, matchShadow, suggestName } from "./types.js";
+import { SHADOWS, TYPES, nameOf } from "./type-list.js";
+import { isOpening, matchShadow, suggestName } from "./types.js";
 
 const Blockly = globalThis.Blockly;
 const STYLE = "functions_blocks";
@@ -14,7 +15,6 @@ export const DEFINE = "zonk_function";
 const CALLS = ["zonk_call", "zonk_call_value"];
 /** Blocks that name one of a function's inputs. */
 const INPUT_BLOCKS = ["zonk_input", "zonk_set_input", "zonk_change_input"];
-const nameOf = (type) => TYPES.find((found) => found.type === type)?.name ?? "number";
 const GIVES = [{ type: null, name: "nothing" }, ...TYPES.map(({ type, name }) => ({ type, name }))];
 
 const lists = new WeakMap();

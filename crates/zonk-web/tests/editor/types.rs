@@ -549,3 +549,36 @@ fn an_old_project_opens_with_misfits_moved_out_beside_their_place() {
     );
     assert!(!fitting.is_empty());
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn what_goes_with_each_type_needs_no_blockly() {
+    let browser = Browser::open(Access::Open, false);
+    browser.go("/status");
+    browser.wait_for_words("Nothing is running.");
+    let found = browser.run(
+        r#"const { SHADOWS, TYPES, inOrder, nameOf } = await import('/editor/type-list.js');
+           const { noteFor } = await import('/editor/upgrade.js');
+           return {
+             blockly: typeof globalThis.Blockly,
+             types: TYPES.map(({ type }) => [type, nameOf(type), SHADOWS[type].type]),
+             order: ['equal', 'not_equal', 'less'].map(inOrder),
+             note: noteFor(['String'], 'Boolean'),
+           };"#,
+    );
+    assert_eq!(found["blockly"], "undefined");
+    assert_eq!(
+        found["types"],
+        json!([
+            ["Number", "number", "zonk_number"],
+            ["String", "string", "zonk_text"],
+            ["Boolean", "boolean", "zonk_boolean"],
+        ])
+    );
+    assert_eq!(found["order"], json!([false, false, true]));
+    let note = found["note"].as_str().unwrap();
+    assert!(
+        note.contains("gives a boolean") && note.contains("a string"),
+        "{note}"
+    );
+}

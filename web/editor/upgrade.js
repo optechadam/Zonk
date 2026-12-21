@@ -5,13 +5,8 @@
 // changes. The engine on the Pi upgrades those blocks the same way.
 
 import { everyBlock } from "./opening.js";
+import { SHADOWS, inOrder, nameOf } from "./type-list.js";
 
-const NAMES = { Number: "number", String: "string", Boolean: "boolean" };
-const SHADOWS = {
-  Number: { type: "zonk_number", fields: { NUM: 0 } },
-  String: { type: "zonk_text", fields: { TEXT: "" } },
-  Boolean: { type: "zonk_boolean", fields: { BOOL: "true" } },
-};
 /** The ends of the types of blocks Zonk once had, and the choice of the block that took their place. */
 const OLDER_LEVEL_EVENTS = [[":when_above", "above"], [":when_below", "below"]];
 const LEVEL_EVENT = ":when_level";
@@ -19,15 +14,12 @@ const LEVEL_EVENT = ":when_level";
 const OLDER_REPEAT_UNTIL = "zonk_repeat_until";
 const REPEAT_WHILE_UNTIL = "zonk_repeat_while_until";
 
-/** Only = and ≠ take booleans. The others put two values in order. */
-const inOrder = (op) => op !== "equal" && op !== "not_equal";
-
 /** What the note on a moved block says. */
 export function noteFor(needs, found) {
   const space = needs === null
     ? "the other side of that comparison is a different type"
-    : `that space needs ${needs.map((type) => `a ${NAMES[type]}`).join(" or ")}`;
-  return `I moved this block here because it gives a ${NAMES[found]}, and ${space}. ` +
+    : `that space needs ${needs.map((type) => `a ${nameOf(type)}`).join(" or ")}`;
+  return `I moved this block here because it gives a ${nameOf(found)}, and ${space}. ` +
     "Put a block of the right type in that space, then delete this note.";
 }
 
