@@ -169,6 +169,7 @@ struct MemoryScreen {
 
 impl Screen for MemoryScreen {
     fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError> {
+        crate::screen_row(line)?;
         self.taken.tell(&format!("line {line} {text}"))
     }
 
@@ -414,6 +415,12 @@ mod tests {
             .unwrap();
         assert!(board.screen(&Place::new("I2C", Wire::First), true).is_err());
         plain.show(1, "hello").unwrap();
+        for line in [0, 3] {
+            assert!(
+                matches!(plain.show(line, "lost"), Err(ZonkError::Internal { .. })),
+                "line {line}"
+            );
+        }
         assert_eq!(
             plain.color(0, 0, 255),
             Err(ZonkError::NoBacklight {
