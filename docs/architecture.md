@@ -78,7 +78,7 @@ Every failure is a `ZonkError`, an enum with typed fields. Each error has two fa
 
 ### Errors by area
 
-Agreed, not built yet. Today `ZonkError` is one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
+Agreed. The `Problem` trait, the kinds and the `Area` variant are built, and the areas move into their own types one at a time. Before the move, `ZonkError` was one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
 
 - Every crate depends on it and every feature edits it, so a new error rebuilds everything.
 - It can't name the other crates' types, so their values become strings: `WrongType` holds the names of types, not the engine's `Type`.
