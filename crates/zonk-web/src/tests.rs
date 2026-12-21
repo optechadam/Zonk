@@ -3,7 +3,6 @@
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
-    thread,
     time::{Duration, Instant},
 };
 
@@ -21,6 +20,46 @@ use zonk_store::Store;
 use crate::{Access, App, Recorder, router, serve, testing::app_on};
 
 const HOST: &str = "zonk-07.local";
+
+/// How long a test waits for something before it fails. Long, so a busy computer doesn't fail a
+/// test, but a test that would hang still ends.
+const PATIENCE: Duration = Duration::from_secs(10);
+/// How often a waiting test looks again.
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
+/// Asks `ready` again and again until it gives something, and gives that. `None` after
+/// [`PATIENCE`]. It sleeps the async way, so the server keeps working on the same runtime.
+async fn wait_for<T>(ready: impl AsyncFnMut() -> Option<T>) -> Option<T> {
+    wait_for_within(PATIENCE, ready).await
+}
+
+/// [`wait_for`], giving up after `patience`.
+async fn wait_for_within<T>(
+    patience: Duration,
+    mut ready: impl AsyncFnMut() -> Option<T>,
+) -> Option<T> {
+    let began = Instant::now();
+    loop {
+        if let Some(found) = ready().await {
+            return Some(found);
+        }
+        if began.elapsed() > patience {
+            return None;
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
+    }
+}
+
+/// Waits until `ready` is true. Fails naming `what` after [`PATIENCE`].
+async fn wait_until(what: &str, ready: impl AsyncFnMut() -> bool) {
+    wait_until_within(PATIENCE, what, ready).await;
+}
+
+/// [`wait_until`], failing after `patience`.
+async fn wait_until_within(patience: Duration, what: &str, mut ready: impl AsyncFnMut() -> bool) {
+    let done = wait_for_within(patience, async || ready().await.then_some(())).await;
+    assert!(done.is_some(), "waited {patience:?} for {what}");
+}
 
 struct Bench {
     _folder: tempfile::TempDir,
@@ -134,18 +173,27 @@ impl Bench {
         reply.json()["warning"].clone()
     }
 
-    fn wait_for_log(&self, id: &str, kind: &str) {
-        let began = Instant::now();
+    async fn wait_for_log(&self, id: &str, kind: &str) {
         let log = self.app.store.log(id).unwrap();
-        while !log
-            .newest(100)
-            .unwrap()
-            .iter()
-            .any(|line| line.kind == kind)
-        {
-            assert!(began.elapsed() < Duration::from_secs(10), "no {kind}");
-            thread::sleep(Duration::from_millis(20));
-        }
+        let has_it = async || {
+            log.newest(100)
+                .unwrap()
+                .iter()
+                .any(|line| line.kind == kind)
+        };
+        wait_until(&format!("a {kind} line in the log"), has_it).await;
+    }
+
+    /// What page `a` sees of a project.
+    fn seen(&self, id: &str) -> Json {
+        serde_json::to_value(self.app.seen("a", Some(id))).unwrap()["project"].take()
+    }
+
+    /// Waits until page `a` sees the project as `ready` wants, and gives what it sees. Fails with
+    /// what it saw last.
+    async fn wait_for_seen(&self, id: &str, ready: impl Fn(&Json) -> bool) -> Json {
+        let found = wait_for(async || Some(self.seen(id)).filter(|seen| ready(seen))).await;
+        found.unwrap_or_else(|| panic!("waited {PATIENCE:?}, and the page sees {}", self.seen(id)))
     }
 }
 
@@ -522,13 +570,7 @@ async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
     let run = bench.post(&format!("{path}/run"), json!({})).await.json()["run"].clone();
     let seen = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
     let wait_for = async |ready: &dyn Fn(&Json) -> bool| {
-        for _ in 0..500 {
-            if ready(&seen()) {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("still {:?}", seen());
+        bench.wait_for_seen(&id, ready).await;
     };
     wait_for(&|project| project["live"]["phase"] == "keeping_on").await;
     // Moved, the blocks still do what runs, so it goes on and is the version that runs.
@@ -549,7 +591,7 @@ async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
     );
     assert_eq!(project["ran_revision"], 2, "the version that ran");
     assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
-    bench.wait_for_log(&id, "stopped");
+    bench.wait_for_log(&id, "stopped").await;
     // Saving again with nothing running changes nothing that runs.
     assert_eq!(bench.save(&id, "a", 3, &light()).await.code(), "ok");
     assert_eq!(seen()["ran_revision"], 2);
@@ -589,11 +631,7 @@ async fn projects_start_with_the_pi_as_they_last_ran() {
         let mut lines = log.iter();
         lines.any(|line| line.text == "Started because the Pi turned on.")
     };
-    let began = Instant::now();
-    while !started() {
-        assert!(began.elapsed() < Duration::from_secs(10), "not in the log");
-        thread::sleep(Duration::from_millis(20));
-    }
+    wait_until("the start in the log", async || started()).await;
 }
 
 #[tokio::test]
@@ -862,13 +900,9 @@ async fn a_project_can_be_stepped_through() {
     let run = ran.json()["run"].clone();
     let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
     let wait_for = async |ready: &dyn Fn(&Json) -> bool| {
-        for _ in 0..500 {
-            if ready(&live()["live"]) {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        panic!("still {:?}", live());
+        bench
+            .wait_for_seen(&id, |project| ready(&project["live"]))
+            .await;
     };
     wait_for(&|live| live["inside"]["next_block"] == "light").await;
     assert!(bench.board.told().is_empty());
@@ -910,14 +944,12 @@ async fn zonk_with_breakpoints_pauses_before_them_and_shows_the_variables() {
     let path = format!("/api/projects/{id}/run");
     let ran = bench.post(&path, json!({ "breakpoints": ["light"] })).await;
     assert_eq!(ran.code(), "ok");
-    let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
-    for _ in 0..500 {
-        if live()["live"]["inside"]["next_block"] == "light" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    let inside = live()["live"]["inside"].take();
+    let mut seen = bench
+        .wait_for_seen(&id, |project| {
+            project["live"]["inside"]["next_block"] == "light"
+        })
+        .await;
+    let inside = seen["live"]["inside"].take();
     assert_eq!(inside["paused"], true, "{inside}");
     assert_eq!(inside["variables"], json!([]));
     assert_eq!(inside["stacks"][0]["doing"], "paused");
@@ -947,17 +979,13 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
     let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
     // The board is read first: if the stack still waits before the light after that, the board
     // was read before the light could come on, however busy the computer is.
-    let mut told = bench.board.told();
-    let mut inside = live()["live"]["inside"].take();
-    for _ in 0..500 {
-        if inside["slow"] == 1.5 {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        told = bench.board.told();
-        inside = live()["live"]["inside"].take();
-    }
-    assert_eq!(inside["slow"], 1.5, "{inside}");
+    let (told, inside) = wait_for(async || {
+        let told = bench.board.told();
+        let inside = live()["live"]["inside"].take();
+        (inside["slow"] == 1.5).then_some((told, inside))
+    })
+    .await
+    .unwrap_or_else(|| panic!("never in slow motion: {}", live()));
     assert_eq!(inside["stacks"][0]["block"], "light");
     assert!(told.is_empty(), "it waits before the light");
     let slow = format!("/api/runs/{run}/slow");
@@ -973,12 +1001,7 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
         bench.post(&slow, json!({ "seconds": null })).await.code(),
         "ok"
     );
-    for _ in 0..500 {
-        if !bench.board.told().is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_until("the light", async || !bench.board.told().is_empty()).await;
     assert_eq!(bench.board.told(), ["D16 on"]);
     bench.app.shut_down().unwrap();
 }
@@ -1004,14 +1027,12 @@ async fn an_answer_typed_in_the_console_goes_to_the_question() {
         .post(&format!("/api/projects/{id}/run"), json!({}))
         .await;
     let run = ran.json()["run"].clone();
-    let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
-    for _ in 0..500 {
-        if !live()["live"]["inside"]["asking"].is_null() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    let inside = live()["live"]["inside"].take();
+    let mut seen = bench
+        .wait_for_seen(&id, |project| {
+            !project["live"]["inside"]["asking"].is_null()
+        })
+        .await;
+    let inside = seen["live"]["inside"].take();
     assert_eq!(
         inside["asking"],
         json!({ "text": "Name?", "number": false })
@@ -1030,24 +1051,37 @@ async fn an_answer_typed_in_the_console_goes_to_the_question() {
         bench.post(&path, json!({ "text": "Sam" })).await.code(),
         "ok"
     );
-    for _ in 0..500 {
-        if !bench.board.told().is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    wait_until("the light", async || !bench.board.told().is_empty()).await;
     assert_eq!(bench.board.told(), ["D16 on"]);
     // The light coming on doesn't mean pages have seen the printed answer yet: they look about
     // ten times a second.
     let answered = json!(["Name?", "Sam", "Sam"]);
-    for _ in 0..500 {
-        if live()["live"]["console"] == answered {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert_eq!(live()["live"]["console"], answered);
+    bench
+        .wait_for_seen(&id, |project| project["live"]["console"] == answered)
+        .await;
     bench.app.shut_down().unwrap();
+}
+
+#[tokio::test]
+async fn waiting_gives_what_was_waited_for_or_gives_up() {
+    let mut asked = 0;
+    let third = wait_for(async || {
+        asked += 1;
+        (asked == 3).then_some("ready")
+    })
+    .await;
+    assert_eq!((third, asked), (Some("ready"), 3));
+    let began = Instant::now();
+    let never = wait_for_within(Duration::from_millis(50), async || None::<()>).await;
+    assert_eq!(never, None);
+    assert!(began.elapsed() >= Duration::from_millis(50));
+    wait_until("something true", async || true).await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "for the light")]
+async fn waiting_too_long_names_what_it_waited_for() {
+    wait_until_within(Duration::from_millis(50), "the light", async || false).await;
 }
 
 #[tokio::test]
@@ -1092,19 +1126,18 @@ async fn a_running_projects_lines_are_in_the_log_at_once_and_pages_hear_of_them(
         .await;
     // Lines are saved every few seconds, but the log has them well before that.
     let began = Instant::now();
-    loop {
+    let wrote = async || {
         let log = bench.get(&format!("/api/projects/{id}/log")).await.json();
-        let wrote = log
-            .as_array()
+        log.as_array()
             .unwrap()
             .iter()
-            .any(|line| line["text"] == "hello");
-        if wrote {
-            break;
-        }
-        assert!(began.elapsed() < Duration::from_secs(2), "{log}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+            .any(|line| line["text"] == "hello")
+    };
+    wait_until("hello in the log", wrote).await;
+    assert!(
+        began.elapsed() < Duration::from_secs(2),
+        "the log waited for the lines to be saved"
+    );
     assert_eq!(heard(), 2, "started, then hello");
     bench
         .app
@@ -1130,7 +1163,7 @@ async fn the_log_tells_what_happened_and_can_be_kept_as_a_file() {
     bench
         .post(&format!("/api/projects/{id}/run"), json!({}))
         .await;
-    bench.wait_for_log(&id, "finished");
+    bench.wait_for_log(&id, "finished").await;
     let log = bench.get(&format!("/api/projects/{id}/log")).await.json();
     assert_eq!(
         (&log[0]["kind"], &log[1]["kind"]),
