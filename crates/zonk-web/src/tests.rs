@@ -1037,7 +1037,16 @@ async fn an_answer_typed_in_the_console_goes_to_the_question() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(bench.board.told(), ["D16 on"]);
-    assert_eq!(live()["live"]["console"], json!(["Name?", "Sam", "Sam"]));
+    // The light coming on doesn't mean pages have seen the printed answer yet: they look about
+    // ten times a second.
+    let answered = json!(["Name?", "Sam", "Sam"]);
+    for _ in 0..500 {
+        if live()["live"]["console"] == answered {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(live()["live"]["console"], answered);
     bench.app.shut_down().unwrap();
 }
 
