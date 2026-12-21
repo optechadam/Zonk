@@ -142,7 +142,13 @@ impl ScriptRun {
         self.frames.clear();
         match std::mem::take(&mut self.waiting) {
             Waiting::Sound { used, .. } => used,
-            _ => None,
+            Waiting::No
+            | Waiting::Tick(_)
+            | Waiting::Until(_)
+            | Waiting::Scripts(_)
+            | Waiting::Step
+            | Waiting::Slow(_)
+            | Waiting::Answer { .. } => None,
         }
     }
 
