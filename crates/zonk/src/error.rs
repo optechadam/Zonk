@@ -1,0 +1,131 @@
+//! What can go wrong in the program itself: the command line, the terminal and the settings.
+
+use thiserror::Error;
+use zonk_errors::{Kind, Problem};
+
+/// Why the program couldn't do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProgramError {
+    /// A settings file has a mistake in it.
+    #[error("bad_settings file={file:?} detail={detail:?}")]
+    BadSettings {
+        /// The file.
+        file: String,
+        /// What to fix.
+        detail: String,
+    },
+    /// The Pi's name in the settings can't be used on a network.
+    #[error("bad_pi_name name={name:?}")]
+    BadPiName {
+        /// The name.
+        name: String,
+    },
+    /// A typed command wasn't understood.
+    #[error("bad_command hint={hint:?}")]
+    BadCommand {
+        /// What to type instead, shown as it is. Never what the system said.
+        hint: String,
+    },
+    /// Ctrl+C couldn't be set up to stop Zonk safely.
+    #[error("ctrl_c_unavailable detail={detail:?}")]
+    CtrlCUnavailable {
+        /// What the system said.
+        detail: String,
+    },
+    /// There was no terminal to ask for a password in.
+    #[error("no_password_prompt detail={detail:?}")]
+    NoPasswordPrompt {
+        /// What the system said.
+        detail: String,
+    },
+    /// Text couldn't be shown.
+    #[error("print_failed detail={detail:?}")]
+    PrintFailed {
+        /// What the system reported.
+        detail: String,
+    },
+}
+
+impl Problem for ProgramError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::BadSettings { .. } => "bad_settings",
+            Self::BadPiName { .. } => "bad_pi_name",
+            Self::BadCommand { .. } => "bad_command",
+            Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
+            Self::NoPasswordPrompt { .. } => "no_password_prompt",
+            Self::PrintFailed { .. } => "print_failed",
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::BadSettings { file, .. } => {
+                format!("I can't read the settings in {file}. Ask your teacher to check them.")
+            }
+            Self::BadPiName { name } => format!(
+                "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
+            ),
+            Self::BadCommand { hint } => format!("I don't understand that. {hint}"),
+            Self::CtrlCUnavailable { .. } => {
+                "I couldn't set up Ctrl+C to stop me safely. Try the command again.".into()
+            }
+            Self::NoPasswordPrompt { .. } => {
+                "I can't ask for a password here. Put class_code in settings.toml instead.".into()
+            }
+            Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self {
+            Self::BadCommand { .. } => Kind::Mistake,
+            Self::BadSettings { .. }
+            | Self::BadPiName { .. }
+            | Self::CtrlCUnavailable { .. }
+            | Self::NoPasswordPrompt { .. }
+            | Self::PrintFailed { .. } => Kind::PiFailed,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_errors::{ZonkError, every, testing::check_every};
+
+    use super::*;
+
+    fn every_error() -> Vec<ProgramError> {
+        let detail = || "ERRNO 5".to_owned();
+        every![ProgramError:
+            BadSettings {
+                file: "settings.toml".into(),
+                detail: detail(),
+            },
+            BadPiName {
+                name: "Ms. Lee's Pi".into(),
+            },
+            BadCommand {
+                hint: "Try: zonk test sockets".into(),
+            },
+            CtrlCUnavailable { detail: detail() },
+            NoPasswordPrompt { detail: detail() },
+            PrintFailed { detail: detail() },
+        ]
+    }
+
+    #[test]
+    fn every_error_has_its_own_code_and_a_short_plain_message() {
+        let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
+        check_every(&errors, &[]);
+    }
+
+    #[test]
+    fn only_a_command_typed_wrong_is_a_mistake() {
+        for error in every_error() {
+            let mistake = matches!(error, ProgramError::BadCommand { .. });
+            assert_eq!(error.kind() == Kind::Mistake, mistake, "{error}");
+            assert!(mistake || error.kind() == Kind::PiFailed, "{error}");
+        }
+    }
+}

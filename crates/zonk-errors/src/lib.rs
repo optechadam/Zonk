@@ -466,49 +466,11 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
-    /// A settings file has a mistake in it.
-    #[error("bad_settings file={file:?} detail={detail:?}")]
-    BadSettings {
-        /// The file.
-        file: String,
-        /// What to fix.
-        detail: String,
-    },
-    /// The Pi's name in the settings can't be used on a network.
-    #[error("bad_pi_name name={name:?}")]
-    BadPiName {
-        /// The name.
-        name: String,
-    },
-    /// A typed command wasn't understood.
-    #[error("bad_command hint={hint:?}")]
-    BadCommand {
-        /// What to type instead, shown as it is. Never what the system said.
-        hint: String,
-    },
     /// Zonk found itself in a state its own code should never reach, such as a sensor giving the
     /// wrong kind of reading. A bug in Zonk, never the project's fault.
     #[error("internal detail={detail:?}")]
     Internal {
         /// What went wrong, for whoever fixes Zonk.
-        detail: String,
-    },
-    /// Ctrl+C couldn't be set up to stop Zonk safely.
-    #[error("ctrl_c_unavailable detail={detail:?}")]
-    CtrlCUnavailable {
-        /// What the system said.
-        detail: String,
-    },
-    /// There was no terminal to ask for a password in.
-    #[error("no_password_prompt detail={detail:?}")]
-    NoPasswordPrompt {
-        /// What the system said.
-        detail: String,
-    },
-    /// Text couldn't be shown.
-    #[error("print_failed detail={detail:?}")]
-    PrintFailed {
-        /// What the system reported.
         detail: String,
     },
     /// An error from one area, with its own type.
@@ -597,13 +559,7 @@ impl ZonkError {
             Self::NotLoggedIn => "not_logged_in",
             Self::BadRequest { .. } => "bad_request",
             Self::WebUnavailable { .. } => "web_unavailable",
-            Self::BadSettings { .. } => "bad_settings",
-            Self::BadPiName { .. } => "bad_pi_name",
-            Self::BadCommand { .. } => "bad_command",
             Self::Internal { .. } => "internal",
-            Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
-            Self::NoPasswordPrompt { .. } => "no_password_prompt",
-            Self::PrintFailed { .. } => "print_failed",
         }
     }
 
@@ -640,12 +596,7 @@ impl ZonkError {
             | Self::StorageFailed { .. }
             | Self::StorageFull { .. }
             | Self::WebUnavailable { .. }
-            | Self::BadSettings { .. }
-            | Self::BadPiName { .. }
             | Self::Internal { .. }
-            | Self::CtrlCUnavailable { .. }
-            | Self::NoPasswordPrompt { .. }
-            | Self::PrintFailed { .. }
             | Self::StartsSkipped { .. } => Kind::PiFailed,
             // What a page sends can cause these: the blocks, a name or the request needs
             // changing. Listed one by one, so a new error must be given a kind.
@@ -687,8 +638,7 @@ impl ZonkError {
             | Self::ProjectNewer { .. }
             | Self::TrashedProjectNewer { .. }
             | Self::NeverRun
-            | Self::BadRequest { .. }
-            | Self::BadCommand { .. } => Kind::Mistake,
+            | Self::BadRequest { .. } => Kind::Mistake,
         }
     }
 
@@ -918,23 +868,9 @@ impl ZonkError {
             Self::WebUnavailable { port, .. } => {
                 format!("I can't put the editor on port {port}. Something else may be using it.")
             }
-            Self::BadSettings { file, .. } => {
-                format!("I can't read the settings in {file}. Ask your teacher to check them.")
-            }
-            Self::BadPiName { name } => format!(
-                "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
-            ),
-            Self::BadCommand { hint } => format!("I don't understand that. {hint}"),
             Self::Internal { .. } => {
                 "Something inside me went wrong with this block. Press ZONK! to try again.".into()
             }
-            Self::CtrlCUnavailable { .. } => {
-                "I couldn't set up Ctrl+C to stop me safely. Try the command again.".into()
-            }
-            Self::NoPasswordPrompt { .. } => {
-                "I can't ask for a password here. Put class_code in settings.toml instead.".into()
-            }
-            Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
         }
     }
 }
@@ -974,13 +910,7 @@ mod tests {
                 socket: "PWM".into(),
                 detail: detail(),
             },
-            BadCommand {
-                hint: "Try: zonk test sockets".into(),
-            },
             Internal { detail: detail() },
-            CtrlCUnavailable { detail: detail() },
-            NoPasswordPrompt { detail: detail() },
-            PrintFailed { detail: detail() },
             ProjectUnreadable { detail: detail() },
             BadModule {
                 file: "lamp.toml".into(),
@@ -1097,13 +1027,6 @@ mod tests {
             WebUnavailable {
                 port: 80,
                 detail: detail(),
-            },
-            BadSettings {
-                file: "settings.toml".into(),
-                detail: detail(),
-            },
-            BadPiName {
-                name: "Ms. Lee's Pi".into(),
             },
             // A tuple variant, written with its field's number.
             Area {
@@ -1281,13 +1204,12 @@ mod tests {
     }
 
     /// Names a kid or teacher chose, which can start a message as they wrote them.
-    const CHOSEN_NAMES: [&str; 6] = [
+    const CHOSEN_NAMES: [&str; 5] = [
         "average of two numbers",
         "blink the light",
         "chorus",
         "my greeting",
         "times",
-        "Ms. Lee's Pi",
     ];
 
     #[test]

@@ -10,7 +10,7 @@ use zonk_board::{Board, Output, Place, Pull, Tone, Wire};
 use zonk_errors::ZonkError;
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
-use crate::say;
+use crate::{error::ProgramError, say};
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
                      analog A0, air D5, servo PWM, screen, color screen or bus";
@@ -58,13 +58,17 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
-        _ => Err(ZonkError::BadCommand { hint: USAGE.into() }),
+        _ => Err(ZonkError::from(ProgramError::BadCommand {
+            hint: USAGE.into(),
+        })),
     }
 }
 
 fn number(text: &str) -> Result<f64, ZonkError> {
-    f64::from_str(text).map_err(|_not_a_number| ZonkError::BadCommand {
-        hint: format!("{text} is not a number."),
+    f64::from_str(text).map_err(|_not_a_number| {
+        ZonkError::from(ProgramError::BadCommand {
+            hint: format!("{text} is not a number."),
+        })
     })
 }
 

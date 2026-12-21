@@ -1,5 +1,6 @@
 //! Zonk: block coding for real buttons, buzzers, lights and sensors.
 
+mod error;
 mod hardware_test;
 mod name;
 mod options;
@@ -19,7 +20,7 @@ use std::{
 use zonk_errors::ZonkError;
 use zonk_hat::Hat;
 
-use crate::options::Options;
+use crate::{error::ProgramError, options::Options};
 
 const HELP: &str = "\
 zonk                          Show the version and license
@@ -58,9 +59,9 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["set-name"] => name::run(),
         ["run", file] => play::run(file),
         ["test", rest @ ..] => hardware_test::run(rest),
-        _ => Err(ZonkError::BadCommand {
+        _ => Err(ZonkError::from(ProgramError::BadCommand {
             hint: "Try: zonk help".into(),
-        }),
+        })),
     }
 }
 
@@ -69,10 +70,11 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
 fn read_words(words: impl Iterator<Item = OsString>) -> Result<Vec<String>, ZonkError> {
     words
         .map(|word| {
-            word.into_string()
-                .map_err(|_not_text| ZonkError::BadCommand {
+            word.into_string().map_err(|_not_text| {
+                ZonkError::from(ProgramError::BadCommand {
                     hint: "One of the words isn't text I can read. Try: zonk help".into(),
                 })
+            })
         })
         .collect()
 }
@@ -89,8 +91,10 @@ fn about() -> String {
 
 /// Prints a line.
 fn say(text: &str) -> Result<(), ZonkError> {
-    writeln!(io::stdout(), "{text}").map_err(|error| ZonkError::PrintFailed {
-        detail: error.to_string(),
+    writeln!(io::stdout(), "{text}").map_err(|error| {
+        ZonkError::from(ProgramError::PrintFailed {
+            detail: error.to_string(),
+        })
     })
 }
 
@@ -121,9 +125,10 @@ mod tests {
             Ok(vec!["run".to_owned(), "project.json".to_owned()])
         );
         let broken = [OsString::from("run"), OsString::from_vec(vec![0xff])];
+        let error = read_words(broken.into_iter()).unwrap_err();
         assert!(matches!(
-            read_words(broken.into_iter()),
-            Err(ZonkError::BadCommand { .. })
+            error.downcast_ref(),
+            Some(ProgramError::BadCommand { .. })
         ));
     }
 
@@ -131,13 +136,14 @@ mod tests {
     fn unknown_commands_explain_themselves() {
         assert_eq!(
             run(&["dance"]),
-            Err(ZonkError::BadCommand {
+            Err(ZonkError::from(ProgramError::BadCommand {
                 hint: "Try: zonk help".into()
-            })
+            }))
         );
+        let error = run(&["serve", "--port", "80"]).unwrap_err();
         assert!(matches!(
-            run(&["serve", "--port", "80"]),
-            Err(ZonkError::BadCommand { .. })
+            error.downcast_ref(),
+            Some(ProgramError::BadCommand { .. })
         ));
     }
 

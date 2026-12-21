@@ -7,6 +7,8 @@ use std::{
 
 use zonk_errors::ZonkError;
 
+use crate::error::ProgramError;
+
 const BY_ITSELF: &str = "Type --password by itself, and I'll ask you for it.";
 /// How often someone can type two different passwords before Zonk gives up.
 const MOST_TRIES: usize = 3;
@@ -81,8 +83,10 @@ pub fn ask_password(
     mut prompt: impl FnMut(&str) -> io::Result<String>,
 ) -> Result<String, ZonkError> {
     let mut ask = |question: &str| {
-        prompt(question).map_err(|error| ZonkError::NoPasswordPrompt {
-            detail: error.to_string(),
+        prompt(question).map_err(|error| {
+            ZonkError::from(ProgramError::NoPasswordPrompt {
+                detail: error.to_string(),
+            })
         })
     };
     let mut hint = "";
@@ -103,8 +107,8 @@ pub fn ask_password(
     ))
 }
 
-const fn wrong(hint: String) -> ZonkError {
-    ZonkError::BadCommand { hint }
+fn wrong(hint: String) -> ZonkError {
+    ZonkError::from(ProgramError::BadCommand { hint })
 }
 
 #[cfg(test)]

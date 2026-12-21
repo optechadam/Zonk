@@ -14,7 +14,7 @@ use zonk_errors::ZonkError;
 use zonk_hat::Hat;
 use zonk_modules::{Connected, Modules};
 
-use crate::say;
+use crate::{error::ProgramError, say};
 
 /// What the person at the terminal did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,9 +33,9 @@ pub fn run(file: &str) -> Result<(), ZonkError> {
     let (stop, stopped) = channel();
     let typed = stop.clone();
     ctrlc::set_handler(move || stop.send(Heard::Stop).unwrap_or_default()).map_err(|error| {
-        ZonkError::CtrlCUnavailable {
+        ZonkError::from(ProgramError::CtrlCUnavailable {
             detail: error.to_string(),
-        }
+        })
     })?;
     // Ends with the program. Reading stops at the end of the input, or when nobody listens.
     thread::spawn(move || {
@@ -180,8 +180,10 @@ mod tests {
     fn everything_is_turned_off_even_if_nothing_can_be_shown() {
         let board = MemoryBoard::new();
         let (_sender, stopped) = channel();
-        let broken = || ZonkError::PrintFailed {
-            detail: "closed".into(),
+        let broken = || {
+            ZonkError::from(ProgramError::PrintFailed {
+                detail: "closed".into(),
+            })
         };
         let note = r#"{"type":"zonk_log","id":"l","inputs":{"TEXT":{"shadow":
             {"type":"zonk_number","id":"n","fields":{"NUM":1}}}}}"#;
