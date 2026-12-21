@@ -287,8 +287,7 @@ impl Writer {
     /// Writes whatever differs from what it should show.
     fn catch_up(&mut self) -> Result<(), ZonkError> {
         let wanted = lock(&self.wanted).clone();
-        let mut bus = lock(&self.bus);
-        let mut talk = Talk(&mut bus);
+        let mut talk = Talk(&self.bus);
         let written = match self.written.as_mut() {
             Some(written) => written,
             None => self.written.insert(set_up(&mut talk, self.backlight)?),
@@ -331,12 +330,14 @@ impl Writer {
     }
 }
 
-/// Talks to the screen's chips. A chip that doesn't take what it is sent is missing.
-struct Talk<'a>(&'a mut Bus);
+/// Talks to the screen's chips. A chip that doesn't take what it is sent is missing. The bus is
+/// held for one write at a time, so other sensors are read during the screen's waits.
+struct Talk<'a>(&'a Mutex<Bus>);
 
 impl Talk<'_> {
     fn send(&mut self, address: u16, bytes: &[u8]) -> Result<(), ZonkError> {
-        match self.0.write(address, bytes)? {
+        let answer = lock(self.0).write(address, bytes)?;
+        match answer {
             Answer::Value(_) => Ok(()),
             Answer::Nobody | Answer::TimedOut | Answer::Fault(_) => Err(ZonkError::ScreenMissing {
                 socket: SOCKET.to_owned(),
@@ -350,7 +351,8 @@ impl Talk<'_> {
 
     /// Whether a chip is at this address, by giving it its first setting.
     fn answers(&mut self, address: u16, bytes: &[u8]) -> Result<bool, ZonkError> {
-        Ok(matches!(self.0.write(address, bytes)?, Answer::Value(_)))
+        let answer = lock(self.0).write(address, bytes)?;
+        Ok(matches!(answer, Answer::Value(_)))
     }
 }
 
@@ -568,6 +570,28 @@ mod tests {
         assert_eq!(letters(&fake.take_written()).trim_end(), "Bye");
         drop(lcds.add(&Place::new("I2C", Wire::First), false).unwrap());
         assert_eq!(fake.take_written(), []);
+    }
+
+    #[test]
+    fn other_sensors_can_use_the_bus_while_the_screen_is_set_up() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let bus = Arc::new(Mutex::new(fake.bus()));
+        let screen = Lcds::new(Arc::clone(&bus))
+            .add(&Place::new("I2C", Wire::First), false)
+            .unwrap();
+        // The writer has sent its first step, and waits more than 4 ms before the next.
+        while fake.take_written().is_empty() {
+            thread::yield_now();
+        }
+        let asked = Instant::now();
+        drop(lock(&bus));
+        let waited = asked.elapsed();
+        drop(screen);
+        assert!(
+            waited < Duration::from_millis(3),
+            "waited {waited:?} for the bus"
+        );
     }
 
     #[test]
