@@ -76,9 +76,9 @@ Every failure is a `ZonkError`, an enum with typed fields. Each error has two fa
 - The browser gets the code, message, block and socket. It never gets the detail.
 - A test goes through every variant and checks that its message exists, is short and contains no technical words from a banned list.
 
-### Errors by area (proposed)
+### Errors by area
 
-Not built yet; to be agreed first. Today `ZonkError` is one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
+Agreed, not built yet. Today `ZonkError` is one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
 
 - Every crate depends on it and every feature edits it, so a new error rebuilds everything.
 - It can't name the other crates' types, so their values become strings: `WrongType` holds the names of types, not the engine's `Type`.
