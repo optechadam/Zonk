@@ -25,6 +25,16 @@ pub struct Place {
     pub wire: Wire,
 }
 
+impl Place {
+    /// The wire in the socket with this name.
+    pub fn new(socket: impl Into<String>, wire: Wire) -> Self {
+        Self {
+            socket: socket.into(),
+            wire,
+        }
+    }
+}
+
 /// What an input reads when nothing drives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pull {
@@ -162,6 +172,14 @@ pub trait Screen: Send {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_place_is_a_socket_and_a_wire() {
+        let place = Place::new("D16", Wire::Second);
+        assert_eq!(place.socket, "D16");
+        assert_eq!(place.wire, Wire::Second);
+        assert_eq!(Place::new(String::from("D16"), Wire::Second), place);
+    }
 
     #[test]
     fn a_screen_line_counted_from_1_is_a_row_counted_from_0() {

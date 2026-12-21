@@ -7,12 +7,8 @@ use zonk_errors::ZonkError;
 use crate::{
     program::Program,
     run::{Doing, Next, Question},
-    testing::{Bench, block, catalog, number, project, slot, with_next},
+    testing::{Bench, block, catalog, number, project, slot, when_started_as, with_next},
 };
-
-fn when_started(id: &str, blocks: &[String]) -> String {
-    with_next(&block("zonk_when_started", id, "", ""), blocks)
-}
 
 fn text(words: &str) -> String {
     block("zonk_text", "t", &format!(r#""TEXT":{words:?}"#), "")
@@ -58,7 +54,7 @@ fn question(words: &str, number: bool) -> Option<Question> {
 
 #[test]
 fn ask_prints_the_question_waits_and_gives_the_answer_as_a_string() {
-    let stack = when_started(
+    let stack = when_started_as(
         "top",
         &[log(&join(&text("Hi "), &ask("a", "What's your name?")))],
     );
@@ -82,7 +78,7 @@ fn ask_prints_the_question_waits_and_gives_the_answer_as_a_string() {
 
 #[test]
 fn ask_for_a_number_asks_again_until_it_gets_one() {
-    let stack = when_started(
+    let stack = when_started_as(
         "top",
         &[log(&plus_one(&ask_number("a", "How old are you?")))],
     );
@@ -110,8 +106,8 @@ fn ask_for_a_number_asks_again_until_it_gets_one() {
 
 #[test]
 fn the_other_stacks_keep_going_while_one_waits() {
-    let asks = when_started("top", &[log(&ask("a", "Ready?"))]);
-    let ticks = when_started("other", &[wait(1.0), log(&text("tick"))]);
+    let asks = when_started_as("top", &[log(&ask("a", "Ready?"))]);
+    let ticks = when_started_as("other", &[wait(1.0), log(&text("tick"))]);
     let mut bench = Bench::new(&[asks, ticks]);
     assert_eq!(bench.until(5_000), Next::Asking);
     assert_eq!(bench.lines(), ["tick"]);
@@ -119,8 +115,8 @@ fn the_other_stacks_keep_going_while_one_waits() {
 
 #[test]
 fn questions_are_answered_in_the_order_they_were_asked() {
-    let first = when_started("one", &[log(&ask("a", "First?"))]);
-    let second = when_started("two", &[wait(0.5), log(&ask("b", "Second?"))]);
+    let first = when_started_as("one", &[log(&ask("a", "First?"))]);
+    let second = when_started_as("two", &[wait(0.5), log(&ask("b", "Second?"))]);
     let mut bench = Bench::new(&[second, first]);
     assert_eq!(bench.until(1_000), Next::Asking);
     assert_eq!(bench.console(), ["First?", "Second?"]);
@@ -135,7 +131,7 @@ fn questions_are_answered_in_the_order_they_were_asked() {
 
 #[test]
 fn an_answer_when_nothing_asks_is_left_out_and_stop_ends_the_wait() {
-    let mut bench = Bench::new(&[when_started("top", &[wait(1.0), log(&ask("a", "Now?"))])]);
+    let mut bench = Bench::new(&[when_started_as("top", &[wait(1.0), log(&ask("a", "Now?"))])]);
     bench.answer_at(0, "too soon");
     assert_eq!(bench.until(2_000), Next::Asking);
     assert_eq!(bench.console(), ["Now?"]);
@@ -148,7 +144,7 @@ fn an_answer_when_nothing_asks_is_left_out_and_stop_ends_the_wait() {
 #[test]
 fn a_long_question_or_answer_is_cut_to_one_console_line() {
     let long = "a".repeat(250);
-    let mut bench = Bench::new(&[when_started("top", &[log(&ask("a", &long))])]);
+    let mut bench = Bench::new(&[when_started_as("top", &[log(&ask("a", &long))])]);
     assert_eq!(bench.until(100), Next::Asking);
     bench.answer_at(100, &"b".repeat(250));
     assert_eq!(bench.until(200), Next::Finished);
@@ -164,7 +160,7 @@ fn a_stack_started_again_asks_again() {
         &[log(&ask("a", "Again?"))],
     );
     let send = block("zonk_broadcast", "send", r#""MESSAGE":{"id":"go"}"#, "");
-    let starts = when_started("top", &[send.clone(), wait(1.0), send]);
+    let starts = when_started_as("top", &[send.clone(), wait(1.0), send]);
     let mut bench = Bench::new(&[starts, asks]);
     assert_eq!(bench.until(2_000), Next::Asking);
     assert_eq!(bench.console(), ["Again?", "Again?"]);
@@ -175,8 +171,8 @@ fn a_stack_started_again_asks_again() {
 
 #[test]
 fn an_answer_goes_in_while_the_debugger_has_paused() {
-    let asks = when_started("top", &[log(&ask("a", "Name?"))]);
-    let other = when_started("other", &[wait(1.0), log(&text("after"))]);
+    let asks = when_started_as("top", &[log(&ask("a", "Name?"))]);
+    let other = when_started_as("other", &[wait(1.0), log(&text("after"))]);
     let mut bench = Bench::new(&[asks, other]);
     bench
         .run
@@ -198,7 +194,7 @@ fn an_answer_goes_in_while_the_debugger_has_paused() {
 #[test]
 fn the_question_must_be_a_string_and_the_answer_has_its_type() {
     let problem = |blocks: &[String]| {
-        let error = Program::read(&project(&[when_started("top", blocks)]), &catalog());
+        let error = Program::read(&project(&[when_started_as("top", blocks)]), &catalog());
         error.map(|_| ()).map_err(|problem| problem.error)
     };
     let asked = block("zonk_ask", "a", "", &number("QUESTION", 7.0));

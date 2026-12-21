@@ -207,6 +207,7 @@ mod tests {
     use zonk_util::log::logged;
 
     use super::*;
+    use crate::testing::wait_for;
 
     /// Counts its readings, and panics once when told to.
     struct Counter {
@@ -245,17 +246,6 @@ mod tests {
         (sensor, reads, panic)
     }
 
-    fn wait_for<S: Sensor>(
-        polling: &Polling<S>,
-        wanted: impl Fn(&Result<Option<S::Value>, ZonkError>) -> bool,
-    ) {
-        let end = Instant::now() + Duration::from_secs(2);
-        while !wanted(&polling.latest()) {
-            assert!(Instant::now() < end, "still waiting");
-            thread::sleep(Duration::from_millis(2));
-        }
-    }
-
     const QUICK: Duration = Duration::from_millis(2);
 
     #[test]
@@ -267,7 +257,10 @@ mod tests {
             let one = background.add(one).unwrap();
             let two = background.add(two).unwrap();
             for polling in [&one, &two] {
-                wait_for(polling, |latest| matches!(latest, Ok(Some(3..))));
+                wait_for(
+                    || polling.latest(),
+                    |latest| matches!(latest, Ok(Some(3..))),
+                );
             }
         }
     }
@@ -277,7 +270,10 @@ mod tests {
         let background = Background::new("test", Turns::AllEvery(QUICK));
         let (sensor, reads, _) = counter("A0");
         let polling = background.add(sensor).unwrap();
-        wait_for(&polling, |latest| matches!(latest, Ok(Some(1..))));
+        wait_for(
+            || polling.latest(),
+            |latest| matches!(latest, Ok(Some(1..))),
+        );
         drop(polling);
         let after = reads.load(Ordering::SeqCst);
         thread::sleep(Duration::from_millis(20));
@@ -289,20 +285,23 @@ mod tests {
         let background = Background::new("test", Turns::AllEvery(QUICK));
         let (sensor, _, panic) = counter("A2");
         let first = background.add(sensor).unwrap();
-        wait_for(&first, |latest| matches!(latest, Ok(Some(1..))));
+        wait_for(|| first.latest(), |latest| matches!(latest, Ok(Some(1..))));
         panic.store(true, Ordering::SeqCst);
-        wait_for(&first, |latest| {
-            *latest
-                == Err(ZonkError::PinFailed {
-                    socket: "A2".into(),
-                    detail: "the thread reading it stopped".into(),
-                })
-        });
+        wait_for(
+            || first.latest(),
+            |latest| {
+                *latest
+                    == Err(ZonkError::PinFailed {
+                        socket: "A2".into(),
+                        detail: "the thread reading it stopped".into(),
+                    })
+            },
+        );
         let (sensor, _, _) = counter("A4");
         let (second, notes) = logged(|| background.add(sensor).unwrap());
         assert!(notes.contains("a reading thread stopped"), "{notes}");
         assert!(notes.contains("thread=\"test\""), "{notes}");
-        wait_for(&second, |latest| matches!(latest, Ok(Some(2..))));
+        wait_for(|| second.latest(), |latest| matches!(latest, Ok(Some(2..))));
         let (sensor, _, _) = counter("A6");
         let (_third, notes) = logged(|| background.add(sensor).unwrap());
         assert_eq!(notes, "");

@@ -4,37 +4,65 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 use serde::Deserialize;
+use zonk_engine::Drawer;
 
-/// Each drawer's color, and the Blockly styles that use it, Blockly's own included.
-const STYLES: [(&str, &[&str]); 12] = [
-    ("events", &["events_blocks", "hat_blocks"]),
-    (
-        "control",
-        &["control_blocks", "loop_blocks", "procedure_blocks"],
-    ),
-    ("math", &["math_blocks", "text_blocks"]),
-    ("logic", &["logic_blocks"]),
-    (
-        "variables",
-        &[
+/// The Blockly styles that use a drawer's color, Blockly's own included.
+const fn styles(drawer: Drawer) -> &'static [&'static str] {
+    match drawer {
+        Drawer::Events => &["events_blocks", "hat_blocks"],
+        Drawer::Control => &["control_blocks", "loop_blocks", "procedure_blocks"],
+        Drawer::Operators => &["math_blocks", "text_blocks"],
+        Drawer::Logic => &["logic_blocks"],
+        Drawer::Variables => &[
             "variables_blocks",
             "variable_blocks",
             "variable_dynamic_blocks",
             "list_blocks",
         ],
-    ),
-    ("lights", &["lights_blocks"]),
-    ("sound", &["sound_blocks"]),
-    ("sensors", &["sensors_blocks"]),
-    ("motion", &["motion_blocks"]),
-    ("screen", &["screen_blocks"]),
-    ("functions", &["functions_blocks"]),
-    ("hood", &["hood_blocks"]),
-];
-/// Drawers with a block that starts a stack.
-const HATS: [&str; 2] = ["events", "functions"];
+        Drawer::Lights => &["lights_blocks"],
+        Drawer::Sound => &["sound_blocks"],
+        Drawer::Sensors => &["sensors_blocks"],
+        Drawer::Motion => &["motion_blocks"],
+        Drawer::Screen => &["screen_blocks"],
+        Drawer::Functions => &["functions_blocks"],
+    }
+}
+
+/// Colors for blocks that aren't in a drawer, and their styles.
+const OTHER_STYLES: [(&str, &[&str]); 1] = [("hood", &["hood_blocks"])];
+
 /// Drawers with bright colors, whose words are dark.
-const BRIGHT: [&str; 6] = ["events", "control", "logic", "lights", "sensors", "screen"];
+const fn is_bright(drawer: Drawer) -> bool {
+    match drawer {
+        Drawer::Events
+        | Drawer::Control
+        | Drawer::Logic
+        | Drawer::Lights
+        | Drawer::Sensors
+        | Drawer::Screen => true,
+        Drawer::Sound
+        | Drawer::Motion
+        | Drawer::Operators
+        | Drawer::Variables
+        | Drawer::Functions => false,
+    }
+}
+
+/// Every color for blocks, with its styles, whether it starts stacks, and whether it is bright.
+fn all_styles() -> impl Iterator<Item = (&'static str, &'static [&'static str], bool, bool)> {
+    let drawers = Drawer::ALL.into_iter().map(|drawer| {
+        (
+            drawer.id(),
+            styles(drawer),
+            drawer.has_hats(),
+            is_bright(drawer),
+        )
+    });
+    let others = OTHER_STYLES
+        .into_iter()
+        .map(|(name, styles)| (name, styles, false, false));
+    drawers.chain(others)
+}
 
 /// Something wrong in the tokens.
 #[derive(Debug, thiserror::Error)]
@@ -321,7 +349,7 @@ fn theme(tokens: &Tokens, light: &Palette, dark: &Palette) -> Result<String, Bra
     let mut block_styles = Vec::new();
     let mut category_styles = Vec::new();
     let mut text_rules = Vec::new();
-    for (drawer, styles) in STYLES {
+    for (drawer, styles, hats, bright) in all_styles() {
         let base = light.get(&format!("cat-{drawer}"))?;
         for style in styles {
             let mut colors = vec![
@@ -337,11 +365,11 @@ fn theme(tokens: &Tokens, light: &Palette, dark: &Palette) -> Result<String, Bra
             ];
             // A block that starts a stack gets a cap: event blocks, and the block that makes a
             // function. Blocks with something above them never show one.
-            if HATS.contains(&drawer) {
+            if hats {
                 colors.push(("hat".to_owned(), Json::text("cap")));
             }
             block_styles.push(((*style).to_owned(), Json::Object(colors)));
-            if BRIGHT.contains(&drawer) {
+            if bright {
                 text_rules.push(format!(
                     ".blocklySvg .{style} > g > text.blocklyText.blocklyFieldText"
                 ));
@@ -540,10 +568,9 @@ mod tests {
             error.to_string(),
             "tokens.json has no color called cat-control"
         );
-        let mut colors: Vec<String> = STYLES
+        let mut colors: Vec<String> = Drawer::ALL
             .iter()
-            .filter(|(drawer, _)| *drawer != "hood")
-            .map(|(drawer, _)| format!(r##"{{"name":"cat-{drawer}","value":"#123456"}}"##))
+            .map(|drawer| format!(r##"{{"name":"cat-{}","value":"#123456"}}"##, drawer.id()))
             .collect();
         colors.push(r##"{"name":"cat-hood","value":"blue"}"##.into());
         let error = build(&tokens(&colors.join(","))).unwrap_err();

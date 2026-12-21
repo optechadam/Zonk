@@ -2,7 +2,7 @@
 
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::{Arc, mpsc::channel},
+    sync::Arc,
     thread,
     time::{Duration, Instant},
 };
@@ -15,12 +15,10 @@ use axum::{
 };
 use serde_json::{Value as Json, json};
 use tower::ServiceExt;
-use zonk_board::{Board, MemoryBoard};
-use zonk_modules::Modules;
-use zonk_runner::Runner;
+use zonk_board::MemoryBoard;
 use zonk_store::Store;
 
-use crate::{Access, App, Recorder, Setup, record, router, serve};
+use crate::{Access, App, Recorder, router, serve, testing::app_on};
 
 const HOST: &str = "zonk-07.local";
 
@@ -55,22 +53,9 @@ impl Reply {
 fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
     let folder = tempfile::tempdir().unwrap();
     let board = MemoryBoard::new();
-    let sockets = board.sockets();
     let store = Arc::new(Store::open(folder.path()).unwrap());
-    let (sender, events) = channel();
-    let recorder = record(events, Arc::clone(&store), || {}).unwrap();
     let bad = ("bad.toml".to_owned(), "schema = 9".to_owned());
-    let modules = Modules::read(&[bad], &sockets);
-    let setup = Setup {
-        name: "zonk-07".into(),
-        access,
-        on_network: false,
-        runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
-        sockets,
-        store,
-        problems: Vec::new(),
-    };
-    let app = Arc::new(App::new(setup, folder.path()).unwrap());
+    let (app, recorder) = app_on(&board, &store, folder.path(), access, &[bad]).unwrap();
     (folder, board, app, recorder)
 }
 
@@ -960,16 +945,21 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
     assert_eq!(ran.code(), "ok");
     let run = ran.json()["run"].clone();
     let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    // The board is read first: if the stack still waits before the light after that, the board
+    // was read before the light could come on, however busy the computer is.
+    let mut told = bench.board.told();
+    let mut inside = live()["live"]["inside"].take();
     for _ in 0..500 {
-        if live()["live"]["inside"]["slow"] == 1.5 {
+        if inside["slow"] == 1.5 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        told = bench.board.told();
+        inside = live()["live"]["inside"].take();
     }
-    let inside = live()["live"]["inside"].take();
     assert_eq!(inside["slow"], 1.5, "{inside}");
     assert_eq!(inside["stacks"][0]["block"], "light");
-    assert!(bench.board.told().is_empty(), "it waits before the light");
+    assert!(told.is_empty(), "it waits before the light");
     let slow = format!("/api/runs/{run}/slow");
     assert_eq!(
         bench.post(&slow, json!({ "seconds": -2 })).await.code(),
@@ -1047,7 +1037,16 @@ async fn an_answer_typed_in_the_console_goes_to_the_question() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     assert_eq!(bench.board.told(), ["D16 on"]);
-    assert_eq!(live()["live"]["console"], json!(["Name?", "Sam", "Sam"]));
+    // The light coming on doesn't mean pages have seen the printed answer yet: they look about
+    // ten times a second.
+    let answered = json!(["Name?", "Sam", "Sam"]);
+    for _ in 0..500 {
+        if live()["live"]["console"] == answered {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(live()["live"]["console"], answered);
     bench.app.shut_down().unwrap();
 }
 

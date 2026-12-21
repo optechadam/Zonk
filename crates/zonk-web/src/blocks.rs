@@ -2,27 +2,13 @@
 
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
-use zonk_engine::Action;
-use zonk_modules::{BlockText, Module, Modules};
+use zonk_engine::{self as engine, Action, Drawer, Slot, Type};
+use zonk_modules::{BlockText, Module, Modules, Part};
 
-/// The drawers, in order: the name in the theme, and the name people see.
-pub(crate) const DRAWERS: [(&str, &str); 11] = [
-    ("events", "Events"),
-    ("control", "Control"),
-    ("lights", "Lights"),
-    ("sound", "Sound"),
-    ("sensors", "Sensors"),
-    ("motion", "Motion"),
-    ("screen", "Screen"),
-    ("math", "Operators"),
-    ("logic", "Logic"),
-    ("variables", "Variables"),
-    ("functions", "Functions"),
-];
 /// The drawers that start with a button, and its words and what it does in the editor.
-const BUTTONS: [(&str, &str, &str); 2] = [
-    ("variables", "New variable", "zonk_new_variable"),
-    ("functions", "Make a function", "zonk_new_function"),
+const BUTTONS: [(Drawer, &str, &str); 2] = [
+    (Drawer::Variables, "New variable", "zonk_new_variable"),
+    (Drawer::Functions, "Make a function", "zonk_new_function"),
 ];
 const NOTES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
@@ -51,6 +37,16 @@ enum Kind {
     Any,
 }
 
+impl From<Type> for Kind {
+    fn from(kind: Type) -> Self {
+        match kind {
+            Type::Number => Self::Number,
+            Type::String => Self::String,
+            Type::Boolean => Self::Boolean,
+        }
+    }
+}
+
 impl Kind {
     fn check(self) -> Json {
         match self {
@@ -66,7 +62,7 @@ impl Kind {
 #[derive(Debug, Clone, PartialEq)]
 struct Offer {
     definition: Json,
-    drawer: &'static str,
+    drawer: Option<Drawer>,
     start: Json,
 }
 
@@ -84,12 +80,13 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
                 .map(|block| module_block(module, block, module.sockets.names(sockets))),
         );
     }
-    let drawers = DRAWERS.iter().filter_map(|(drawer, name)| {
+    let drawers = Drawer::ALL.into_iter().filter_map(|drawer| {
+        let (name, id) = (drawer.title(), drawer.id());
         let new = BUTTONS
             .iter()
-            .find(|(with, _, _)| with == drawer)
+            .find(|(with, _, _)| *with == drawer)
             .map(|(_, text, key)| json!({ "kind": "button", "text": text, "callbackkey": key }));
-        let blocks = offers.iter().filter(|offer| offer.drawer == *drawer);
+        let blocks = offers.iter().filter(|offer| offer.drawer == Some(drawer));
         let blocks = blocks.flat_map(|offer| {
             let kind = offer.start.get("type");
             let label = LABELS
@@ -103,9 +100,9 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
             json!({
                 "kind": "category",
                 "name": name,
-                "categorystyle": format!("{drawer}_category"),
+                "categorystyle": format!("{id}_category"),
                 "cssconfig": {
-                    "icon": format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{drawer}"),
+                    "icon": format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{id}"),
                 },
                 "contents": inside,
             })
@@ -135,7 +132,7 @@ fn built_in() -> Vec<Offer> {
     offers.extend(variables());
     offers.push(offer(
         "zonk_timer",
-        "sensors",
+        Some(Drawer::Sensors),
         Shape::Gives(Kind::Number),
         "timer",
         vec![],
@@ -143,7 +140,7 @@ fn built_in() -> Vec<Offer> {
     ));
     offers.push(offer(
         "zonk_reset_timer",
-        "sensors",
+        Some(Drawer::Sensors),
         Shape::Step,
         "reset timer",
         vec![],
@@ -152,7 +149,7 @@ fn built_in() -> Vec<Offer> {
     offers.push(with_numbers(
         offer(
             "zonk_set_tempo",
-            "sound",
+            Some(Drawer::Sound),
             Shape::Step,
             "set tempo to %1 beats per minute",
             vec![number("TEMPO")],
@@ -163,7 +160,7 @@ fn built_in() -> Vec<Offer> {
     offers.push(with_numbers(
         offer(
             "zonk_set_morse_dot",
-            "sound",
+            Some(Drawer::Sound),
             Shape::Step,
             "set Morse dot to %1 seconds",
             vec![number("SECONDS")],
@@ -184,7 +181,7 @@ fn built_in() -> Vec<Offer> {
             json!({ "type": "field_input", "name": "TEXT", "text": "" }),
         ),
     ] {
-        let mut made = offer(kind, "", Shape::Gives(gives), "%1", vec![field], "");
+        let mut made = offer(kind, None, Shape::Gives(gives), "%1", vec![field], "");
         set(&mut made.definition, "style", "math_blocks".into());
         offers.push(made);
     }
@@ -195,7 +192,7 @@ fn events() -> Vec<Offer> {
     vec![
         offer(
             "zonk_when_started",
-            "events",
+            Some(Drawer::Events),
             Shape::Event,
             "when started",
             vec![],
@@ -203,7 +200,7 @@ fn events() -> Vec<Offer> {
         ),
         offer(
             "zonk_when_received",
-            "events",
+            Some(Drawer::Events),
             Shape::Event,
             "when I receive %1",
             vec![message()],
@@ -211,7 +208,7 @@ fn events() -> Vec<Offer> {
         ),
         offer(
             "zonk_broadcast",
-            "events",
+            Some(Drawer::Events),
             Shape::Step,
             "broadcast %1",
             vec![message()],
@@ -219,7 +216,7 @@ fn events() -> Vec<Offer> {
         ),
         offer(
             "zonk_broadcast_wait",
-            "events",
+            Some(Drawer::Events),
             Shape::Step,
             "broadcast %1 and wait",
             vec![message()],
@@ -229,7 +226,9 @@ fn events() -> Vec<Offer> {
 }
 
 fn control() -> Vec<Offer> {
-    let step = |kind, words, slots, tip| offer(kind, "control", Shape::Step, words, slots, tip);
+    let step = |kind, words, slots, tip| {
+        offer(kind, Some(Drawer::Control), Shape::Step, words, slots, tip)
+    };
     let repeat_while_until = step(
         "zonk_repeat_while_until",
         "repeat %1 %2 %3 %4",
@@ -318,7 +317,14 @@ fn control() -> Vec<Offer> {
 
 fn math() -> Vec<Offer> {
     let gives = |kind, words, slots, tip| {
-        offer(kind, "math", Shape::Gives(Kind::Number), words, slots, tip)
+        offer(
+            kind,
+            Some(Drawer::Operators),
+            Shape::Gives(Kind::Number),
+            words,
+            slots,
+            tip,
+        )
     };
     let pair = [("A", 0.0), ("B", 0.0)];
     let mut offers = Vec::new();
@@ -370,7 +376,14 @@ fn math() -> Vec<Offer> {
         &[("FROM", 1.0), ("TO", 10.0)],
     ));
     let string = |kind, words, slots, tip| {
-        offer(kind, "math", Shape::Gives(Kind::String), words, slots, tip)
+        offer(
+            kind,
+            Some(Drawer::Operators),
+            Shape::Gives(Kind::String),
+            words,
+            slots,
+            tip,
+        )
     };
     offers.push(with_numbers(
         string(
@@ -397,7 +410,14 @@ fn math() -> Vec<Offer> {
 /// heading. The ones that give true or false are in [`logic`].
 fn strings() -> Vec<Offer> {
     let gives = |kind, gives, words, slots, tip| {
-        offer(kind, "math", Shape::Gives(gives), words, slots, tip)
+        offer(
+            kind,
+            Some(Drawer::Operators),
+            Shape::Gives(gives),
+            words,
+            slots,
+            tip,
+        )
     };
     vec![
         with_strings(
@@ -460,7 +480,7 @@ fn logic() -> Vec<Offer> {
     let gives = |kind, words, slots, tip| {
         offer(
             kind,
-            "logic",
+            Some(Drawer::Logic),
             Shape::Gives(Kind::Boolean),
             words,
             slots,
@@ -550,7 +570,7 @@ fn logic() -> Vec<Offer> {
     offers.push(with_shadow(
         offer(
             "zonk_boolean_as_string",
-            "logic",
+            Some(Drawer::Logic),
             Shape::Gives(Kind::String),
             "%1 as a string",
             vec![boolean("VALUE")],
@@ -575,7 +595,7 @@ fn variables() -> Vec<Offer> {
     let typed = ["Number", "String", "Boolean"];
     let mut get = offer(
         "variables_get",
-        "variables",
+        Some(Drawer::Variables),
         Shape::Gives(Kind::Any),
         "%1",
         vec![variable(&typed)],
@@ -583,7 +603,7 @@ fn variables() -> Vec<Offer> {
     );
     let mut put = offer(
         "variables_set",
-        "variables",
+        Some(Drawer::Variables),
         Shape::Step,
         "set %1 to %2",
         vec![variable(&typed), any("VALUE")],
@@ -602,7 +622,7 @@ fn variables() -> Vec<Offer> {
         with_numbers(
             offer(
                 "math_change",
-                "variables",
+                Some(Drawer::Variables),
                 Shape::Step,
                 "change %1 by %2",
                 vec![variable(&["Number"]), number("DELTA")],
@@ -613,7 +633,7 @@ fn variables() -> Vec<Offer> {
         with_strings(
             offer(
                 "zonk_print",
-                "variables",
+                Some(Drawer::Variables),
                 Shape::Step,
                 "print %1",
                 vec![any("TEXT")],
@@ -624,7 +644,7 @@ fn variables() -> Vec<Offer> {
         with_strings(
             offer(
                 "zonk_ask",
-                "variables",
+                Some(Drawer::Variables),
                 Shape::Gives(Kind::String),
                 "ask %1",
                 vec![string("QUESTION")],
@@ -635,7 +655,7 @@ fn variables() -> Vec<Offer> {
         with_strings(
             offer(
                 "zonk_ask_number",
-                "variables",
+                Some(Drawer::Variables),
                 Shape::Gives(Kind::Number),
                 "ask for a number %1",
                 vec![string("QUESTION")],
@@ -646,7 +666,7 @@ fn variables() -> Vec<Offer> {
         with_strings(
             offer(
                 "zonk_log",
-                "variables",
+                Some(Drawer::Variables),
                 Shape::Step,
                 "log %1",
                 vec![any("TEXT")],
@@ -659,104 +679,90 @@ fn variables() -> Vec<Offer> {
 
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
-    let shape = match block.action {
-        Action::TurnedOn | Action::CloserThan | Action::Passes => Shape::Event,
-        Action::IsOn => Shape::Gives(Kind::Boolean),
-        Action::Distance
-        | Action::Level
-        | Action::Temperature
-        | Action::Humidity
-        | Action::ServoAngle => Shape::Gives(Kind::Number),
-        Action::Set
-        | Action::FlashMorse
-        | Action::PlayNote
-        | Action::StartTone
-        | Action::StopTone
-        | Action::PlayTune
-        | Action::PlayMorse
-        | Action::Show
-        | Action::ClearScreen
-        | Action::ScreenColor
-        | Action::TurnServo => Shape::Step,
+    let shape = match block.action.shape() {
+        engine::Shape::Event => Shape::Event,
+        engine::Shape::Step => Shape::Step,
+        engine::Shape::Gives(kind) => Shape::Gives(Kind::from(kind)),
     };
     let mut words = String::new();
     let mut slots = Vec::new();
     let mut numbers = Vec::new();
     let mut strings = Vec::new();
     let mut fields = Map::new();
-    for (place, part) in block.text.split('{').enumerate() {
-        let Some((slot, after)) = part.split_once('}').filter(|_| place > 0) else {
-            words.push_str(&escape(part));
-            continue;
+    for part in &block.parts {
+        let slot = match part {
+            Part::Words(text) => {
+                words.push_str(&escape(text));
+                continue;
+            }
+            Part::Slot(slot) => *slot,
         };
         slots.push(match slot {
-            "socket" => {
+            Slot::Socket => {
                 fields.insert("SOCKET".into(), json!(module.default_socket));
                 socket(sockets)
             }
-            "on_off" => choices("STATE", &[("on", "on"), ("off", "off")]),
-            "unit" => choices("UNIT", &[("cm", "cm"), ("inches", "in")]),
-            "scale" => choices("SCALE", &[("°C", "C"), ("°F", "F")]),
-            "note" => {
+            Slot::OnOff => choices("STATE", &[("on", "on"), ("off", "off")]),
+            Slot::Unit => choices("UNIT", &[("cm", "cm"), ("inches", "in")]),
+            Slot::Scale => choices("SCALE", &[("°C", "C"), ("°F", "F")]),
+            Slot::Note => {
                 fields.insert("NOTE".into(), json!("C4"));
                 notes()
             }
-            "tune" => json!({ "type": "field_zonk_tune", "name": "TUNE" }),
-            "code" => json!({ "type": "field_zonk_morse", "name": "CODE", "text": "... --- ..." }),
-            "limit" if block.action == Action::CloserThan => json!({
+            Slot::Tune => json!({ "type": "field_zonk_tune", "name": "TUNE" }),
+            Slot::Code => {
+                json!({ "type": "field_zonk_morse", "name": "CODE", "text": "... --- ..." })
+            }
+            Slot::Limit if block.action == Action::CloserThan => json!({
                 "type": "field_number", "name": "LIMIT",
                 "value": 20, "min": 0, "max": FURTHEST_CM,
             }),
             // A level, from 0 to 100.
-            "limit" => json!({
+            Slot::Limit => json!({
                 "type": "field_number", "name": "LIMIT",
                 "value": 50, "min": 0, "max": HIGHEST_LEVEL,
             }),
-            "seconds" => {
+            Slot::Seconds => {
                 numbers.push(("SECONDS", 0.25));
                 number("SECONDS")
             }
-            "hz" => {
+            Slot::Hz => {
                 numbers.push(("HZ", 440.0));
                 number("HZ")
             }
             // The middle, so the first try shows which way is which.
-            "degrees" => {
+            Slot::Degrees => {
                 numbers.push(("DEGREES", 90.0));
                 number("DEGREES")
             }
-            "text" => {
+            Slot::Text => {
                 strings.push(("TEXT", "hello"));
                 any("TEXT")
             }
-            "line" => choices("LINE", &[("1", "1"), ("2", "2")]),
-            "compare" => choices("COMPARE", &[(">", "above"), ("<", "below")]),
+            Slot::Line => choices("LINE", &[("1", "1"), ("2", "2")]),
+            Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
             // A blue, so the first try shows that the numbers mix.
-            "red" => {
+            Slot::Red => {
                 numbers.push(("RED", 0.0));
                 number("RED")
             }
-            "green" => {
+            Slot::Green => {
                 numbers.push(("GREEN", 128.0));
                 number("GREEN")
             }
-            "blue" => {
+            Slot::Blue => {
                 numbers.push(("BLUE", 255.0));
                 number("BLUE")
             }
-            // Module files with any other slot are refused when they are read.
-            _ => continue,
         });
         words.push_str(&format!("%{}", slots.len()));
-        words.push_str(&escape(after));
     }
-    let drawer = DRAWERS.iter().find(|(drawer, _)| *drawer == block.category);
-    let drawer = drawer.map_or("", |(drawer, _)| *drawer);
+    let drawer = block.drawer;
     let tip = format!("For the {}.", module.name);
-    let mut made = offer(&block.kind, drawer, shape, &words, slots, &tip);
+    let mut made = offer(&block.kind, Some(drawer), shape, &words, slots, &tip);
     // The page draws it before the words, in their color.
     let icon = module.icon.as_ref().map_or_else(
-        || format!("/brand/icons/drawers/{drawer}.svg"),
+        || format!("/brand/icons/drawers/{}.svg", drawer.id()),
         |icon| format!("/brand/icons/parts/{icon}.svg"),
     );
     set(&mut made.definition, "zonk_icon", json!(icon));
@@ -771,7 +777,7 @@ fn escape(words: &str) -> String {
 
 fn offer(
     kind: &str,
-    drawer: &'static str,
+    drawer: Option<Drawer>,
     shape: Shape,
     words: &str,
     slots: Vec<Json>,
@@ -783,7 +789,11 @@ fn offer(
         "args0": slots,
         "tooltip": tip,
         "inputsInline": true,
-        "style": if shape == Shape::Event { "hat_blocks".into() } else { format!("{drawer}_blocks") },
+        "style": if shape == Shape::Event {
+            "hat_blocks".into()
+        } else {
+            format!("{}_blocks", drawer.map_or("", Drawer::id))
+        },
     });
     let ends: &[(&str, Json)] = match shape {
         Shape::Event => &[("nextStatement", Json::Null)],
@@ -964,6 +974,16 @@ mod tests {
     }
 
     #[test]
+    fn each_engine_type_has_its_own_check() {
+        let checks: BTreeSet<String> = [Type::Number, Type::String, Type::Boolean]
+            .map(|kind| Kind::from(kind).check().to_string())
+            .into_iter()
+            .collect();
+        assert_eq!(checks.len(), 3, "{checks:?}");
+        assert!(!checks.contains(&Kind::Any.check().to_string()));
+    }
+
+    #[test]
     fn the_engine_can_run_every_block_just_as_it_comes_out_of_its_drawer() {
         let (modules, blocks) = everything();
         let catalog = modules.catalog(&sockets());
@@ -1040,11 +1060,17 @@ mod tests {
         );
         assert_eq!(functions.unwrap()["categorystyle"], "functions_category");
         // Each drawer shows its own icon, beside Blockly's own class for it.
-        for (drawer, name) in DRAWERS {
-            let found = drawers.iter().find(|found| found["name"] == name).unwrap();
+        for drawer in Drawer::ALL {
+            let found = drawers
+                .iter()
+                .find(|found| found["name"] == drawer.title())
+                .unwrap();
             assert_eq!(
                 found["cssconfig"]["icon"],
-                format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{drawer}")
+                format!(
+                    "blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{}",
+                    drawer.id()
+                )
             );
         }
         // The relay and the servo are the only parts in Motion so far.

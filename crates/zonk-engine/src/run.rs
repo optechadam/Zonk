@@ -802,12 +802,8 @@ mod tests {
     use super::*;
     use crate::{
         program::Does,
-        testing::{Bench, block, catalog, number, project, slot, with_next},
+        testing::{Bench, block, catalog, number, project, slot, when_started, with_next},
     };
-
-    fn when_started(blocks: &[String]) -> String {
-        with_next(&block("zonk_when_started", "started", "", ""), blocks)
-    }
 
     fn when_received(message: &str, blocks: &[String]) -> String {
         let fields = format!(r#""MESSAGE":{{"id":"{message}"}}"#);
@@ -2669,7 +2665,7 @@ mod tests {
             [Doing::Paused, Doing::NotRunning, Doing::Paused],
             "a stack that started at the same moment pauses before its first block"
         );
-        assert_eq!(inside.stacks[0].top, "started");
+        assert_eq!(inside.stacks[0].top, "top");
         assert_eq!(inside.stacks[0].block.as_deref(), Some("change"));
         assert_eq!(inside.stacks[1].block, None);
         assert_eq!(inside.stacks[2].block.as_deref(), Some("wait"));
@@ -2758,9 +2754,9 @@ mod tests {
         assert_eq!(bench.lines(), ["got", "got"]);
         // A stack with nothing under its event block pauses too.
         let mut empty = Bench::new(&[when_started(&[])]);
-        empty.run.set_breakpoints(breakpoints(&["started"]));
+        empty.run.set_breakpoints(breakpoints(&["top"]));
         assert_eq!(empty.until(0), Next::Paused);
-        assert_eq!(empty.run.next_block().as_deref(), Some("started"));
+        assert_eq!(empty.run.next_block().as_deref(), Some("top"));
         empty.run.keep_going();
         assert_eq!(empty.until(0), Next::Finished);
     }
@@ -2799,18 +2795,18 @@ mod tests {
         let mut bench = Bench::new(&[when_started(&[sum()])]);
         bench
             .run
-            .set_breakpoints(breakpoints(&["started", "log", "sum", "times"]));
+            .set_breakpoints(breakpoints(&["top", "log", "sum", "times"]));
         let mut order = Vec::new();
         while bench.until(0) == Next::Paused {
             order.push(bench.run.next_block().unwrap());
             bench.run.keep_going();
         }
-        assert_eq!(order, ["started", "log", "sum", "times"]);
+        assert_eq!(order, ["top", "log", "sum", "times"]);
         assert_eq!(bench.lines(), ["7"]);
         // Step from the event block stops at the block under it, then at the breakpoint inside.
         let mut bench = stepping(&[when_started(&[sum()])]);
-        bench.run.set_breakpoints(breakpoints(&["started", "sum"]));
-        assert_eq!(blocks_in_order(&mut bench, 9), ["started", "log", "sum"]);
+        bench.run.set_breakpoints(breakpoints(&["top", "sum"]));
+        assert_eq!(blocks_in_order(&mut bench, 9), ["top", "log", "sum"]);
     }
 
     #[test]
