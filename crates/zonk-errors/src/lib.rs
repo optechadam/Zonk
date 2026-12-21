@@ -1,8 +1,75 @@
 //! The one error type used by every part of Zonk.
 //!
 //! [`ZonkError::message`] is for the kid. The `Display` text is for the log.
+//!
+//! Errors are moving out of [`ZonkError`]'s own list into one type for each area, in the crate
+//! that owns it. Each implements [`Problem`] and travels inside [`ZonkError::Area`].
+
+use std::{fmt, sync::Arc};
 
 use thiserror::Error;
+
+/// What kind of failure an error is. The web server gives each kind its own status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// Something to fix in the blocks, a name, a setting or what was asked for.
+    Mistake,
+    /// What was asked for isn't there.
+    Missing,
+    /// Something else got there first, such as another page or a running project.
+    Clash,
+    /// The class code is needed first.
+    LoginNeeded,
+    /// The Pi is locked, because its settings couldn't be read.
+    Locked,
+    /// Too many wrong tries, for now.
+    TooManyTries,
+    /// Something on the Pi itself failed.
+    PiFailed,
+}
+
+/// What every error says, whichever area it comes from. Its `Display` text is the log text,
+/// which starts with its code, and its `source` is the cause.
+pub trait Problem: std::error::Error + Send + Sync + 'static {
+    /// The short name for this kind of error, such as `sensor_no_echo`. Pages and the log use
+    /// it, so it never changes.
+    fn code(&self) -> &'static str;
+    /// What happened and what to try, in words a 10 year old can read.
+    fn message(&self) -> String;
+    /// What kind of failure it is.
+    fn kind(&self) -> Kind;
+}
+
+/// An error from one area, shared cheaply between the threads and pages that see it.
+#[derive(Clone)]
+pub struct AreaError(Arc<dyn Problem>);
+
+impl fmt::Debug for AreaError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.0, formatter)
+    }
+}
+
+impl fmt::Display for AreaError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
+impl std::error::Error for AreaError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// Two errors are the same when their codes and log text are, whatever caused them.
+impl PartialEq for AreaError {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.code() == other.0.code() && self.0.to_string() == other.0.to_string()
+    }
+}
+
+impl Eq for AreaError {}
 
 /// Everything that can go wrong in Zonk.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -460,14 +527,25 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
+    /// An error from one area, with its own type.
+    #[error(transparent)]
+    Area(AreaError),
+}
+
+/// Any area's error becomes a `ZonkError` with `?`.
+impl<P: Problem> From<P> for ZonkError {
+    fn from(problem: P) -> Self {
+        Self::Area(AreaError(Arc::new(problem)))
+    }
 }
 
 impl ZonkError {
     /// The short name for this kind of error, such as `sensor_no_echo`. Pages and the log use
     /// it, so it never changes. It is also the first word of the `Display` text.
     #[must_use]
-    pub const fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
+            Self::Area(area) => area.0.code(),
             Self::GpioUnavailable { .. } => "gpio_unavailable",
             Self::UnknownSocket { .. } => "unknown_socket",
             Self::SocketBusy { .. } => "socket_busy",
@@ -548,10 +626,106 @@ impl ZonkError {
         }
     }
 
+    /// What kind of failure it is.
+    #[must_use]
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::Area(area) => area.0.kind(),
+            Self::NotLoggedIn | Self::WrongCode => Kind::LoginNeeded,
+            Self::ClassCodeUnknown => Kind::Locked,
+            Self::TooManyGuesses { .. } => Kind::TooManyTries,
+            Self::ProjectMissing | Self::CheckpointMissing => Kind::Missing,
+            Self::ProjectChanged
+            | Self::OpenElsewhere
+            | Self::NameTaken { .. }
+            | Self::SocketLeased { .. }
+            | Self::StartsChanged
+            | Self::TooManyRunning { .. } => Kind::Clash,
+            Self::StorageFailed { .. } | Self::StorageFull { .. } | Self::RunBroke => {
+                Kind::PiFailed
+            }
+            // Everything else is a mistake to fix. Listed one by one, so a new error must be given
+            // a kind.
+            Self::GpioUnavailable { .. }
+            | Self::UnknownSocket { .. }
+            | Self::SocketBusy { .. }
+            | Self::PinFailed { .. }
+            | Self::OutputNotSafe { .. }
+            | Self::SensorNoEcho { .. }
+            | Self::SensorTooLate { .. }
+            | Self::ClimateNoAnswer { .. }
+            | Self::ScreenMissing { .. }
+            | Self::NoBacklight { .. }
+            | Self::BusUnavailable { .. }
+            | Self::PwmOff { .. }
+            | Self::BadModule { .. }
+            | Self::ProjectUnreadable { .. }
+            | Self::ProjectTooBig { .. }
+            | Self::StackTooLong { .. }
+            | Self::NothingToStart
+            | Self::EmptySlot
+            | Self::UnknownBlock { .. }
+            | Self::UnknownChoice { .. }
+            | Self::WrongSocket { .. }
+            | Self::SocketShared { .. }
+            | Self::MissingTune
+            | Self::BadTune { .. }
+            | Self::BadMorse { .. }
+            | Self::DividedByZero
+            | Self::ServoAngleUnknown
+            | Self::WrongType { .. }
+            | Self::CannotOrder
+            | Self::ChangeNotNumber { .. }
+            | Self::NotANumber { .. }
+            | Self::AnswerNotANumber { .. }
+            | Self::StringTooLong { .. }
+            | Self::UnknownFunction
+            | Self::FunctionHasNoBlocks { .. }
+            | Self::FunctionTwice { .. }
+            | Self::GivesNothing { .. }
+            | Self::InputOutside { .. }
+            | Self::ReturnOutside
+            | Self::StopLoopOutside
+            | Self::MissingReturn { .. }
+            | Self::ReturnNeedsValue { .. }
+            | Self::ReturnHasValue { .. }
+            | Self::TooDeep { .. }
+            | Self::BadName { .. }
+            | Self::TooManyProjects { .. }
+            | Self::ProjectNewer { .. }
+            | Self::TrashedProjectNewer { .. }
+            | Self::NeverRun
+            | Self::NotStarted { .. }
+            | Self::StartsSkipped { .. }
+            | Self::StartClash { .. }
+            | Self::StartBlocked { .. }
+            | Self::BadRequest { .. }
+            | Self::WebUnavailable { .. }
+            | Self::BadSettings { .. }
+            | Self::BadPiName { .. }
+            | Self::BadCommand { .. }
+            | Self::Internal { .. }
+            | Self::CtrlCUnavailable { .. }
+            | Self::NoPasswordPrompt { .. }
+            | Self::PrintFailed { .. } => Kind::Mistake,
+        }
+    }
+
+    /// The area's error inside, if it is one of type `P`.
+    #[must_use]
+    pub fn downcast_ref<P: Problem>(&self) -> Option<&P> {
+        let Self::Area(area) = self else {
+            return None;
+        };
+        let inside: &(dyn std::error::Error + 'static) = &*area.0;
+        inside.downcast_ref()
+    }
+
     /// What happened and what to try, in words a 10 year old can read.
     #[must_use]
     pub fn message(&self) -> String {
         match self {
+            Self::Area(area) => area.0.message(),
             Self::GpioUnavailable { .. } => {
                 "I can't reach the sockets. Is the green board pushed all the way onto the Pi?"
                     .into()
@@ -996,7 +1170,129 @@ mod tests {
             BadPiName {
                 name: "Ms. Lee's Pi".into(),
             },
+            // A tuple variant, written with its field's number.
+            Area {
+                0: AreaError(Arc::new(sample("the card said no")))
+            },
         ]
+    }
+
+    /// An area's error, as one in another crate would be.
+    #[derive(Debug, Error)]
+    #[error("sample_failed detail={detail:?}")]
+    struct SampleFailed {
+        detail: String,
+        #[source]
+        cause: std::io::Error,
+    }
+
+    impl Problem for SampleFailed {
+        fn code(&self) -> &'static str {
+            "sample_failed"
+        }
+
+        fn message(&self) -> String {
+            "I couldn't keep that. Try again in a moment.".into()
+        }
+
+        fn kind(&self) -> Kind {
+            Kind::PiFailed
+        }
+    }
+
+    fn sample(detail: &str) -> SampleFailed {
+        SampleFailed {
+            detail: detail.into(),
+            cause: std::io::Error::other("no space left"),
+        }
+    }
+
+    /// Another area's error, to look for the wrong type.
+    #[derive(Debug, Error)]
+    #[error("other_failed")]
+    struct OtherFailed;
+
+    impl Problem for OtherFailed {
+        fn code(&self) -> &'static str {
+            "other_failed"
+        }
+
+        fn message(&self) -> String {
+            "Something else went wrong.".into()
+        }
+
+        fn kind(&self) -> Kind {
+            Kind::Mistake
+        }
+    }
+
+    /// Passes an area's error on with `?`, as a caller in another area would.
+    fn passed_on() -> Result<(), ZonkError> {
+        Ok(Err::<(), _>(sample("the card said no"))?)
+    }
+
+    #[test]
+    fn an_areas_error_says_what_it_says_inside_a_zonk_error() {
+        let error = passed_on().unwrap_err();
+        assert_eq!(error.code(), "sample_failed");
+        assert_eq!(
+            error.message(),
+            "I couldn't keep that. Try again in a moment."
+        );
+        assert_eq!(error.kind(), Kind::PiFailed);
+        assert_eq!(
+            error.to_string(),
+            r#"sample_failed detail="the card said no""#
+        );
+        let cause = std::error::Error::source(&error).map(ToString::to_string);
+        assert_eq!(cause.as_deref(), Some("no space left"));
+        assert_eq!(
+            error
+                .downcast_ref::<SampleFailed>()
+                .map(|found| found.detail.as_str()),
+            Some("the card said no")
+        );
+        assert!(error.downcast_ref::<OtherFailed>().is_none());
+        let other = ZonkError::from(OtherFailed);
+        assert_eq!(
+            (other.code(), other.message(), other.to_string()),
+            (
+                "other_failed",
+                "Something else went wrong.".into(),
+                "other_failed".into()
+            )
+        );
+        assert!(ZonkError::NeverRun.downcast_ref::<SampleFailed>().is_none());
+    }
+
+    #[test]
+    fn area_errors_are_the_same_when_their_code_and_log_text_are() {
+        let error = ZonkError::from(sample("full"));
+        assert_eq!(error.clone(), error);
+        assert_eq!(error, ZonkError::from(sample("full")));
+        assert_ne!(error, ZonkError::from(sample("gone")));
+        assert_ne!(error, ZonkError::from(OtherFailed));
+        assert_ne!(error, ZonkError::NeverRun);
+        assert!(format!("{error:?}").contains("SampleFailed"));
+    }
+
+    #[test]
+    fn each_error_has_a_kind() {
+        for (error, kind) in [
+            (ZonkError::NotLoggedIn, Kind::LoginNeeded),
+            (ZonkError::ClassCodeUnknown, Kind::Locked),
+            (
+                ZonkError::TooManyGuesses { seconds: 30 },
+                Kind::TooManyTries,
+            ),
+            (ZonkError::ProjectMissing, Kind::Missing),
+            (ZonkError::ProjectChanged, Kind::Clash),
+            (ZonkError::RunBroke, Kind::PiFailed),
+            (ZonkError::EmptySlot, Kind::Mistake),
+            (ZonkError::from(OtherFailed), Kind::Mistake),
+        ] {
+            assert_eq!(error.kind(), kind, "{error}");
+        }
     }
 
     /// The most letters a message can have, so it fits on a phone without scrolling.

@@ -8,7 +8,7 @@ use axum::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
-use zonk_errors::ZonkError;
+use zonk_errors::{Kind, ZonkError};
 use zonk_runner::{Refused, RunId};
 
 /// What an API call gives back.
@@ -57,84 +57,14 @@ impl IntoResponse for Failure {
 }
 
 fn status(error: &ZonkError) -> StatusCode {
-    match error {
-        ZonkError::NotLoggedIn | ZonkError::WrongCode => StatusCode::UNAUTHORIZED,
-        ZonkError::ClassCodeUnknown => StatusCode::FORBIDDEN,
-        ZonkError::TooManyGuesses { .. } => StatusCode::TOO_MANY_REQUESTS,
-        ZonkError::ProjectMissing | ZonkError::CheckpointMissing => StatusCode::NOT_FOUND,
-        ZonkError::ProjectChanged
-        | ZonkError::OpenElsewhere
-        | ZonkError::NameTaken { .. }
-        | ZonkError::SocketLeased { .. }
-        | ZonkError::StartsChanged
-        | ZonkError::TooManyRunning { .. } => StatusCode::CONFLICT,
-        ZonkError::StorageFailed { .. } | ZonkError::StorageFull { .. } | ZonkError::RunBroke => {
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
-        // Everything else is about what was asked for. Listed one by one, so a new error
-        // must be given a status.
-        ZonkError::GpioUnavailable { .. }
-        | ZonkError::UnknownSocket { .. }
-        | ZonkError::SocketBusy { .. }
-        | ZonkError::PinFailed { .. }
-        | ZonkError::OutputNotSafe { .. }
-        | ZonkError::SensorNoEcho { .. }
-        | ZonkError::SensorTooLate { .. }
-        | ZonkError::ClimateNoAnswer { .. }
-        | ZonkError::ScreenMissing { .. }
-        | ZonkError::NoBacklight { .. }
-        | ZonkError::BusUnavailable { .. }
-        | ZonkError::PwmOff { .. }
-        | ZonkError::BadModule { .. }
-        | ZonkError::ProjectUnreadable { .. }
-        | ZonkError::ProjectTooBig { .. }
-        | ZonkError::StackTooLong { .. }
-        | ZonkError::NothingToStart
-        | ZonkError::EmptySlot
-        | ZonkError::UnknownBlock { .. }
-        | ZonkError::UnknownChoice { .. }
-        | ZonkError::WrongSocket { .. }
-        | ZonkError::SocketShared { .. }
-        | ZonkError::MissingTune
-        | ZonkError::BadTune { .. }
-        | ZonkError::BadMorse { .. }
-        | ZonkError::DividedByZero
-        | ZonkError::ServoAngleUnknown
-        | ZonkError::WrongType { .. }
-        | ZonkError::CannotOrder
-        | ZonkError::ChangeNotNumber { .. }
-        | ZonkError::NotANumber { .. }
-        | ZonkError::AnswerNotANumber { .. }
-        | ZonkError::StringTooLong { .. }
-        | ZonkError::UnknownFunction
-        | ZonkError::FunctionHasNoBlocks { .. }
-        | ZonkError::FunctionTwice { .. }
-        | ZonkError::GivesNothing { .. }
-        | ZonkError::InputOutside { .. }
-        | ZonkError::ReturnOutside
-        | ZonkError::StopLoopOutside
-        | ZonkError::MissingReturn { .. }
-        | ZonkError::ReturnNeedsValue { .. }
-        | ZonkError::ReturnHasValue { .. }
-        | ZonkError::TooDeep { .. }
-        | ZonkError::BadName { .. }
-        | ZonkError::TooManyProjects { .. }
-        | ZonkError::ProjectNewer { .. }
-        | ZonkError::TrashedProjectNewer { .. }
-        | ZonkError::NeverRun
-        | ZonkError::NotStarted { .. }
-        | ZonkError::StartsSkipped { .. }
-        | ZonkError::StartClash { .. }
-        | ZonkError::StartBlocked { .. }
-        | ZonkError::BadRequest { .. }
-        | ZonkError::WebUnavailable { .. }
-        | ZonkError::BadSettings { .. }
-        | ZonkError::BadPiName { .. }
-        | ZonkError::BadCommand { .. }
-        | ZonkError::Internal { .. }
-        | ZonkError::CtrlCUnavailable { .. }
-        | ZonkError::NoPasswordPrompt { .. }
-        | ZonkError::PrintFailed { .. } => StatusCode::BAD_REQUEST,
+    match error.kind() {
+        Kind::LoginNeeded => StatusCode::UNAUTHORIZED,
+        Kind::Locked => StatusCode::FORBIDDEN,
+        Kind::TooManyTries => StatusCode::TOO_MANY_REQUESTS,
+        Kind::Missing => StatusCode::NOT_FOUND,
+        Kind::Clash => StatusCode::CONFLICT,
+        Kind::PiFailed => StatusCode::INTERNAL_SERVER_ERROR,
+        Kind::Mistake => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -203,6 +133,56 @@ mod tests {
             ),
         ] {
             assert_eq!(status(&error), wanted, "{error}");
+        }
+    }
+
+    /// An area's error, as one from another crate would be.
+    #[derive(Debug)]
+    struct SampleFailed(Kind);
+
+    impl std::fmt::Display for SampleFailed {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("sample_failed")
+        }
+    }
+
+    impl std::error::Error for SampleFailed {}
+
+    impl zonk_errors::Problem for SampleFailed {
+        fn code(&self) -> &'static str {
+            "sample_failed"
+        }
+
+        fn message(&self) -> String {
+            "It didn't work.".into()
+        }
+
+        fn kind(&self) -> Kind {
+            self.0
+        }
+    }
+
+    #[test]
+    fn each_kind_has_its_status() {
+        for (kind, wanted) in [
+            (Kind::LoginNeeded, StatusCode::UNAUTHORIZED),
+            (Kind::Locked, StatusCode::FORBIDDEN),
+            (Kind::TooManyTries, StatusCode::TOO_MANY_REQUESTS),
+            (Kind::Missing, StatusCode::NOT_FOUND),
+            (Kind::Clash, StatusCode::CONFLICT),
+            (Kind::PiFailed, StatusCode::INTERNAL_SERVER_ERROR),
+            (Kind::Mistake, StatusCode::BAD_REQUEST),
+        ] {
+            let error = ZonkError::from(SampleFailed(kind));
+            assert_eq!(status(&error), wanted, "{kind:?}");
+            assert_eq!(
+                (error.code(), error.message(), error.to_string()),
+                (
+                    "sample_failed",
+                    "It didn't work.".into(),
+                    "sample_failed".into()
+                )
+            );
         }
     }
 }
