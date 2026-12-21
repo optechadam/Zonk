@@ -945,16 +945,21 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
     assert_eq!(ran.code(), "ok");
     let run = ran.json()["run"].clone();
     let live = || serde_json::to_value(bench.app.seen("a", Some(&id))).unwrap()["project"].take();
+    // The board is read first: if the stack still waits before the light after that, the board
+    // was read before the light could come on, however busy the computer is.
+    let mut told = bench.board.told();
+    let mut inside = live()["live"]["inside"].take();
     for _ in 0..500 {
-        if live()["live"]["inside"]["slow"] == 1.5 {
+        if inside["slow"] == 1.5 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        told = bench.board.told();
+        inside = live()["live"]["inside"].take();
     }
-    let inside = live()["live"]["inside"].take();
     assert_eq!(inside["slow"], 1.5, "{inside}");
     assert_eq!(inside["stacks"][0]["block"], "light");
-    assert!(bench.board.told().is_empty(), "it waits before the light");
+    assert!(told.is_empty(), "it waits before the light");
     let slow = format!("/api/runs/{run}/slow");
     assert_eq!(
         bench.post(&slow, json!({ "seconds": -2 })).await.code(),
