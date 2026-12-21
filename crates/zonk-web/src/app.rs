@@ -33,8 +33,9 @@ pub(crate) struct Watching {
     pub(crate) slow: Option<Duration>,
 }
 
-/// A page that hasn't been heard from for this long no longer holds its project.
-const PAGE_GONE: Duration = Duration::from_secs(10);
+/// A page pings every 3 seconds. One that hasn't been heard from for this long is gone: its
+/// connection closes, and it no longer holds its project.
+pub(crate) const PAGE_GONE: Duration = Duration::from_secs(10);
 /// A tune that someone tries out runs as a project with a name like this.
 const TUNE_PROJECT: &str = "tune:";
 

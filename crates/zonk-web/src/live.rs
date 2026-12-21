@@ -12,13 +12,11 @@ use axum::{
 use serde::Deserialize;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 
-use crate::app::App;
+use crate::app::{App, PAGE_GONE};
 
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// Something is sent at least this often, so a page knows the Pi is still there.
 const SPEAK_EVERY: Duration = Duration::from_secs(3);
-/// A page pings every 3 seconds. After this much silence its connection is gone.
-const PAGE_SILENT: Duration = Duration::from_secs(10);
 const LONGEST_MESSAGE: usize = 1_000;
 
 #[derive(Deserialize)]
@@ -61,7 +59,7 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
                 }
             }
             _ = looks.tick() => {
-                if heard.elapsed() > PAGE_SILENT {
+                if heard.elapsed() > PAGE_GONE {
                     return;
                 }
                 let Some(seen) = look(&app, &page, project.clone()).await else { return };
