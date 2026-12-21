@@ -463,11 +463,89 @@ pub enum ZonkError {
 }
 
 impl ZonkError {
-    /// The short name for this kind of error, such as `sensor_no_echo`.
+    /// The short name for this kind of error, such as `sensor_no_echo`. Pages and the log use
+    /// it, so it never changes. It is also the first word of the `Display` text.
     #[must_use]
-    pub fn code(&self) -> String {
-        let text = self.to_string();
-        text.split(' ').next().unwrap_or_default().to_owned()
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::GpioUnavailable { .. } => "gpio_unavailable",
+            Self::UnknownSocket { .. } => "unknown_socket",
+            Self::SocketBusy { .. } => "socket_busy",
+            Self::PinFailed { .. } => "pin_failed",
+            Self::OutputNotSafe { .. } => "output_not_safe",
+            Self::SensorNoEcho { .. } => "sensor_no_echo",
+            Self::SensorTooLate { .. } => "sensor_too_late",
+            Self::ClimateNoAnswer { .. } => "climate_no_answer",
+            Self::ScreenMissing { .. } => "screen_missing",
+            Self::NoBacklight { .. } => "no_backlight",
+            Self::BusUnavailable { .. } => "bus_unavailable",
+            Self::PwmOff { .. } => "pwm_off",
+            Self::BadModule { .. } => "bad_module",
+            Self::ProjectUnreadable { .. } => "project_unreadable",
+            Self::ProjectTooBig { .. } => "project_too_big",
+            Self::StackTooLong { .. } => "stack_too_long",
+            Self::NothingToStart => "nothing_to_start",
+            Self::EmptySlot => "empty_slot",
+            Self::UnknownBlock { .. } => "unknown_block",
+            Self::UnknownChoice { .. } => "unknown_choice",
+            Self::WrongSocket { .. } => "wrong_socket",
+            Self::SocketShared { .. } => "socket_shared",
+            Self::MissingTune => "missing_tune",
+            Self::BadTune { .. } => "bad_tune",
+            Self::BadMorse { .. } => "bad_morse",
+            Self::DividedByZero => "divided_by_zero",
+            Self::ServoAngleUnknown => "servo_angle_unknown",
+            Self::WrongType { .. } => "wrong_type",
+            Self::CannotOrder => "cannot_order",
+            Self::ChangeNotNumber { .. } => "change_not_number",
+            Self::NotANumber { .. } => "not_a_number",
+            Self::AnswerNotANumber { .. } => "answer_not_a_number",
+            Self::StringTooLong { .. } => "string_too_long",
+            Self::UnknownFunction => "unknown_function",
+            Self::FunctionHasNoBlocks { .. } => "function_has_no_blocks",
+            Self::FunctionTwice { .. } => "function_twice",
+            Self::GivesNothing { .. } => "gives_nothing",
+            Self::InputOutside { .. } => "input_outside",
+            Self::ReturnOutside => "return_outside",
+            Self::StopLoopOutside => "stop_loop_outside",
+            Self::MissingReturn { .. } => "missing_return",
+            Self::ReturnNeedsValue { .. } => "return_needs_value",
+            Self::ReturnHasValue { .. } => "return_has_value",
+            Self::TooDeep { .. } => "too_deep",
+            Self::ProjectMissing => "project_missing",
+            Self::CheckpointMissing => "checkpoint_missing",
+            Self::NameTaken { .. } => "name_taken",
+            Self::BadName { .. } => "bad_name",
+            Self::TooManyProjects { .. } => "too_many_projects",
+            Self::StorageFailed { .. } => "storage_failed",
+            Self::StorageFull { .. } => "storage_full",
+            Self::ProjectChanged => "project_changed",
+            Self::OpenElsewhere => "open_elsewhere",
+            Self::ProjectNewer { .. } => "project_newer",
+            Self::TrashedProjectNewer { .. } => "trashed_project_newer",
+            Self::SocketLeased { .. } => "socket_leased",
+            Self::TooManyRunning { .. } => "too_many_running",
+            Self::NeverRun => "never_run",
+            Self::NotStarted { .. } => "not_started",
+            Self::StartsSkipped { .. } => "starts_skipped",
+            Self::StartClash { .. } => "start_clash",
+            Self::StartBlocked { .. } => "start_blocked",
+            Self::StartsChanged => "starts_changed",
+            Self::RunBroke => "run_broke",
+            Self::ClassCodeUnknown => "class_code_unknown",
+            Self::WrongCode => "wrong_code",
+            Self::TooManyGuesses { .. } => "too_many_guesses",
+            Self::NotLoggedIn => "not_logged_in",
+            Self::BadRequest { .. } => "bad_request",
+            Self::WebUnavailable { .. } => "web_unavailable",
+            Self::BadSettings { .. } => "bad_settings",
+            Self::BadPiName { .. } => "bad_pi_name",
+            Self::BadCommand { .. } => "bad_command",
+            Self::Internal { .. } => "internal",
+            Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
+            Self::NoPasswordPrompt { .. } => "no_password_prompt",
+            Self::PrintFailed { .. } => "print_failed",
+        }
     }
 
     /// What happened and what to try, in words a 10 year old can read.
@@ -920,6 +998,22 @@ mod tests {
         assert_eq!(at_most.chars().count(), LONGEST_MESSAGE);
         assert!(short_enough(&at_most), "{at_most}");
         assert!(!short_enough(&format!("{at_most}a")));
+    }
+
+    #[test]
+    fn each_code_is_its_own_and_starts_the_log_text() {
+        let mut codes = std::collections::BTreeSet::new();
+        for error in every_error() {
+            let code = error.code();
+            assert!(codes.insert(code), "two errors share {code}");
+            assert!(
+                code.chars()
+                    .all(|letter| letter.is_ascii_lowercase() || letter == '_'),
+                "{code}"
+            );
+            let text = error.to_string();
+            assert_eq!(text.split(' ').next(), Some(code), "{text}");
+        }
     }
 
     #[test]
