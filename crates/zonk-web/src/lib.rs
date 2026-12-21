@@ -5,6 +5,7 @@ mod api;
 mod app;
 mod blocks;
 mod class_code;
+mod error;
 mod files;
 mod guard;
 mod lessons;
@@ -17,6 +18,7 @@ pub mod testing;
 
 pub use app::{App, Setup};
 pub use class_code::Access;
+pub use error::WebError;
 pub use recorder::{Recorder, record};
 pub use server::{router, serve};
 

@@ -9,7 +9,7 @@ use axum::{Router, extract::DefaultBodyLimit, middleware};
 use tokio::net::TcpListener;
 use zonk_errors::ZonkError;
 
-use crate::{answer::Failure, api, app::App, files, guard};
+use crate::{WebError, answer::Failure, api, app::App, files, guard};
 
 /// A project can be 1 MB. The rest is for what is sent along with it.
 const LARGEST_REQUEST: usize = 1_100_000;
@@ -19,7 +19,7 @@ pub fn router(app: Arc<App>) -> Router {
     api::routes()
         .merge(files::routes())
         .fallback(|| async {
-            Failure::from(ZonkError::BadRequest {
+            Failure::from(WebError::BadRequest {
                 detail: "no such address".into(),
             })
         })
@@ -39,7 +39,7 @@ pub async fn serve(
     ready: impl FnOnce(SocketAddr),
     stopped: impl Future<Output = ()>,
 ) -> Result<(), ZonkError> {
-    let unavailable = |error: std::io::Error| ZonkError::WebUnavailable {
+    let unavailable = |error: std::io::Error| WebError::WebUnavailable {
         port,
         detail: error.to_string(),
     };
@@ -50,7 +50,7 @@ pub async fn serve(
     let service = router(app).into_make_service_with_connect_info::<SocketAddr>();
     // Pages keep a connection open for as long as they like, so stopping doesn't wait for them.
     tokio::select! {
-        result = axum::serve(listener, service) => result.map_err(unavailable),
+        result = axum::serve(listener, service) => Ok(result.map_err(unavailable)?),
         () = stopped => Ok(()),
     }
 }

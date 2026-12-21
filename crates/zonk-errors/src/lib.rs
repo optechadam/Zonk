@@ -382,9 +382,6 @@ pub enum ZonkError {
     /// Someone else changed the project since this page opened it.
     #[error("project_changed")]
     ProjectChanged,
-    /// Another page is editing the project.
-    #[error("open_elsewhere")]
-    OpenElsewhere,
     /// A newer Zonk made the project.
     #[error("project_newer format={format}")]
     ProjectNewer {
@@ -400,72 +397,9 @@ pub enum ZonkError {
     /// The project starts with the Pi, but there is no version to start yet.
     #[error("never_run")]
     NeverRun,
-    /// A project couldn't start when the Pi turned on.
-    #[error("not_started project={project:?} reason=[{reason}]")]
-    NotStarted {
-        /// The project.
-        project: String,
-        /// Why not.
-        reason: Box<Self>,
-    },
-    /// Nothing was started with the Pi, because Zonk had just ended twice by itself.
-    #[error("starts_skipped projects={projects:?}")]
-    StartsSkipped {
-        /// The projects that would have started.
-        projects: String,
-    },
-    /// Two projects that start with the Pi need the same socket.
-    #[error("start_clash project={project:?} module={module:?} socket={socket}")]
-    StartClash {
-        /// The project that gets it.
-        project: String,
-        /// What is plugged in there.
-        module: String,
-        /// The socket.
-        socket: String,
-    },
-    /// A project that starts with the Pi uses a socket that a later one needs too.
-    #[error("start_blocked project={project:?} module={module:?} socket={socket}")]
-    StartBlocked {
-        /// The project that won't start.
-        project: String,
-        /// What is plugged in there.
-        module: String,
-        /// The socket.
-        socket: String,
-    },
     /// The order asked for doesn't name exactly the projects that start with the Pi.
     #[error("starts_changed")]
     StartsChanged,
-    /// The settings can't be read, so nobody knows whether there is a class code.
-    #[error("class_code_unknown")]
-    ClassCodeUnknown,
-    /// The class code was wrong.
-    #[error("wrong_code")]
-    WrongCode,
-    /// Too many wrong class codes in a row.
-    #[error("too_many_guesses seconds={seconds}")]
-    TooManyGuesses {
-        /// How long to wait.
-        seconds: u64,
-    },
-    /// The page needs the class code first.
-    #[error("not_logged_in")]
-    NotLoggedIn,
-    /// A web request that the editor would never send.
-    #[error("bad_request detail={detail:?}")]
-    BadRequest {
-        /// What was wrong with it.
-        detail: String,
-    },
-    /// The web page can't be served.
-    #[error("web_unavailable port={port} detail={detail:?}")]
-    WebUnavailable {
-        /// The port it should be on.
-        port: u16,
-        /// What the system reported.
-        detail: String,
-    },
     /// Zonk found itself in a state its own code should never reach, such as a sensor giving the
     /// wrong kind of reading. A bug in Zonk, never the project's fault.
     #[error("internal detail={detail:?}")]
@@ -544,21 +478,10 @@ impl ZonkError {
             Self::StorageFailed { .. } => "storage_failed",
             Self::StorageFull { .. } => "storage_full",
             Self::ProjectChanged => "project_changed",
-            Self::OpenElsewhere => "open_elsewhere",
             Self::ProjectNewer { .. } => "project_newer",
             Self::TrashedProjectNewer { .. } => "trashed_project_newer",
             Self::NeverRun => "never_run",
-            Self::NotStarted { .. } => "not_started",
-            Self::StartsSkipped { .. } => "starts_skipped",
-            Self::StartClash { .. } => "start_clash",
-            Self::StartBlocked { .. } => "start_blocked",
             Self::StartsChanged => "starts_changed",
-            Self::ClassCodeUnknown => "class_code_unknown",
-            Self::WrongCode => "wrong_code",
-            Self::TooManyGuesses { .. } => "too_many_guesses",
-            Self::NotLoggedIn => "not_logged_in",
-            Self::BadRequest { .. } => "bad_request",
-            Self::WebUnavailable { .. } => "web_unavailable",
             Self::Internal { .. } => "internal",
         }
     }
@@ -568,19 +491,11 @@ impl ZonkError {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Area(area) => area.0.kind(),
-            // A project that couldn't start with the Pi failed for the same reason as its cause.
-            Self::NotStarted { reason, .. } => reason.kind(),
-            Self::NotLoggedIn | Self::WrongCode => Kind::LoginNeeded,
-            Self::ClassCodeUnknown => Kind::Locked,
-            Self::TooManyGuesses { .. } => Kind::TooManyTries,
             Self::ProjectMissing | Self::CheckpointMissing => Kind::Missing,
             Self::ProjectChanged
-            | Self::OpenElsewhere
             | Self::NameTaken { .. }
             | Self::StartsChanged
-            | Self::SocketBusy { .. }
-            | Self::StartClash { .. }
-            | Self::StartBlocked { .. } => Kind::Clash,
+            | Self::SocketBusy { .. } => Kind::Clash,
             // Nothing a page sends can cause these: the parts, the card, the settings or Zonk
             // itself failed.
             Self::GpioUnavailable { .. }
@@ -595,9 +510,7 @@ impl ZonkError {
             | Self::BadModule { .. }
             | Self::StorageFailed { .. }
             | Self::StorageFull { .. }
-            | Self::WebUnavailable { .. }
-            | Self::Internal { .. }
-            | Self::StartsSkipped { .. } => Kind::PiFailed,
+            | Self::Internal { .. } => Kind::PiFailed,
             // What a page sends can cause these: the blocks, a name or the request needs
             // changing. Listed one by one, so a new error must be given a kind.
             Self::UnknownSocket { .. }
@@ -637,8 +550,7 @@ impl ZonkError {
             | Self::TooManyProjects { .. }
             | Self::ProjectNewer { .. }
             | Self::TrashedProjectNewer { .. }
-            | Self::NeverRun
-            | Self::BadRequest { .. } => Kind::Mistake,
+            | Self::NeverRun => Kind::Mistake,
         }
     }
 
@@ -818,9 +730,6 @@ impl ZonkError {
                 "This project was changed on another page. I kept your blocks as a checkpoint."
                     .into()
             }
-            Self::OpenElsewhere => {
-                "This project is open somewhere else. You can look, or take over.".into()
-            }
             Self::ProjectNewer { .. } => {
                 "This project was made with a newer Zonk. You can look, but not change it.".into()
             }
@@ -831,42 +740,9 @@ impl ZonkError {
             Self::NeverRun => {
                 "Press ZONK! on this project once, so I know which version to start.".into()
             }
-            Self::NotStarted { project, reason } => {
-                format!("I couldn't start {project}. {}", reason.message())
-            }
-            Self::StartsSkipped { projects } => format!(
-                "I stopped by surprise twice, so I didn't start {projects}. Try them one at a time."
-            ),
-            Self::StartClash {
-                project,
-                module,
-                socket,
-            } => format!(
-                "{project} starts first and uses the {module} on {socket}. Only one of them can have it."
-            ),
-            Self::StartBlocked {
-                project,
-                module,
-                socket,
-            } => format!(
-                "{project} also starts with the Pi and needs the {module} on {socket}, so it won't start."
-            ),
             Self::StartsChanged => {
                 "The projects that start with the Pi changed on another page. Here they are again."
                     .into()
-            }
-            Self::ClassCodeUnknown => {
-                "I can't read this Pi's settings, so I'm locked. Ask your teacher to fix them."
-                    .into()
-            }
-            Self::WrongCode => "That isn't the class code. Check it and try again.".into(),
-            Self::TooManyGuesses { seconds } => {
-                format!("That's a lot of tries. Wait {seconds} seconds, then try again.")
-            }
-            Self::NotLoggedIn => "Type the class code first.".into(),
-            Self::BadRequest { .. } => "I didn't understand this page. Refresh it.".into(),
-            Self::WebUnavailable { port, .. } => {
-                format!("I can't put the editor on port {port}. Something else may be using it.")
             }
             Self::Internal { .. } => {
                 "Something inside me went wrong with this block. Press ZONK! to try again.".into()
@@ -997,37 +873,10 @@ mod tests {
             StorageFailed { detail: detail() },
             StorageFull { detail: detail() },
             ProjectChanged,
-            OpenElsewhere,
             ProjectNewer { format: 2 },
             TrashedProjectNewer { format: 2 },
             NeverRun,
-            NotStarted {
-                project: "Motion alarm".into(),
-                reason: Box::new(ZonkError::NeverRun),
-            },
-            StartsSkipped {
-                projects: "Motion alarm and Doorbell".into(),
-            },
-            StartClash {
-                project: "Motion alarm".into(),
-                module: "distance sensor".into(),
-                socket: socket(),
-            },
-            StartBlocked {
-                project: "Doorbell".into(),
-                module: "buzzer".into(),
-                socket: socket(),
-            },
             StartsChanged,
-            ClassCodeUnknown,
-            WrongCode,
-            TooManyGuesses { seconds: 30 },
-            NotLoggedIn,
-            BadRequest { detail: detail() },
-            WebUnavailable {
-                port: 80,
-                detail: detail(),
-            },
             // A tuple variant, written with its field's number.
             Area {
                 0: AreaError(Arc::new(sample("the card said no")))
@@ -1137,12 +986,6 @@ mod tests {
     #[test]
     fn each_error_has_a_kind() {
         for (error, kind) in [
-            (ZonkError::NotLoggedIn, Kind::LoginNeeded),
-            (ZonkError::ClassCodeUnknown, Kind::Locked),
-            (
-                ZonkError::TooManyGuesses { seconds: 30 },
-                Kind::TooManyTries,
-            ),
             (ZonkError::ProjectMissing, Kind::Missing),
             (ZonkError::ProjectChanged, Kind::Clash),
             (
@@ -1169,28 +1012,6 @@ mod tests {
                     detail: "bug".into(),
                 },
                 Kind::PiFailed,
-            ),
-            (
-                ZonkError::StartsSkipped {
-                    projects: "Doorbell".into(),
-                },
-                Kind::PiFailed,
-            ),
-            (
-                ZonkError::NotStarted {
-                    project: "Doorbell".into(),
-                    reason: Box::new(ZonkError::SocketBusy {
-                        socket: "D5".into(),
-                    }),
-                },
-                Kind::Clash,
-            ),
-            (
-                ZonkError::NotStarted {
-                    project: "Doorbell".into(),
-                    reason: Box::new(ZonkError::NeverRun),
-                },
-                Kind::Mistake,
             ),
             (
                 ZonkError::UnknownSocket { name: "D7".into() },

@@ -18,6 +18,8 @@ use zonk_util::{
     sync::lock,
 };
 
+use crate::WebError;
+
 const COOKIE: &str = "zonk";
 /// This many wrong guesses in a row are free. After that each one takes longer.
 const FREE_GUESSES: u32 = 5;
@@ -76,13 +78,13 @@ impl ClassCode {
     }
 
     /// The cookie for someone who typed the right code.
-    pub(crate) fn log_in(&self, from: IpAddr, guess: &str) -> Result<String, ZonkError> {
+    pub(crate) fn log_in(&self, from: IpAddr, guess: &str) -> Result<String, WebError> {
         let code = match &self.access {
             Access::Code(code) => code,
-            Access::Locked => return Err(ZonkError::ClassCodeUnknown),
+            Access::Locked => return Err(WebError::ClassCodeUnknown),
             // Only a page from before the code was taken away asks. Refreshing it helps.
             Access::Open => {
-                return Err(ZonkError::BadRequest {
+                return Err(WebError::BadRequest {
                     detail: "there is no class code".into(),
                 });
             }
@@ -95,7 +97,7 @@ impl ClassCode {
             .filter(|wait| !wait.is_zero())
         {
             let seconds = wait.as_secs().saturating_add(1);
-            return Err(ZonkError::TooManyGuesses { seconds });
+            return Err(WebError::TooManyGuesses { seconds });
         }
         // Comparing the two signatures takes the same time however much of the guess is right.
         if self
@@ -121,7 +123,7 @@ impl ClassCode {
         }
         let wait_until = now.checked_add(wait).unwrap_or(now);
         guesses.insert(from, Guesses { wrong, wait_until });
-        Err(ZonkError::WrongCode)
+        Err(WebError::WrongCode)
     }
 
     /// Whether someone with this `Cookie` header may come in. Changing the code ends old cookies.
@@ -263,12 +265,12 @@ mod tests {
     fn guessing_gets_slower_for_the_guesser_only() {
         let class = code("rocket");
         for _ in 0..=FREE_GUESSES {
-            assert_eq!(class.log_in(HERE, "banana"), Err(ZonkError::WrongCode));
+            assert_eq!(class.log_in(HERE, "banana"), Err(WebError::WrongCode));
         }
         let slowed = class.log_in(HERE, "rocket");
         assert!(matches!(
             slowed,
-            Err(ZonkError::TooManyGuesses { seconds: 1..=3 })
+            Err(WebError::TooManyGuesses { seconds: 1..=3 })
         ));
         assert!(class.log_in(THERE, "rocket").is_ok());
     }
@@ -278,7 +280,7 @@ mod tests {
         let class = code("rocket");
         for _ in 0..3 {
             for _ in 0..FREE_GUESSES {
-                assert_eq!(class.log_in(HERE, "x"), Err(ZonkError::WrongCode));
+                assert_eq!(class.log_in(HERE, "x"), Err(WebError::WrongCode));
             }
             assert!(class.log_in(HERE, "rocket").is_ok());
         }
@@ -289,7 +291,7 @@ mod tests {
         let class = code("rocket");
         for number in 0..3_000_u32 {
             let from = IpAddr::V4(Ipv4Addr::from_bits(number));
-            assert_eq!(class.log_in(from, "x"), Err(ZonkError::WrongCode));
+            assert_eq!(class.log_in(from, "x"), Err(WebError::WrongCode));
         }
         assert!(class.guesses.lock().unwrap().len() <= MOST_GUESSERS);
     }
@@ -299,14 +301,14 @@ mod tests {
         for class in [ClassCode::new(Access::Open, [7; 64]), code("  ")] {
             assert!(class.allows("") && class.allows("zonk=12"));
             let asked = class.log_in(HERE, "rocket");
-            assert!(matches!(asked, Err(ZonkError::BadRequest { .. })));
+            assert!(matches!(asked, Err(WebError::BadRequest { .. })));
         }
     }
 
     #[test]
     fn nobody_gets_in_when_the_settings_cannot_be_read() {
         let class = ClassCode::new(Access::Locked, [7; 64]);
-        assert_eq!(class.log_in(HERE, ""), Err(ZonkError::ClassCodeUnknown));
+        assert_eq!(class.log_in(HERE, ""), Err(WebError::ClassCodeUnknown));
         assert!(!class.allows("") && !class.allows("zonk="));
         let right = code("rocket").log_in(HERE, "rocket").unwrap();
         assert!(!class.allows(cookie(&right)));

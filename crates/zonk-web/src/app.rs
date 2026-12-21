@@ -20,6 +20,7 @@ use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
 use zonk_util::sync::lock;
 
 use crate::{
+    WebError,
     answer::Failure,
     blocks::editor_blocks,
     class_code::{Access, ClassCode, read_secret},
@@ -161,10 +162,11 @@ impl App {
             if let Err(reason) = self.start_last_run(&project.id) {
                 self.note_not_started(
                     &project.id,
-                    ZonkError::NotStarted {
+                    WebError::NotStarted {
                         project: project.name,
-                        reason: Box::new(reason),
-                    },
+                        reason,
+                    }
+                    .into(),
                 );
             }
         }
@@ -179,7 +181,7 @@ impl App {
             [first] => (*first).to_owned(),
             [first @ .., last] => format!("{} and {last}", first.join(", ")),
         };
-        let skipped = ZonkError::StartsSkipped { projects: names };
+        let skipped = ZonkError::from(WebError::StartsSkipped { projects: names });
         tracing::warn!(error = %skipped, "starting without projects");
         for project in &projects {
             self.write_in_log(&project.id, &skipped);
@@ -254,11 +256,11 @@ impl App {
                         .iter()
                         .filter(|(lease, _)| wanted.iter().any(|want| want.socket == lease.socket));
                     if let Some((lease, first)) = clashes.next() {
-                        let clash = ZonkError::StartClash {
+                        let clash = ZonkError::from(WebError::StartClash {
                             project: first.name.clone(),
                             module: lease.module.clone(),
                             socket: lease.socket.clone(),
-                        };
+                        });
                         (Some(clash), Some(first.id.clone()))
                     } else {
                         taken.extend(wanted.into_iter().map(|lease| (lease, project)));
@@ -289,14 +291,15 @@ impl App {
             .find(|start| start.blocked_by.as_deref() == Some(id))?;
         // Only a clash over a socket is this project's doing. Any other problem the later project
         // has is its own, and it shows on that project instead.
-        let ZonkError::StartClash { module, socket, .. } = blocked.problem? else {
+        let problem = blocked.problem?;
+        let Some(WebError::StartClash { module, socket, .. }) = problem.downcast_ref() else {
             return None;
         };
-        Some(ZonkError::StartBlocked {
+        Some(ZonkError::from(WebError::StartBlocked {
             project: blocked.name,
-            module,
-            socket,
-        })
+            module: module.clone(),
+            socket: socket.clone(),
+        }))
     }
 
     /// Changes the order that projects start in when the Pi turns on.
@@ -360,7 +363,7 @@ impl App {
     /// go on, unless someone else started in the meantime.
     pub(crate) fn check_editor(&self, id: &str, page: &str) -> Result<(), ZonkError> {
         match self.editor(id, page) {
-            Editor::SomeoneElse => Err(ZonkError::OpenElsewhere),
+            Editor::SomeoneElse => Err(WebError::OpenElsewhere.into()),
             Editor::You | Editor::Nobody => Ok(()),
         }
     }
