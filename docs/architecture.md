@@ -76,6 +76,56 @@ Every failure is a `ZonkError`, an enum with typed fields. Each error has two fa
 - The browser gets the code, message, block and socket. It never gets the detail.
 - A test goes through every variant and checks that its message exists, is short and contains no technical words from a banned list.
 
+### Errors by area
+
+Agreed, not built yet. Today `ZonkError` is one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
+
+- Every crate depends on it and every feature edits it, so a new error rebuilds everything.
+- It can't name the other crates' types, so their values become strings: `WrongType` holds the names of types, not the engine's `Type`.
+- It derives `Clone` and `Eq`, which an `io::Error` can't, so a failed write keeps only its text, not its cause.
+
+The plan keeps `ZonkError` as the one type every crate shares and passes on, and moves each error into the crate whose area it belongs to.
+
+**One trait for every error.** `zonk-errors` defines a trait, `Problem`, with what any error must say:
+
+| Method | Gives |
+|---|---|
+| `code()` | The code, such as `sensor_no_echo`, for the log and the browser. Pages look for some codes, such as `not_logged_in`, so codes never change. |
+| `message()` | The message for the kid |
+| `kind()` | What kind of failure it is: a mistake to fix, something missing, a clash, a login needed, a locked Pi, too many tries, or a failure on the Pi. The web server turns each kind into its HTTP status with one match. A failure on the Pi becomes a 500. |
+
+Its `Display` text stays the log text, `code key=value …`, and `source()` gives the cause.
+
+**`ZonkError` holds one error from one area.** It becomes `ZonkError(Arc<dyn Problem>)`. Sharing it is cheap, since many pages and threads see the same error, and the area's error inside it keeps its typed fields and its cause. Any `Problem` turns into a `ZonkError` with `?`.
+
+**Each area's errors live in the crate that owns them:**
+
+| Area | Type | Crate | Errors |
+|---|---|---|---|
+| Hardware | `HardwareError` | `zonk-board` | 13: sockets, pins, sensors, the bus, the screen, PWM, a socket of the wrong kind |
+| Modules | `ModuleError` | `zonk-modules` | A module file that can't be read, with what is wrong as typed values, not text |
+| Blocks | `BlockError` | `zonk-engine` | 28: empty slots, types, functions, tunes, dividing by zero. It holds the engine's own `Type` |
+| Storage | `StoreError` | `zonk-store` | 12: missing projects and checkpoints, names, a full or failing card, with the `io::Error` as its cause |
+| Running | `RunError` | `zonk-runner` | 3: leased sockets, too many running, a run that broke, with why as its cause |
+| Web | `WebError` | `zonk-web` | 10: logging in, the class code, one page at a time, starting with the Pi |
+| Program | `ProgramError` | `zonk` | 7: the command line, settings, the Pi's name, the terminal |
+| Shared | `ProjectError` and `Internal` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, and a mistake in Zonk itself |
+
+**Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, the store `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server and the command line.
+
+**Looking for one error.** Code that must act on one particular error asks for its area's type: `error.downcast_ref::<StoreError>()`. This is rare; today it happens in a few places, such as a log line for a deleted project and the warning when a start clashes. Inside an area, matches stay exhaustive.
+
+**Comparing errors.** Area errors derive `PartialEq` where their fields allow, so most tests compare them directly. An error that holds a cause is compared with `matches!`. `ZonkError` itself isn't compared; a test asks for the area error inside it.
+
+**Tests.** Each area lists every one of its errors with the macro that fails to compile when one is left out. A test in `zonk`, which sees every crate, gathers every area's list and checks what the one-enum tests check today: codes are unique and lowercase, each code starts its log text, and messages are short and plain.
+
+**Moving to it one area at a time.** During the move, `ZonkError` stays an enum with one more variant, `Area(Arc<dyn Problem>)`. Each pull request moves one area's errors out of the enum into its own type, keeping every message, code and status. Once the last area has moved, the enum becomes the struct above.
+
+**Other ways considered:**
+
+- Area enums inside `zonk-errors`, wrapped by a `ZonkError` enum. This groups the errors, but the fields stay strings and every new error still rebuilds everything.
+- Each crate's errors, with `ZonkError` as an enum of them all in a crate above the store and the runner. Every match would stay exhaustive, but crates below that one couldn't return `ZonkError`, and the switch would have to happen in one step.
+
 ## Engine
 
 ### From blocks to program
