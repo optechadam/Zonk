@@ -73,7 +73,7 @@ struct Shared {
     state: Mutex<State>,
     /// Signals the end of a run.
     ended: Condvar,
-    events: Mutex<Sender<Event>>,
+    events: Sender<Event>,
 }
 
 #[derive(Default)]
@@ -123,7 +123,7 @@ impl Runner {
             shared: Arc::new(Shared {
                 state: Mutex::default(),
                 ended: Condvar::new(),
-                events: Mutex::new(events),
+                events,
             }),
             starting: Mutex::new(()),
             threads: Mutex::default(),
@@ -481,7 +481,7 @@ impl Shared {
 
     fn tell(&self, event: Event) {
         // Nobody listening means Zonk is ending, and its log with it.
-        lock(&self.events).send(event).unwrap_or_default();
+        self.events.send(event).unwrap_or_default();
     }
 
     fn end(&self, run: RunId) {
