@@ -4,6 +4,7 @@
 
 #[cfg(test)]
 mod ask_tests;
+mod built_in;
 mod catalog;
 mod compile;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -21,6 +22,7 @@ mod testing;
 mod value;
 mod world;
 
+pub use built_in::{About, BuiltIn, Takes};
 pub use catalog::{Action, Catalog, Drawer, ModuleBlock, Shape, Slot};
 pub use program::{Device, DeviceId, Problem, Program};
 pub use project::{Block, Field, Function, Input, Project, Tune, Variable};
