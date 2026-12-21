@@ -1644,6 +1644,7 @@ name = "zonk-hat"
 version = "0.2.0"
 dependencies = [
  "gpiocdev",
+ "gpiocdev-uapi",
  "i2cdev",
  "libc",
  "tracing",
