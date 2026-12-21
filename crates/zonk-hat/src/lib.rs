@@ -1,5 +1,6 @@
 //! Drivers for the Seeed Grove Base HAT on a Raspberry Pi.
 
+mod background;
 mod bus;
 mod buzzer;
 mod dht;

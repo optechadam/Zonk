@@ -3,37 +3,46 @@
 
 use std::{
     collections::BTreeSet,
-    sync::{
-        Arc, Mutex,
-        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
-    },
-    thread,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use zonk_board::{Analog, Place, Wire};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
-use crate::bus::{AnalogSocket, Bus};
+use crate::{
+    background::{Background, Polling, Sensor, Turns},
+    bus::{AnalogSocket, Bus},
+};
 
 /// How often each sensor is read. Fast enough for a clap, slow enough to leave the bus free.
 const EVERY: Duration = Duration::from_millis(20);
-const REMOVE_LIMIT: Duration = Duration::from_millis(500);
 
-type Latest = Arc<Mutex<Result<Option<f64>, ZonkError>>>;
-
-enum Command {
-    Add(u8, Latest),
-    /// Stops reading a sensor, then confirms.
-    Remove(Latest, Sender<()>),
+/// One channel of the analog chip.
+pub(crate) struct Channel {
+    bus: Arc<Mutex<Bus>>,
+    channel: u8,
+    socket: String,
 }
 
-/// The analog sensors in use. The thread starts with the first one, and ends with this.
+impl Sensor for Channel {
+    type Value = f64;
+
+    fn read(&mut self) -> Result<Option<f64>, ZonkError> {
+        lock(&self.bus).channel_level(self.channel).map(Some)
+    }
+
+    fn socket(&self) -> String {
+        self.socket.clone()
+    }
+}
+
+/// The analog sensors in use.
 #[derive(Debug)]
 pub(crate) struct Levels {
     bus: Arc<Mutex<Bus>>,
-    commands: Mutex<Option<Sender<Command>>>,
+    background: Background<Channel>,
     taken: Arc<Mutex<BTreeSet<Place>>>,
 }
 
@@ -41,7 +50,7 @@ impl Levels {
     pub(crate) fn new(bus: Arc<Mutex<Bus>>) -> Self {
         Self {
             bus,
-            commands: Mutex::new(None),
+            background: Background::new("levels", Turns::AllEvery(EVERY)),
             taken: Arc::default(),
         }
     }
@@ -58,103 +67,55 @@ impl Levels {
             let socket = place.socket.clone();
             return Err(ZonkError::SocketBusy { socket });
         }
-        let started = self.start(channel);
-        if started.is_err() {
+        let sensor = Channel {
+            bus: Arc::clone(&self.bus),
+            channel,
+            socket: place.socket.clone(),
+        };
+        let polling = self.background.add(sensor).map_err(|error| {
             lock(&self.taken).remove(place);
-        }
-        let (commands, latest) = started?;
+            ZonkError::BusUnavailable {
+                detail: error.to_string(),
+            }
+        })?;
         Ok(Reading {
-            latest,
-            commands,
+            polling: Some(polling),
             taken: Arc::clone(&self.taken),
             place: place.clone(),
         })
-    }
-
-    fn start(&self, chip_channel: u8) -> Result<(Sender<Command>, Latest), ZonkError> {
-        let failed = |detail: String| ZonkError::BusUnavailable { detail };
-        let mut sender = lock(&self.commands);
-        let commands = match sender.as_ref() {
-            Some(commands) => commands.clone(),
-            None => {
-                let (commands, inbox) = channel();
-                let bus = Arc::clone(&self.bus);
-                thread::Builder::new()
-                    .name("levels".into())
-                    .spawn(move || read_all(&inbox, &bus))
-                    .map_err(|error| failed(error.to_string()))?;
-                sender.insert(commands).clone()
-            }
-        };
-        let latest = Latest::new(Mutex::new(Ok(None)));
-        commands
-            .send(Command::Add(chip_channel, Arc::clone(&latest)))
-            .map_err(|error| failed(error.to_string()))?;
-        Ok((commands, latest))
     }
 }
 
 /// One sensor being read. Its socket is free once this is dropped.
 #[derive(Debug)]
 pub(crate) struct Reading {
-    latest: Latest,
-    commands: Sender<Command>,
+    /// `None` only while being dropped.
+    polling: Option<Polling<Channel>>,
     taken: Arc<Mutex<BTreeSet<Place>>>,
     place: Place,
 }
 
 impl Analog for Reading {
     fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
-        lock(&self.latest).clone()
+        self.polling.as_ref().map_or(Ok(None), Polling::latest)
     }
 }
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        let (confirm, confirmed) = channel();
-        let remove = Command::Remove(Arc::clone(&self.latest), confirm);
-        if self.commands.send(remove).is_ok() {
-            // Too late only means one more reading nobody uses.
-            confirmed.recv_timeout(REMOVE_LIMIT).unwrap_or_default();
-        }
+        // The thread lets go of the sensor first, so the socket is free only once it has.
+        drop(self.polling.take());
         lock(&self.taken).remove(&self.place);
-    }
-}
-
-/// The thread: reads every sensor, then waits, until everyone who could add one is gone.
-fn read_all(inbox: &Receiver<Command>, bus: &Mutex<Bus>) {
-    let mut sensors: Vec<(u8, Latest)> = Vec::new();
-    let mut next = Instant::now();
-    loop {
-        let command = if sensors.is_empty() {
-            inbox.recv().map_err(|_gone| RecvTimeoutError::Disconnected)
-        } else {
-            inbox.recv_timeout(next.saturating_duration_since(Instant::now()))
-        };
-        match command {
-            Ok(Command::Add(channel, latest)) => {
-                *lock(&latest) = lock(bus).channel_level(channel).map(Some);
-                sensors.push((channel, latest));
-            }
-            Ok(Command::Remove(latest, confirm)) => {
-                sensors.retain(|(_, other)| !Arc::ptr_eq(other, &latest));
-                // Nobody listening means the sensor was dropped without waiting.
-                confirm.send(()).unwrap_or_default();
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                next = Instant::now() + EVERY;
-                let mut bus = lock(bus);
-                for (channel, latest) in &sensors {
-                    *lock(latest) = bus.channel_level(*channel).map(Some);
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => return,
-        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
     use super::*;
     use crate::bus::testing::FakeBus;
 
