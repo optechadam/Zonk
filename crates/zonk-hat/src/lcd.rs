@@ -296,9 +296,10 @@ impl Writer {
         for (number, (line, before)) in wanted.lines.iter().zip(&mut written.lines).enumerate() {
             if line != before {
                 talk.command(if number == 0 { 0x80 } else { 0xC0 })?;
-                for letter in line {
-                    talk.send(TEXT, &[0x40, *letter])?;
-                }
+                // One control byte, then every letter: the chip takes letters until the write ends.
+                let mut letters = [0x40; WIDTH + 1];
+                letters[1..].copy_from_slice(line);
+                talk.send(TEXT, &letters)?;
                 *before = *line;
             }
         }
@@ -400,7 +401,7 @@ mod tests {
         written
             .iter()
             .filter(|(address, bytes)| *address == TEXT && bytes.first() == Some(&0x40))
-            .filter_map(|(_, bytes)| bytes.get(1))
+            .flat_map(|(_, bytes)| bytes.iter().skip(1))
             .map(|letter| char::from(*letter))
             .collect()
     }
@@ -476,6 +477,30 @@ mod tests {
         assert!(
             letters(&written).len() <= WIDTH * 2,
             "only line 2, twice at most"
+        );
+    }
+
+    #[test]
+    fn a_line_is_sent_in_one_write() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let mut screen = screens(&fake)
+            .add(&Place::new("I2C", Wire::First), false)
+            .unwrap();
+        screen.settle().unwrap();
+        fake.take_written();
+        screen.show(1, "Hello").unwrap();
+        screen.show(2, "21°C").unwrap();
+        screen.settle().unwrap();
+        let written = sent_to(&fake.take_written(), TEXT);
+        let mut first = vec![0x40];
+        first.extend_from_slice(&characters("Hello"));
+        let mut second = vec![0x40];
+        second.extend_from_slice(&characters("21°C"));
+        assert_eq!(
+            written,
+            [vec![0x80, 0x80], first, vec![0x80, 0xC0], second],
+            "a place, then the line"
         );
     }
 
