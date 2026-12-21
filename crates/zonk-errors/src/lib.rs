@@ -907,11 +907,26 @@ mod tests {
         ]
     }
 
+    /// The most letters a message can have, so it fits on a phone without scrolling.
+    const LONGEST_MESSAGE: usize = 120;
+
+    fn short_enough(message: &str) -> bool {
+        message.chars().count() <= LONGEST_MESSAGE
+    }
+
+    #[test]
+    fn a_message_is_measured_in_letters_not_bytes() {
+        let at_most = format!("It is 20 °C. {}", "a".repeat(LONGEST_MESSAGE - 13));
+        assert_eq!(at_most.chars().count(), LONGEST_MESSAGE);
+        assert!(short_enough(&at_most), "{at_most}");
+        assert!(!short_enough(&format!("{at_most}a")));
+    }
+
     #[test]
     fn messages_are_short_and_plain() {
         for error in every_error() {
             let message = error.message();
-            assert!(message.len() <= 120, "too long: {message}");
+            assert!(short_enough(&message), "too long: {message}");
             for word in TECHNICAL {
                 assert!(
                     !message.to_lowercase().contains(word),

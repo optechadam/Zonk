@@ -11,6 +11,7 @@ mod systemd;
 
 use std::{
     env,
+    ffi::OsString,
     io::{self, Write},
     process::ExitCode,
 };
@@ -29,14 +30,17 @@ zonk serve                    Open the editor for web browsers, until Ctrl+C
 zonk run <project file>       Run one saved project
 zonk test                     Try the parts that are plugged in
 zonk all-off                  Turn off everything that is plugged in
+zonk set-name                 Give the Pi the name in the teacher's settings. Needs root
 zonk help                     Show this
 
 Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.";
 
 fn main() -> ExitCode {
-    let words: Vec<String> = env::args().skip(1).collect();
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    match run(&words) {
+    let done = read_words(env::args_os().skip(1)).and_then(|words| {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        run(&words)
+    });
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{}\n  {error}", error.message());
@@ -58,6 +62,19 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
             hint: "Try: zonk help".into(),
         }),
     }
+}
+
+/// The words typed after `zonk`. A word that isn't UTF-8, which a Linux file name can be, is a
+/// mistake like any other.
+fn read_words(words: impl Iterator<Item = OsString>) -> Result<Vec<String>, ZonkError> {
+    words
+        .map(|word| {
+            word.into_string()
+                .map_err(|_not_text| ZonkError::BadCommand {
+                    hint: "One of the words isn't text I can read. Try: zonk help".into(),
+                })
+        })
+        .collect()
 }
 
 /// Version, license and source address of the running program.
@@ -95,6 +112,22 @@ mod tests {
     }
 
     #[test]
+    fn words_are_read_unless_one_isnt_text() {
+        use std::os::unix::ffi::OsStringExt;
+
+        let typed = ["run", "project.json"].map(OsString::from);
+        assert_eq!(
+            read_words(typed.into_iter()),
+            Ok(vec!["run".to_owned(), "project.json".to_owned()])
+        );
+        let broken = [OsString::from("run"), OsString::from_vec(vec![0xff])];
+        assert!(matches!(
+            read_words(broken.into_iter()),
+            Err(ZonkError::BadCommand { .. })
+        ));
+    }
+
+    #[test]
     fn unknown_commands_explain_themselves() {
         assert_eq!(
             run(&["dance"]),
@@ -117,8 +150,12 @@ mod tests {
             "-c, --config",
             "-l, --listen",
             "-p, --password",
+            "zonk serve",
             "zonk run",
-            "all-off",
+            "zonk test",
+            "zonk all-off",
+            "zonk set-name",
+            "zonk help",
         ] {
             assert!(HELP.contains(option), "{option}");
         }

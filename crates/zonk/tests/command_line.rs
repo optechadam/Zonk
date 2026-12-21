@@ -38,6 +38,25 @@ fn mistakes_are_explained_and_fail() {
     }
 }
 
+/// A word that isn't UTF-8, which a Linux file name can be, is refused like any other mistake.
+#[test]
+fn a_word_that_isnt_text_is_explained_and_fails() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    for words in [&[&b"\xff"[..]][..], &[b"run", b"project-\xff.json"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_zonk"))
+            .args(words.iter().map(|word| OsStr::from_bytes(word)))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{words:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            text.starts_with("I don't understand that. One of the words isn't text I can read."),
+            "{text}"
+        );
+    }
+}
+
 /// Both ways of stopping it: Ctrl+C, and the signal that systemd sends.
 #[test]
 fn serve_opens_the_editor_until_it_is_stopped() {
