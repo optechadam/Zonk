@@ -17,6 +17,7 @@ zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true
 zonk-modules.workspace = true
+zonk-util.workspace = true
 
 [dev-dependencies]
 zonk-board = { workspace = true, features = ["memory"] }

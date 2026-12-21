@@ -15,6 +15,7 @@ getrandom.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 zonk-errors.workspace = true
+zonk-util.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

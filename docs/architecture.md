@@ -49,6 +49,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | Crate | Contents | Must not depend on |
 |---|---|---|
 | `zonk-errors` | `ZonkError`, the one error type | Any other Zonk crate |
+| `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, and a lock that still works after a thread crashed | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
 | `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
@@ -228,7 +229,7 @@ A copy identical to the last one is skipped. The newest 20 automatic checkpoints
 
 **Deleting** moves a project to a trash that keeps the last 20. It counts projects rather than days because the Pi's clock can be wrong. A project comes back from the trash only after the same checks as opening one: it must have the ID its folder is named for, and a project from a newer Zonk stays in the trash, as writing it back would lose what that Zonk added.
 
-**Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them. The copy of the teacher's settings, the login secret and the Pi's name are written the same way.
+**Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them. The copy of the teacher's settings, the login secret and the Pi's name are written the same way, by one writer in `zonk-util`.
 
 **Damaged projects.** A project file that is missing, or isn't a project, comes back from the newest checkpoint. The damaged file is kept beside it, and is never written over. The checkpoint doesn't say whether the project started with the Pi, so its "Run when the Pi turns on" switch is off until it's switched on again. A file that can't be read for any other reason, such as a card that fails for a moment, is left as it is. The status page names it, and it comes back at the first restart where it can be read.
 

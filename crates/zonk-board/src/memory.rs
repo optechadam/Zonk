@@ -3,10 +3,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::{
     Air, Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets,
@@ -87,7 +88,7 @@ impl MemoryBoard {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
 
     fn take(&self, place: &Place) -> Result<Box<Taken>, ZonkError> {

@@ -5,15 +5,16 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
 use zonk_errors::ZonkError;
+use zonk_util::{files::sync_folder, sync::lock};
 
 use crate::{
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
-    files::{failed, names_in, read, sync_folder, write_text},
+    files::{failed, names_in, read, write_text},
     log::{Entry, Log},
     project::{FORMAT, Project, Summary, read_name, read_workspace},
     stamp::Stamp,
@@ -28,7 +29,11 @@ const PROJECT_FILE: &str = "project.json";
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
+    /// Held for each change, while it is written.
     known: Mutex<Known>,
+    /// A copy of the projects in `known`, kept up to date as each change is written. Pages look
+    /// at it ten times a second, so it is never held while the card writes.
+    listed: Mutex<BTreeMap<String, Summary>>,
     unsaved: Mutex<Unsaved>,
 }
 
@@ -56,6 +61,7 @@ impl Store {
         let store = Self {
             folder: folder.to_owned(),
             known: Mutex::default(),
+            listed: Mutex::default(),
             unsaved: Mutex::default(),
         };
         for part in [store.projects(), store.trash()] {
@@ -77,6 +83,7 @@ impl Store {
                 Err(error) => known.problems.push(error),
             }
         }
+        *store.listed() = known.projects.clone();
         *store.known() = known;
         Ok(store)
     }
@@ -90,7 +97,7 @@ impl Store {
     /// Every project, the last one changed first.
     #[must_use]
     pub fn list(&self) -> Vec<Summary> {
-        let mut all: Vec<Summary> = self.known().projects.values().cloned().collect();
+        let mut all: Vec<Summary> = self.listed().values().cloned().collect();
         all.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
         all
     }
@@ -98,7 +105,7 @@ impl Store {
     /// One project without its blocks. `None` if there is no such project.
     #[must_use]
     pub fn summary(&self, id: &str) -> Option<Summary> {
-        self.known().projects.get(id).cloned()
+        self.listed().get(id).cloned()
     }
 
     /// One project with its blocks.
@@ -310,6 +317,7 @@ impl Store {
         );
         move_folder(&from, &to)?;
         known.projects.remove(id);
+        self.listed().remove(id);
         known.copied.remove(id);
         let extra = trash.len().saturating_add(1).saturating_sub(MOST_IN_TRASH);
         for old in trash.iter().take(extra) {
@@ -403,11 +411,15 @@ impl Store {
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.known)
+    }
+
+    fn listed(&self) -> MutexGuard<'_, BTreeMap<String, Summary>> {
+        lock(&self.listed)
     }
 
     fn unsaved(&self) -> MutexGuard<'_, Unsaved> {
-        self.unsaved.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.unsaved)
     }
 
     fn projects(&self) -> PathBuf {
@@ -453,7 +465,8 @@ impl Store {
                 done => {
                     done?;
                     let id = project.id.clone();
-                    known.projects.insert(id, project.summary());
+                    known.projects.insert(id.clone(), project.summary());
+                    self.listed().insert(id, project.summary());
                     return Ok(());
                 }
             }
@@ -916,6 +929,55 @@ mod tests {
         assert_eq!(left.len(), 20);
         assert_eq!(left[0].id, ids[21]);
         assert_eq!(left[19].id, ids[2]);
+    }
+
+    /// Runs `look` on another thread while this one holds the lock that changes take, as a
+    /// change waiting on a slow card does. Gives back what it saw, and whether it had to wait.
+    fn while_changing<T: Send>(store: &Store, look: impl FnOnce(&Store) -> T + Send) -> (T, bool) {
+        std::thread::scope(|scope| {
+            let changing = store.known();
+            let looking = scope.spawn(|| look(store));
+            let until = Instant::now() + Duration::from_secs(2);
+            while !looking.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let waited = !looking.is_finished();
+            drop(changing);
+            (looking.join().unwrap(), waited)
+        })
+    }
+
+    #[test]
+    fn projects_can_be_looked_at_while_a_change_is_written() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        let (summary, waited) = while_changing(&store, |store| store.summary(&id));
+        assert!(!waited, "looking waited for the change");
+        assert_eq!(summary.unwrap().name, "Alarm");
+        let (all, waited) = while_changing(&store, Store::list);
+        assert!(!waited, "listing waited for the change");
+        assert_eq!(names(&all), ["Alarm"]);
+    }
+
+    #[test]
+    fn what_can_be_looked_at_follows_every_change() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.rename(&id, "Doorbell").unwrap();
+        assert_eq!(store.summary(&id).unwrap().name, "Doorbell");
+        let other = store.create("Lamp", EMPTY).unwrap().id;
+        store.delete(&other).unwrap();
+        assert_eq!(store.summary(&other), None);
+        assert_eq!(names(&store.list()), ["Doorbell"]);
+        store.undelete(&other).unwrap();
+        let sorted = |list: Vec<Summary>| {
+            let mut all: Vec<String> = list.into_iter().map(|summary| summary.name).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(sorted(store.list()), ["Doorbell", "Lamp"]);
+        let reopened = Store::open(folder.path()).unwrap();
+        assert_eq!(sorted(reopened.list()), ["Doorbell", "Lamp"]);
     }
 
     /// Deletes a new project, changes its file in the trash, and tries to bring it back.

@@ -15,3 +15,4 @@ gpiocdev.workspace = true
 i2cdev.workspace = true
 zonk-board.workspace = true
 zonk-errors.workspace = true
+zonk-util.workspace = true

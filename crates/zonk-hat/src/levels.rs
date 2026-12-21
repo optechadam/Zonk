@@ -4,7 +4,7 @@
 use std::{
     collections::BTreeSet,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -13,6 +13,7 @@ use std::{
 
 use zonk_board::{Analog, Place, Wire};
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::bus::{AnalogSocket, Bus};
 
@@ -118,10 +119,6 @@ impl Drop for Reading {
         }
         lock(&self.taken).remove(&self.place);
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The thread: reads every sensor, then waits, until everyone who could add one is gone.

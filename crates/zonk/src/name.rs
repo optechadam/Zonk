@@ -8,7 +8,7 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_store::{Readers, write_whole};
+use zonk_util::files::{Readers, write_whole};
 
 use crate::settings::{Machine, Teacher};
 

@@ -6,14 +6,17 @@ use std::{
     io::{self, ErrorKind},
     net::IpAddr,
     path::Path,
-    sync::{Mutex, PoisonError},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zonk_errors::ZonkError;
-use zonk_store::{Readers, write_whole};
+use zonk_util::{
+    files::{Readers, write_whole},
+    sync::lock,
+};
 
 const COOKIE: &str = "zonk";
 /// This many wrong guesses in a row are free. After that each one takes longer.
@@ -85,7 +88,7 @@ impl ClassCode {
             }
         };
         let now = Instant::now();
-        let mut guesses = self.guesses.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guesses = lock(&self.guesses);
         let before = guesses.get(&from).copied();
         if let Some(wait) = before
             .map(|before| before.wait_until.saturating_duration_since(now))

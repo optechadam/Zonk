@@ -1600,6 +1600,7 @@ dependencies = [
  "zonk-modules",
  "zonk-runner",
  "zonk-store",
+ "zonk-util",
  "zonk-web",
 ]
 
@@ -1608,6 +1609,7 @@ name = "zonk-board"
 version = "0.2.0"
 dependencies = [
  "zonk-errors",
+ "zonk-util",
 ]
 
 [[package]]
@@ -1643,6 +1645,7 @@ dependencies = [
  "i2cdev",
  "zonk-board",
  "zonk-errors",
+ "zonk-util",
 ]
 
 [[package]]
@@ -1666,6 +1669,7 @@ dependencies = [
  "zonk-engine",
  "zonk-errors",
  "zonk-modules",
+ "zonk-util",
 ]
 
 [[package]]
@@ -1677,6 +1681,14 @@ dependencies = [
  "serde_json",
  "tempfile",
  "zonk-errors",
+ "zonk-util",
+]
+
+[[package]]
+name = "zonk-util"
+version = "0.2.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -1703,4 +1715,5 @@ dependencies = [
  "zonk-modules",
  "zonk-runner",
  "zonk-store",
+ "zonk-util",
 ]

@@ -3,7 +3,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
@@ -12,6 +12,7 @@ use std::{
 
 use zonk_board::Distance;
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::ranger::{DistanceFilter, Ranger};
 
@@ -39,7 +40,7 @@ impl Rangers {
             socket: socket.clone(),
             detail,
         };
-        let mut sender = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut sender = lock(&self.0);
         let commands = match sender.as_ref() {
             Some(commands) => commands.clone(),
             None => {
@@ -81,10 +82,6 @@ impl Drop for Measuring {
             confirmed.recv_timeout(REMOVE_LIMIT).unwrap_or_default();
         }
     }
-}
-
-fn lock(latest: &Latest) -> MutexGuard<'_, Result<Option<f64>, ZonkError>> {
-    latest.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// The thread: pings each sensor in turn until everyone who could add one is gone.

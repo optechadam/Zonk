@@ -7,7 +7,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use zonk_errors::ZonkError;
-use zonk_store::{Readers, write_whole};
+use zonk_util::files::{Readers, write_whole};
 
 const FILE: &str = "starts.json";
 /// Two bad ends this close together, in seconds, mean that starting projects is what does it.

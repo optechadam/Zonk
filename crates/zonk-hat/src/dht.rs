@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeMap,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         mpsc::{RecvTimeoutError, Sender, channel},
     },
     thread::{self, JoinHandle},
@@ -15,6 +15,7 @@ use std::{
 
 use zonk_board::{Air, Climate};
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::{
     gpio::{Edge, Setup, Wired},
@@ -297,10 +298,6 @@ impl Drop for Measuring {
             thread.join().unwrap_or_default();
         }
     }
-}
-
-fn lock(latest: &Latest) -> MutexGuard<'_, Result<Option<Air>, ZonkError>> {
-    latest.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

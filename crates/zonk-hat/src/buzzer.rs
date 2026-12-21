@@ -3,7 +3,7 @@
 use std::{
     hint::spin_loop,
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc, Mutex,
         mpsc::{Receiver, Sender, TryRecvError, channel},
     },
     thread::{self, JoinHandle},
@@ -12,6 +12,7 @@ use std::{
 
 use zonk_board::Tone;
 use zonk_errors::ZonkError;
+use zonk_util::sync::lock;
 
 use crate::socket::Socket;
 
@@ -162,10 +163,6 @@ fn play(mut pin: impl Pin, inbox: &Receiver<Command>, failed: &Failed) {
             wait_until(due);
         }
     }
-}
-
-fn lock(failed: &Failed) -> std::sync::MutexGuard<'_, Option<ZonkError>> {
-    failed.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn half_wave_of(hz: f64) -> Duration {
