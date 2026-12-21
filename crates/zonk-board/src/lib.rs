@@ -134,12 +134,44 @@ pub trait Climate: Send {
     fn latest(&mut self) -> Result<Option<Air>, ZonkError>;
 }
 
+/// How many lines of text every screen Zonk drives has.
+pub const SCREEN_LINES: usize = 2;
+
+/// Which row a line, counted from 1, is on a screen, counted from 0. `Internal` for a line the
+/// screen doesn't have: blocks only offer the lines there are, so it is a mistake inside Zonk.
+pub fn screen_row(line: u8) -> Result<usize, ZonkError> {
+    usize::from(line)
+        .checked_sub(1)
+        .filter(|row| *row < SCREEN_LINES)
+        .ok_or_else(|| ZonkError::Internal {
+            detail: format!("line {line} on a screen with {SCREEN_LINES} lines"),
+        })
+}
+
 /// A screen that shows lines of text.
 pub trait Screen: Send {
     /// Shows text on a line, counted from 1, in place of what was there. Doesn't wait.
+    /// `Internal` for a line the screen doesn't have.
     fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError>;
     /// Sets the backlight's color, each from 0 to 255. Doesn't wait.
     fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError>;
     /// Clears the text and turns a color backlight off, and waits until that is certain.
     fn clear(&mut self) -> Result<(), ZonkError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_screen_line_counted_from_1_is_a_row_counted_from_0() {
+        assert_eq!(screen_row(1), Ok(0));
+        assert_eq!(screen_row(2), Ok(1));
+        for line in [0, 3, u8::MAX] {
+            assert!(
+                matches!(screen_row(line), Err(ZonkError::Internal { .. })),
+                "line {line}"
+            );
+        }
+    }
 }

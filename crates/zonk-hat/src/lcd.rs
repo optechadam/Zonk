@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::{Place, Screen};
+use zonk_board::{Place, SCREEN_LINES, Screen, screen_row};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
@@ -40,7 +40,7 @@ const BETWEEN_WRITES: Duration = Duration::from_millis(200);
 /// What the screen should show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Wanted {
-    lines: [[u8; WIDTH]; 2],
+    lines: [[u8; WIDTH]; SCREEN_LINES],
     color: (u8, u8, u8),
     /// Whether a color light is on. Clearing turns it off, and showing text turns it on again.
     lit: bool,
@@ -51,7 +51,7 @@ struct Wanted {
 impl Wanted {
     const fn blank() -> Self {
         Self {
-            lines: [[b' '; WIDTH]; 2],
+            lines: [[b' '; WIDTH]; SCREEN_LINES],
             color: WHITE,
             lit: false,
             chosen: false,
@@ -150,7 +150,7 @@ impl Lcd {
 
 impl Screen for Lcd {
     fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError> {
-        let place = usize::from(line.clamp(1, 2).saturating_sub(1));
+        let place = screen_row(line)?;
         self.change(|wanted| {
             if let Some(row) = wanted.lines.get_mut(place) {
                 *row = characters(text);
@@ -233,7 +233,7 @@ enum Light {
 /// What was last written, so only changes are written again.
 #[derive(Debug)]
 struct Written {
-    lines: [[u8; WIDTH]; 2],
+    lines: [[u8; WIDTH]; SCREEN_LINES],
     light: Option<(u8, u8, u8)>,
     chip: Light,
 }
@@ -378,7 +378,7 @@ fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, ZonkError> {
         }
     }
     Ok(Written {
-        lines: [[b' '; WIDTH]; 2],
+        lines: [[b' '; WIDTH]; SCREEN_LINES],
         light: None,
         chip,
     })
@@ -428,6 +428,21 @@ mod tests {
         let warm = characters("21°C é");
         assert_eq!(warm[2], DEGREE);
         assert_eq!(&warm[3..6], b"C ?");
+    }
+
+    #[test]
+    fn a_line_the_screen_doesnt_have_is_refused_not_moved() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let mut screen = screens(&fake).add(&place("I2C"), false).unwrap();
+        screen.show(2, "Kept").unwrap();
+        for line in [0, 3] {
+            assert!(
+                matches!(screen.show(line, "Lost"), Err(ZonkError::Internal { .. })),
+                "line {line}"
+            );
+        }
+        assert_eq!(lock(&screen.wanted).lines.get(1), Some(&characters("Kept")));
     }
 
     #[test]
