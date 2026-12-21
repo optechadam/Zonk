@@ -5,18 +5,19 @@ fmt:
 # The second clippy pass checks the shipped build, which catches production dead code
 lint:
     cargo shear --deny-warnings
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
-    cargo clippy --workspace -- -D warnings
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --locked --workspace -- -D warnings
 
+# Every recipe that builds uses --locked, so an out-of-date Cargo.lock fails instead of changing
 test:
-    cargo nextest run --workspace --no-tests=pass
+    cargo nextest run --locked --workspace --no-tests=pass
 
 # Tries the editor in a real browser. Needs Firefox and geckodriver
 test-editor:
-    cargo nextest run -p zonk-web --test editor --run-ignored only --no-fail-fast
+    cargo nextest run --locked -p zonk-web --test editor --run-ignored only --no-fail-fast
 
 test-doc:
-    cargo test --workspace --doc
+    cargo test --locked --workspace --doc
 
 # Build the program for the Raspberry Pi
 build-pi:
@@ -40,4 +41,4 @@ tokens:
 # Fails under 90% of lines. Leaves out the code that only works with a real Pi: the pin and I2C
 # calls, and `zonk test`
 coverage:
-    cargo llvm-cov nextest --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk/src/hardware_test\.rs'
+    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk/src/hardware_test\.rs'
