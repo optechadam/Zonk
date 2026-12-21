@@ -55,7 +55,7 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["run", file] => play::run(file),
         ["test", rest @ ..] => hardware_test::run(rest),
         _ => Err(ZonkError::BadCommand {
-            detail: "Try: zonk help".into(),
+            hint: "Try: zonk help".into(),
         }),
     }
 }
@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(
             run(&["dance"]),
             Err(ZonkError::BadCommand {
-                detail: "Try: zonk help".into()
+                hint: "Try: zonk help".into()
             })
         );
         assert!(matches!(

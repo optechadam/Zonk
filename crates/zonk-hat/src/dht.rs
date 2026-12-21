@@ -4,6 +4,7 @@
 //! thrown away, and the next one is tried a second later.
 
 use std::{
+    collections::BTreeMap,
     sync::{
         Arc, Mutex,
         mpsc::{RecvTimeoutError, Sender, channel},
@@ -27,9 +28,12 @@ const ASK: Duration = Duration::from_millis(20);
 const EDGE_LIMIT: Duration = Duration::from_millis(5);
 /// More edges than any answer has, so a noisy wire can't keep the reader busy.
 const MOST_EDGES: usize = 100;
-const BITS: usize = 40;
+const BITS: u32 = 40;
 /// A high pulse longer than this is a 1. A 0 lasts about 27 µs and a 1 about 70 µs.
 const ONE_FROM_NS: u64 = 48_000;
+/// From one fall to the next, or one rise to the next, longer than this is a 1. Each bit is a low
+/// of about 50 µs and then its pulse, so a 0 takes about 78 µs and a 1 about 124 µs.
+const ONE_FROM_PERIOD_NS: u64 = 100_000;
 /// Readings without a good answer before the sensor counts as lost.
 const MISSES_ALLOWED: u32 = 5;
 const LOWEST_CELSIUS: f64 = -40.0;
@@ -39,8 +43,8 @@ const HIGHEST_HUMIDITY: f64 = 100.0;
 /// Why an answer was thrown away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Garbled {
-    /// Fewer than 40 pulses came back. Nothing came back if the sensor isn't plugged in.
-    TooFewPulses(usize),
+    /// Fewer than 40 bits could be read: this many. None can be if the sensor isn't plugged in.
+    TooFewBits(usize),
     /// The bits don't add up to the check at the end.
     Checksum,
     /// The numbers can't be real, such as everything 0.
@@ -50,8 +54,10 @@ pub enum Garbled {
 /// What came back from asking once.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Heard {
-    /// How many edges the kernel saw.
+    /// How many edges the kernel reported.
     pub edges: usize,
+    /// How many more it saw but couldn't report, because they came too close together.
+    pub missed: u32,
     /// The reading, or why there wasn't one.
     pub air: Result<Air, Garbled>,
 }
@@ -92,32 +98,44 @@ impl Dht {
         }
         Ok(Heard {
             edges: edges.len(),
+            missed: missed(&edges),
             air: decode(&edges),
         })
     }
 }
 
-/// Reads the last 40 high pulses as five bytes: humidity, its tenths, temperature, its tenths,
-/// and a check. Any edges before them, such as the sensor saying it is ready, are left out.
+/// How many edges are missing from the numbers between the first and the last.
+fn missed(edges: &[Edge]) -> u32 {
+    let (Some(first), Some(last)) = (edges.first(), edges.last()) else {
+        return 0;
+    };
+    let counted = last.number.saturating_sub(first.number).saturating_add(1);
+    counted.saturating_sub(u32::try_from(edges.len()).unwrap_or(u32::MAX))
+}
+
+/// Reads the 40 bits at the end of an answer as five bytes: humidity, its tenths, temperature,
+/// its tenths, and a check.
 fn decode(edges: &[Edge]) -> Result<Air, Garbled> {
-    let pulses: Vec<u64> = edges
-        .windows(2)
-        .filter_map(|pair| match pair {
-            [start, end] if start.rising && !end.rising => {
-                Some(end.at_ns.saturating_sub(start.at_ns))
-            }
-            _ => None,
-        })
+    let answer = Answer::new(edges);
+    let mut bits: Vec<Option<bool>> = (0..BITS)
+        .map(|bit| answer.as_ref().and_then(|answer| answer.one(bit)))
         .collect();
-    let first = pulses
-        .len()
-        .checked_sub(BITS)
-        .ok_or(Garbled::TooFewPulses(pulses.len()))?;
+    // The first bit comes while the wire is still being set to listen, so its edges are often
+    // missed. It is the top bit of the humidity, worth 128, and humidity is never more than 100,
+    // so it is always 0. Any later bit shows that an answer came.
+    if let Some((first, rest)) = bits.split_first_mut()
+        && rest.iter().any(Option::is_some)
+    {
+        first.get_or_insert(false);
+    }
+    let heard = bits.iter().flatten().count();
+    if heard < bits.len() {
+        return Err(Garbled::TooFewBits(heard));
+    }
     let mut bytes = [0_u8; 5];
-    let bits = pulses.get(first..).unwrap_or_default();
     for (byte, chunk) in bytes.iter_mut().zip(bits.chunks(8)) {
-        for &pulse in chunk {
-            *byte = (*byte << 1) | u8::from(pulse > ONE_FROM_NS);
+        for &one in chunk.iter().flatten() {
+            *byte = (*byte << 1) | u8::from(one);
         }
     }
     let [humidity, humidity_tenths, whole, tenths, check] = bytes;
@@ -138,6 +156,48 @@ fn decode(edges: &[Edge]) -> Result<Air, Garbled> {
         Ok(Air { celsius, humidity })
     } else {
         Err(Garbled::OutOfRange)
+    }
+}
+
+/// The edges of an answer, found by counting back from its end.
+///
+/// The kernel can lose an edge that comes within about 25 µs of the one before, and then says
+/// the next one went the wrong way. It still counts every edge, so the count shows which edges
+/// are missing and which way each one went. An answer ends with the sensor letting go of the
+/// wire, a rise, so each bit's rise is an even number of edges before that, and its fall comes
+/// next.
+struct Answer {
+    times: BTreeMap<u32, u64>,
+    last: u32,
+}
+
+impl Answer {
+    fn new(edges: &[Edge]) -> Option<Self> {
+        let last = edges.last()?.number;
+        let times = edges.iter().map(|edge| (edge.number, edge.at_ns)).collect();
+        Some(Self { times, last })
+    }
+
+    /// When the edge this many before the last one came, if the kernel reported it.
+    fn before_end(&self, count: u32) -> Option<u64> {
+        let number = self.last.checked_sub(count)?;
+        self.times.get(&number).copied()
+    }
+
+    /// Whether a bit is 1, or `None` if too many of its edges are missing to tell.
+    fn one(&self, bit: u32) -> Option<bool> {
+        let rise = BITS.checked_sub(bit)?.checked_mul(2)?;
+        let fall = rise.checked_sub(1)?;
+        let time = |count| self.before_end(count);
+        let between = |earlier, later| Some(time(later)?.saturating_sub(time(earlier)?));
+        if let Some(pulse) = between(rise, fall) {
+            return Some(pulse > ONE_FROM_NS);
+        }
+        // Without its rise, the time since the last bit's fall. Without its fall, the time to the
+        // next bit's rise.
+        let period =
+            between(rise.saturating_add(1), fall).or_else(|| between(rise, rise.checked_sub(2)?));
+        period.map(|period| period > ONE_FROM_PERIOD_NS)
     }
 }
 
@@ -274,15 +334,101 @@ pub(crate) mod tests {
         edges
     }
 
+    /// Edges numbered in turn, as the kernel numbers them when it misses none.
     fn edges(given: &[Option<(bool, u64)>]) -> Vec<Edge> {
         given
             .iter()
             .flatten()
-            .map(|&(rising, micros)| Edge {
+            .zip(1..)
+            .map(|(&(rising, micros), number)| Edge {
                 rising,
                 at_ns: micros * 1_000,
+                number,
             })
             .collect()
+    }
+
+    /// Where each bit's edges are in [`answer`]: after the wire let go, the sensor pulls it low,
+    /// says it is ready with a high and a low, then sends each bit as a rise and a fall.
+    const fn rise_of(bit: usize) -> usize {
+        4 + 2 * bit
+    }
+
+    const fn fall_of(bit: usize) -> usize {
+        rise_of(bit) + 1
+    }
+
+    fn bit_of(bytes: [u8; 5], bit: usize) -> bool {
+        (bytes[bit / 8] >> (7 - bit % 8)) & 1 == 1
+    }
+
+    /// What a busy Pi's kernel reports for a whole answer: it leaves out the edges at the places
+    /// `lost` picks, and says the edge after each one went the wrong way. Each edge keeps its
+    /// number, so a lost one leaves a gap. This is what a Pi 4 did with a DHT11 on D24.
+    fn busy(bytes: [u8; 5], lost: impl Fn(usize) -> bool) -> Vec<Edge> {
+        let mut heard = Vec::new();
+        let mut wrong_way = false;
+        for (place, edge) in edges(&answer(bytes)).into_iter().enumerate() {
+            if lost(place) {
+                wrong_way = true;
+            } else {
+                heard.push(Edge {
+                    rising: edge.rising != wrong_way,
+                    ..edge
+                });
+                wrong_way = false;
+            }
+        }
+        heard
+    }
+
+    const READING: [u8; 5] = [45, 0, 23, 4, 72];
+
+    #[test]
+    fn a_short_pulse_whose_rise_was_lost_is_read_from_the_falls() {
+        let short_pulse_rises =
+            |place| (0..40).any(|bit| place == rise_of(bit) && !bit_of(READING, bit));
+        let heard = busy(READING, short_pulse_rises);
+        // 29 of the bits are 0.
+        assert_eq!(heard.len(), 85 - 29);
+        assert_eq!(decode(&heard), Ok(air(23.4, 45.0)));
+    }
+
+    #[test]
+    fn a_pulse_whose_fall_was_lost_is_read_from_the_rises() {
+        let falls = |place| [5, 17, 26, 39].into_iter().any(|bit| place == fall_of(bit));
+        assert_eq!(decode(&busy(READING, falls)), Ok(air(23.4, 45.0)));
+    }
+
+    #[test]
+    fn a_bit_with_none_of_its_edges_cant_be_read() {
+        let bit_10 = |place| place == rise_of(10) || place == fall_of(10);
+        assert_eq!(decode(&busy(READING, bit_10)), Err(Garbled::TooFewBits(39)));
+        let second_bit = |place| place == rise_of(1) || place == fall_of(1);
+        assert_eq!(
+            decode(&busy(READING, second_bit)),
+            Err(Garbled::TooFewBits(39))
+        );
+        let one_edge = edges(&answer(READING)).split_off(84);
+        assert_eq!(decode(&one_edge), Err(Garbled::TooFewBits(0)));
+    }
+
+    #[test]
+    fn missed_edges_are_counted_from_the_gaps() {
+        assert_eq!(missed(&[]), 0);
+        assert_eq!(missed(&edges(&answer(READING))), 0);
+        let some = |place| place == 0 || place == rise_of(3) || place == fall_of(7);
+        // Edges lost before the first one reported can't be counted.
+        assert_eq!(missed(&busy(READING, some)), 2);
+    }
+
+    #[test]
+    fn the_first_bit_is_0_when_the_start_of_the_answer_was_lost() {
+        // The wire is still being set to listen when the sensor starts, so this happens often.
+        let start = |place| place <= rise_of(0);
+        assert_eq!(decode(&busy(READING, start)), Ok(air(23.4, 45.0)));
+        let whole_first_bit = |place| place <= fall_of(0);
+        assert_eq!(decode(&busy(READING, whole_first_bit)), Ok(air(23.4, 45.0)));
     }
 
     fn air(celsius: f64, humidity: f64) -> Air {
@@ -328,11 +474,12 @@ pub(crate) mod tests {
 
     #[test]
     fn a_bad_answer_is_thrown_away_and_says_why() {
-        assert_eq!(decode(&[]), Err(Garbled::TooFewPulses(0)));
+        assert_eq!(decode(&[]), Err(Garbled::TooFewBits(0)));
         let mut short = answer([45, 0, 23, 4, 72]);
-        short.truncate(60);
-        // The wire let go, the sensor's "ready" and 28 bits.
-        assert_eq!(decode(&edges(&short)), Err(Garbled::TooFewPulses(30)));
+        short.truncate(rise_of(28));
+        // An answer cut off after 28 bits is read back from its last edge, so bits 1 to 10 have
+        // no edges at all. The first bit counts as 0.
+        assert_eq!(decode(&edges(&short)), Err(Garbled::TooFewBits(30)));
         let wrong = decode(&edges(&answer([45, 0, 23, 4, 73])));
         assert_eq!(wrong, Err(Garbled::Checksum));
         let nothing = decode(&edges(&answer([0, 0, 0, 0, 0])));
@@ -355,6 +502,7 @@ pub(crate) mod tests {
         let mut sensor = dht(&pins).unwrap();
         let heard = sensor.ask().unwrap();
         assert_eq!(heard.edges, 85);
+        assert_eq!(heard.missed, 0);
         assert_eq!(heard.air, Ok(air(23.4, 45.0)));
         assert_eq!(pins.log(), ["5 Pulses", "5 Output", "5 Pulses"]);
         assert_eq!(sensor.socket(), Socket::D5);
@@ -362,6 +510,20 @@ pub(crate) mod tests {
         assert_eq!(silent.edges, 0);
         pins.fail();
         assert!(matches!(sensor.ask(), Err(ZonkError::PinFailed { .. })));
+    }
+
+    #[test]
+    fn a_busy_kernel_still_gives_a_reading() {
+        let pins = FakePins::default();
+        let short_pulse_rises =
+            |place| (0..40).any(|bit| place == rise_of(bit) && !bit_of(READING, bit));
+        pins.give_heard(&busy(READING, |place| {
+            place < 3 || short_pulse_rises(place)
+        }));
+        let heard = dht(&pins).unwrap().ask().unwrap();
+        assert_eq!(heard.edges, 85 - 3 - 29);
+        assert_eq!(heard.missed, 29);
+        assert_eq!(heard.air, Ok(air(23.4, 45.0)));
     }
 
     #[test]

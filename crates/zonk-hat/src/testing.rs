@@ -29,6 +29,8 @@ struct State {
     echo_micros: Option<u64>,
     clock_ns: u64,
     rising_next: bool,
+    /// How many edges have been given out, to number the next one.
+    counted: u32,
 }
 
 pub fn place(socket: &str, wire: Wire) -> Place {
@@ -58,15 +60,28 @@ impl FakePins {
         self.state().outputs.insert(pin);
     }
 
-    /// The next edges, as rising and microseconds. `None` is a wait that ends without one.
+    /// The next edges, as rising and microseconds, numbered in turn. `None` is a wait that ends
+    /// without one.
     pub fn give_edges(&self, edges: &[Option<(bool, u64)>]) {
-        let edges = edges.iter().map(|edge| {
-            edge.map(|(rising, micros)| Edge {
-                rising,
-                at_ns: micros * 1_000,
-            })
-        });
-        self.state().edges.extend(edges);
+        let mut state = self.state();
+        for edge in edges {
+            let edge = edge.map(|(rising, micros)| {
+                state.counted += 1;
+                Edge {
+                    rising,
+                    at_ns: micros * 1_000,
+                    number: state.counted,
+                }
+            });
+            state.edges.push_back(edge);
+        }
+    }
+
+    /// The next edges just as they are, with their own numbers, then a wait that ends without one.
+    pub fn give_heard(&self, edges: &[Edge]) {
+        let mut state = self.state();
+        state.edges.extend(edges.iter().copied().map(Some));
+        state.edges.push_back(None);
     }
 
     /// Answers every later ping with an echo this long, or not at all.
@@ -142,9 +157,11 @@ impl Line for FakeLine {
         };
         state.rising_next = !state.rising_next;
         state.clock_ns += micros * 1_000;
+        state.counted += 1;
         Ok(Some(Edge {
             rising: state.rising_next,
             at_ns: state.clock_ns,
+            number: state.counted,
         }))
     }
 }

@@ -58,15 +58,13 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
-        _ => Err(ZonkError::BadCommand {
-            detail: USAGE.into(),
-        }),
+        _ => Err(ZonkError::BadCommand { hint: USAGE.into() }),
     }
 }
 
 fn number(text: &str) -> Result<f64, ZonkError> {
-    f64::from_str(text).map_err(|error| ZonkError::BadCommand {
-        detail: format!("{text} is not a number: {error}"),
+    f64::from_str(text).map_err(|_not_a_number| ZonkError::BadCommand {
+        hint: format!("{text} is not a number."),
     })
 }
 
@@ -206,23 +204,24 @@ fn air(socket: &str) -> Result<(), ZonkError> {
     let mut good = 0_u32;
     for _ in 0..AIR_TRIES {
         thread::sleep(BETWEEN_TRIES);
-        let Heard { edges, air } = sensor.ask()?;
+        let Heard { edges, missed, air } = sensor.ask()?;
+        let kernel = format!("({edges} edges, {missed} missed)");
         say(&match air {
             Ok(air) => {
                 good = good.saturating_add(1);
                 format!(
-                    "  {:.1} °C, humidity {:.0}%  ({edges} edges)",
+                    "  {:.1} °C, humidity {:.0}%  {kernel}",
                     air.celsius, air.humidity
                 )
             }
-            Err(Garbled::TooFewPulses(pulses)) => {
-                format!("  thrown away: {pulses} pulses of 40  ({edges} edges)")
+            Err(Garbled::TooFewBits(bits)) => {
+                format!("  thrown away: {bits} bits of 40  {kernel}")
             }
             Err(Garbled::Checksum) => {
-                format!("  thrown away: the check didn't match  ({edges} edges)")
+                format!("  thrown away: the check didn't match  {kernel}")
             }
             Err(Garbled::OutOfRange) => {
-                format!("  thrown away: numbers out of range  ({edges} edges)")
+                format!("  thrown away: numbers out of range  {kernel}")
             }
         })?;
     }
@@ -267,4 +266,20 @@ fn bus() -> Result<(), ZonkError> {
             found.join(", ")
         }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_number_that_isnt_one_says_so_in_plain_words() {
+        assert_eq!(number("440"), Ok(440.0));
+        let error = number("loud").unwrap_err();
+        assert_eq!(
+            error.message(),
+            "I don't understand that. loud is not a number."
+        );
+        assert!(!error.message().contains("float"));
+    }
 }

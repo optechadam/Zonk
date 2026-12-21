@@ -989,12 +989,12 @@ impl<'a> Compiler<'a> {
             let name = saved.map_or(id, |saved| saved.name.as_str());
             self.program.variable_names.push(name.to_owned());
         }
-        let kind = self
-            .variable_kinds
-            .get(place)
-            .copied()
-            .unwrap_or(Type::Number);
-        Ok((place, kind))
+        // Each new variable's type was added above, so every variable has one.
+        let kind = self.variable_kinds.get(place).copied();
+        let missing = || ZonkError::Internal {
+            detail: format!("variable {place} has no type"),
+        };
+        Ok((place, kind.ok_or_else(|| at(block, missing()))?))
     }
 
     fn message(&mut self, block: &Block) -> Outcome<usize> {

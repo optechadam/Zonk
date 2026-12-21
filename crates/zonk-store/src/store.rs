@@ -29,7 +29,11 @@ const PROJECT_FILE: &str = "project.json";
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
+    /// Held for each change, while it is written.
     known: Mutex<Known>,
+    /// A copy of the projects in `known`, kept up to date as each change is written. Pages look
+    /// at it ten times a second, so it is never held while the card writes.
+    listed: Mutex<BTreeMap<String, Summary>>,
     unsaved: Mutex<Unsaved>,
 }
 
@@ -57,6 +61,7 @@ impl Store {
         let store = Self {
             folder: folder.to_owned(),
             known: Mutex::default(),
+            listed: Mutex::default(),
             unsaved: Mutex::default(),
         };
         for part in [store.projects(), store.trash()] {
@@ -78,6 +83,7 @@ impl Store {
                 Err(error) => known.problems.push(error),
             }
         }
+        *store.listed() = known.projects.clone();
         *store.known() = known;
         Ok(store)
     }
@@ -91,7 +97,7 @@ impl Store {
     /// Every project, the last one changed first.
     #[must_use]
     pub fn list(&self) -> Vec<Summary> {
-        let mut all: Vec<Summary> = self.known().projects.values().cloned().collect();
+        let mut all: Vec<Summary> = self.listed().values().cloned().collect();
         all.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
         all
     }
@@ -99,7 +105,7 @@ impl Store {
     /// One project without its blocks. `None` if there is no such project.
     #[must_use]
     pub fn summary(&self, id: &str) -> Option<Summary> {
-        self.known().projects.get(id).cloned()
+        self.listed().get(id).cloned()
     }
 
     /// One project with its blocks.
@@ -311,6 +317,7 @@ impl Store {
         );
         move_folder(&from, &to)?;
         known.projects.remove(id);
+        self.listed().remove(id);
         known.copied.remove(id);
         let extra = trash.len().saturating_add(1).saturating_sub(MOST_IN_TRASH);
         for old in trash.iter().take(extra) {
@@ -344,7 +351,13 @@ impl Store {
             .iter()
             .find(|name| name.split_once('-').is_some_and(|(_, found)| found == id))
             .ok_or(ZonkError::ProjectMissing)?;
-        let mut project = read_project(&self.trash().join(name))?;
+        let mut project = with_id(read_project(&self.trash().join(name))?, id)?;
+        // Writing it back in this format would lose what the newer Zonk added.
+        if project.format > FORMAT {
+            return Err(ZonkError::TrashedProjectNewer {
+                format: project.format,
+            });
+        }
         project.name = free_name(&known, &project.name)?;
         // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
         project.start_with_pi = false;
@@ -401,6 +414,10 @@ impl Store {
         lock(&self.known)
     }
 
+    fn listed(&self) -> MutexGuard<'_, BTreeMap<String, Summary>> {
+        lock(&self.listed)
+    }
+
     fn unsaved(&self) -> MutexGuard<'_, Unsaved> {
         lock(&self.unsaved)
     }
@@ -422,14 +439,7 @@ impl Store {
     }
 
     fn read(&self, id: &str) -> Result<Project, ZonkError> {
-        let project = read_project(&self.folder_of(id))?;
-        if project.id == id {
-            Ok(project)
-        } else {
-            Err(ZonkError::ProjectUnreadable {
-                detail: format!("{id} has the ID of {}", project.id),
-            })
-        }
+        with_id(read_project(&self.folder_of(id))?, id)
     }
 
     fn read_to_change(&self, known: &Known, id: &str) -> Result<Project, ZonkError> {
@@ -455,7 +465,8 @@ impl Store {
                 done => {
                     done?;
                     let id = project.id.clone();
-                    known.projects.insert(id, project.summary());
+                    known.projects.insert(id.clone(), project.summary());
+                    self.listed().insert(id, project.summary());
                     return Ok(());
                 }
             }
@@ -544,6 +555,17 @@ fn move_folder(from: &Path, to: &Path) -> Result<(), ZonkError> {
         .and_then(|()| to.parent().map_or(Ok(()), sync_folder))
         .and_then(|()| from.parent().map_or(Ok(()), sync_folder))
         .map_err(|error| failed(from, &error))
+}
+
+/// The project, if it is the one its folder is named for.
+fn with_id(project: Project, id: &str) -> Result<Project, ZonkError> {
+    if project.id == id {
+        Ok(project)
+    } else {
+        Err(ZonkError::ProjectUnreadable {
+            detail: format!("{id} has the ID of {}", project.id),
+        })
+    }
 }
 
 fn trash_number(name: &str) -> Option<u64> {
@@ -907,6 +929,102 @@ mod tests {
         assert_eq!(left.len(), 20);
         assert_eq!(left[0].id, ids[21]);
         assert_eq!(left[19].id, ids[2]);
+    }
+
+    /// Runs `look` on another thread while this one holds the lock that changes take, as a
+    /// change waiting on a slow card does. Gives back what it saw, and whether it had to wait.
+    fn while_changing<T: Send>(store: &Store, look: impl FnOnce(&Store) -> T + Send) -> (T, bool) {
+        std::thread::scope(|scope| {
+            let changing = store.known();
+            let looking = scope.spawn(|| look(store));
+            let until = Instant::now() + Duration::from_secs(2);
+            while !looking.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let waited = !looking.is_finished();
+            drop(changing);
+            (looking.join().unwrap(), waited)
+        })
+    }
+
+    #[test]
+    fn projects_can_be_looked_at_while_a_change_is_written() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        let (summary, waited) = while_changing(&store, |store| store.summary(&id));
+        assert!(!waited, "looking waited for the change");
+        assert_eq!(summary.unwrap().name, "Alarm");
+        let (all, waited) = while_changing(&store, Store::list);
+        assert!(!waited, "listing waited for the change");
+        assert_eq!(names(&all), ["Alarm"]);
+    }
+
+    #[test]
+    fn what_can_be_looked_at_follows_every_change() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.rename(&id, "Doorbell").unwrap();
+        assert_eq!(store.summary(&id).unwrap().name, "Doorbell");
+        let other = store.create("Lamp", EMPTY).unwrap().id;
+        store.delete(&other).unwrap();
+        assert_eq!(store.summary(&other), None);
+        assert_eq!(names(&store.list()), ["Doorbell"]);
+        store.undelete(&other).unwrap();
+        let sorted = |list: Vec<Summary>| {
+            let mut all: Vec<String> = list.into_iter().map(|summary| summary.name).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(sorted(store.list()), ["Doorbell", "Lamp"]);
+        let reopened = Store::open(folder.path()).unwrap();
+        assert_eq!(sorted(reopened.list()), ["Doorbell", "Lamp"]);
+    }
+
+    /// Deletes a new project, changes its file in the trash, and tries to bring it back.
+    fn undelete_changed(
+        change: impl Fn(&str, &str) -> String,
+    ) -> (tempfile::TempDir, Store, Result<Summary, ZonkError>) {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.delete(&id).unwrap();
+        let file = store
+            .trash()
+            .join(format!("00000001-{id}"))
+            .join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, change(&text, &id)).unwrap();
+        let undeleted = store.undelete(&id);
+        (folder, store, undeleted)
+    }
+
+    #[test]
+    fn a_trashed_project_with_another_id_stays_in_the_trash() {
+        let (_folder, store, undeleted) =
+            undelete_changed(|text, id| text.replace(id, "someone-else"));
+        assert!(matches!(
+            undeleted,
+            Err(ZonkError::ProjectUnreadable { .. })
+        ));
+        assert_eq!(store.deleted().unwrap().len(), 1);
+        assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn a_trashed_project_from_a_newer_zonk_stays_in_the_trash_as_it_is() {
+        let newer = |text: &str, _: &str| text.replace("\"format\":1", "\"format\":2,\"new\":true");
+        let (_folder, store, undeleted) = undelete_changed(newer);
+        assert_eq!(undeleted, Err(ZonkError::TrashedProjectNewer { format: 2 }));
+        assert!(store.list().is_empty());
+        let trash = store.trash().join(
+            fs::read_dir(store.trash())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+        );
+        let kept = fs::read_to_string(trash.join(PROJECT_FILE)).unwrap();
+        assert!(kept.contains("\"new\":true"));
     }
 
     #[test]

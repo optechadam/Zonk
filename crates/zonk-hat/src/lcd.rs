@@ -7,11 +7,12 @@
 //! changed.
 
 use std::{
+    mem,
     sync::{
         Arc, Mutex,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -105,7 +106,7 @@ impl Lcds {
             backlight,
             written: None,
         };
-        thread::Builder::new()
+        let writer = thread::Builder::new()
             .name("screen".into())
             .spawn(move || writer.run(&inbox))
             .map_err(|error| ZonkError::BusUnavailable {
@@ -118,6 +119,7 @@ impl Lcds {
             commands,
             backlight,
             taken: Arc::clone(&self.taken),
+            writer: Some(writer),
         })
     }
 }
@@ -130,6 +132,7 @@ pub(crate) struct Lcd {
     commands: Sender<Command>,
     backlight: bool,
     taken: Arc<Mutex<bool>>,
+    writer: Option<JoinHandle<()>>,
 }
 
 impl Lcd {
@@ -192,6 +195,15 @@ impl Lcd {
 
 impl Drop for Lcd {
     fn drop(&mut self) {
+        // Swapping in a sender nobody listens to closes the writer's inbox. It writes what is
+        // already there, then stops. Only then is the screen free, so a new one can't clear it
+        // while the old writer is still drawing.
+        let (closed, _) = channel();
+        drop(mem::replace(&mut self.commands, closed));
+        if let Some(writer) = self.writer.take() {
+            // A panic in it was already reported by the panic hook.
+            writer.join().unwrap_or_default();
+        }
         *lock(&self.taken) = false;
     }
 }
@@ -494,6 +506,30 @@ mod tests {
         ));
         drop(screen);
         assert!(lcds.add(&place("I2C"), true).is_ok());
+    }
+
+    #[test]
+    fn the_screen_is_free_again_only_once_its_writer_has_stopped() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let bus = Arc::new(Mutex::new(fake.bus()));
+        let lcds = Lcds::new(Arc::clone(&bus));
+        let mut screen = lcds.add(&place("I2C"), false).unwrap();
+        // While the bus is busy, the writer waits for it with a change still to write.
+        let busy = lock(&bus);
+        screen.show(1, "Bye").unwrap();
+        let dropping = thread::spawn(move || drop(screen));
+        thread::sleep(Duration::from_millis(50));
+        assert!(matches!(
+            lcds.add(&place("I2C"), false),
+            Err(ZonkError::SocketBusy { .. })
+        ));
+        drop(busy);
+        dropping.join().unwrap();
+        // The old writer finished its last change before the screen was free.
+        assert_eq!(letters(&fake.take_written()).trim_end(), "Bye");
+        drop(lcds.add(&place("I2C"), false).unwrap());
+        assert_eq!(fake.take_written(), []);
     }
 
     #[test]

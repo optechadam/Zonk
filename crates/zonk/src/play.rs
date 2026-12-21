@@ -33,8 +33,8 @@ pub fn run(file: &str) -> Result<(), ZonkError> {
     let (stop, stopped) = channel();
     let typed = stop.clone();
     ctrlc::set_handler(move || stop.send(Heard::Stop).unwrap_or_default()).map_err(|error| {
-        ZonkError::BadCommand {
-            detail: format!("Ctrl+C can't be used: {error}"),
+        ZonkError::CtrlCUnavailable {
+            detail: error.to_string(),
         }
     })?;
     // Ends with the program. Reading stops at the end of the input, or when nobody listens.
