@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zonk_board::FURTHEST_CM;
 use zonk_errors::ZonkError;
 
 use crate::{
@@ -18,7 +19,6 @@ const START_LIMIT: Duration = Duration::from_millis(20);
 const END_LIMIT: Duration = Duration::from_millis(40);
 const OUT_OF_RANGE_US: f64 = 30_000.0;
 const US_PER_CM: f64 = 58.0;
-const FURTHEST_CM: f64 = 350.0;
 /// Looks at the pin further apart than this make a reading wrong by 2 cm or more.
 const WIDEST_GAP: Duration = Duration::from_micros(120);
 /// Pings timed by watching the pin after one was late.
@@ -31,7 +31,7 @@ const LATE_ALLOWED: u32 = 50;
 /// What came back from one ping.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Echo {
-    /// Something is this many centimeters away, or 350 when nothing is in range.
+    /// Something is this many centimeters away, or [`FURTHEST_CM`] when nothing is in range.
     Distance(f64),
     /// The sensor didn't answer.
     NoAnswer,
@@ -153,7 +153,7 @@ fn watch_for(
 /// Turns a watched echo into a distance, or `Late` if the Pi looked away at either end.
 fn echo_watched(start: Seen, end: Option<Seen>) -> Echo {
     let Some(end) = end else {
-        return Echo::Distance(FURTHEST_CM);
+        return Echo::Distance(f64::from(FURTHEST_CM));
     };
     if start.sharp() && end.sharp() {
         echo_of(end.at.saturating_duration_since(start.at))
@@ -165,7 +165,7 @@ fn echo_watched(start: Seen, end: Option<Seen>) -> Echo {
 /// Turns the echo's start and end, in nanoseconds, into a distance.
 fn echo_between(start: u64, end: Option<u64>) -> Echo {
     let Some(end) = end else {
-        return Echo::Distance(FURTHEST_CM);
+        return Echo::Distance(f64::from(FURTHEST_CM));
     };
     echo_of(Duration::from_nanos(end.saturating_sub(start)))
 }
@@ -173,9 +173,9 @@ fn echo_between(start: u64, end: Option<u64>) -> Echo {
 fn echo_of(length: Duration) -> Echo {
     let microseconds = length.as_secs_f64() * 1e6;
     if microseconds >= OUT_OF_RANGE_US {
-        Echo::Distance(FURTHEST_CM)
+        Echo::Distance(f64::from(FURTHEST_CM))
     } else {
-        Echo::Distance((microseconds / US_PER_CM).min(FURTHEST_CM))
+        Echo::Distance((microseconds / US_PER_CM).min(f64::from(FURTHEST_CM)))
     }
 }
 

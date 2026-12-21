@@ -2,6 +2,7 @@
 
 use std::{fmt, str::FromStr};
 
+use zonk_board::HIGHEST_LEVEL;
 use zonk_errors::ZonkError;
 
 use crate::hardware::I2cBus;
@@ -133,7 +134,8 @@ impl Bus {
 }
 
 fn percent(raw: u16) -> f64 {
-    (f64::from(raw) / FULL_SCALE * 100.0).min(100.0)
+    let highest = f64::from(HIGHEST_LEVEL);
+    (f64::from(raw) / FULL_SCALE * highest).min(highest)
 }
 
 /// A pretend bus for tests elsewhere in this crate: the analog chip answers at 0x04 with the

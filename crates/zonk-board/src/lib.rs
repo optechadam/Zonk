@@ -117,15 +117,22 @@ pub trait Servo: Send {
     fn relax(&mut self) -> Result<(), ZonkError>;
 }
 
+/// The furthest a distance sensor measures, in centimeters. It reads this when nothing is in
+/// range.
+pub const FURTHEST_CM: u16 = 350;
+
+/// Levels, such as light or moisture, run from 0 to this.
+pub const HIGHEST_LEVEL: u16 = 100;
+
 /// A distance sensor that measures by itself in the background.
 pub trait Distance: Send {
-    /// The newest distance in centimeters. `None` before the first one.
+    /// The newest distance in centimeters, up to [`FURTHEST_CM`]. `None` before the first one.
     fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
 }
 
 /// A sensor that gives a level, such as light or moisture, read in the background.
 pub trait Analog: Send {
-    /// The newest level, from 0 to 100. `None` before the first one.
+    /// The newest level, from 0 to [`HIGHEST_LEVEL`]. `None` before the first one.
     fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
 }
 
