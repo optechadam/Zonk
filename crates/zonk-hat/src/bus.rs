@@ -61,11 +61,15 @@ impl FromStr for AnalogSocket {
 }
 
 /// What came back when something on the bus was asked.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Answer {
     Value(u16),
+    /// No chip at the address answered.
     Nobody,
     TimedOut,
+    /// The bus failed in another way, with what the system said. It may be a wiring fault, so
+    /// the log notes it, but whoever asked treats the chip as not there.
+    Fault(String),
 }
 
 /// A way to ask. `BusUnavailable` if the bus is off.
@@ -78,27 +82,53 @@ pub(crate) trait I2c: fmt::Debug + Send {
 
 /// The Pi's I2C bus.
 #[derive(Debug)]
-pub struct Bus(Box<dyn I2c>);
+pub struct Bus {
+    i2c: Box<dyn I2c>,
+    /// The fault the log last noted, so one that keeps happening is noted once.
+    fault: Option<String>,
+}
 
 impl Default for Bus {
     fn default() -> Self {
-        Self(Box::new(I2cBus))
+        Self::new(Box::new(I2cBus))
     }
 }
 
 impl Bus {
+    fn new(i2c: Box<dyn I2c>) -> Self {
+        Self { i2c, fault: None }
+    }
+
+    /// Notes a fault in the log, once until a chip answers again, and gives the answer back.
+    fn heard(&mut self, address: u16, answer: Answer) -> Answer {
+        match &answer {
+            Answer::Fault(detail) if self.fault.as_ref() != Some(detail) => {
+                tracing::warn!(
+                    address,
+                    %detail,
+                    "the I2C bus failed, so the chip counts as not there"
+                );
+                self.fault = Some(detail.clone());
+            }
+            Answer::Value(_) => self.fault = None,
+            Answer::Fault(_) | Answer::Nobody | Answer::TimedOut => {}
+        }
+        answer
+    }
+
     /// Addresses that answer. `BusUnavailable` if the bus is off or stuck.
     pub fn scan(&mut self) -> Result<Vec<u16>, ZonkError> {
         let mut found = Vec::new();
         let mut timeouts = 0_u32;
         for address in 0x03..=0x77 {
-            match self.0.read_byte(address)? {
+            let answer = self.i2c.read_byte(address)?;
+            match self.heard(address, answer) {
                 Answer::Value(_) => {
                     found.push(address);
                     timeouts = 0;
                 }
                 Answer::TimedOut => timeouts = timeouts.saturating_add(1),
-                Answer::Nobody => timeouts = 0,
+                Answer::Nobody | Answer::Fault(_) => timeouts = 0,
             }
             if timeouts > TIMEOUTS_ALLOWED {
                 return Err(ZonkError::BusUnavailable {
@@ -116,14 +146,16 @@ impl Bus {
 
     /// Sends bytes to a chip. `Nobody` if no chip at that address took them.
     pub(crate) fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
-        self.0.write(address, bytes)
+        let answer = self.i2c.write(address, bytes)?;
+        Ok(self.heard(address, answer))
     }
 
     /// The level of one of the analog chip's eight channels, from 0 to 100.
     pub(crate) fn channel_level(&mut self, channel: u8) -> Result<f64, ZonkError> {
         let register = FIRST_RAW_REGISTER | (channel & 0x07);
         for address in ANALOG_CHIPS {
-            if let Answer::Value(raw) = self.0.read_word(address, register)? {
+            let answer = self.i2c.read_word(address, register)?;
+            if let Answer::Value(raw) = self.heard(address, answer) {
                 return Ok(percent(raw));
             }
         }
@@ -163,7 +195,7 @@ pub(crate) mod testing {
 
     impl FakeBus {
         pub(crate) fn bus(&self) -> Bus {
-            Bus(Box::new(self.clone()))
+            Bus::new(Box::new(self.clone()))
         }
 
         pub(crate) fn set(&self, channel: usize, raw: u16) {
@@ -218,6 +250,8 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use zonk_util::log::logged;
+
     use super::*;
 
     #[test]
@@ -243,7 +277,7 @@ mod tests {
             Ok(if self.answering.contains(&address) {
                 Answer::Value(2_047)
             } else {
-                self.others
+                self.others.clone()
             })
         }
 
@@ -259,7 +293,7 @@ mod tests {
 
     fn bus(answering: &[u16], others: Answer) -> Bus {
         let answering = answering.to_vec();
-        Bus(Box::new(Fake {
+        Bus::new(Box::new(Fake {
             answering,
             others,
             asked: 0,
@@ -291,6 +325,39 @@ mod tests {
         }
         let missing = bus(&[0x3E], Answer::Nobody).level(AnalogSocket::A4);
         assert!(matches!(missing, Err(ZonkError::BusUnavailable { .. })));
+    }
+
+    #[test]
+    fn a_fault_counts_as_nobody_and_is_logged_with_its_cause_once() {
+        let fault = || Answer::Fault("Input/output error (os error 5)".into());
+        let (scan, notes) = logged(|| bus(&[0x08], fault()).scan());
+        assert_eq!(scan, Ok(vec![0x08]));
+        assert_eq!(notes.lines().count(), 2, "{notes}");
+        assert!(notes.contains("Input/output error (os error 5)"), "{notes}");
+        assert!(notes.contains("the I2C bus failed"), "{notes}");
+
+        let (level, notes) = logged(|| bus(&[], fault()).level(AnalogSocket::A4));
+        assert!(matches!(level, Err(ZonkError::BusUnavailable { .. })));
+        assert_eq!(notes.lines().count(), 1, "{notes}");
+    }
+
+    #[test]
+    fn a_new_kind_of_fault_is_logged_too() {
+        let mut bus = bus(&[], Answer::Nobody);
+        let (_, notes) = logged(|| {
+            for detail in ["one", "one", "two", "two", "one"] {
+                bus.heard(0x04, Answer::Fault(detail.into()));
+            }
+            bus.heard(0x04, Answer::Nobody);
+        });
+        assert_eq!(notes.lines().count(), 3, "{notes}");
+    }
+
+    #[test]
+    fn nobody_there_is_not_logged() {
+        let (scan, notes) = logged(|| bus(&[], Answer::Nobody).scan());
+        assert_eq!(scan, Ok(vec![]));
+        assert_eq!(notes, "");
     }
 
     #[test]
