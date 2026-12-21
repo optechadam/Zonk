@@ -124,6 +124,25 @@ mod tests {
                 },
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
+            (
+                ZonkError::SocketBusy {
+                    socket: "D5".into(),
+                },
+                StatusCode::CONFLICT,
+            ),
+            (
+                ZonkError::PinFailed {
+                    socket: "D5".into(),
+                    detail: "gone".into(),
+                },
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                ZonkError::Internal {
+                    detail: "bug".into(),
+                },
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
             (ZonkError::EmptySlot, StatusCode::BAD_REQUEST),
             (
                 ZonkError::BadRequest {

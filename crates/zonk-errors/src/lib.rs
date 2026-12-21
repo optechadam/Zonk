@@ -631,6 +631,8 @@ impl ZonkError {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Area(area) => area.0.kind(),
+            // A project that couldn't start with the Pi failed for the same reason as its cause.
+            Self::NotStarted { reason, .. } => reason.kind(),
             Self::NotLoggedIn | Self::WrongCode => Kind::LoginNeeded,
             Self::ClassCodeUnknown => Kind::Locked,
             Self::TooManyGuesses { .. } => Kind::TooManyTries,
@@ -640,25 +642,37 @@ impl ZonkError {
             | Self::NameTaken { .. }
             | Self::SocketLeased { .. }
             | Self::StartsChanged
-            | Self::TooManyRunning { .. } => Kind::Clash,
-            Self::StorageFailed { .. } | Self::StorageFull { .. } | Self::RunBroke => {
-                Kind::PiFailed
-            }
-            // Everything else is a mistake to fix. Listed one by one, so a new error must be given
-            // a kind.
-            Self::GpioUnavailable { .. }
-            | Self::UnknownSocket { .. }
+            | Self::TooManyRunning { .. }
             | Self::SocketBusy { .. }
+            | Self::StartClash { .. }
+            | Self::StartBlocked { .. } => Kind::Clash,
+            // Nothing a page sends can cause these: the parts, the card, the settings or Zonk
+            // itself failed.
+            Self::GpioUnavailable { .. }
             | Self::PinFailed { .. }
             | Self::OutputNotSafe { .. }
             | Self::SensorNoEcho { .. }
             | Self::SensorTooLate { .. }
             | Self::ClimateNoAnswer { .. }
             | Self::ScreenMissing { .. }
-            | Self::NoBacklight { .. }
             | Self::BusUnavailable { .. }
             | Self::PwmOff { .. }
             | Self::BadModule { .. }
+            | Self::StorageFailed { .. }
+            | Self::StorageFull { .. }
+            | Self::RunBroke
+            | Self::WebUnavailable { .. }
+            | Self::BadSettings { .. }
+            | Self::BadPiName { .. }
+            | Self::Internal { .. }
+            | Self::CtrlCUnavailable { .. }
+            | Self::NoPasswordPrompt { .. }
+            | Self::PrintFailed { .. }
+            | Self::StartsSkipped { .. } => Kind::PiFailed,
+            // What a page sends can cause these: the blocks, a name or the request needs
+            // changing. Listed one by one, so a new error must be given a kind.
+            Self::UnknownSocket { .. }
+            | Self::NoBacklight { .. }
             | Self::ProjectUnreadable { .. }
             | Self::ProjectTooBig { .. }
             | Self::StackTooLong { .. }
@@ -695,19 +709,8 @@ impl ZonkError {
             | Self::ProjectNewer { .. }
             | Self::TrashedProjectNewer { .. }
             | Self::NeverRun
-            | Self::NotStarted { .. }
-            | Self::StartsSkipped { .. }
-            | Self::StartClash { .. }
-            | Self::StartBlocked { .. }
             | Self::BadRequest { .. }
-            | Self::WebUnavailable { .. }
-            | Self::BadSettings { .. }
-            | Self::BadPiName { .. }
-            | Self::BadCommand { .. }
-            | Self::Internal { .. }
-            | Self::CtrlCUnavailable { .. }
-            | Self::NoPasswordPrompt { .. }
-            | Self::PrintFailed { .. } => Kind::Mistake,
+            | Self::BadCommand { .. } => Kind::Mistake,
         }
     }
 
@@ -1288,6 +1291,57 @@ mod tests {
             (ZonkError::ProjectMissing, Kind::Missing),
             (ZonkError::ProjectChanged, Kind::Clash),
             (ZonkError::RunBroke, Kind::PiFailed),
+            (
+                ZonkError::SocketBusy {
+                    socket: "D5".into(),
+                },
+                Kind::Clash,
+            ),
+            (
+                ZonkError::GpioUnavailable {
+                    detail: "gone".into(),
+                },
+                Kind::PiFailed,
+            ),
+            (
+                ZonkError::BadModule {
+                    file: "lamp.toml".into(),
+                    detail: "odd".into(),
+                },
+                Kind::PiFailed,
+            ),
+            (
+                ZonkError::Internal {
+                    detail: "bug".into(),
+                },
+                Kind::PiFailed,
+            ),
+            (
+                ZonkError::StartsSkipped {
+                    projects: "Doorbell".into(),
+                },
+                Kind::PiFailed,
+            ),
+            (
+                ZonkError::NotStarted {
+                    project: "Doorbell".into(),
+                    reason: Box::new(ZonkError::SocketBusy {
+                        socket: "D5".into(),
+                    }),
+                },
+                Kind::Clash,
+            ),
+            (
+                ZonkError::NotStarted {
+                    project: "Doorbell".into(),
+                    reason: Box::new(ZonkError::NeverRun),
+                },
+                Kind::Mistake,
+            ),
+            (
+                ZonkError::UnknownSocket { name: "D7".into() },
+                Kind::Mistake,
+            ),
             (ZonkError::EmptySlot, Kind::Mistake),
             (ZonkError::from(OtherFailed), Kind::Mistake),
         ] {
