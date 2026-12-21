@@ -44,9 +44,9 @@ pub(crate) enum PinFault {
 }
 
 impl PinFault {
-    /// The fault the system's words describe.
-    pub(crate) fn said(detail: String) -> Self {
-        if detail.to_lowercase().contains("busy") {
+    /// The fault from the system's error number, if it gave one, and what it said.
+    pub(crate) fn from_os(code: Option<i32>, detail: String) -> Self {
+        if code == Some(libc::EBUSY) {
             Self::Busy
         } else {
             Self::Other(detail)
@@ -303,14 +303,17 @@ mod tests {
     }
 
     #[test]
-    fn a_pin_in_use_is_busy_and_anything_else_keeps_what_was_said() {
+    fn a_pin_in_use_is_busy_by_its_number_and_anything_else_keeps_what_was_said() {
+        let busy = || "Device or resource busy".to_owned();
+        assert_eq!(PinFault::from_os(Some(libc::EBUSY), busy()), PinFault::Busy);
         assert_eq!(
-            PinFault::said("Device or resource busy".into()),
+            PinFault::from_os(Some(libc::EBUSY), "anything".into()),
             PinFault::Busy
         );
-        assert_eq!(PinFault::said("Resource BUSY".into()), PinFault::Busy);
+        // The words alone don't decide it.
+        assert_eq!(PinFault::from_os(None, busy()), PinFault::Other(busy()));
         assert_eq!(
-            PinFault::said("No such device".into()),
+            PinFault::from_os(Some(libc::ENODEV), "No such device".into()),
             PinFault::Other("No such device".into())
         );
     }

@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 gpiocdev.workspace = true
+gpiocdev-uapi.workspace = true
 i2cdev.workspace = true
 libc.workspace = true
 tracing.workspace = true

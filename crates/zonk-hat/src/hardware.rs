@@ -15,6 +15,7 @@ use gpiocdev::{
     line::{Bias, Direction, EdgeDetection, EdgeKind, Value},
     request::Config,
 };
+use gpiocdev_uapi::Errno;
 use i2cdev::{
     core::I2CDevice,
     linux::{LinuxI2CDevice, LinuxI2CError},
@@ -161,7 +162,12 @@ fn config(pin: u32, setup: Setup) -> Config {
 
 impl From<gpiocdev::Error> for PinFault {
     fn from(error: gpiocdev::Error) -> Self {
-        Self::said(error.to_string())
+        let code = match &error {
+            gpiocdev::Error::Os(Errno(code))
+            | gpiocdev::Error::Uapi(_, gpiocdev_uapi::Error::Os(Errno(code))) => Some(*code),
+            _ => None,
+        };
+        Self::from_os(code, error.to_string())
     }
 }
 
