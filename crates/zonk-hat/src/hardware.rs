@@ -193,7 +193,10 @@ fn answer(result: Result<u16, LinuxI2CError>) -> Answer {
     match result {
         Ok(value) => Answer::Value(value),
         Err(LinuxI2CError::Errno(libc::ETIMEDOUT)) => Answer::TimedOut,
-        Err(_nobody) => Answer::Nobody,
+        // No chip took the address. The Pi 4's driver says EIO; other drivers say EREMOTEIO or
+        // ENXIO.
+        Err(LinuxI2CError::Errno(libc::EIO | libc::EREMOTEIO | libc::ENXIO)) => Answer::Nobody,
+        Err(fault) => Answer::Fault(fault.to_string()),
     }
 }
 

@@ -337,7 +337,7 @@ impl Talk<'_> {
     fn send(&mut self, address: u16, bytes: &[u8]) -> Result<(), ZonkError> {
         match self.0.write(address, bytes)? {
             Answer::Value(_) => Ok(()),
-            Answer::Nobody | Answer::TimedOut => Err(ZonkError::ScreenMissing {
+            Answer::Nobody | Answer::TimedOut | Answer::Fault(_) => Err(ZonkError::ScreenMissing {
                 socket: SOCKET.to_owned(),
             }),
         }
