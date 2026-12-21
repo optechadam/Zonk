@@ -285,14 +285,16 @@ impl App {
         let blocked = starts
             .into_iter()
             .find(|start| start.blocked_by.as_deref() == Some(id))?;
-        match blocked.problem? {
-            ZonkError::StartClash { module, socket, .. } => Some(ZonkError::StartBlocked {
-                project: blocked.name,
-                module,
-                socket,
-            }),
-            _ => None,
-        }
+        // Only a clash over a socket is this project's doing. Any other problem the later project
+        // has is its own, and it shows on that project instead.
+        let ZonkError::StartClash { module, socket, .. } = blocked.problem? else {
+            return None;
+        };
+        Some(ZonkError::StartBlocked {
+            project: blocked.name,
+            module,
+            socket,
+        })
     }
 
     /// Changes the order that projects start in when the Pi turns on.
@@ -338,7 +340,8 @@ impl App {
         match self.pages().editing.get(id) {
             Some((holder, _)) if holder == page => Editor::You,
             Some((_, heard)) if heard.elapsed() < PAGE_GONE => Editor::SomeoneElse,
-            _ => Editor::Nobody,
+            // Nobody has it open, or the page that had it has gone quiet.
+            Some(_) | None => Editor::Nobody,
         }
     }
 
