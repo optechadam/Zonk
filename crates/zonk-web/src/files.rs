@@ -234,9 +234,17 @@ mod tests {
 
     #[test]
     fn every_drawer_has_an_icon_in_one_color_on_a_24_grid() {
-        for (drawer, _) in crate::blocks::DRAWERS {
-            served_icon(&format!("drawers/{drawer}"));
+        for drawer in zonk_engine::Drawer::ALL {
+            served_icon(&format!("drawers/{}", drawer.id()));
         }
+        let drawers = FILES
+            .iter()
+            .filter(|(address, _, _)| address.starts_with("/brand/icons/drawers/"));
+        assert_eq!(
+            drawers.count(),
+            zonk_engine::Drawer::ALL.len(),
+            "no icon is served for a drawer that isn't there"
+        );
     }
 
     #[test]

@@ -21,7 +21,7 @@ mod testing;
 mod value;
 mod world;
 
-pub use catalog::{Action, Catalog, ModuleBlock, Shape};
+pub use catalog::{Action, Catalog, Drawer, ModuleBlock, Shape, Slot};
 pub use program::{Device, DeviceId, Problem, Program};
 pub use project::{Block, Field, Function, Input, Project, Tune, Variable};
 pub use run::{Call, Doing, Inside, Next, Question, Run, Stack};

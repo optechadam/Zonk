@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use zonk_board::{Pull, Sockets, Wire};
-use zonk_engine::{Action, Catalog, ModuleBlock};
+use zonk_engine::{Action, Catalog, Drawer, ModuleBlock, Slot};
 use zonk_errors::ZonkError;
 
 const BUILT_IN: [(&str, &str); 17] = [
@@ -81,7 +81,6 @@ pub const PART_ICONS: [&str; 17] = [
     "digital",
     "analog",
 ];
-const CATEGORIES: [&str; 6] = ["events", "lights", "sound", "sensors", "motion", "screen"];
 /// What every socket on the board supplies.
 const BOARD_VOLTAGE: &str = "3.3V";
 
@@ -154,13 +153,22 @@ pub struct BlockText {
     /// The block's type in saved projects, such as `mod:buzzer:stop`.
     pub kind: String,
     /// The drawer it is in.
-    pub category: String,
-    /// Its words, with slots such as `{socket}`.
-    pub text: String,
+    pub drawer: Drawer,
+    /// Its words and slots, in order.
+    pub parts: Vec<Part>,
     /// The part it uses.
     pub signal: String,
     /// What it does with that part.
     pub action: Action,
+}
+
+/// A piece of a module block's words: words to show, or a slot such as `{socket}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// Words, as they are written.
+    Words(String),
+    /// A slot.
+    Slot(Slot),
 }
 
 #[derive(Deserialize)]
@@ -454,33 +462,42 @@ impl Signal {
     }
 
     /// What a block can do with this part, and the slots its words must have.
-    fn action(self, name: &str) -> Option<(Action, &'static [&'static str])> {
+    fn action(self, name: &str) -> Option<(Action, &'static [Slot])> {
         Some(match (self, name) {
-            (Self::Output(_), "set") => (Action::Set, &["socket", "on_off"]),
-            (Self::Output(_), "morse") => (Action::FlashMorse, &["code", "socket"]),
-            (Self::Output(_), "is_on") => (Action::IsOn, &["socket"]),
-            (Self::Input { .. }, "is_on") => (Action::IsOn, &["socket"]),
-            (Self::Input { .. }, "turned_on") => (Action::TurnedOn, &["socket"]),
-            (Self::Tone(_), "play") => (Action::PlayNote, &["note", "seconds", "socket"]),
-            (Self::Tone(_), "start") => (Action::StartTone, &["hz", "socket"]),
-            (Self::Tone(_), "stop") => (Action::StopTone, &["socket"]),
-            (Self::Tone(_), "tune") => (Action::PlayTune, &["tune", "socket"]),
-            (Self::Tone(_), "morse") => (Action::PlayMorse, &["code", "socket"]),
-            (Self::PulseEcho(_), "distance") => (Action::Distance, &["socket", "unit"]),
+            (Self::Output(_), "set") => (Action::Set, &[Slot::Socket, Slot::OnOff]),
+            (Self::Output(_), "morse") => (Action::FlashMorse, &[Slot::Code, Slot::Socket]),
+            (Self::Output(_), "is_on") => (Action::IsOn, &[Slot::Socket]),
+            (Self::Input { .. }, "is_on") => (Action::IsOn, &[Slot::Socket]),
+            (Self::Input { .. }, "turned_on") => (Action::TurnedOn, &[Slot::Socket]),
+            (Self::Tone(_), "play") => {
+                (Action::PlayNote, &[Slot::Note, Slot::Seconds, Slot::Socket])
+            }
+            (Self::Tone(_), "start") => (Action::StartTone, &[Slot::Hz, Slot::Socket]),
+            (Self::Tone(_), "stop") => (Action::StopTone, &[Slot::Socket]),
+            (Self::Tone(_), "tune") => (Action::PlayTune, &[Slot::Tune, Slot::Socket]),
+            (Self::Tone(_), "morse") => (Action::PlayMorse, &[Slot::Code, Slot::Socket]),
+            (Self::PulseEcho(_), "distance") => (Action::Distance, &[Slot::Socket, Slot::Unit]),
             (Self::PulseEcho(_), "closer_than") => {
-                (Action::CloserThan, &["socket", "limit", "unit"])
+                (Action::CloserThan, &[Slot::Socket, Slot::Limit, Slot::Unit])
             }
-            (Self::Analog(_), "level") => (Action::Level, &["socket"]),
-            (Self::Analog(_), "passes") => (Action::Passes, &["socket", "compare", "limit"]),
-            (Self::Climate(_), "temperature") => (Action::Temperature, &["socket", "scale"]),
-            (Self::Climate(_), "humidity") => (Action::Humidity, &["socket"]),
-            (Self::TextScreen { .. }, "show") => (Action::Show, &["text", "socket", "line"]),
-            (Self::TextScreen { .. }, "clear") => (Action::ClearScreen, &["socket"]),
-            (Self::TextScreen { backlight: true }, "color") => {
-                (Action::ScreenColor, &["socket", "red", "green", "blue"])
+            (Self::Analog(_), "level") => (Action::Level, &[Slot::Socket]),
+            (Self::Analog(_), "passes") => {
+                (Action::Passes, &[Slot::Socket, Slot::Compare, Slot::Limit])
             }
-            (Self::Servo(_), "turn") => (Action::TurnServo, &["socket", "degrees"]),
-            (Self::Servo(_), "angle") => (Action::ServoAngle, &["socket"]),
+            (Self::Climate(_), "temperature") => {
+                (Action::Temperature, &[Slot::Socket, Slot::Scale])
+            }
+            (Self::Climate(_), "humidity") => (Action::Humidity, &[Slot::Socket]),
+            (Self::TextScreen { .. }, "show") => {
+                (Action::Show, &[Slot::Text, Slot::Socket, Slot::Line])
+            }
+            (Self::TextScreen { .. }, "clear") => (Action::ClearScreen, &[Slot::Socket]),
+            (Self::TextScreen { backlight: true }, "color") => (
+                Action::ScreenColor,
+                &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+            ),
+            (Self::Servo(_), "turn") => (Action::TurnServo, &[Slot::Socket, Slot::Degrees]),
+            (Self::Servo(_), "angle") => (Action::ServoAngle, &[Slot::Socket]),
             _ => return None,
         })
     }
@@ -501,47 +518,99 @@ fn read_block(
     let (action, slots) = found
         .action(action)
         .ok_or_else(|| format!("{signal} can't do \"{action}\""))?;
-    if !CATEGORIES.contains(&block.category.as_str()) {
-        return Err(format!("category must be one of {}", CATEGORIES.join(", ")));
-    }
-    let mut missing: Vec<&str> = slots.to_vec();
-    for slot in slots_in(&block.text)? {
-        let place = missing.iter().position(|wanted| *wanted == slot);
-        let place =
-            place.ok_or_else(|| format!("the slot {{{slot}}} isn't needed, or is there twice"))?;
-        missing.remove(place);
-    }
-    if let Some(slot) = missing.first() {
-        return Err(format!("the text needs the slot {{{slot}}}"));
-    }
+    let drawer = Drawer::from_id(&block.category).filter(|drawer| drawer.holds_modules());
+    let drawer = drawer.ok_or_else(|| {
+        let drawers = Drawer::ALL
+            .into_iter()
+            .filter(|drawer| drawer.holds_modules());
+        let ids: Vec<&str> = drawers.map(Drawer::id).collect();
+        format!("category must be one of {}", ids.join(", "))
+    })?;
     Ok(BlockText {
         kind: format!("mod:{module}:{}", block.id),
-        category: block.category.clone(),
-        text: block.text.clone(),
+        drawer,
+        parts: parts_of(&block.text, slots)?,
         signal: signal.to_owned(),
         action,
     })
 }
 
-/// The names between braces.
-fn slots_in(text: &str) -> Result<Vec<&str>, String> {
-    let mut slots = Vec::new();
-    let mut parts = text.split('{');
-    if parts.next().is_some_and(|before| before.contains('}')) {
+/// The words and slots in a block's text. Each slot it needs must be there once, and no other.
+fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Part>, String> {
+    let mut missing = needs.to_vec();
+    let mut parts = Vec::new();
+    let words = |parts: &mut Vec<Part>, words: &str| {
+        if !words.is_empty() {
+            parts.push(Part::Words(words.to_owned()));
+        }
+    };
+    let mut pieces = text.split('{');
+    let before = pieces.next().unwrap_or_default();
+    if before.contains('}') {
         return Err("the text has a } without a {".into());
     }
-    for part in parts {
-        match part.split_once('}') {
-            Some((slot, after)) if !after.contains('}') => slots.push(slot),
+    words(&mut parts, before);
+    let mut slots = Vec::new();
+    for piece in pieces {
+        match piece.split_once('}') {
+            Some((name, after)) if !after.contains('}') => slots.push((name, after)),
             _ => return Err("each { in the text needs one }".into()),
         }
     }
-    Ok(slots)
+    for (name, after) in slots {
+        let place = Slot::from_name(name)
+            .and_then(|slot| missing.iter().position(|&wanted| wanted == slot));
+        let place =
+            place.ok_or_else(|| format!("the slot {{{name}}} isn't needed, or is there twice"))?;
+        parts.push(Part::Slot(missing.remove(place)));
+        words(&mut parts, after);
+    }
+    if let Some(slot) = missing.first() {
+        return Err(format!("the text needs the slot {{{}}}", slot.name()));
+    }
+    Ok(parts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_blocks_words_become_words_and_slots_in_order() {
+        let parts = parts_of(
+            "play {note} for {seconds} s on {socket}",
+            &[Slot::Note, Slot::Seconds, Slot::Socket],
+        );
+        let words = |text: &str| Part::Words(text.into());
+        assert_eq!(
+            parts,
+            Ok(vec![
+                words("play "),
+                Part::Slot(Slot::Note),
+                words(" for "),
+                Part::Slot(Slot::Seconds),
+                words(" s on "),
+                Part::Slot(Slot::Socket),
+            ])
+        );
+        let socket = [Slot::Socket];
+        assert_eq!(
+            parts_of("{socket}", &socket),
+            Ok(vec![Part::Slot(Slot::Socket)])
+        );
+        let refused = |text: &str| parts_of(text, &socket).unwrap_err();
+        assert_eq!(
+            refused("on {sockets}"),
+            "the slot {sockets} isn't needed, or is there twice"
+        );
+        assert_eq!(
+            refused("{socket} {socket}"),
+            "the slot {socket} isn't needed, or is there twice"
+        );
+        assert_eq!(refused("nothing"), "the text needs the slot {socket}");
+        assert_eq!(refused("a } b {socket}"), "the text has a } without a {");
+        assert_eq!(refused("{socket"), "each { in the text needs one }");
+    }
 
     const GOOD: &str = r#"
 schema = 1
@@ -759,7 +828,7 @@ use = "bulb.set"
             assert_eq!(catalog[kind].action, action, "{kind}");
         }
         let relay = found.modules.iter().find(|module| module.id == "relay");
-        assert_eq!(relay.unwrap().blocks[0].category, "motion");
+        assert_eq!(relay.unwrap().blocks[0].drawer, Drawer::Motion);
     }
 
     #[test]
