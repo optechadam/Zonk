@@ -13,6 +13,10 @@ workspace = true
 [dependencies]
 gpiocdev.workspace = true
 i2cdev.workspace = true
+tracing.workspace = true
 zonk-board.workspace = true
 zonk-errors.workspace = true
 zonk-util.workspace = true
+
+[dev-dependencies]
+zonk-util = { workspace = true, features = ["test-fixtures"] }

@@ -90,7 +90,13 @@ impl<S: Sensor> Background<S> {
                     let commands = sender.clone();
                     return Ok(Polling { latest, commands });
                 }
-                Err(SendError(back)) => command = back,
+                Err(SendError(back)) => {
+                    tracing::warn!(
+                        thread = self.name,
+                        "a reading thread stopped, so it starts again"
+                    );
+                    command = back;
+                }
             }
         }
         let (sender, inbox) = channel();
@@ -198,6 +204,8 @@ fn read_in_turn<S: Sensor>(inbox: &Receiver<Command<S>>, turns: Turns) {
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
+    use zonk_util::log::logged;
+
     use super::*;
 
     /// Counts its readings, and panics once when told to.
@@ -291,8 +299,13 @@ mod tests {
                 })
         });
         let (sensor, _, _) = counter("A4");
-        let second = background.add(sensor).unwrap();
+        let (second, notes) = logged(|| background.add(sensor).unwrap());
+        assert!(notes.contains("a reading thread stopped"), "{notes}");
+        assert!(notes.contains("thread=\"test\""), "{notes}");
         wait_for(&second, |latest| matches!(latest, Ok(Some(2..))));
+        let (sensor, _, _) = counter("A6");
+        let (_third, notes) = logged(|| background.add(sensor).unwrap());
+        assert_eq!(notes, "");
         // The first is gone with its thread, so dropping it doesn't wait.
         drop(first);
     }

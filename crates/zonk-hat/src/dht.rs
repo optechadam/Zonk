@@ -223,6 +223,55 @@ impl Pace {
 
 type Latest = Arc<Mutex<Result<Option<Air>, ZonkError>>>;
 
+/// Answers thrown away in a row.
+#[derive(Debug, Default)]
+struct Misses(u32);
+
+impl Misses {
+    /// What the latest reading becomes after asking once, or nothing to keep the one before. A
+    /// thrown-away answer keeps the last good reading, until there are too many in a row. The log
+    /// notes when the sensor counts as lost, with why the last answer was thrown away, and when
+    /// it answers again.
+    fn after(
+        &mut self,
+        asked: Result<Heard, ZonkError>,
+        socket: &str,
+    ) -> Option<Result<Option<Air>, ZonkError>> {
+        match asked {
+            Ok(Heard { air: Ok(air), .. }) => {
+                if self.0 >= MISSES_ALLOWED {
+                    tracing::info!(socket, misses = self.0, "the sensor answers again");
+                }
+                self.0 = 0;
+                Some(Ok(Some(air)))
+            }
+            Ok(Heard {
+                air: Err(garbled),
+                edges,
+                missed,
+            }) => {
+                self.0 = self.0.saturating_add(1);
+                if self.0 == MISSES_ALLOWED {
+                    tracing::warn!(
+                        socket,
+                        ?garbled,
+                        edges,
+                        missed,
+                        "the sensor stopped answering"
+                    );
+                }
+                (self.0 >= MISSES_ALLOWED).then(|| {
+                    Err(ZonkError::ClimateNoAnswer {
+                        socket: socket.to_owned(),
+                        misses: self.0,
+                    })
+                })
+            }
+            Err(error) => Some(Err(error)),
+        }
+    }
+}
+
 /// A sensor that reads in the background, on its own thread. Its socket is free once this is
 /// dropped.
 #[derive(Debug)]
@@ -242,30 +291,17 @@ impl Measuring {
             .name(format!("dht {socket}"))
             .spawn(move || {
                 let mut dht = dht;
-                let mut misses = 0_u32;
+                let mut misses = Misses::default();
                 let mut wait = pace.first;
                 // Anything but a timeout means this was dropped.
                 while stopped.recv_timeout(wait) == Err(RecvTimeoutError::Timeout) {
-                    let reading = match dht.ask() {
-                        Ok(Heard { air: Ok(air), .. }) => {
-                            misses = 0;
-                            Some(Ok(Some(air)))
-                        }
-                        Ok(Heard { air: Err(_), .. }) => {
-                            misses = misses.saturating_add(1);
-                            (misses >= MISSES_ALLOWED).then(|| {
-                                let socket = dht.socket().to_string();
-                                Err(ZonkError::ClimateNoAnswer { socket, misses })
-                            })
-                        }
-                        Err(error) => Some(Err(error)),
-                    };
-                    wait = if misses == 0 {
+                    let socket = dht.socket().to_string();
+                    let reading = misses.after(dht.ask(), &socket);
+                    wait = if misses.0 == 0 {
                         pace.between
                     } else {
                         pace.retry
                     };
-                    // A thrown-away reading keeps the last good one, until there are too many.
                     if let Some(reading) = reading {
                         *lock(&shared) = reading;
                     }
@@ -305,6 +341,7 @@ pub(crate) mod tests {
     use std::time::Instant;
 
     use zonk_board::Wire;
+    use zonk_util::log::logged;
 
     use super::*;
     use crate::{
@@ -576,5 +613,74 @@ pub(crate) mod tests {
             drop(sensor);
         }
         assert!(dht(&pins).is_ok());
+    }
+
+    fn garbled(why: Garbled) -> Result<Heard, ZonkError> {
+        Ok(Heard {
+            edges: 12,
+            missed: 3,
+            air: Err(why),
+        })
+    }
+
+    #[test]
+    fn a_sensor_that_stops_answering_is_noted_once_with_the_last_reason() {
+        let mut misses = Misses::default();
+        let ((), notes) = logged(|| {
+            for _ in 1..MISSES_ALLOWED {
+                assert_eq!(misses.after(garbled(Garbled::Checksum), "D24"), None);
+            }
+        });
+        assert_eq!(notes, "");
+        let (lost, notes) = logged(|| misses.after(garbled(Garbled::TooFewBits(30)), "D24"));
+        let no_answer = |misses| {
+            Some(Err(ZonkError::ClimateNoAnswer {
+                socket: "D24".into(),
+                misses,
+            }))
+        };
+        assert_eq!(lost, no_answer(MISSES_ALLOWED));
+        assert!(notes.contains("the sensor stopped answering"), "{notes}");
+        for part in [
+            "socket=\"D24\"",
+            "garbled=TooFewBits(30)",
+            "edges=12",
+            "missed=3",
+        ] {
+            assert!(notes.contains(part), "{part} in {notes}");
+        }
+        let (still_lost, notes) = logged(|| misses.after(garbled(Garbled::OutOfRange), "D24"));
+        assert_eq!(still_lost, no_answer(MISSES_ALLOWED + 1));
+        assert_eq!(notes, "");
+    }
+
+    #[test]
+    fn a_sensor_that_answers_again_is_noted_and_starts_counting_again() {
+        let mut misses = Misses(MISSES_ALLOWED);
+        let good = || {
+            Ok(Heard {
+                edges: 84,
+                missed: 0,
+                air: Ok(air(21.0, 40.0)),
+            })
+        };
+        let (back, notes) = logged(|| misses.after(good(), "D24"));
+        assert_eq!(back, Some(Ok(Some(air(21.0, 40.0)))));
+        assert!(notes.contains("the sensor answers again"), "{notes}");
+        assert_eq!(misses.0, 0);
+        let (again, notes) = logged(|| misses.after(good(), "D24"));
+        assert_eq!(again, Some(Ok(Some(air(21.0, 40.0)))));
+        assert_eq!(notes, "");
+    }
+
+    #[test]
+    fn a_pin_that_fails_is_passed_on_at_once_without_counting() {
+        let mut misses = Misses::default();
+        let failed = ZonkError::PinFailed {
+            socket: "D24".into(),
+            detail: "gone".into(),
+        };
+        assert_eq!(misses.after(Err(failed.clone()), "D24"), Some(Err(failed)));
+        assert_eq!(misses.0, 0);
     }
 }

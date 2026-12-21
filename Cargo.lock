@@ -1643,6 +1643,7 @@ version = "0.2.0"
 dependencies = [
  "gpiocdev",
  "i2cdev",
+ "tracing",
  "zonk-board",
  "zonk-errors",
  "zonk-util",
@@ -1654,9 +1655,11 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "toml",
+ "tracing",
  "zonk-board",
  "zonk-engine",
  "zonk-errors",
+ "zonk-util",
 ]
 
 [[package]]
@@ -1680,6 +1683,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
  "zonk-errors",
  "zonk-util",
 ]
@@ -1689,6 +1693,8 @@ name = "zonk-util"
 version = "0.2.0"
 dependencies = [
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

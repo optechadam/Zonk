@@ -162,14 +162,30 @@ impl Teacher {
 /// The teacher's module files, as name and contents, and the ones that can't be read.
 pub fn module_files(machine: &Machine) -> (Vec<(String, String)>, Vec<ZonkError>) {
     let folder = machine.teacher_folder.join("modules");
+    let (mut files, mut problems) = (Vec::new(), Vec::new());
+    let unreadable = |error: &std::io::Error| ZonkError::BadModule {
+        file: "modules".into(),
+        detail: format!("{}: {error}", folder.display()),
+    };
     let mut paths: Vec<PathBuf> = match fs::read_dir(&folder) {
-        Ok(found) => found.filter_map(|file| Some(file.ok()?.path())).collect(),
+        Ok(found) => found
+            .filter_map(|file| match file {
+                Ok(file) => Some(file.path()),
+                Err(error) => {
+                    problems.push(unreadable(&error));
+                    None
+                }
+            })
+            .collect(),
         // Most Pis have no extra modules.
-        Err(_none) => Vec::new(),
+        Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(error) => {
+            problems.push(unreadable(&error));
+            Vec::new()
+        }
     };
     paths.retain(|path| path.extension().is_some_and(|end| end == "toml"));
     paths.sort_unstable();
-    let (mut files, mut problems) = (Vec::new(), Vec::new());
     for path in paths {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match fs::read_to_string(&path) {
@@ -373,5 +389,20 @@ mod tests {
             ..Machine::default()
         };
         assert_eq!(module_files(&none), (Vec::new(), Vec::new()));
+    }
+
+    #[test]
+    fn a_modules_folder_that_cant_be_read_is_a_problem_not_nothing() {
+        let (_folder, machine) = machine();
+        let folder = machine.teacher_folder.join("modules");
+        fs::remove_dir(&folder).unwrap();
+        fs::write(&folder, "not a folder").unwrap();
+        let (files, problems) = module_files(&machine);
+        assert!(files.is_empty());
+        let [ZonkError::BadModule { file, detail }] = &problems[..] else {
+            panic!("{problems:?}");
+        };
+        assert_eq!(file, "modules");
+        assert!(detail.contains("modules"), "{detail}");
     }
 }

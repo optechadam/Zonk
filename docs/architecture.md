@@ -49,7 +49,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | Crate | Contents | Must not depend on |
 |---|---|---|
 | `zonk-errors` | `ZonkError`, the one error type | Any other Zonk crate |
-| `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, and a lock that still works after a thread crashed | Any other Zonk crate |
+| `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
 | `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |

@@ -2,15 +2,17 @@
 
 use std::{
     fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
+use zonk_util::log::log_failure;
 
 use crate::{
-    files::{failed, names_in, read, write_text},
+    files::{failed, names_in, write_text},
     stamp::Stamp,
 };
 
@@ -76,10 +78,27 @@ impl Checkpoints {
         Ok(numbers.filter_map(|number| number.parse().ok()).collect())
     }
 
-    /// One checkpoint. `CheckpointMissing` if it isn't there or is damaged.
+    /// One checkpoint. `CheckpointMissing` if it isn't there, or is damaged, which the log notes.
+    /// `StorageFailed` if the card won't give it back.
     pub(crate) fn get(&self, number: u64) -> Result<Saved, ZonkError> {
-        let text = read(&self.file(number)).map_err(|_gone| ZonkError::CheckpointMissing)?;
-        serde_json::from_str(&text).map_err(|_damaged| ZonkError::CheckpointMissing)
+        let file = self.file(number);
+        let text = fs::read_to_string(&file).map_err(|error| match error.kind() {
+            ErrorKind::NotFound => ZonkError::CheckpointMissing,
+            _ => failed(&file, &error),
+        })?;
+        serde_json::from_str(&text).map_err(|error| {
+            tracing::warn!(%error, file = %file.display(), "a checkpoint is damaged");
+            ZonkError::CheckpointMissing
+        })
+    }
+
+    /// One checkpoint, or nothing if it can't be read. A failure other than a missing file is
+    /// noted in the log.
+    fn readable(&self, number: u64) -> Option<Saved> {
+        match self.get(number) {
+            Err(ZonkError::CheckpointMissing) => None,
+            got => log_failure(got, "a checkpoint was left out"),
+        }
     }
 
     /// Every checkpoint that can be read, newest first.
@@ -87,7 +106,7 @@ impl Checkpoints {
         let numbers = self.numbers()?.into_iter().rev();
         Ok(numbers
             .filter_map(|number| {
-                let saved = self.get(number).ok()?;
+                let saved = self.readable(number)?;
                 Some(Checkpoint {
                     number,
                     kind: saved.kind,
@@ -101,7 +120,7 @@ impl Checkpoints {
     /// The newest checkpoint that can be read.
     pub(crate) fn newest(&self) -> Result<Option<(u64, Saved)>, ZonkError> {
         let mut numbers = self.numbers()?.into_iter().rev();
-        Ok(numbers.find_map(|number| Some((number, self.get(number).ok()?))))
+        Ok(numbers.find_map(|number| Some((number, self.readable(number)?))))
     }
 
     /// Keeps a copy and returns its number. A copy that is the same as the newest one isn't kept
@@ -164,6 +183,8 @@ impl Checkpoints {
 
 #[cfg(test)]
 mod tests {
+    use zonk_util::log::logged;
+
     use super::*;
 
     fn copy(blocks: u64, name: Option<&str>) -> Saved {
@@ -214,10 +235,40 @@ mod tests {
         checkpoints.add(copy(1, None), None).unwrap();
         checkpoints.add(copy(2, None), None).unwrap();
         fs::write(checkpoints.file(2), "{").unwrap();
-        assert_eq!(checkpoints.list().unwrap().len(), 1);
+        let (all, notes) = logged(|| checkpoints.list().unwrap());
+        assert_eq!(all.len(), 1);
+        assert!(notes.contains("a checkpoint is damaged"), "{notes}");
+        assert!(notes.contains("2.json"), "{notes}");
         assert_eq!(checkpoints.newest().unwrap().unwrap().0, 1);
         assert_eq!(checkpoints.get(2).err(), Some(ZonkError::CheckpointMissing));
         assert_eq!(checkpoints.add(copy(3, None), None), Ok(3));
+    }
+
+    #[test]
+    fn a_missing_checkpoint_is_gone_without_a_note() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        let (got, notes) = logged(|| checkpoints.get(7));
+        assert_eq!(got.err(), Some(ZonkError::CheckpointMissing));
+        assert_eq!(notes, "");
+    }
+
+    #[test]
+    fn a_checkpoint_the_card_wont_give_back_is_a_storage_failure_and_noted_when_left_out() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        checkpoints.add(copy(1, None), None).unwrap();
+        checkpoints.add(copy(2, None), None).unwrap();
+        // A folder where the file should be can't be read as one, even by root.
+        fs::remove_file(checkpoints.file(2)).unwrap();
+        fs::create_dir(checkpoints.file(2)).unwrap();
+        assert!(matches!(
+            checkpoints.get(2),
+            Err(ZonkError::StorageFailed { .. })
+        ));
+        let (newest, notes) = logged(|| checkpoints.newest().unwrap());
+        assert_eq!(newest.unwrap().0, 1);
+        assert!(notes.contains("a checkpoint was left out"), "{notes}");
     }
 
     #[test]
