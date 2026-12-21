@@ -356,7 +356,14 @@ impl Run {
                 question,
                 number,
             } if script.running => Some((*order, place, question, *number)),
-            _ => None,
+            Waiting::Answer { .. }
+            | Waiting::No
+            | Waiting::Tick(_)
+            | Waiting::Until(_)
+            | Waiting::Sound { .. }
+            | Waiting::Scripts(_)
+            | Waiting::Step
+            | Waiting::Slow(_) => None,
         });
         let (_, place, text, number) = asking.min_by_key(|(order, ..)| *order)?;
         let question = Question {
@@ -459,7 +466,11 @@ impl Run {
             .enumerate()
             .filter(|(_, script)| match script.waiting {
                 Waiting::Until(due) | Waiting::Slow(due) | Waiting::Sound { due, .. } => due <= now,
-                _ => false,
+                Waiting::No
+                | Waiting::Tick(_)
+                | Waiting::Scripts(_)
+                | Waiting::Step
+                | Waiting::Answer { .. } => false,
             })
             .map(|(place, _)| place)
             .collect();
@@ -560,7 +571,12 @@ impl Run {
                     Some(due) => others_due = Some(due),
                     None => return false,
                 },
-                _ => return false,
+                Waiting::Tick(_)
+                | Waiting::Until(_)
+                | Waiting::Slow(_)
+                | Waiting::Sound { .. }
+                | Waiting::Step
+                | Waiting::Answer { .. } => return false,
             }
         } else if script.started_tick == Some(tick) {
             return false;
