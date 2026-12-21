@@ -115,8 +115,19 @@ mod tests {
             asked.set(asked.get() + 1);
             asked.get() <= 2
         });
-        let ended = tokio::time::timeout(Duration::from_millis(100), telling).await;
-        assert!(ended.is_err() && asked.get() > 3);
+        // A busy computer can pause this for a while, so it waits for the asking, not a time.
+        let asked_enough = async {
+            while asked.get() <= 3 {
+                tokio::time::sleep(SHORTEST).await;
+            }
+        };
+        let raced = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::select! {
+                () = telling => "it ended",
+                () = asked_enough => "asked enough",
+            }
+        });
+        assert_eq!(raced.await, Ok("asked enough"));
         assert_eq!(heard(&listener).as_deref(), Some("WATCHDOG=1"));
         assert_eq!(heard(&listener).as_deref(), Some("WATCHDOG=1"));
         assert_eq!(heard(&listener), None);

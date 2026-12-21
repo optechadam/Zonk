@@ -172,8 +172,23 @@ impl Browser {
     }
 
     pub fn click(&self, selector: &str) {
-        let element = self.element(selector);
-        self.post(&format!("/element/{element}/click"), &json!({}));
+        self.act_on(selector, "click", &json!({}), |_| {});
+    }
+
+    /// Finds an element and acts on it, such as `click`. The page may draw the element again in
+    /// between, as the live view does ten times a second, which leaves the one found stale. Then
+    /// it is found again. `between` runs after each finding, so a test can draw it again.
+    fn act_on(&self, selector: &str, action: &str, body: &Json, mut between: impl FnMut(&Self)) {
+        let began = Instant::now();
+        loop {
+            let element = self.element(selector);
+            between(self);
+            match self.try_post(&format!("/element/{element}/{action}"), body) {
+                Ok(_) => return,
+                Err(error) if error.contains("stale element") && began.elapsed() < PATIENCE => {}
+                Err(error) => panic!("{action} on {selector}: {error}"),
+            }
+        }
     }
 
     /// Clicks the newest button with these words on it. A menu item's words leave out its
@@ -195,11 +210,7 @@ impl Browser {
     }
 
     pub fn type_in(&self, selector: &str, text: &str) {
-        let element = self.element(selector);
-        self.post(
-            &format!("/element/{element}/value"),
-            &json!({ "text": text }),
-        );
+        self.act_on(selector, "value", &json!({ "text": text }), |_| {});
     }
 
     /// Presses keys where the page's focus is. `\u{e009}` is Ctrl, held until the end.
@@ -505,4 +516,32 @@ impl Server {
             self.app.shut_down().unwrap();
         }
     }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_button_drawn_again_between_finding_and_clicking_is_found_again() {
+    let browser = Browser::logged_in();
+    browser.run(
+        "const button = document.createElement('button');
+         button.id = 'again';
+         button.textContent = 'Again';
+         button.style = 'position: fixed; top: 0; left: 0; width: 60px; height: 60px; z-index: 9999';
+         button.onclick = () => { document.body.dataset.clicked = 'yes'; };
+         document.body.append(button);",
+    );
+    let mut draws = 0;
+    browser.act_on("#again", "click", &json!({}), |browser| {
+        if draws == 0 {
+            browser.run(
+                "const old = document.querySelector('#again');
+                 const fresh = old.cloneNode(true);
+                 fresh.onclick = old.onclick;
+                 old.replaceWith(fresh);",
+            );
+        }
+        draws += 1;
+    });
+    assert_eq!(draws, 2, "found once, drawn again, then found again");
+    browser.wait_for("return document.body.dataset.clicked === 'yes'");
 }
