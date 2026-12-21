@@ -107,8 +107,8 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 | Blocks | `BlockError` | `zonk-engine` | 28: empty slots, types, functions, tunes, dividing by zero. It holds the engine's own `Type` |
 | Storage | `StoreError` | `zonk-store` | 12: missing projects and checkpoints, names, a full or failing card, with the `io::Error` as its cause |
 | Running | `RunError` | `zonk-runner` | 3: leased sockets, too many running, a run that broke, with why as its cause |
-| Web | `WebError` | `zonk-web` | 10: logging in, the class code, one page at a time, starting with the Pi |
-| Program | `ProgramError` | `zonk` | 7: the command line, settings, the Pi's name, the terminal |
+| Web | `WebError` | `zonk-web` | 11: logging in, the class code, requests the editor would never send, the editor's port, one page at a time, starting with the Pi |
+| Program | `ProgramError` | `zonk` | 6: the command line, settings, the Pi's name, the terminal |
 | Shared | `ProjectError` and `Internal` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, and a mistake in Zonk itself |
 
 **Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, the store `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server and the command line.

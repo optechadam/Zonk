@@ -11,6 +11,8 @@ use serde_json::json;
 use zonk_errors::{Kind, ZonkError};
 use zonk_runner::{Refused, RunId};
 
+use crate::WebError;
+
 /// What an API call gives back.
 pub(crate) type Answer = Result<Response, Failure>;
 
@@ -29,6 +31,12 @@ impl From<ZonkError> for Failure {
             block: None,
             holder: None,
         }
+    }
+}
+
+impl From<WebError> for Failure {
+    fn from(error: WebError) -> Self {
+        Self::from(ZonkError::from(error))
     }
 }
 
@@ -70,7 +78,7 @@ fn status(error: &ZonkError) -> StatusCode {
 
 /// A JSON answer. The text is kept as it is, so blocks nested very deeply are no trouble.
 pub(crate) fn answer(body: &impl Serialize) -> Answer {
-    let text = serde_json::to_string(body).map_err(|error| ZonkError::BadRequest {
+    let text = serde_json::to_string(body).map_err(|error| WebError::BadRequest {
         detail: error.to_string(),
     })?;
     Ok(([(header::CONTENT_TYPE, "application/json")], text).into_response())
@@ -89,10 +97,10 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
             if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
                 ZonkError::ProjectTooBig { detail }
             } else {
-                ZonkError::BadRequest { detail }
+                WebError::BadRequest { detail }.into()
             }
         })?;
-        let body = serde_json::from_slice(&bytes).map_err(|error| ZonkError::BadRequest {
+        let body = serde_json::from_slice(&bytes).map_err(|error| WebError::BadRequest {
             detail: error.to_string(),
         })?;
         Ok(Self(body))
@@ -105,13 +113,22 @@ mod tests {
 
     #[test]
     fn each_error_has_the_status_that_fits_it() {
-        for (error, wanted) in [
-            (ZonkError::NotLoggedIn, StatusCode::UNAUTHORIZED),
-            (ZonkError::WrongCode, StatusCode::UNAUTHORIZED),
-            (ZonkError::ClassCodeUnknown, StatusCode::FORBIDDEN),
+        let errors: [(ZonkError, StatusCode); _] = [
+            (WebError::NotLoggedIn.into(), StatusCode::UNAUTHORIZED),
+            (WebError::WrongCode.into(), StatusCode::UNAUTHORIZED),
+            (WebError::ClassCodeUnknown.into(), StatusCode::FORBIDDEN),
             (
-                ZonkError::TooManyGuesses { seconds: 30 },
+                WebError::TooManyGuesses { seconds: 30 }.into(),
                 StatusCode::TOO_MANY_REQUESTS,
+            ),
+            (WebError::OpenElsewhere.into(), StatusCode::CONFLICT),
+            (
+                WebError::WebUnavailable {
+                    port: 80,
+                    detail: "taken".into(),
+                }
+                .into(),
+                StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (ZonkError::ProjectMissing, StatusCode::NOT_FOUND),
             (ZonkError::CheckpointMissing, StatusCode::NOT_FOUND),
@@ -150,12 +167,14 @@ mod tests {
             ),
             (ZonkError::EmptySlot, StatusCode::BAD_REQUEST),
             (
-                ZonkError::BadRequest {
+                WebError::BadRequest {
                     detail: "odd".into(),
-                },
+                }
+                .into(),
                 StatusCode::BAD_REQUEST,
             ),
-        ] {
+        ];
+        for (error, wanted) in errors {
             assert_eq!(status(&error), wanted, "{error}");
         }
     }

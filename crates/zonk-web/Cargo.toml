@@ -22,6 +22,7 @@ pulldown-cmark.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 zonk-board.workspace = true
@@ -39,4 +40,5 @@ tokio-tungstenite.workspace = true
 tower.workspace = true
 ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-errors = { workspace = true, features = ["test-fixtures"] }
 zonk-web = { workspace = true, features = ["test-fixtures"] }

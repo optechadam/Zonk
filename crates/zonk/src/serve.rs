@@ -14,7 +14,7 @@ use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::Runner;
 use zonk_store::Store;
-use zonk_web::{Access, App, Recorder, Setup, record};
+use zonk_web::{Access, App, Recorder, Setup, WebError, record};
 
 use crate::{
     error::ProgramError,
@@ -102,7 +102,7 @@ fn serve(
         .worker_threads(2)
         .enable_all()
         .build()
-        .map_err(|error| ZonkError::WebUnavailable {
+        .map_err(|error| WebError::WebUnavailable {
             port: machine.port,
             detail: error.to_string(),
         })?;

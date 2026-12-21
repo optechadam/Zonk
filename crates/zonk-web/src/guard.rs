@@ -8,9 +8,8 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use zonk_errors::ZonkError;
 
-use crate::{answer::Failure, app::App, class_code::Access, files};
+use crate::{WebError, answer::Failure, app::App, class_code::Access, files};
 
 /// What a page can ask for without the class code.
 const OPEN_TO_ALL: [&str; 2] = ["/api/hello", "/api/login"];
@@ -50,11 +49,11 @@ fn check_origin(
     method: &Method,
     path: &str,
     headers: &HeaderMap,
-) -> Result<(), ZonkError> {
+) -> Result<(), WebError> {
     let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let host = text(header::HOST).unwrap_or_default();
     let wrong = |what: &str, found: &str| {
-        Err(ZonkError::BadRequest {
+        Err(WebError::BadRequest {
             detail: format!("{what} {found:?}"),
         })
     };
@@ -72,16 +71,16 @@ fn check_origin(
     Ok(())
 }
 
-fn check_code(app: &App, path: &str, headers: &HeaderMap) -> Result<(), ZonkError> {
+fn check_code(app: &App, path: &str, headers: &HeaderMap) -> Result<(), WebError> {
     if !path.starts_with("/api/") || OPEN_TO_ALL.contains(&path) {
         return Ok(());
     }
     if is_allowed(app, headers) {
         Ok(())
     } else if *app.class_code.access() == Access::Locked {
-        Err(ZonkError::ClassCodeUnknown)
+        Err(WebError::ClassCodeUnknown)
     } else {
-        Err(ZonkError::NotLoggedIn)
+        Err(WebError::NotLoggedIn)
     }
 }
 

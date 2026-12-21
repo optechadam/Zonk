@@ -16,6 +16,7 @@ use zonk_runner::{RunId, StartedBy, StoppedBy};
 use zonk_store::{Entry, Kind};
 
 use crate::{
+    WebError,
     answer::{Answer, Body, Failure, answer},
     app::{App, Start, Watching},
     class_code::Access,
@@ -233,8 +234,8 @@ async fn start_with_pi(
 /// What may keep projects from starting with the Pi, and whether it's about sharing a socket.
 fn warning_words(warning: Option<ZonkError>) -> (Option<String>, bool) {
     let clash = matches!(
-        warning,
-        Some(ZonkError::StartClash { .. } | ZonkError::StartBlocked { .. })
+        warning.as_ref().and_then(ZonkError::downcast_ref),
+        Some(WebError::StartClash { .. } | WebError::StartBlocked { .. })
     );
     (warning.map(|warning| warning.message()), clash)
 }
@@ -334,8 +335,10 @@ async fn give_answer(
 fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
     seconds
         .map(|seconds| {
-            Duration::try_from_secs_f64(seconds).map_err(|error| ZonkError::BadRequest {
-                detail: format!("slow motion of {seconds} seconds: {error}"),
+            Duration::try_from_secs_f64(seconds).map_err(|error| {
+                ZonkError::from(WebError::BadRequest {
+                    detail: format!("slow motion of {seconds} seconds: {error}"),
+                })
             })
         })
         .transpose()
