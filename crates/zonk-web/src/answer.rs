@@ -71,8 +71,70 @@ fn status(error: &ZonkError) -> StatusCode {
         ZonkError::StorageFailed { .. } | ZonkError::StorageFull { .. } | ZonkError::RunBroke => {
             StatusCode::INTERNAL_SERVER_ERROR
         }
-        // Everything else is about what was asked for.
-        _ => StatusCode::BAD_REQUEST,
+        // Everything else is about what was asked for. Listed one by one, so a new error
+        // must be given a status.
+        ZonkError::GpioUnavailable { .. }
+        | ZonkError::UnknownSocket { .. }
+        | ZonkError::SocketBusy { .. }
+        | ZonkError::PinFailed { .. }
+        | ZonkError::OutputNotSafe { .. }
+        | ZonkError::SensorNoEcho { .. }
+        | ZonkError::SensorTooLate { .. }
+        | ZonkError::ClimateNoAnswer { .. }
+        | ZonkError::ScreenMissing { .. }
+        | ZonkError::NoBacklight { .. }
+        | ZonkError::BusUnavailable { .. }
+        | ZonkError::PwmOff { .. }
+        | ZonkError::BadModule { .. }
+        | ZonkError::ProjectUnreadable { .. }
+        | ZonkError::ProjectTooBig { .. }
+        | ZonkError::StackTooLong { .. }
+        | ZonkError::NothingToStart
+        | ZonkError::EmptySlot
+        | ZonkError::UnknownBlock { .. }
+        | ZonkError::UnknownChoice { .. }
+        | ZonkError::WrongSocket { .. }
+        | ZonkError::SocketShared { .. }
+        | ZonkError::MissingTune
+        | ZonkError::BadTune { .. }
+        | ZonkError::BadMorse { .. }
+        | ZonkError::DividedByZero
+        | ZonkError::ServoAngleUnknown
+        | ZonkError::WrongType { .. }
+        | ZonkError::CannotOrder
+        | ZonkError::ChangeNotNumber { .. }
+        | ZonkError::NotANumber { .. }
+        | ZonkError::AnswerNotANumber { .. }
+        | ZonkError::StringTooLong { .. }
+        | ZonkError::UnknownFunction
+        | ZonkError::FunctionHasNoBlocks { .. }
+        | ZonkError::FunctionTwice { .. }
+        | ZonkError::GivesNothing { .. }
+        | ZonkError::InputOutside { .. }
+        | ZonkError::ReturnOutside
+        | ZonkError::StopLoopOutside
+        | ZonkError::MissingReturn { .. }
+        | ZonkError::ReturnNeedsValue { .. }
+        | ZonkError::ReturnHasValue { .. }
+        | ZonkError::TooDeep { .. }
+        | ZonkError::BadName { .. }
+        | ZonkError::TooManyProjects { .. }
+        | ZonkError::ProjectNewer { .. }
+        | ZonkError::TrashedProjectNewer { .. }
+        | ZonkError::NeverRun
+        | ZonkError::NotStarted { .. }
+        | ZonkError::StartsSkipped { .. }
+        | ZonkError::StartClash { .. }
+        | ZonkError::StartBlocked { .. }
+        | ZonkError::BadRequest { .. }
+        | ZonkError::WebUnavailable { .. }
+        | ZonkError::BadSettings { .. }
+        | ZonkError::BadPiName { .. }
+        | ZonkError::BadCommand { .. }
+        | ZonkError::Internal { .. }
+        | ZonkError::CtrlCUnavailable { .. }
+        | ZonkError::NoPasswordPrompt { .. }
+        | ZonkError::PrintFailed { .. } => StatusCode::BAD_REQUEST,
     }
 }
 
@@ -104,5 +166,43 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
             detail: error.to_string(),
         })?;
         Ok(Self(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_error_has_the_status_that_fits_it() {
+        for (error, wanted) in [
+            (ZonkError::NotLoggedIn, StatusCode::UNAUTHORIZED),
+            (ZonkError::WrongCode, StatusCode::UNAUTHORIZED),
+            (ZonkError::ClassCodeUnknown, StatusCode::FORBIDDEN),
+            (
+                ZonkError::TooManyGuesses { seconds: 30 },
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
+            (ZonkError::ProjectMissing, StatusCode::NOT_FOUND),
+            (ZonkError::CheckpointMissing, StatusCode::NOT_FOUND),
+            (ZonkError::ProjectChanged, StatusCode::CONFLICT),
+            (ZonkError::StartsChanged, StatusCode::CONFLICT),
+            (ZonkError::RunBroke, StatusCode::INTERNAL_SERVER_ERROR),
+            (
+                ZonkError::StorageFailed {
+                    detail: "disk".into(),
+                },
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (ZonkError::EmptySlot, StatusCode::BAD_REQUEST),
+            (
+                ZonkError::BadRequest {
+                    detail: "odd".into(),
+                },
+                StatusCode::BAD_REQUEST,
+            ),
+        ] {
+            assert_eq!(status(&error), wanted, "{error}");
+        }
     }
 }
