@@ -1,8 +1,8 @@
 //! Each project's log: what happened when it ran.
 
 use std::{
-    fs::{self, OpenOptions},
-    io::{self, ErrorKind, Write},
+    fs::{self, File, OpenOptions},
+    io::{self, ErrorKind, Read, Seek, SeekFrom, Write},
     path::PathBuf,
 };
 
@@ -12,6 +12,8 @@ use zonk_errors::ZonkError;
 use crate::{files::failed, stamp::Stamp};
 
 const MOST_BYTES: u64 = 1_000_000;
+/// How much of a log is read at a time, from its end.
+const BLOCK: u64 = 64 * 1024;
 
 /// One line of a log.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -71,32 +73,169 @@ impl Log {
     pub fn newest(&self, most: usize) -> Result<Vec<Entry>, ZonkError> {
         let mut entries: Vec<Entry> = Vec::new();
         // Pages ask often, so only the end is read: newest file first, newest line first.
-        for file in self.files().iter().rev() {
+        for path in self.files().iter().rev() {
             if entries.len() >= most {
                 break;
             }
-            let text = match fs::read(file) {
-                Ok(text) => text,
+            let file = match File::open(path) {
+                Ok(file) => file,
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(file, &error)),
+                Err(error) => return Err(failed(path, &error)),
             };
-            let text = String::from_utf8_lossy(&text);
-            let wanted = most.saturating_sub(entries.len());
-            let lines = text.lines().rev();
-            entries.extend(
-                lines
-                    .filter_map(|line| serde_json::from_str(line).ok())
-                    .take(wanted),
-            );
+            let read = read_backwards(file, |line| {
+                entries.extend(serde_json::from_slice(line).ok());
+                entries.len() >= most
+            });
+            read.map_err(|error| failed(path, &error))?;
         }
         entries.reverse();
         Ok(entries)
     }
 }
 
+/// Gives the lines of a file to `take`, newest first, until it answers that it has enough.
+/// The file is read from its end a block at a time, so only the blocks that hold those lines
+/// are read.
+fn read_backwards(
+    mut file: impl Read + Seek,
+    mut take: impl FnMut(&[u8]) -> bool,
+) -> io::Result<()> {
+    let mut end = file.seek(SeekFrom::End(0))?;
+    // The start of a line that began in a block not read yet.
+    let mut unfinished = Vec::new();
+    while end > 0 {
+        let start = end.saturating_sub(BLOCK);
+        file.seek(SeekFrom::Start(start))?;
+        let mut text = Vec::new();
+        file.by_ref()
+            .take(end.saturating_sub(start))
+            .read_to_end(&mut text)?;
+        text.append(&mut unfinished);
+        let mut lines = text.split(|byte| *byte == b'\n');
+        // At the start of the file the first line is whole. Before it, it may not be.
+        let first = if start > 0 { lines.next() } else { None };
+        let whole: Vec<&[u8]> = lines.collect();
+        for line in whole.into_iter().rev() {
+            if take(line) {
+                return Ok(());
+            }
+        }
+        unfinished = first.unwrap_or_default().to_vec();
+        end = start;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
+
+    /// A file that counts how much is read from it.
+    struct Counted {
+        file: Cursor<Vec<u8>>,
+        read: usize,
+    }
+
+    impl Read for Counted {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let read = self.file.read(into)?;
+            self.read += read;
+            Ok(read)
+        }
+    }
+
+    impl Seek for Counted {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    /// Every line, newest first, read backwards.
+    fn backwards(text: &[u8]) -> Vec<Vec<u8>> {
+        let mut lines = Vec::new();
+        read_backwards(Cursor::new(text), |line| {
+            lines.push(line.to_vec());
+            false
+        })
+        .unwrap();
+        lines
+    }
+
+    /// Every line, newest first, read the plain way.
+    fn plainly(text: &[u8]) -> Vec<Vec<u8>> {
+        if text.is_empty() {
+            return Vec::new();
+        }
+        text.split(|byte| *byte == b'\n')
+            .rev()
+            .map(<[u8]>::to_vec)
+            .collect()
+    }
+
+    #[test]
+    fn a_long_log_is_read_only_at_its_end() {
+        let text: Vec<u8> = (0..20_000)
+            .flat_map(|number| format!("{number:099}\n").into_bytes())
+            .collect();
+        let mut file = Counted {
+            file: Cursor::new(text.clone()),
+            read: 0,
+        };
+        let mut lines = Vec::new();
+        read_backwards(&mut file, |line| {
+            lines.push(String::from_utf8(line.to_vec()).unwrap());
+            lines.len() == 11
+        })
+        .unwrap();
+        assert_eq!(lines[0], "");
+        assert_eq!(lines[1], format!("{:099}", 19_999));
+        assert_eq!(lines[10], format!("{:099}", 19_990));
+        assert_eq!(file.read, usize::try_from(BLOCK).unwrap());
+        assert!(file.read * 20 < text.len(), "read {} bytes", file.read);
+    }
+
+    #[test]
+    fn lines_across_a_block_edge_come_back_whole() {
+        let block = usize::try_from(BLOCK).unwrap();
+        let varied: Vec<u8> = (0..5_000)
+            .flat_map(|number: usize| {
+                let mut line = vec![b'a' + u8::try_from(number % 26).unwrap(); number * 37 % 301];
+                line.push(b'\n');
+                line
+            })
+            .collect();
+        let ends_at_edge = [vec![b'x'; block - 1], b"\n".to_vec(), vec![b'y'; block]].concat();
+        let starts_at_edge = [vec![b'x'; block], b"\n".to_vec(), vec![b'y'; 10]].concat();
+        let longer_than_blocks =
+            [b"a\n".to_vec(), vec![b'z'; block * 3 + 5], b"\nb".to_vec()].concat();
+        let texts: [&[u8]; 9] = [
+            b"",
+            b"\n",
+            b"a",
+            b"a\nb",
+            b"a\n\nb\n",
+            &varied,
+            &ends_at_edge,
+            &starts_at_edge,
+            &longer_than_blocks,
+        ];
+        for text in texts {
+            assert!(backwards(text) == plainly(text), "{} bytes", text.len());
+        }
+    }
+
+    #[test]
+    fn reading_stops_as_soon_as_there_are_enough() {
+        let mut seen = 0;
+        read_backwards(Cursor::new(b"a\nb\nc"), |_| {
+            seen += 1;
+            seen == 2
+        })
+        .unwrap();
+        assert_eq!(seen, 2);
+    }
 
     fn line(text: &str) -> Entry {
         Entry {
