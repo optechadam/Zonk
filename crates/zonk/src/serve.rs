@@ -45,8 +45,8 @@ pub fn run(options: Options) -> Result<(), ZonkError> {
             stop.send(()).unwrap_or_default();
         }
     })
-    .map_err(|error| ZonkError::BadCommand {
-        detail: format!("Ctrl+C can't be used: {error}"),
+    .map_err(|error| ZonkError::CtrlCUnavailable {
+        detail: error.to_string(),
     })?;
     // Without its board the editor still opens, so it can say what is wrong.
     let board = Hat::open().map(|hat| Arc::new(hat) as Arc<dyn Board>);

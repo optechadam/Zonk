@@ -26,8 +26,12 @@ pub(crate) enum Setup {
 /// A change on a pin, and when the kernel saw it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Edge {
+    /// Which way the pin went. The kernel looks at the pin when it reports the edge, not when it
+    /// saw it, so this can be wrong for an edge that came right after another.
     pub(crate) rising: bool,
     pub(crate) at_ns: u64,
+    /// The kernel counts every edge on the pin, so one it couldn't report leaves a gap here.
+    pub(crate) number: u32,
 }
 
 /// What the system said when a pin couldn't be used.
