@@ -1,0 +1,700 @@
+//! The blocks built into Zonk, as opposed to the ones module files describe: each one's name, its
+//! shape, its slots and their types, and its choices. The compiler reads them from here, and the
+//! editor draws them from here, so the two can't disagree.
+
+use crate::{catalog::Shape, value::Type};
+
+/// What goes in one of a block's slots.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Takes {
+    /// A value of this type.
+    Value(Type),
+    /// A boolean. Left empty, it counts as false.
+    Condition,
+    /// A value of any type, or of the type of what the block names, such as its variable.
+    AnyValue,
+    /// Blocks inside it, such as a loop's.
+    Stack,
+}
+
+/// One built-in block, as [`BuiltIn::about`] describes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct About {
+    /// The type of block, as Blockly saves it.
+    pub kind: &'static str,
+    /// Where it goes.
+    pub shape: Shape,
+    /// Its slots, by name, in the order they are worked out when it runs.
+    pub slots: &'static [(&'static str, Takes)],
+    /// Its fields with a list to pick from, and what each choice is saved as.
+    pub choices: &'static [(&'static str, &'static [&'static str])],
+    /// Drawn by the page's own script, because it changes to fit a function. The rest are drawn
+    /// from this list.
+    pub drawn_by_page: bool,
+}
+
+/// A block built into Zonk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuiltIn {
+    /// Starts a stack when the project starts.
+    WhenStarted,
+    /// Starts a stack when its message is broadcast.
+    WhenReceived,
+    /// Broadcasts a message.
+    Broadcast,
+    /// Broadcasts a message and waits for the stacks it starts.
+    BroadcastWait,
+    /// Waits some seconds.
+    Wait,
+    /// Waits until something is true.
+    WaitUntil,
+    /// Runs its blocks a number of times.
+    Repeat,
+    /// Runs its blocks while something is true, or until it is.
+    RepeatWhileUntil,
+    /// Runs its blocks again and again.
+    Forever,
+    /// Runs its blocks if something is true.
+    If,
+    /// Runs one set of blocks or the other.
+    IfElse,
+    /// Stops a stack, a loop, the other stacks or everything.
+    Stop,
+    /// Adds, takes away, multiplies or divides.
+    Math,
+    /// What is left after dividing.
+    Remainder,
+    /// The nearest whole number.
+    Round,
+    /// A random number.
+    Random,
+    /// A number written as a string.
+    NumberAsString,
+    /// A number written with some decimal places.
+    Format,
+    /// Two strings joined.
+    Join,
+    /// A string again and again.
+    StringTimes,
+    /// How long a string is.
+    Length,
+    /// A string with no capitals.
+    Lowercase,
+    /// The number a string holds.
+    AsNumber,
+    /// True or false.
+    Boolean,
+    /// Compares two values.
+    Compare,
+    /// Whether both are true.
+    And,
+    /// Whether either is true.
+    Or,
+    /// The opposite.
+    Not,
+    /// Whether a string is inside another.
+    Contains,
+    /// Whether a string holds a number.
+    IsNumber,
+    /// A boolean written as a string.
+    BooleanAsString,
+    /// What is in a variable.
+    GetVariable,
+    /// Puts a value in a variable.
+    SetVariable,
+    /// Adds to a number variable.
+    ChangeVariable,
+    /// Shows a value in the console.
+    Print,
+    /// Writes a value in the project's log.
+    Log,
+    /// Asks a question in the console.
+    Ask,
+    /// Asks for a number in the console.
+    AskNumber,
+    /// Seconds since the start or the reset.
+    Timer,
+    /// Sets the timer back to 0.
+    ResetTimer,
+    /// How fast tunes play.
+    SetTempo,
+    /// How long a Morse dot lasts.
+    SetMorseDot,
+    /// A number typed in a slot.
+    Number,
+    /// A string typed in a slot.
+    Text,
+    /// The blocks of a function go under it.
+    Function,
+    /// Runs a function.
+    Call,
+    /// Runs a function and gives back its answer.
+    CallValue,
+    /// One of a function's inputs.
+    Input,
+    /// Puts a value in one of a function's inputs.
+    SetInput,
+    /// Adds to a function's number input.
+    ChangeInput,
+    /// Leaves a function.
+    Return,
+    /// Leaves a function, giving back a value.
+    ReturnValue,
+}
+
+const NUMBERS: [&str; 2] = ["A", "B"];
+
+const fn two(names: [&'static str; 2], kind: Type) -> [(&'static str, Takes); 2] {
+    [
+        (names[0], Takes::Value(kind)),
+        (names[1], Takes::Value(kind)),
+    ]
+}
+
+const NUMBER_PAIR: [(&str, Takes); 2] = two(NUMBERS, Type::Number);
+const STRING_PAIR: [(&str, Takes); 2] = two(NUMBERS, Type::String);
+const ONE_NUMBER: [(&str, Takes); 1] = [("NUMBER", Takes::Value(Type::Number))];
+const ONE_STRING: [(&str, Takes); 1] = [("TEXT", Takes::Value(Type::String))];
+const SECONDS: [(&str, Takes); 1] = [("SECONDS", Takes::Value(Type::Number))];
+const QUESTION: [(&str, Takes); 1] = [("QUESTION", Takes::Value(Type::String))];
+const ANY_TEXT: [(&str, Takes); 1] = [("TEXT", Takes::AnyValue)];
+const ANY_VALUE: [(&str, Takes); 1] = [("VALUE", Takes::AnyValue)];
+const DELTA: [(&str, Takes); 1] = [("DELTA", Takes::Value(Type::Number))];
+const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
+
+impl BuiltIn {
+    /// Every built-in block.
+    pub const ALL: [Self; 52] = [
+        Self::WhenStarted,
+        Self::WhenReceived,
+        Self::Broadcast,
+        Self::BroadcastWait,
+        Self::Wait,
+        Self::WaitUntil,
+        Self::Repeat,
+        Self::RepeatWhileUntil,
+        Self::Forever,
+        Self::If,
+        Self::IfElse,
+        Self::Stop,
+        Self::Math,
+        Self::Remainder,
+        Self::Round,
+        Self::Random,
+        Self::NumberAsString,
+        Self::Format,
+        Self::Join,
+        Self::StringTimes,
+        Self::Length,
+        Self::Lowercase,
+        Self::AsNumber,
+        Self::Boolean,
+        Self::Compare,
+        Self::And,
+        Self::Or,
+        Self::Not,
+        Self::Contains,
+        Self::IsNumber,
+        Self::BooleanAsString,
+        Self::GetVariable,
+        Self::SetVariable,
+        Self::ChangeVariable,
+        Self::Print,
+        Self::Log,
+        Self::Ask,
+        Self::AskNumber,
+        Self::Timer,
+        Self::ResetTimer,
+        Self::SetTempo,
+        Self::SetMorseDot,
+        Self::Number,
+        Self::Text,
+        Self::Function,
+        Self::Call,
+        Self::CallValue,
+        Self::Input,
+        Self::SetInput,
+        Self::ChangeInput,
+        Self::Return,
+        Self::ReturnValue,
+    ];
+
+    /// Everything about the block.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table, a line or two for each block"
+    )]
+    pub const fn about(self) -> About {
+        use Shape::{Event, Gives, GivesNamed, Step};
+        use Type::{Boolean, Number, String};
+        match self {
+            Self::WhenStarted => about("zonk_when_started", Event, &[], &[]),
+            Self::WhenReceived => about("zonk_when_received", Event, &[], &[]),
+            Self::Broadcast => about("zonk_broadcast", Step, &[], &[]),
+            Self::BroadcastWait => about("zonk_broadcast_wait", Step, &[], &[]),
+            Self::Wait => about("zonk_wait", Step, &SECONDS, &[]),
+            Self::WaitUntil => about("zonk_wait_until", Step, &CONDITION, &[]),
+            Self::Repeat => about(
+                "zonk_repeat",
+                Step,
+                &[("TIMES", Takes::Value(Number)), ("DO", Takes::Stack)],
+                &[],
+            ),
+            Self::RepeatWhileUntil => about(
+                "zonk_repeat_while_until",
+                Step,
+                &[("CONDITION", Takes::Condition), ("DO", Takes::Stack)],
+                &[("MODE", &["while", "until"])],
+            ),
+            Self::Forever => about("zonk_forever", Step, &[("DO", Takes::Stack)], &[]),
+            Self::If => about(
+                "zonk_if",
+                Step,
+                &[("CONDITION", Takes::Condition), ("DO", Takes::Stack)],
+                &[],
+            ),
+            Self::IfElse => about(
+                "zonk_if_else",
+                Step,
+                &[
+                    ("CONDITION", Takes::Condition),
+                    ("DO", Takes::Stack),
+                    ("ELSE", Takes::Stack),
+                ],
+                &[],
+            ),
+            Self::Stop => about(
+                "zonk_stop",
+                Step,
+                &[],
+                &[("WHAT", &["this", "loop", "others", "all"])],
+            ),
+            Self::Math => about(
+                "zonk_math",
+                Gives(Number),
+                &NUMBER_PAIR,
+                &[("OP", &["plus", "minus", "times", "divide"])],
+            ),
+            Self::Remainder => about("zonk_remainder", Gives(Number), &NUMBER_PAIR, &[]),
+            Self::Round => about("zonk_round", Gives(Number), &ONE_NUMBER, &[]),
+            Self::Random => about(
+                "zonk_random",
+                Gives(Number),
+                &[("FROM", Takes::Value(Number)), ("TO", Takes::Value(Number))],
+                &[],
+            ),
+            Self::NumberAsString => about("zonk_number_as_string", Gives(String), &ONE_NUMBER, &[]),
+            Self::Format => about(
+                "zonk_format",
+                Gives(String),
+                &[
+                    ("NUMBER", Takes::Value(Number)),
+                    ("PLACES", Takes::Value(Number)),
+                ],
+                &[],
+            ),
+            Self::Join => about("zonk_join", Gives(String), &STRING_PAIR, &[]),
+            Self::StringTimes => about(
+                "zonk_string_times",
+                Gives(String),
+                &[
+                    ("TEXT", Takes::Value(String)),
+                    ("TIMES", Takes::Value(Number)),
+                ],
+                &[],
+            ),
+            Self::Length => about("zonk_length", Gives(Number), &ONE_STRING, &[]),
+            Self::Lowercase => about("zonk_lowercase", Gives(String), &ONE_STRING, &[]),
+            Self::AsNumber => about("zonk_as_number", Gives(Number), &ONE_STRING, &[]),
+            Self::Boolean => about(
+                "zonk_boolean",
+                Gives(Boolean),
+                &[],
+                &[("BOOL", &["true", "false"])],
+            ),
+            Self::Compare => about(
+                "zonk_compare",
+                Gives(Boolean),
+                &[("A", Takes::AnyValue), ("B", Takes::AnyValue)],
+                &[(
+                    "OP",
+                    &[
+                        "less",
+                        "less_or_equal",
+                        "equal",
+                        "not_equal",
+                        "more_or_equal",
+                        "more",
+                    ],
+                )],
+            ),
+            Self::And => about(
+                "zonk_and",
+                Gives(Boolean),
+                &[("A", Takes::Condition), ("B", Takes::Condition)],
+                &[],
+            ),
+            Self::Or => about(
+                "zonk_or",
+                Gives(Boolean),
+                &[("A", Takes::Condition), ("B", Takes::Condition)],
+                &[],
+            ),
+            Self::Not => about("zonk_not", Gives(Boolean), &[("A", Takes::Condition)], &[]),
+            Self::Contains => about(
+                "zonk_contains",
+                Gives(Boolean),
+                &[
+                    ("TEXT", Takes::Value(String)),
+                    ("PART", Takes::Value(String)),
+                ],
+                &[],
+            ),
+            Self::IsNumber => about("zonk_is_number", Gives(Boolean), &ONE_STRING, &[]),
+            Self::BooleanAsString => about(
+                "zonk_boolean_as_string",
+                Gives(String),
+                &[("VALUE", Takes::Value(Boolean))],
+                &[],
+            ),
+            Self::GetVariable => about("variables_get", GivesNamed, &[], &[]),
+            Self::SetVariable => about("variables_set", Step, &ANY_VALUE, &[]),
+            Self::ChangeVariable => about("math_change", Step, &DELTA, &[]),
+            Self::Print => about("zonk_print", Step, &ANY_TEXT, &[]),
+            Self::Log => about("zonk_log", Step, &ANY_TEXT, &[]),
+            Self::Ask => about("zonk_ask", Gives(String), &QUESTION, &[]),
+            Self::AskNumber => about("zonk_ask_number", Gives(Number), &QUESTION, &[]),
+            Self::Timer => about("zonk_timer", Gives(Number), &[], &[]),
+            Self::ResetTimer => about("zonk_reset_timer", Step, &[], &[]),
+            Self::SetTempo => about(
+                "zonk_set_tempo",
+                Step,
+                &[("TEMPO", Takes::Value(Number))],
+                &[],
+            ),
+            Self::SetMorseDot => about("zonk_set_morse_dot", Step, &SECONDS, &[]),
+            Self::Number => about("zonk_number", Gives(Number), &[], &[]),
+            Self::Text => about("zonk_text", Gives(String), &[], &[]),
+            Self::Function => by_page("zonk_function", Event, &[]),
+            Self::Call => by_page("zonk_call", Step, &[]),
+            Self::CallValue => by_page("zonk_call_value", GivesNamed, &[]),
+            Self::Input => by_page("zonk_input", GivesNamed, &[]),
+            Self::SetInput => by_page("zonk_set_input", Step, &ANY_VALUE),
+            Self::ChangeInput => by_page("zonk_change_input", Step, &DELTA),
+            Self::Return => by_page("zonk_return", Step, &[]),
+            Self::ReturnValue => by_page("zonk_return_value", Step, &ANY_VALUE),
+        }
+    }
+
+    /// The type of block, as Blockly saves it.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        self.about().kind
+    }
+
+    /// Where it goes.
+    #[must_use]
+    pub const fn shape(self) -> Shape {
+        self.about().shape
+    }
+
+    /// Its slots, by name, in the order they are worked out.
+    #[must_use]
+    pub const fn slots(self) -> &'static [(&'static str, Takes)] {
+        self.about().slots
+    }
+
+    /// What each choice of one of its fields is saved as. Empty if it has no such field.
+    #[must_use]
+    pub fn choices(self, field: &str) -> &'static [&'static str] {
+        self.about()
+            .choices
+            .iter()
+            .find(|(name, _)| *name == field)
+            .map_or(&[], |(_, choices)| choices)
+    }
+
+    /// The block of this type, if it is built in.
+    #[must_use]
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|built_in| built_in.kind() == kind)
+    }
+}
+
+/// A block drawn from this list.
+const fn about(
+    kind: &'static str,
+    shape: Shape,
+    slots: &'static [(&'static str, Takes)],
+    choices: &'static [(&'static str, &'static [&'static str])],
+) -> About {
+    About {
+        kind,
+        shape,
+        slots,
+        choices,
+        drawn_by_page: false,
+    }
+}
+
+/// A block the page's script draws: a function's blocks, whose slots follow the function.
+const fn by_page(
+    kind: &'static str,
+    shape: Shape,
+    slots: &'static [(&'static str, Takes)],
+) -> About {
+    About {
+        kind,
+        shape,
+        slots,
+        choices: &[],
+        drawn_by_page: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use zonk_errors::ZonkError;
+
+    use super::*;
+    use crate::{
+        program::{Problem, Program},
+        testing::{block, catalog, number, project, slot, when_started, with_next},
+    };
+
+    /// The ID of the block being tried, and of a block in one of its slots.
+    const IT: &str = "it";
+    const INNER: &str = "inner";
+
+    /// A block that fits a slot.
+    fn fitting(takes: Takes) -> Option<String> {
+        Some(match takes {
+            Takes::Value(Type::Number) | Takes::AnyValue => {
+                block("zonk_number", INNER, r#""NUM":1"#, "")
+            }
+            Takes::Value(Type::String) => block("zonk_text", INNER, r#""TEXT":"hi""#, ""),
+            Takes::Value(Type::Boolean) | Takes::Condition => {
+                block("zonk_boolean", INNER, r#""BOOL":"true""#, "")
+            }
+            Takes::Stack => block("zonk_log", INNER, "", &number("TEXT", 1.0)),
+        })
+    }
+
+    /// A block of the wrong type for a slot, if the slot has one type.
+    fn wrong(takes: Takes) -> Option<String> {
+        match takes {
+            Takes::Value(Type::Number) => fitting(Takes::Value(Type::String)),
+            Takes::Value(Type::String | Type::Boolean) | Takes::Condition => {
+                fitting(Takes::Value(Type::Number))
+            }
+            Takes::AnyValue | Takes::Stack => None,
+        }
+    }
+
+    /// A block made from its listing, with its list on `pick` or its first choice, and each slot
+    /// filled by `fill`.
+    fn example(
+        built_in: BuiltIn,
+        pick: Option<&str>,
+        fill: impl Fn(&str, Takes) -> Option<String>,
+    ) -> String {
+        let mut fields = vec![
+            r#""VAR":{"id":"n"}"#.to_owned(),
+            r#""MESSAGE":{"id":"go"}"#.to_owned(),
+            r#""FUNCTION":"f""#.to_owned(),
+            r#""INPUT":"x""#.to_owned(),
+            r#""NUM":1"#.to_owned(),
+            r#""TEXT":"hi""#.to_owned(),
+        ];
+        for (field, choices) in built_in.about().choices {
+            let picked = pick.or_else(|| choices.first().copied()).unwrap();
+            fields.push(format!(r#""{field}":"{picked}""#));
+        }
+        let mut slots = vec![number("IN_x", 1.0)];
+        for &(name, takes) in built_in.slots() {
+            slots.extend(fill(name, takes).map(|inside| slot(name, &inside)));
+        }
+        block(built_in.kind(), IT, &fields.join(","), &slots.join(","))
+    }
+
+    /// Reads a project with the block in a place it fits. Steps and values go in a loop in the
+    /// function `f`, which takes the number `x` and gives a number back; a plain return goes in
+    /// `g`, which gives nothing back. Events start their own stacks.
+    fn compiled(built_in: BuiltIn, it: &str) -> Result<Program, Problem> {
+        let mut stacks = vec![when_started(&[
+            block(
+                "zonk_call",
+                "call_f",
+                r#""FUNCTION":"f""#,
+                &number("IN_x", 1.0),
+            ),
+            block("zonk_call", "call_g", r#""FUNCTION":"g""#, ""),
+        ])];
+        let define = |function: &str, below: &[String]| {
+            let fields = format!(r#""FUNCTION":"{function}""#);
+            with_next(&block("zonk_function", function, &fields, ""), below)
+        };
+        let in_f = match built_in.shape() {
+            Shape::Step => Some(it.to_owned()),
+            Shape::Gives(_) | Shape::GivesNamed => {
+                Some(block("zonk_log", "log", "", &slot("TEXT", it)))
+            }
+            Shape::Event => None,
+        };
+        let (in_f, in_g) = match (built_in, in_f) {
+            (BuiltIn::Return, Some(it)) => (vec![], vec![it]),
+            (_, in_f) => (in_f.into_iter().collect(), vec![]),
+        };
+        let repeat = block(
+            "zonk_repeat",
+            "loop",
+            "",
+            &[number("TIMES", 2.0), slot("DO", &with_next_all(&in_f))].join(","),
+        );
+        let give = block("zonk_return_value", "give", "", &number("VALUE", 1.0));
+        stacks.push(define("f", &[repeat, give]));
+        stacks.push(define("g", &in_g));
+        if built_in.shape() == Shape::Event && built_in != BuiltIn::Function {
+            stacks.push(with_next(
+                it,
+                &[block("zonk_log", "below", "", &number("TEXT", 1.0))],
+            ));
+        }
+        let text = project(&stacks).replacen(
+            '{',
+            r#"{"zonk_functions":[
+                {"id":"f","name":"f","inputs":[{"id":"x","name":"x","type":"Number"}],"gives":"Number"},
+                {"id":"g","name":"g","inputs":[],"gives":null}
+            ],"variables":[{"id":"n","name":"n","type":"Number"}],"#,
+            1,
+        );
+        Program::read(&text, &catalog())
+    }
+
+    /// Blocks one under the other, or an empty `wait` if there are none.
+    fn with_next_all(blocks: &[String]) -> String {
+        match blocks.split_first() {
+            Some((top, below)) => with_next(top, below),
+            None => block("zonk_wait", "rest", "", &number("SECONDS", 0.0)),
+        }
+    }
+
+    fn problem(built_in: BuiltIn, it: &str) -> (ZonkError, Option<String>) {
+        let problem = compiled(built_in, it).unwrap_err();
+        (problem.error, problem.block)
+    }
+
+    /// Each choice of the block's list, or no choice if it has none.
+    fn picks(built_in: BuiltIn) -> Vec<Option<&'static str>> {
+        match built_in.about().choices {
+            [] => vec![None],
+            [(_, choices)] => choices.iter().copied().map(Some).collect(),
+            more => panic!("{} has {} lists", built_in.kind(), more.len()),
+        }
+    }
+
+    #[test]
+    fn every_built_in_block_is_listed_once_by_its_own_type() {
+        for built_in in BuiltIn::ALL {
+            assert_eq!(BuiltIn::from_kind(built_in.kind()), Some(built_in));
+        }
+        let kinds: BTreeSet<_> = BuiltIn::ALL
+            .iter()
+            .map(|built_in| built_in.kind())
+            .collect();
+        assert_eq!(kinds.len(), BuiltIn::ALL.len());
+        assert_eq!(BuiltIn::from_kind("zonk_dance"), None);
+        assert_eq!(BuiltIn::Math.choices("OP").len(), 4);
+        assert!(BuiltIn::Math.choices("WHAT").is_empty());
+    }
+
+    #[test]
+    fn every_built_in_block_runs_just_as_it_is_listed() {
+        for built_in in BuiltIn::ALL {
+            for pick in picks(built_in) {
+                let it = example(built_in, pick, |_, takes| fitting(takes));
+                if let Err(problem) = compiled(built_in, &it) {
+                    panic!("{} {pick:?}: {problem:?}", built_in.kind());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_choice_that_isnt_listed_is_named() {
+        let with_lists = BuiltIn::ALL
+            .into_iter()
+            .filter(|built_in| !built_in.about().choices.is_empty());
+        for built_in in with_lists {
+            let it = example(built_in, Some("odd"), |_, takes| fitting(takes));
+            let odd = ZonkError::UnknownChoice {
+                choice: "odd".into(),
+            };
+            assert_eq!(
+                problem(built_in, &it),
+                (odd, Some(IT.into())),
+                "{}",
+                built_in.kind()
+            );
+        }
+    }
+
+    #[test]
+    fn every_listed_slot_is_read_and_a_typed_one_checks_its_type() {
+        let mut checked = 0;
+        for built_in in BuiltIn::ALL {
+            for &(name, takes) in built_in.slots() {
+                let without = |left_out: Option<String>| {
+                    example(built_in, None, move |slot, takes| {
+                        if slot == name {
+                            left_out.clone()
+                        } else {
+                            fitting(takes)
+                        }
+                    })
+                };
+                let kind = built_in.kind();
+                let empty = compiled(built_in, &without(None));
+                match takes {
+                    // An empty condition is false, and an empty stack does nothing.
+                    Takes::Condition | Takes::Stack => assert!(empty.is_ok(), "{kind} {name}"),
+                    Takes::Value(_) | Takes::AnyValue => assert_eq!(
+                        problem(built_in, &without(None)),
+                        (ZonkError::EmptySlot, Some(IT.into())),
+                        "{kind} {name}"
+                    ),
+                }
+                if let Some(wrong) = wrong(takes) {
+                    let (error, at) = problem(built_in, &without(Some(wrong)));
+                    assert!(
+                        matches!(error, ZonkError::WrongType { .. }),
+                        "{kind} {name}: {error:?}"
+                    );
+                    assert_eq!(at.as_deref(), Some(INNER), "{kind} {name}");
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 40, "{checked}");
+    }
+
+    #[test]
+    fn a_block_in_the_wrong_place_is_unknown_there() {
+        let as_value = example(BuiltIn::Wait, None, |_, takes| fitting(takes));
+        let in_log = block("zonk_log", "log", "", &slot("TEXT", &as_value));
+        let wait = ZonkError::UnknownBlock {
+            kind: "zonk_wait".into(),
+        };
+        assert_eq!(problem(BuiltIn::Wait, &in_log), (wait, Some(IT.into())));
+        let timer = ZonkError::UnknownBlock {
+            kind: "zonk_timer".into(),
+        };
+        let as_step = example(BuiltIn::Timer, None, |_, takes| fitting(takes));
+        assert_eq!(problem(BuiltIn::Wait, &as_step), (timer, Some(IT.into())));
+    }
+}

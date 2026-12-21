@@ -68,10 +68,13 @@ pub enum Action {
 /// Where a block goes in a stack.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shape {
-    /// Starts a stack when something happens.
+    /// Starts a stack when something happens, or holds a function's blocks.
     Event,
     /// Goes in a slot and gives a value of this type.
     Gives(Type),
+    /// Goes in a slot and gives a value of the type of what it names: a variable, a function or
+    /// one of its inputs.
+    GivesNamed,
     /// Goes in a stack and does something.
     Step,
 }
@@ -131,7 +134,7 @@ impl Action {
     pub const fn gives(self) -> Option<Type> {
         match self.shape() {
             Shape::Gives(kind) => Some(kind),
-            Shape::Event | Shape::Step => None,
+            Shape::Event | Shape::Step | Shape::GivesNamed => None,
         }
     }
 }

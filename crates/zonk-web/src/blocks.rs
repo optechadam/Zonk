@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
-use zonk_engine::{self as engine, Action, Drawer, Slot, Type};
+use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type};
 use zonk_modules::{BlockText, Module, Modules, Part};
 
 /// The drawers that start with a button, and its words and what it does in the editor.
@@ -43,6 +43,17 @@ impl From<Type> for Kind {
             Type::Number => Self::Number,
             Type::String => Self::String,
             Type::Boolean => Self::Boolean,
+        }
+    }
+}
+
+impl From<engine::Shape> for Shape {
+    fn from(shape: engine::Shape) -> Self {
+        match shape {
+            engine::Shape::Event => Self::Event,
+            engine::Shape::Step => Self::Step,
+            engine::Shape::Gives(kind) => Self::Gives(Kind::from(kind)),
+            engine::Shape::GivesNamed => Self::Gives(Kind::Any),
         }
     }
 }
@@ -130,58 +141,52 @@ fn built_in() -> Vec<Offer> {
     offers.extend(strings());
     offers.extend(logic());
     offers.extend(variables());
-    offers.push(offer(
-        "zonk_timer",
+    offers.push(listed(
+        BuiltIn::Timer,
         Some(Drawer::Sensors),
-        Shape::Gives(Kind::Number),
         "timer",
         vec![],
         "Seconds since the project started or the timer was reset.",
     ));
-    offers.push(offer(
-        "zonk_reset_timer",
+    offers.push(listed(
+        BuiltIn::ResetTimer,
         Some(Drawer::Sensors),
-        Shape::Step,
         "reset timer",
         vec![],
         "Sets the timer back to 0.",
     ));
     offers.push(with_numbers(
-        offer(
-            "zonk_set_tempo",
+        listed(
+            BuiltIn::SetTempo,
             Some(Drawer::Sound),
-            Shape::Step,
             "set tempo to %1 beats per minute",
-            vec![number("TEMPO")],
+            vec![value("TEMPO")],
             "How fast tunes play. It doesn't change \"play note\".",
         ),
         &[("TEMPO", 120.0)],
     ));
     offers.push(with_numbers(
-        offer(
-            "zonk_set_morse_dot",
+        listed(
+            BuiltIn::SetMorseDot,
             Some(Drawer::Sound),
-            Shape::Step,
             "set Morse dot to %1 seconds",
-            vec![number("SECONDS")],
+            vec![value("SECONDS")],
             "How long a Morse code dot lasts. A dash is three times as long.",
         ),
         &[("SECONDS", 0.15)],
     ));
     // These are only used inside other blocks, so they have no drawer.
-    for (kind, gives, field) in [
+    for (kind, field) in [
         (
-            "zonk_number",
-            Kind::Number,
+            BuiltIn::Number,
             json!({ "type": "field_number", "name": "NUM", "value": 0 }),
         ),
         (
-            "zonk_text",
-            Kind::String,
+            BuiltIn::Text,
             json!({ "type": "field_input", "name": "TEXT", "text": "" }),
         ),
     ] {
-        let mut made = offer(kind, None, Shape::Gives(gives), "%1", vec![field], "");
+        let mut made = listed(kind, None, "%1", vec![field], "");
         set(&mut made.definition, "style", "math_blocks".into());
         offers.push(made);
     }
@@ -190,34 +195,30 @@ fn built_in() -> Vec<Offer> {
 
 fn events() -> Vec<Offer> {
     vec![
-        offer(
-            "zonk_when_started",
+        listed(
+            BuiltIn::WhenStarted,
             Some(Drawer::Events),
-            Shape::Event,
             "when started",
             vec![],
             "Runs the blocks below when you press ZONK!, or when the Pi turns on.",
         ),
-        offer(
-            "zonk_when_received",
+        listed(
+            BuiltIn::WhenReceived,
             Some(Drawer::Events),
-            Shape::Event,
             "when I receive %1",
             vec![message()],
             "Runs the blocks below when another stack broadcasts this message.",
         ),
-        offer(
-            "zonk_broadcast",
+        listed(
+            BuiltIn::Broadcast,
             Some(Drawer::Events),
-            Shape::Step,
             "broadcast %1",
             vec![message()],
             "Starts every \"when I receive\" stack with this message.",
         ),
-        offer(
-            "zonk_broadcast_wait",
+        listed(
+            BuiltIn::BroadcastWait,
             Some(Drawer::Events),
-            Shape::Step,
             "broadcast %1 and wait",
             vec![message()],
             "Starts every stack with this message, and waits until they are done.",
@@ -226,15 +227,13 @@ fn events() -> Vec<Offer> {
 }
 
 fn control() -> Vec<Offer> {
-    let step = |kind, words, slots, tip| {
-        offer(kind, Some(Drawer::Control), Shape::Step, words, slots, tip)
-    };
+    let step = |kind, words, slots, tip| listed(kind, Some(Drawer::Control), words, slots, tip);
     let repeat_while_until = step(
-        "zonk_repeat_while_until",
+        BuiltIn::RepeatWhileUntil,
         "repeat %1 %2 %3 %4",
         vec![
             choices("MODE", &[("while", "while"), ("until", "until")]),
-            boolean("CONDITION"),
+            value("CONDITION"),
             new_line(),
             inside("DO"),
         ],
@@ -244,40 +243,40 @@ fn control() -> Vec<Offer> {
     let mut offers = vec![
         with_numbers(
             step(
-                "zonk_wait",
+                BuiltIn::Wait,
                 "wait %1 seconds",
-                vec![number("SECONDS")],
+                vec![value("SECONDS")],
                 "Waits before going on. Other stacks keep going.",
             ),
             &[("SECONDS", 1.0)],
         ),
         with_numbers(
             step(
-                "zonk_repeat",
+                BuiltIn::Repeat,
                 "repeat %1 %2 %3",
-                vec![number("TIMES"), new_line(), inside("DO")],
+                vec![value("TIMES"), new_line(), inside("DO")],
                 "Runs the blocks inside this many times.",
             ),
             &[("TIMES", 10.0)],
         ),
         step(
-            "zonk_forever",
+            BuiltIn::Forever,
             "forever %1 %2",
             vec![new_line(), inside("DO")],
             "Runs the blocks inside again and again, until the project stops or a \
              \"stop this loop\" inside it.",
         ),
         step(
-            "zonk_if",
+            BuiltIn::If,
             "if %1 then %2 %3",
-            vec![boolean("CONDITION"), new_line(), inside("DO")],
+            vec![value("CONDITION"), new_line(), inside("DO")],
             "Runs the blocks inside only if this is true.",
         ),
         step(
-            "zonk_if_else",
+            BuiltIn::IfElse,
             "if %1 then %2 %3 else %4 %5",
             vec![
-                boolean("CONDITION"),
+                value("CONDITION"),
                 new_line(),
                 inside("DO"),
                 new_line(),
@@ -286,19 +285,15 @@ fn control() -> Vec<Offer> {
             "Runs the first blocks if this is true, and the others if it isn't.",
         ),
         step(
-            "zonk_wait_until",
+            BuiltIn::WaitUntil,
             "wait until %1",
-            vec![boolean("CONDITION")],
+            vec![value("CONDITION")],
             "Waits until this is true.",
         ),
     ];
-    offers.extend(one_for_each(
-        &repeat_while_until,
-        "MODE",
-        &["while", "until"],
-    ));
+    offers.extend(one_for_each(&repeat_while_until, "MODE"));
     offers.push(step(
-        "zonk_stop",
+        BuiltIn::Stop,
         "stop %1",
         vec![choices(
             "WHAT",
@@ -316,16 +311,7 @@ fn control() -> Vec<Offer> {
 }
 
 fn math() -> Vec<Offer> {
-    let gives = |kind, words, slots, tip| {
-        offer(
-            kind,
-            Some(Drawer::Operators),
-            Shape::Gives(Kind::Number),
-            words,
-            slots,
-            tip,
-        )
-    };
+    let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Operators), words, slots, tip);
     let pair = [("A", 0.0), ("B", 0.0)];
     let mut offers = Vec::new();
     let sums = choices(
@@ -338,67 +324,54 @@ fn math() -> Vec<Offer> {
         ],
     );
     let sum = gives(
-        "zonk_math",
+        BuiltIn::Math,
         "%1 %2 %3",
-        vec![number("A"), sums, number("B")],
+        vec![value("A"), sums, value("B")],
         "Does a sum with two numbers. Pick the sign from the list.",
     );
-    offers.extend(one_for_each(
-        &with_numbers(sum, &pair),
-        "OP",
-        &["plus", "minus", "times", "divide"],
-    ));
+    offers.extend(one_for_each(&with_numbers(sum, &pair), "OP"));
     offers.push(with_numbers(
         gives(
-            "zonk_remainder",
+            BuiltIn::Remainder,
             "remainder of %1 ÷ %2",
-            vec![number("A"), number("B")],
+            vec![value("A"), value("B")],
             "What is left over after dividing. 7 ÷ 3 leaves 1.",
         ),
         &pair,
     ));
     offers.push(with_numbers(
         gives(
-            "zonk_round",
+            BuiltIn::Round,
             "round %1",
-            vec![number("NUMBER")],
+            vec![value("NUMBER")],
             "The nearest whole number.",
         ),
         &[("NUMBER", 0.0)],
     ));
     offers.push(with_numbers(
         gives(
-            "zonk_random",
+            BuiltIn::Random,
             "random number from %1 to %2",
-            vec![number("FROM"), number("TO")],
+            vec![value("FROM"), value("TO")],
             "A surprise number. Both ends are included.",
         ),
         &[("FROM", 1.0), ("TO", 10.0)],
     ));
-    let string = |kind, words, slots, tip| {
-        offer(
-            kind,
-            Some(Drawer::Operators),
-            Shape::Gives(Kind::String),
-            words,
-            slots,
-            tip,
-        )
-    };
+    let string = |kind, words, slots, tip| listed(kind, Some(Drawer::Operators), words, slots, tip);
     offers.push(with_numbers(
         string(
-            "zonk_number_as_string",
+            BuiltIn::NumberAsString,
             "%1 as a string",
-            vec![number("NUMBER")],
+            vec![value("NUMBER")],
             "Writes this number as a string, such as \"2.5\".",
         ),
         &[("NUMBER", 0.0)],
     ));
     offers.push(with_numbers(
         string(
-            "zonk_format",
+            BuiltIn::Format,
             "format %1 with %2 decimal places",
-            vec![number("NUMBER"), number("PLACES")],
+            vec![value("NUMBER"), value("PLACES")],
             "Writes this number as a string, rounded to this many places after the point.",
         ),
         &[("NUMBER", 2.675), ("PLACES", 2.0)],
@@ -409,23 +382,13 @@ fn math() -> Vec<Offer> {
 /// The string blocks that work like math. They go in the Operators drawer, under their own
 /// heading. The ones that give true or false are in [`logic`].
 fn strings() -> Vec<Offer> {
-    let gives = |kind, gives, words, slots, tip| {
-        offer(
-            kind,
-            Some(Drawer::Operators),
-            Shape::Gives(gives),
-            words,
-            slots,
-            tip,
-        )
-    };
+    let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Operators), words, slots, tip);
     vec![
         with_strings(
             gives(
-                "zonk_join",
-                Kind::String,
+                BuiltIn::Join,
                 "%1 + %2",
-                vec![string("A"), string("B")],
+                vec![value("A"), value("B")],
                 "Joins two strings into one: \"ice\" + \"cream\" is \"icecream\".",
             ),
             &[("A", "ice"), ("B", "cream")],
@@ -433,10 +396,9 @@ fn strings() -> Vec<Offer> {
         with_numbers(
             with_strings(
                 gives(
-                    "zonk_string_times",
-                    Kind::String,
+                    BuiltIn::StringTimes,
                     "%1 × %2",
-                    vec![string("TEXT"), number("TIMES")],
+                    vec![value("TEXT"), value("TIMES")],
                     "This string, this many times in a row: \"ha\" × 3 is \"hahaha\".",
                 ),
                 &[("TEXT", "ha")],
@@ -445,30 +407,27 @@ fn strings() -> Vec<Offer> {
         ),
         with_strings(
             gives(
-                "zonk_length",
-                Kind::Number,
+                BuiltIn::Length,
                 "length of %1",
-                vec![string("TEXT")],
+                vec![value("TEXT")],
                 "How many letters, digits, spaces and symbols this string has.",
             ),
             &[("TEXT", "hello")],
         ),
         with_strings(
             gives(
-                "zonk_lowercase",
-                Kind::String,
+                BuiltIn::Lowercase,
                 "%1 in lowercase",
-                vec![string("TEXT")],
+                vec![value("TEXT")],
                 "This string with no capitals. Use it to compare without capitals.",
             ),
             &[("TEXT", "Hello")],
         ),
         with_strings(
             gives(
-                "zonk_as_number",
-                Kind::Number,
+                BuiltIn::AsNumber,
                 "%1 as a number",
-                vec![string("TEXT")],
+                vec![value("TEXT")],
                 "The number written in this string. Stops if it isn't a number.",
             ),
             &[("TEXT", "42")],
@@ -477,25 +436,15 @@ fn strings() -> Vec<Offer> {
 }
 
 fn logic() -> Vec<Offer> {
-    let gives = |kind, words, slots, tip| {
-        offer(
-            kind,
-            Some(Drawer::Logic),
-            Shape::Gives(Kind::Boolean),
-            words,
-            slots,
-            tip,
-        )
-    };
+    let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Logic), words, slots, tip);
     let mut offers = one_for_each(
         &gives(
-            "zonk_boolean",
+            BuiltIn::Boolean,
             "%1",
             vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
             "True or false.",
         ),
         "BOOL",
-        &["true", "false"],
     );
     let signs = choices(
         "OP",
@@ -509,9 +458,9 @@ fn logic() -> Vec<Offer> {
         ],
     );
     let mut compare = gives(
-        "zonk_compare",
+        BuiltIn::Compare,
         "%1 %2 %3",
-        vec![any("A"), signs, any("B")],
+        vec![value("A"), signs, value("B")],
         "Compares two values of the same type. Strings go in dictionary order, and capitals count.",
     );
     set(
@@ -522,58 +471,49 @@ fn logic() -> Vec<Offer> {
     offers.extend(one_for_each(
         &with_numbers(compare, &[("A", 0.0), ("B", 0.0)]),
         "OP",
-        &[
-            "less",
-            "less_or_equal",
-            "equal",
-            "not_equal",
-            "more_or_equal",
-            "more",
-        ],
     ));
     offers.push(gives(
-        "zonk_and",
+        BuiltIn::And,
         "%1 and %2",
-        vec![boolean("A"), boolean("B")],
+        vec![value("A"), value("B")],
         "True if both of these are true.",
     ));
     offers.push(gives(
-        "zonk_or",
+        BuiltIn::Or,
         "%1 or %2",
-        vec![boolean("A"), boolean("B")],
+        vec![value("A"), value("B")],
         "True if at least one of these is true.",
     ));
     offers.push(gives(
-        "zonk_not",
+        BuiltIn::Not,
         "not %1",
-        vec![boolean("A")],
+        vec![value("A")],
         "True if this is false.",
     ));
     offers.push(with_strings(
         gives(
-            "zonk_contains",
+            BuiltIn::Contains,
             "%1 contains %2",
-            vec![string("TEXT"), string("PART")],
+            vec![value("TEXT"), value("PART")],
             "True if the second string is inside the first. Capitals count.",
         ),
         &[("TEXT", "butterfly"), ("PART", "fly")],
     ));
     offers.push(with_strings(
         gives(
-            "zonk_is_number",
+            BuiltIn::IsNumber,
             "is %1 a number?",
-            vec![string("TEXT")],
+            vec![value("TEXT")],
             "True if this string is a number that \"as a number\" can read.",
         ),
         &[("TEXT", "42")],
     ));
     offers.push(with_shadow(
-        offer(
-            "zonk_boolean_as_string",
+        listed(
+            BuiltIn::BooleanAsString,
             Some(Drawer::Logic),
-            Shape::Gives(Kind::String),
             "%1 as a string",
-            vec![boolean("VALUE")],
+            vec![value("VALUE")],
             "Writes this boolean as a string: \"true\" or \"false\".",
         ),
         "VALUE",
@@ -593,20 +533,18 @@ fn variables() -> Vec<Offer> {
         })
     };
     let typed = ["Number", "String", "Boolean"];
-    let mut get = offer(
-        "variables_get",
+    let mut get = listed(
+        BuiltIn::GetVariable,
         Some(Drawer::Variables),
-        Shape::Gives(Kind::Any),
         "%1",
         vec![variable(&typed)],
         "What is in this variable. Its shape shows its type.",
     );
-    let mut put = offer(
-        "variables_set",
+    let mut put = listed(
+        BuiltIn::SetVariable,
         Some(Drawer::Variables),
-        Shape::Step,
         "set %1 to %2",
-        vec![variable(&typed), any("VALUE")],
+        vec![variable(&typed), value("VALUE")],
         "Puts a value of the variable's type in it.",
     );
     for made in [&mut get, &mut put] {
@@ -620,56 +558,51 @@ fn variables() -> Vec<Offer> {
         get,
         with_numbers(put, &[("VALUE", 0.0)]),
         with_numbers(
-            offer(
-                "math_change",
+            listed(
+                BuiltIn::ChangeVariable,
                 Some(Drawer::Variables),
-                Shape::Step,
                 "change %1 by %2",
-                vec![variable(&["Number"]), number("DELTA")],
+                vec![variable(&["Number"]), value("DELTA")],
                 "Adds to a number variable. Use a minus number to take away.",
             ),
             &[("DELTA", 1.0)],
         ),
         with_strings(
-            offer(
-                "zonk_print",
+            listed(
+                BuiltIn::Print,
                 Some(Drawer::Variables),
-                Shape::Step,
                 "print %1",
-                vec![any("TEXT")],
+                vec![value("TEXT")],
                 "Shows this in the console while your project runs. It isn't saved. Any type fits.",
             ),
             &[("TEXT", "hello")],
         ),
         with_strings(
-            offer(
-                "zonk_ask",
+            listed(
+                BuiltIn::Ask,
                 Some(Drawer::Variables),
-                Shape::Gives(Kind::String),
                 "ask %1",
-                vec![string("QUESTION")],
+                vec![value("QUESTION")],
                 "Prints this question in the console and waits for an answer typed there. Gives the answer as a string. The other stacks keep going.",
             ),
             &[("QUESTION", "What's your name?")],
         ),
         with_strings(
-            offer(
-                "zonk_ask_number",
+            listed(
+                BuiltIn::AskNumber,
                 Some(Drawer::Variables),
-                Shape::Gives(Kind::Number),
                 "ask for a number %1",
-                vec![string("QUESTION")],
+                vec![value("QUESTION")],
                 "Prints this question in the console and waits for a number typed there. Asks again if the answer isn't a number.",
             ),
             &[("QUESTION", "How many?")],
         ),
         with_strings(
-            offer(
-                "zonk_log",
+            listed(
+                BuiltIn::Log,
                 Some(Drawer::Variables),
-                Shape::Step,
                 "log %1",
-                vec![any("TEXT")],
+                vec![value("TEXT")],
                 "Writes this in your project's log on the Pi, with the time, so you can look later. Any type fits.",
             ),
             &[("TEXT", "hello")],
@@ -679,11 +612,7 @@ fn variables() -> Vec<Offer> {
 
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
-    let shape = match block.action.shape() {
-        engine::Shape::Event => Shape::Event,
-        engine::Shape::Step => Shape::Step,
-        engine::Shape::Gives(kind) => Shape::Gives(Kind::from(kind)),
-    };
+    let shape = Shape::from(block.action.shape());
     let mut words = String::new();
     let mut slots = Vec::new();
     let mut numbers = Vec::new();
@@ -816,6 +745,43 @@ fn offer(
     }
 }
 
+/// A built-in block, with its shape and the types of its slots from the engine's list.
+fn listed(
+    built_in: BuiltIn,
+    drawer: Option<Drawer>,
+    words: &str,
+    mut slots: Vec<Json>,
+    tip: &str,
+) -> Offer {
+    for slot in &mut slots {
+        let name = slot["name"].as_str().unwrap_or_default();
+        let takes = built_in.slots().iter().find(|(listed, _)| *listed == name);
+        match takes.map(|&(_, takes)| takes) {
+            Some(Takes::Value(kind)) => set(slot, "check", Kind::from(kind).check()),
+            Some(Takes::Condition) => set(slot, "check", Kind::Boolean.check()),
+            Some(Takes::AnyValue | Takes::Stack) | None => {}
+        }
+    }
+    let shape = Shape::from(built_in.shape());
+    offer(built_in.kind(), drawer, shape, words, slots, tip)
+}
+
+/// What each choice of a block's list is saved as.
+fn choice_ids(definition: &Json, field: &str) -> Vec<String> {
+    let args = definition["args0"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let list = args
+        .iter()
+        .find(|arg| arg["name"] == field && arg["type"] == "field_dropdown");
+    let options = list.and_then(|list| list["options"].as_array());
+    options
+        .into_iter()
+        .flatten()
+        .filter_map(|option| option[1].as_str().map(str::to_owned))
+        .collect()
+}
+
 fn set(json: &mut Json, key: &str, value: Json) {
     if let Some(object) = json.as_object_mut() {
         object.insert(key.to_owned(), value);
@@ -848,8 +814,10 @@ fn with_shadow(mut offer: Offer, slot: &str, shadow: &Json) -> Offer {
     offer
 }
 
-/// The same block once for each choice, so each choice can be seen in the drawer.
-fn one_for_each(offer: &Offer, field: &str, choices: &[&str]) -> Vec<Offer> {
+/// The same block once for each choice of one of its lists, so each choice can be seen in the
+/// drawer.
+fn one_for_each(offer: &Offer, field: &str) -> Vec<Offer> {
+    let choices = choice_ids(&offer.definition, field);
     let copies = choices.iter().map(|choice| {
         let mut copy = offer.clone();
         set(&mut copy.start, "fields", json!({ field: choice }));
@@ -870,12 +838,9 @@ fn number(name: &str) -> Json {
     slot(name, Kind::Number)
 }
 
-fn string(name: &str) -> Json {
-    slot(name, Kind::String)
-}
-
-fn boolean(name: &str) -> Json {
-    slot(name, Kind::Boolean)
+/// A slot of a built-in block. Its type comes from the engine's list.
+fn value(name: &str) -> Json {
+    json!({ "type": "input_value", "name": name })
 }
 
 fn any(name: &str) -> Json {
@@ -915,7 +880,7 @@ fn notes() -> Json {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
 
     use zonk_engine::Program;
 
@@ -1099,6 +1064,133 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn every_built_in_block_is_drawn_just_as_the_engine_lists_it() {
+        let (modules, blocks) = everything();
+        let definitions = array(&blocks, "blocks");
+        for built_in in BuiltIn::ALL {
+            let kind = built_in.kind();
+            let found: Vec<_> = definitions
+                .iter()
+                .filter(|definition| definition["type"] == kind)
+                .collect();
+            if built_in.about().drawn_by_page {
+                assert!(found.is_empty(), "the page draws {kind}");
+                continue;
+            }
+            let [definition] = found.as_slice() else {
+                panic!("{kind} is drawn {} times", found.len());
+            };
+            let joins = |end: &str| definition.get(end).is_some();
+            match Shape::from(built_in.shape()) {
+                Shape::Event => assert!(joins("nextStatement") && !joins("previousStatement")),
+                Shape::Step => assert!(joins("nextStatement") && joins("previousStatement")),
+                Shape::Gives(gives) => assert_eq!(definition["output"], gives.check(), "{kind}"),
+            }
+            let args = array(definition, "args0");
+            let inputs: Vec<(&str, &Json)> = args
+                .iter()
+                .filter(|arg| arg["type"] == "input_value" || arg["type"] == "input_statement")
+                .map(|arg| (arg["name"].as_str().unwrap(), arg))
+                .collect();
+            let listed: Vec<(&str, Json)> = built_in
+                .slots()
+                .iter()
+                .map(|&(name, takes)| {
+                    let (shape, check) = match takes {
+                        Takes::Value(kind) => ("input_value", Kind::from(kind).check()),
+                        Takes::Condition => ("input_value", Kind::Boolean.check()),
+                        Takes::AnyValue => ("input_value", Json::Null),
+                        Takes::Stack => ("input_statement", Json::Null),
+                    };
+                    (name, json!({ "type": shape, "check": check }))
+                })
+                .collect();
+            let drawn: Vec<(&str, Json)> = inputs
+                .iter()
+                .map(|&(name, arg)| {
+                    let check = arg.get("check").cloned().unwrap_or(Json::Null);
+                    (name, json!({ "type": arg["type"], "check": check }))
+                })
+                .collect();
+            let sorted = |slots: Vec<(&str, Json)>| -> BTreeMap<String, Json> {
+                slots
+                    .into_iter()
+                    .map(|(name, slot)| (name.to_owned(), slot))
+                    .collect()
+            };
+            assert_eq!(sorted(drawn), sorted(listed), "{kind}");
+            let lists: Vec<&Json> = args
+                .iter()
+                .filter(|arg| arg["type"] == "field_dropdown")
+                .collect();
+            assert_eq!(lists.len(), built_in.about().choices.len(), "{kind}");
+            for list in lists {
+                let field = list["name"].as_str().unwrap();
+                let ids = choice_ids(definition, field);
+                assert_eq!(ids, built_in.choices(field), "{kind} {field}");
+            }
+        }
+        let from_modules: BTreeSet<&str> = modules
+            .modules
+            .iter()
+            .flat_map(|module| module.blocks.iter().map(|block| block.kind.as_str()))
+            .collect();
+        for definition in definitions {
+            let kind = definition["type"].as_str().unwrap();
+            assert!(
+                from_modules.contains(kind) || BuiltIn::from_kind(kind).is_some(),
+                "{kind} isn't in the engine's list"
+            );
+        }
+    }
+
+    #[test]
+    fn the_page_draws_the_blocks_the_engine_lists_for_it_with_their_slots() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/editor/functions.js");
+        let script = std::fs::read_to_string(path).unwrap();
+        let define = script
+            .split_once("export const DEFINE = \"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(kind, _)| kind)
+            .unwrap();
+        assert!(script.contains("Blockly.Blocks[DEFINE] ="));
+        let drawn: BTreeSet<&str> = script
+            .split("Blockly.Blocks.")
+            .skip(1)
+            .filter_map(|rest| rest.split_once(" =").map(|(kind, _)| kind))
+            .chain([define])
+            .collect();
+        let listed: BTreeSet<&str> = BuiltIn::ALL
+            .into_iter()
+            .filter(|built_in| built_in.about().drawn_by_page)
+            .map(BuiltIn::kind)
+            .collect();
+        assert_eq!(drawn, listed);
+        for built_in in BuiltIn::ALL {
+            let about = built_in.about();
+            if !about.drawn_by_page || about.slots.is_empty() {
+                continue;
+            }
+            let (_, from) = script
+                .split_once(&format!("Blockly.Blocks.{} =", about.kind))
+                .unwrap();
+            let own = from.split("Blockly.Blocks").next().unwrap();
+            for &(name, takes) in about.slots {
+                assert!(
+                    own.contains(&format!("[\"{name}\", \"value\"]")),
+                    "{} {name}",
+                    about.kind
+                );
+                if let Takes::Value(kind) = takes {
+                    let check = Kind::from(kind).check();
+                    let typed = format!("appendValueInput(\"{name}\").setCheck({check})");
+                    assert!(own.contains(&typed), "{} {name}", about.kind);
+                }
+            }
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use zonk_errors::ZonkError;
 
 use crate::{
+    built_in::{BuiltIn, Takes},
     catalog::{Action, Catalog, ModuleBlock, Shape},
     music::{note_hz, read_morse, read_tune},
     program::{
@@ -21,8 +22,6 @@ const HIGHEST_LEVEL: f64 = 100.0;
 const MOST_SCRIPTS: usize = 200;
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
-/// The block that makes a function. Students build its blocks under it.
-const FUNCTION_BLOCK: &str = "zonk_function";
 
 impl Program {
     /// Reads a saved project and gets it ready to run.
@@ -37,8 +36,6 @@ impl Program {
 const OLDER_LEVEL_EVENTS: [(&str, &str); 2] = [(":when_above", "above"), (":when_below", "below")];
 /// The end of the type of the block that took their place.
 const LEVEL_EVENT: &str = ":when_level";
-/// "repeat while" or "repeat until", with a choice.
-const REPEAT_WHILE_UNTIL: &str = "zonk_repeat_while_until";
 /// The block "repeat until" was before it had a choice.
 const OLDER_REPEAT_UNTIL: &str = "zonk_repeat_until";
 
@@ -48,7 +45,7 @@ const OLDER_REPEAT_UNTIL: &str = "zonk_repeat_until";
 fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
     for block in &mut project.blocks {
         if block.kind == OLDER_REPEAT_UNTIL {
-            block.kind = REPEAT_WHILE_UNTIL.into();
+            block.kind = BuiltIn::RepeatWhileUntil.kind().into();
             block
                 .fields
                 .insert("MODE".into(), Field::Text("until".into()));
@@ -131,7 +128,7 @@ impl<'a> Compiler<'a> {
     fn compile(mut self) -> Outcome<Program> {
         for &top in &self.project.tops {
             let block = self.block(top)?;
-            if block.kind == FUNCTION_BLOCK
+            if BuiltIn::from_kind(&block.kind) == Some(BuiltIn::Function)
                 && let Ok(id) = choice(block, "FUNCTION")
             {
                 self.definitions.entry(id).or_default().push(block);
@@ -224,11 +221,11 @@ impl<'a> Compiler<'a> {
         let mut next = first;
         while let Some(place) = next {
             let block = self.block(place)?;
-            let ends = match block.kind.as_str() {
-                "zonk_return" | "zonk_return_value" => true,
-                "zonk_forever" => !self.leaves_loop(block.inputs.get("DO").copied())?,
-                "zonk_stop" => matches!(choice(block, "WHAT"), Ok("this" | "all")),
-                "zonk_if_else" => {
+            let ends = match BuiltIn::from_kind(&block.kind) {
+                Some(BuiltIn::Return | BuiltIn::ReturnValue) => true,
+                Some(BuiltIn::Forever) => !self.leaves_loop(block.inputs.get("DO").copied())?,
+                Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("this" | "all")),
+                Some(BuiltIn::IfElse) => {
                     self.always_returns(block.inputs.get("DO").copied())?
                         && self.always_returns(block.inputs.get("ELSE").copied())?
                 }
@@ -248,9 +245,9 @@ impl<'a> Compiler<'a> {
         let mut next = first;
         while let Some(place) = next {
             let block = self.block(place)?;
-            let leaves = match block.kind.as_str() {
-                "zonk_stop" => matches!(choice(block, "WHAT"), Ok("loop")),
-                "zonk_if" | "zonk_if_else" => {
+            let leaves = match BuiltIn::from_kind(&block.kind) {
+                Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("loop")),
+                Some(BuiltIn::If | BuiltIn::IfElse) => {
                     self.leaves_loop(block.inputs.get("DO").copied())?
                         || self.leaves_loop(block.inputs.get("ELSE").copied())?
                 }
@@ -329,12 +326,12 @@ impl<'a> Compiler<'a> {
     }
 
     /// A return block, which has to match what its function gives back.
-    fn return_steps(&mut self, block: &'a Block) -> Outcome {
+    fn return_steps(&mut self, block: &'a Block, gives: bool) -> Outcome {
         let Some((_, function)) = self.current else {
             return Err(at(block, ZonkError::ReturnOutside));
         };
         let name = || function.name.clone();
-        match (block.kind == "zonk_return_value", function.gives) {
+        match (gives, function.gives) {
             (true, Some(kind)) => {
                 self.value(block, "VALUE", kind)?;
                 self.step(block, Does::Return { value: true });
@@ -357,12 +354,14 @@ impl<'a> Compiler<'a> {
 
     /// The event a block waits for. `None` if it isn't an event block.
     fn event(&mut self, block: &Block) -> Outcome<Option<Event>> {
-        Ok(Some(match block.kind.as_str() {
-            "zonk_when_started" => Event::Started,
-            "zonk_when_received" => Event::Message(self.message(block)?),
-            kind => match self
+        Ok(Some(match BuiltIn::from_kind(&block.kind) {
+            Some(BuiltIn::WhenStarted) => Event::Started,
+            Some(BuiltIn::WhenReceived) => Event::Message(self.message(block)?),
+            // A function's blocks, or loose blocks, which are left out.
+            Some(_) => return Ok(None),
+            None => match self
                 .catalog
-                .get(kind)
+                .get(&block.kind)
                 .filter(|found| found.action.shape() == Shape::Event)
                 .map(|found| (found, found.action))
             {
@@ -403,11 +402,18 @@ impl<'a> Compiler<'a> {
     }
 
     fn statement_steps(&mut self, block: &'a Block) -> Outcome {
-        match block.kind.as_str() {
-            "zonk_wait" => self.with_number(block, "SECONDS", Does::Wait),
-            "zonk_wait_until" => {
+        let Some(built_in) = BuiltIn::from_kind(&block.kind) else {
+            return self.module_statement(block);
+        };
+        if built_in.shape() != Shape::Step {
+            return Err(unknown_block(block));
+        }
+        self.check_choices(block, built_in)?;
+        match built_in {
+            BuiltIn::Wait => self.fill_then(block, built_in, Does::Wait),
+            BuiltIn::WaitUntil => {
                 let look = self.here();
-                self.condition(block)?;
+                self.fill(block, built_in)?;
                 let check = self.step(block, Does::JumpIfFalse(0));
                 let done = self.step(block, Does::Jump(0));
                 self.fix(check, Does::JumpIfFalse(self.here()));
@@ -415,8 +421,8 @@ impl<'a> Compiler<'a> {
                 self.fix(done, Does::Jump(self.here()));
                 Ok(())
             }
-            "zonk_repeat" => {
-                self.value(block, "TIMES", Type::Number)?;
+            BuiltIn::Repeat => {
+                self.fill(block, built_in)?;
                 let start = self.step(block, Does::Repeat(0));
                 let body = self.here();
                 let leaves = self.loop_body(block, true)?;
@@ -426,14 +432,14 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, true);
                 Ok(())
             }
-            REPEAT_WHILE_UNTIL => {
+            BuiltIn::RepeatWhileUntil => {
                 let until = match choice(block, "MODE")? {
                     "while" => false,
                     "until" => true,
                     other => return Err(unknown_choice(block, other)),
                 };
                 let look = self.here();
-                self.condition(block)?;
+                self.fill(block, built_in)?;
                 if until {
                     self.step(block, Does::Not);
                 }
@@ -444,7 +450,7 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            "zonk_forever" => {
+            BuiltIn::Forever => {
                 // A step of its own, so there is a place to pause before what is inside.
                 let body = self.here().saturating_add(1);
                 self.step(block, Does::Jump(body));
@@ -454,15 +460,15 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            "zonk_if" => {
-                self.condition(block)?;
+            BuiltIn::If => {
+                self.fill(block, built_in)?;
                 let check = self.step(block, Does::JumpIfFalse(0));
                 self.inside(block, "DO")?;
                 self.fix(check, Does::JumpIfFalse(self.here()));
                 Ok(())
             }
-            "zonk_if_else" => {
-                self.condition(block)?;
+            BuiltIn::IfElse => {
+                self.fill(block, built_in)?;
                 let check = self.step(block, Does::JumpIfFalse(0));
                 self.inside(block, "DO")?;
                 let end = self.step(block, Does::Jump(0));
@@ -471,7 +477,7 @@ impl<'a> Compiler<'a> {
                 self.fix(end, Does::Jump(self.here()));
                 Ok(())
             }
-            "zonk_stop" => {
+            BuiltIn::Stop => {
                 let what = match choice(block, "WHAT")? {
                     "loop" => {
                         let repeat = match self.loops.last() {
@@ -492,19 +498,19 @@ impl<'a> Compiler<'a> {
                 self.step(block, Does::Stop(what));
                 Ok(())
             }
-            "zonk_broadcast" | "zonk_broadcast_wait" => {
+            BuiltIn::Broadcast | BuiltIn::BroadcastWait => {
                 let message = self.message(block)?;
-                let wait = block.kind == "zonk_broadcast_wait";
+                let wait = built_in == BuiltIn::BroadcastWait;
                 self.step(block, Does::Broadcast { message, wait });
                 Ok(())
             }
-            "variables_set" => {
+            BuiltIn::SetVariable => {
                 let (variable, kind) = self.variable(block)?;
                 self.value(block, "VALUE", kind)?;
                 self.step(block, Does::SetVariable(variable));
                 Ok(())
             }
-            "math_change" => {
+            BuiltIn::ChangeVariable => {
                 let (variable, kind) = self.variable(block)?;
                 if kind != Type::Number {
                     let id = named(block, "VAR")?;
@@ -515,25 +521,25 @@ impl<'a> Compiler<'a> {
                     };
                     return Err(at(block, error));
                 }
-                self.with_number(block, "DELTA", Does::ChangeVariable(variable))
+                self.fill_then(block, built_in, Does::ChangeVariable(variable))
             }
-            "zonk_log" => {
+            BuiltIn::Log => {
                 self.any_value(block, "TEXT")?;
                 self.step(block, Does::Log);
                 Ok(())
             }
-            "zonk_print" => {
+            BuiltIn::Print => {
                 self.any_value(block, "TEXT")?;
                 self.step(block, Does::Print);
                 Ok(())
             }
-            "zonk_reset_timer" => {
+            BuiltIn::ResetTimer => {
                 self.step(block, Does::ResetTimer);
                 Ok(())
             }
-            "zonk_set_tempo" => self.with_number(block, "TEMPO", Does::SetTempo),
-            "zonk_set_morse_dot" => self.with_number(block, "SECONDS", Does::SetMorseDot),
-            "zonk_call" => {
+            BuiltIn::SetTempo => self.fill_then(block, built_in, Does::SetTempo),
+            BuiltIn::SetMorseDot => self.fill_then(block, built_in, Does::SetMorseDot),
+            BuiltIn::Call => {
                 let (place, function) = self.function(block)?;
                 self.arguments(block, function)?;
                 self.step(block, Does::Call(place));
@@ -543,14 +549,15 @@ impl<'a> Compiler<'a> {
                 }
                 Ok(())
             }
-            "zonk_return" | "zonk_return_value" => self.return_steps(block),
-            "zonk_set_input" => {
+            BuiltIn::Return => self.return_steps(block, false),
+            BuiltIn::ReturnValue => self.return_steps(block, true),
+            BuiltIn::SetInput => {
                 let input = self.input(block)?;
                 self.value(block, "VALUE", input.kind)?;
                 self.step(block, Does::SetInput(input.place));
                 Ok(())
             }
-            "zonk_change_input" => {
+            BuiltIn::ChangeInput => {
                 let input = self.input(block)?;
                 if input.kind != Type::Number {
                     let error = ZonkError::ChangeNotNumber {
@@ -559,9 +566,39 @@ impl<'a> Compiler<'a> {
                     };
                     return Err(at(block, error));
                 }
-                self.with_number(block, "DELTA", Does::ChangeInput(input.place))
+                self.fill_then(block, built_in, Does::ChangeInput(input.place))
             }
-            _ => self.module_statement(block),
+            // Their shape isn't a step, so they never get here.
+            BuiltIn::WhenStarted
+            | BuiltIn::WhenReceived
+            | BuiltIn::Math
+            | BuiltIn::Remainder
+            | BuiltIn::Round
+            | BuiltIn::Random
+            | BuiltIn::NumberAsString
+            | BuiltIn::Format
+            | BuiltIn::Join
+            | BuiltIn::StringTimes
+            | BuiltIn::Length
+            | BuiltIn::Lowercase
+            | BuiltIn::AsNumber
+            | BuiltIn::Boolean
+            | BuiltIn::Compare
+            | BuiltIn::And
+            | BuiltIn::Or
+            | BuiltIn::Not
+            | BuiltIn::Contains
+            | BuiltIn::IsNumber
+            | BuiltIn::BooleanAsString
+            | BuiltIn::GetVariable
+            | BuiltIn::Ask
+            | BuiltIn::AskNumber
+            | BuiltIn::Timer
+            | BuiltIn::Number
+            | BuiltIn::Text
+            | BuiltIn::Function
+            | BuiltIn::CallValue
+            | BuiltIn::Input => Err(unknown_block(block)),
         }
     }
 
@@ -635,46 +672,64 @@ impl<'a> Compiler<'a> {
 
     /// Adds the steps that leave the value of a block in a slot, and returns its type.
     fn expression(&mut self, block: &'a Block) -> Outcome<Type> {
-        use Type::{Boolean, Number, String};
         let first = self.here();
-        let (does, gives) = match block.kind.as_str() {
-            "zonk_number" => (
-                Does::Give(Value::number(number_field(block, "NUM")?)),
-                Number,
-            ),
-            "zonk_text" => (
+        let (does, gives) = match BuiltIn::from_kind(&block.kind) {
+            Some(built_in) => self.built_in_value(block, built_in)?,
+            None => self.module_value(block)?,
+        };
+        self.step(block, does);
+        self.begins(first, block);
+        Ok(gives)
+    }
+
+    /// The step a built-in block that gives a value adds last, and the type of that value.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one match, an arm for each built-in block"
+    )]
+    fn built_in_value(&mut self, block: &'a Block, built_in: BuiltIn) -> Outcome<(Does, Type)> {
+        let listed = match built_in.shape() {
+            Shape::Gives(kind) => Some(kind),
+            Shape::GivesNamed => None,
+            Shape::Event | Shape::Step => return Err(unknown_block(block)),
+        };
+        self.check_choices(block, built_in)?;
+        self.fill(block, built_in)?;
+        let (does, named) = match built_in {
+            BuiltIn::Number => (Does::Give(Value::number(number_field(block, "NUM")?)), None),
+            BuiltIn::Text => (
                 Does::Give(Value::String(
                     choice(block, "TEXT")?.chars().take(LONGEST_TEXT).collect(),
                 )),
-                String,
+                None,
             ),
-            "zonk_boolean" => {
+            BuiltIn::Boolean => {
                 let boolean = match choice(block, "BOOL")? {
                     "true" => true,
                     "false" => false,
                     other => return Err(unknown_choice(block, other)),
                 };
-                (Does::Give(Value::Boolean(boolean)), Boolean)
+                (Does::Give(Value::Boolean(boolean)), None)
             }
-            "variables_get" => {
+            BuiltIn::GetVariable => {
                 let (variable, kind) = self.variable(block)?;
-                (Does::Variable(variable), kind)
+                (Does::Variable(variable), Some(kind))
             }
-            "zonk_timer" => (Does::Timer, Number),
-            "zonk_call_value" => {
+            BuiltIn::Timer => (Does::Timer, None),
+            BuiltIn::CallValue => {
                 let (place, function) = self.function(block)?;
                 let Some(gives) = function.gives else {
                     let name = function.name.clone();
                     return Err(at(block, ZonkError::GivesNothing { function: name }));
                 };
                 self.arguments(block, function)?;
-                (Does::Call(place), gives)
+                (Does::Call(place), Some(gives))
             }
-            "zonk_input" => {
+            BuiltIn::Input => {
                 let input = self.input(block)?;
-                (Does::Input(input.place), input.kind)
+                (Does::Input(input.place), Some(input.kind))
             }
-            "zonk_math" => {
+            BuiltIn::Math => {
                 let math = match choice(block, "OP")? {
                     "plus" => Math::Plus,
                     "minus" => Math::Minus,
@@ -682,22 +737,12 @@ impl<'a> Compiler<'a> {
                     "divide" => Math::Divide,
                     other => return Err(unknown_choice(block, other)),
                 };
-                self.takes(block, &[("A", Number), ("B", Number)])?;
-                (Does::Math(math), Number)
+                (Does::Math(math), None)
             }
-            "zonk_remainder" => {
-                self.takes(block, &[("A", Number), ("B", Number)])?;
-                (Does::Math(Math::Remainder), Number)
-            }
-            "zonk_random" => {
-                self.takes(block, &[("FROM", Number), ("TO", Number)])?;
-                (Does::Math(Math::Random), Number)
-            }
-            "zonk_round" => {
-                self.takes(block, &[("NUMBER", Number)])?;
-                (Does::Round, Number)
-            }
-            "zonk_compare" => {
+            BuiltIn::Remainder => (Does::Math(Math::Remainder), None),
+            BuiltIn::Random => (Does::Math(Math::Random), None),
+            BuiltIn::Round => (Does::Round, None),
+            BuiltIn::Compare => {
                 let comparison = match choice(block, "OP")? {
                     "less" => Comparison::Less,
                     "less_or_equal" => Comparison::LessOrEqual,
@@ -709,114 +754,107 @@ impl<'a> Compiler<'a> {
                 };
                 let left = self.any_value(block, "A")?;
                 let in_order = !matches!(comparison, Comparison::Equal | Comparison::NotEqual);
-                if in_order && left == Boolean {
+                if in_order && left == Type::Boolean {
                     return Err(at(block, ZonkError::CannotOrder));
                 }
                 self.value(block, "B", left)?;
-                (Does::Compare(comparison), Boolean)
+                (Does::Compare(comparison), None)
             }
-            "zonk_and" | "zonk_or" => {
-                self.truth(block, "A")?;
-                self.truth(block, "B")?;
-                let does = if block.kind == "zonk_and" {
-                    Does::And
-                } else {
-                    Does::Or
-                };
-                (does, Boolean)
-            }
-            "zonk_not" => {
-                self.truth(block, "A")?;
-                (Does::Not, Boolean)
-            }
-            "zonk_join" => {
-                self.takes(block, &[("A", String), ("B", String)])?;
-                (Does::Join, String)
-            }
-            "zonk_string_times" => {
-                self.takes(block, &[("TEXT", String), ("TIMES", Number)])?;
-                (Does::RepeatString, String)
-            }
-            "zonk_contains" => {
-                self.takes(block, &[("TEXT", String), ("PART", String)])?;
-                (Does::Contains, Boolean)
-            }
-            "zonk_length" => {
-                self.takes(block, &[("TEXT", String)])?;
-                (Does::Length, Number)
-            }
-            "zonk_lowercase" => {
-                self.takes(block, &[("TEXT", String)])?;
-                (Does::Lowercase, String)
-            }
-            "zonk_as_number" => {
-                self.takes(block, &[("TEXT", String)])?;
-                (Does::ToNumber, Number)
-            }
-            "zonk_is_number" => {
-                self.takes(block, &[("TEXT", String)])?;
-                (Does::IsNumber, Boolean)
-            }
-            "zonk_number_as_string" => {
-                self.takes(block, &[("NUMBER", Number)])?;
-                (Does::Written, String)
-            }
-            "zonk_boolean_as_string" => {
-                self.takes(block, &[("VALUE", Boolean)])?;
-                (Does::Written, String)
-            }
-            "zonk_format" => {
-                self.takes(block, &[("NUMBER", Number), ("PLACES", Number)])?;
-                (Does::Format, String)
-            }
-            "zonk_ask" => {
-                self.takes(block, &[("QUESTION", String)])?;
-                (Does::Ask { number: false }, String)
-            }
-            "zonk_ask_number" => {
-                self.takes(block, &[("QUESTION", String)])?;
-                (Does::Ask { number: true }, Number)
-            }
-            kind => {
-                let found = self.catalog.get(kind);
-                let Some((found, gives)) =
-                    found.and_then(|found| Some((found, found.action.gives()?)))
-                else {
-                    return Err(unknown_block(block));
-                };
-                let device = self.device(block, found)?;
-                let does = match found.action {
-                    Action::IsOn => Does::IsOn(device),
-                    Action::Distance => Does::Distance(device, unit(block)?),
-                    Action::Level => Does::Level(device),
-                    Action::ServoAngle => Does::ServoAngle(device),
-                    Action::Temperature => Does::Temperature(device, scale(block)?),
-                    Action::Humidity => Does::Humidity(device),
-                    // Their shape isn't a value, so they never get here.
-                    Action::Set
-                    | Action::FlashMorse
-                    | Action::TurnedOn
-                    | Action::PlayNote
-                    | Action::StartTone
-                    | Action::StopTone
-                    | Action::PlayTune
-                    | Action::PlayMorse
-                    | Action::CloserThan
-                    | Action::Passes
-                    | Action::Show
-                    | Action::ClearScreen
-                    | Action::ScreenColor
-                    | Action::TurnServo => return Err(unknown_block(block)),
-                };
-                (does, gives)
-            }
+            BuiltIn::And => (Does::And, None),
+            BuiltIn::Or => (Does::Or, None),
+            BuiltIn::Not => (Does::Not, None),
+            BuiltIn::Join => (Does::Join, None),
+            BuiltIn::StringTimes => (Does::RepeatString, None),
+            BuiltIn::Contains => (Does::Contains, None),
+            BuiltIn::Length => (Does::Length, None),
+            BuiltIn::Lowercase => (Does::Lowercase, None),
+            BuiltIn::AsNumber => (Does::ToNumber, None),
+            BuiltIn::IsNumber => (Does::IsNumber, None),
+            BuiltIn::NumberAsString | BuiltIn::BooleanAsString => (Does::Written, None),
+            BuiltIn::Format => (Does::Format, None),
+            BuiltIn::Ask => (Does::Ask { number: false }, None),
+            BuiltIn::AskNumber => (Does::Ask { number: true }, None),
+            // Their shape isn't a value, so they never get here.
+            BuiltIn::WhenStarted
+            | BuiltIn::WhenReceived
+            | BuiltIn::Broadcast
+            | BuiltIn::BroadcastWait
+            | BuiltIn::Wait
+            | BuiltIn::WaitUntil
+            | BuiltIn::Repeat
+            | BuiltIn::RepeatWhileUntil
+            | BuiltIn::Forever
+            | BuiltIn::If
+            | BuiltIn::IfElse
+            | BuiltIn::Stop
+            | BuiltIn::SetVariable
+            | BuiltIn::ChangeVariable
+            | BuiltIn::Print
+            | BuiltIn::Log
+            | BuiltIn::ResetTimer
+            | BuiltIn::SetTempo
+            | BuiltIn::SetMorseDot
+            | BuiltIn::Function
+            | BuiltIn::Call
+            | BuiltIn::SetInput
+            | BuiltIn::ChangeInput
+            | BuiltIn::Return
+            | BuiltIn::ReturnValue => return Err(unknown_block(block)),
         };
-        self.step(block, does);
-        self.begins(first, block);
-        Ok(gives)
+        match listed.or(named) {
+            Some(gives) => Ok((does, gives)),
+            None => Err(unknown_block(block)),
+        }
     }
 
-    /// Fills slots that must each hold a value of a type.
+    /// The step a module's block that gives a value adds last, and the type of that value.
+    fn module_value(&mut self, block: &'a Block) -> Outcome<(Does, Type)> {
+        let found = self.catalog.get(&block.kind);
+        let Some((found, gives)) = found.and_then(|found| Some((found, found.action.gives()?)))
+        else {
+            return Err(unknown_block(block));
+        };
+        let device = self.device(block, found)?;
+        let does = match found.action {
+            Action::IsOn => Does::IsOn(device),
+            Action::Distance => Does::Distance(device, unit(block)?),
+            Action::Level => Does::Level(device),
+            Action::ServoAngle => Does::ServoAngle(device),
+            Action::Temperature => Does::Temperature(device, scale(block)?),
+            Action::Humidity => Does::Humidity(device),
+            // Their shape isn't a value, so they never get here.
+            Action::Set
+            | Action::FlashMorse
+            | Action::TurnedOn
+            | Action::PlayNote
+            | Action::StartTone
+            | Action::StopTone
+            | Action::PlayTune
+            | Action::PlayMorse
+            | Action::CloserThan
+            | Action::Passes
+            | Action::Show
+            | Action::ClearScreen
+            | Action::ScreenColor
+            | Action::TurnServo => return Err(unknown_block(block)),
+        };
+        Ok((does, gives))
+    }
+
+    /// Fills the slots that take a value of one type, or a condition, in the order the block
+    /// lists them. The block fills the others itself.
+    fn fill(&mut self, block: &'a Block, built_in: BuiltIn) -> Outcome {
+        for &(slot, takes) in built_in.slots() {
+            match takes {
+                Takes::Value(wanted) => self.value(block, slot, wanted)?,
+                Takes::Condition => self.truth(block, slot)?,
+                Takes::AnyValue | Takes::Stack => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Fills a module block's slots that must each hold a value of a type.
     fn takes(&mut self, block: &'a Block, slots: &[(&str, Type)]) -> Outcome {
         for &(slot, wanted) in slots {
             self.value(block, slot, wanted)?;
@@ -824,9 +862,28 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Fills a module block's number slot, then adds a step.
     fn with_number(&mut self, block: &'a Block, slot: &str, does: Does) -> Outcome {
         self.value(block, slot, Type::Number)?;
         self.step(block, does);
+        Ok(())
+    }
+
+    /// Fills the slots, then adds a step.
+    fn fill_then(&mut self, block: &'a Block, built_in: BuiltIn, does: Does) -> Outcome {
+        self.fill(block, built_in)?;
+        self.step(block, does);
+        Ok(())
+    }
+
+    /// Checks that each list on the block has one of its choices picked.
+    fn check_choices(&self, block: &Block, built_in: BuiltIn) -> Outcome {
+        for &(field, choices) in built_in.about().choices {
+            let picked = choice(block, field)?;
+            if !choices.contains(&picked) {
+                return Err(unknown_choice(block, picked));
+            }
+        }
         Ok(())
     }
 
@@ -867,10 +924,6 @@ impl<'a> Compiler<'a> {
             self.step(block, Does::Give(Value::Boolean(false)));
             Ok(())
         }
-    }
-
-    fn condition(&mut self, block: &'a Block) -> Outcome {
-        self.truth(block, "CONDITION")
     }
 
     fn inside(&mut self, block: &Block, slot: &str) -> Outcome {
@@ -1185,7 +1238,7 @@ mod tests {
             Does::End,
         ];
         let mode = |mode: &str| format!(r#""MODE":"{mode}""#);
-        let repeat = |mode: &str| block(REPEAT_WHILE_UNTIL, "u", mode, &body);
+        let repeat = |mode: &str| block(BuiltIn::RepeatWhileUntil.kind(), "u", mode, &body);
         assert_eq!(steps(&[repeat(&mode("until"))]), until);
         assert_eq!(
             steps(&[repeat(&mode("while"))]),
