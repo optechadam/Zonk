@@ -4,4 +4,4 @@ mod connect;
 mod file;
 
 pub use connect::Connected;
-pub use file::{BlockText, Module, Modules, PART_ICONS, Signal, SocketKind};
+pub use file::{BlockText, Module, Modules, PART_ICONS, Part, Signal, SocketKind};

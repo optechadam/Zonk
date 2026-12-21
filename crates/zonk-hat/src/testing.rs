@@ -2,16 +2,30 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    fmt::Debug,
     sync::{Arc, Mutex, MutexGuard},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
-
-use zonk_board::{Place, Wire};
 
 use crate::{
     gpio::{Edge, Line, PinFault, Pins, Setup},
     servo::{PwmFault, PwmLine, Pwms},
 };
+
+/// Looks at a sensor's latest reading over and over until it is one that is wanted, for up to
+/// five seconds. Sensors read on their own threads, so a reading comes when it comes.
+pub fn wait_for<T: Debug>(mut latest: impl FnMut() -> T, wanted: impl Fn(&T) -> bool) {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let seen = latest();
+        if wanted(&seen) {
+            return;
+        }
+        assert!(Instant::now() < end, "still {seen:?}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
 
 /// The pins. Copies share the same ones.
 #[derive(Debug, Clone, Default)]
@@ -31,11 +45,6 @@ struct State {
     rising_next: bool,
     /// How many edges have been given out, to number the next one.
     counted: u32,
-}
-
-pub fn place(socket: &str, wire: Wire) -> Place {
-    let socket = socket.into();
-    Place { socket, wire }
 }
 
 impl FakePins {

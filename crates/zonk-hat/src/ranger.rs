@@ -242,13 +242,10 @@ impl DistanceFilter {
 mod tests {
     use std::cell::Cell;
 
-    use zonk_board::Wire;
+    use zonk_board::{Place, Wire};
 
     use super::*;
-    use crate::{
-        gpio::Gpio,
-        testing::{FakePins, place},
-    };
+    use crate::{gpio::Gpio, testing::FakePins};
 
     fn micros(length: u64) -> Echo {
         echo_between(1_000, Some(1_000 + length * 1_000))
@@ -257,7 +254,7 @@ mod tests {
     fn ranger(pins: &FakePins) -> Ranger {
         let gpio = Gpio::new(pins.clone());
         Ranger::new(
-            gpio.open(&place("D22", Wire::First), Setup::Output)
+            gpio.open(&Place::new("D22", Wire::First), Setup::Output)
                 .unwrap(),
         )
     }

@@ -178,7 +178,7 @@ fn pin_error(socket: Socket, PinFault(detail): PinFault) -> ZonkError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{FakePins, place};
+    use crate::testing::FakePins;
 
     #[test]
     fn each_wire_is_its_own_pin() {
@@ -189,15 +189,18 @@ mod tests {
             invert: true,
         };
         let light = gpio
-            .open(&place("D16", Wire::First), Setup::Output)
+            .open(&Place::new("D16", Wire::First), Setup::Output)
             .unwrap();
-        let button = gpio.open(&place("d16", Wire::Second), switch).unwrap();
+        let button = gpio.open(&Place::new("d16", Wire::Second), switch).unwrap();
         assert_eq!(
             pins.log(),
             ["16 Output", "17 Switch { pull: Up, invert: true }"]
         );
         drop((light, button));
-        assert!(gpio.open(&place("D16", Wire::First), Setup::Output).is_ok());
+        assert!(
+            gpio.open(&Place::new("D16", Wire::First), Setup::Output)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -206,9 +209,9 @@ mod tests {
         let gpio = Gpio::new(pins.clone());
         let socket = || "D16".to_owned();
         let light = gpio
-            .open(&place("D16", Wire::First), Setup::Output)
+            .open(&Place::new("D16", Wire::First), Setup::Output)
             .unwrap();
-        let again = gpio.open(&place("D16", Wire::First), Setup::Output);
+        let again = gpio.open(&Place::new("D16", Wire::First), Setup::Output);
         assert_eq!(
             again.unwrap_err(),
             ZonkError::SocketBusy { socket: socket() }
@@ -222,7 +225,7 @@ mod tests {
         assert_eq!(light.reads_on(), Err(failed.clone()));
         assert_eq!(light.change(Setup::Output), Err(failed.clone()));
         assert_eq!(light.next_edge(Duration::ZERO), Err(failed));
-        let unknown = gpio.open(&place("D7", Wire::First), Setup::Output);
+        let unknown = gpio.open(&Place::new("D7", Wire::First), Setup::Output);
         assert_eq!(
             unknown.unwrap_err(),
             ZonkError::UnknownSocket { name: "D7".into() }
@@ -234,7 +237,7 @@ mod tests {
         let pins = FakePins::default();
         let gpio = Gpio::new(pins.clone());
         let mut light = Light(
-            gpio.open(&place("D16", Wire::First), Setup::Output)
+            gpio.open(&Place::new("D16", Wire::First), Setup::Output)
                 .unwrap(),
         );
         light.set(true).unwrap();
@@ -251,7 +254,7 @@ mod tests {
             pull: Pull::Up,
             invert: true,
         };
-        let mut button = Button(gpio.open(&place("D16", Wire::Second), switch).unwrap());
+        let mut button = Button(gpio.open(&Place::new("D16", Wire::Second), switch).unwrap());
         assert_eq!(button.is_on(), Ok(false));
         pins.set_level(17, true);
         assert_eq!(button.is_on(), Ok(true));
@@ -271,7 +274,9 @@ mod tests {
         let gpio = Gpio::new(pins.clone());
         pins.leave_as_output(5);
         pins.leave_as_output(26);
-        let taken = gpio.open(&place("D5", Wire::First), Setup::Output).unwrap();
+        let taken = gpio
+            .open(&Place::new("D5", Wire::First), Setup::Output)
+            .unwrap();
         assert_eq!(
             gpio.all_off(),
             Err(ZonkError::SocketBusy {

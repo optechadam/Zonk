@@ -68,15 +68,8 @@ fn number(text: &str) -> Result<f64, ZonkError> {
     })
 }
 
-fn place(socket: &str, wire: Wire) -> Place {
-    Place {
-        socket: socket.to_owned(),
-        wire,
-    }
-}
-
 fn light(socket: &str) -> Result<(), ZonkError> {
-    let mut light = Hat::open()?.output(&place(socket, Wire::First))?;
+    let mut light = Hat::open()?.output(&Place::new(socket, Wire::First))?;
     say(&format!("The light on {socket} blinks 5 times."))?;
     for _ in 0..5 {
         blink(light.as_mut())?;
@@ -93,7 +86,7 @@ fn blink(light: &mut dyn Output) -> Result<(), ZonkError> {
 }
 
 fn button(socket: &str) -> Result<(), ZonkError> {
-    let place = place(socket, Wire::Second);
+    let place = Place::new(socket, Wire::Second);
     let mut button = Hat::open()?.input(&place, Pull::Up, true)?;
     let mut pressed = button.is_on()?;
     say(&format!(
@@ -114,7 +107,7 @@ fn button(socket: &str) -> Result<(), ZonkError> {
 }
 
 fn servo(socket: &str) -> Result<(), ZonkError> {
-    let mut servo = Hat::open()?.servo(&place(socket, Wire::First))?;
+    let mut servo = Hat::open()?.servo(&Place::new(socket, Wire::First))?;
     say(&format!(
         "The servo on {socket} turns to 5 places, 2 seconds each."
     ))?;
@@ -128,7 +121,7 @@ fn servo(socket: &str) -> Result<(), ZonkError> {
 }
 
 fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {
-    Hat::open()?.tone(&place(socket, Wire::First))
+    Hat::open()?.tone(&Place::new(socket, Wire::First))
 }
 
 fn tone(socket: &str, hz: f64) -> Result<(), ZonkError> {
@@ -185,7 +178,7 @@ fn distance(socket: &str) -> Result<(), ZonkError> {
 /// Reads a sensor the way a project does, in the background, for ten seconds.
 fn analog(socket: &str) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
-    let mut sensor = hat.analog(&place(socket, Wire::First))?;
+    let mut sensor = hat.analog(&Place::new(socket, Wire::First))?;
     say("Cover the sensor, turn the knob or clap, and watch the level change.")?;
     for _ in 0..40 {
         thread::sleep(Duration::from_millis(250));
@@ -231,7 +224,7 @@ fn air(socket: &str) -> Result<(), ZonkError> {
 /// Shows text on a screen on I2C, and with `colors`, changes its light.
 fn screen(colors: bool) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
-    let mut screen = hat.screen(&place("I2C", Wire::First), colors)?;
+    let mut screen = hat.screen(&Place::new("I2C", Wire::First), colors)?;
     screen.show(1, "Hello from Zonk")?;
     screen.show(2, "Line 2: 21°C")?;
     say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;

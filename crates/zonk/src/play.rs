@@ -130,17 +130,12 @@ fn block_line(problem: &Problem) -> String {
 #[cfg(test)]
 mod tests {
     use zonk_board::MemoryBoard;
+    use zonk_engine::fixtures::started;
 
     use super::*;
 
     const LIGHT: &str = r#"{"type":"mod:led_button:set_light","id":"light",
         "fields":{"SOCKET":"D16","STATE":"on"}}"#;
-
-    fn started(below: &str) -> String {
-        format!(
-            r#"{{"blocks":{{"blocks":[{{"type":"zonk_when_started","id":"top","next":{{"block":{below}}}}}]}}}}"#
-        )
-    }
 
     /// Plays a project, pressing Stop at the start if asked to. Returns what was shown.
     fn shown(text: &str, board: &MemoryBoard, stop: bool) -> (Result<(), ZonkError>, Vec<String>) {

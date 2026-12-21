@@ -25,6 +25,16 @@ pub struct Place {
     pub wire: Wire,
 }
 
+impl Place {
+    /// The wire in the socket with this name.
+    pub fn new(socket: impl Into<String>, wire: Wire) -> Self {
+        Self {
+            socket: socket.into(),
+            wire,
+        }
+    }
+}
+
 /// What an input reads when nothing drives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pull {
@@ -142,4 +152,17 @@ pub trait Screen: Send {
     fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError>;
     /// Clears the text and turns a color backlight off, and waits until that is certain.
     fn clear(&mut self) -> Result<(), ZonkError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_is_a_socket_and_a_wire() {
+        let place = Place::new("D16", Wire::Second);
+        assert_eq!(place.socket, "D16");
+        assert_eq!(place.wire, Wire::Second);
+        assert_eq!(Place::new(String::from("D16"), Wire::Second), place);
+    }
 }

@@ -4,6 +4,7 @@ use std::{
 };
 
 use zonk_board::{Board, MemoryBoard, Sockets};
+use zonk_engine::fixtures::started;
 
 use super::*;
 use crate::live::{CallNow, DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
@@ -16,13 +17,6 @@ fn light(socket: &str) -> String {
     format!(
         r#"{{"type":"mod:led_button:set_light","id":"light-{socket}",
             "fields":{{"SOCKET":"{socket}","STATE":"on"}}}}"#
-    )
-}
-
-fn started(below: &str) -> String {
-    format!(
-        r#"{{"blocks":{{"blocks":[{{"type":"zonk_when_started","id":"top",
-            "next":{{"block":{below}}}}}]}}}}"#
     )
 }
 

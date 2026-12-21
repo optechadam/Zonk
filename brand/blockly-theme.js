@@ -31,6 +31,31 @@ const blockStyles = {
     "colourSecondary": "#ffb66d",
     "colourTertiary": "#b36416"
   },
+  "lights_blocks": {
+    "colourPrimary": "#ff4d1a",
+    "colourSecondary": "#ff8b6a",
+    "colourTertiary": "#b33612"
+  },
+  "sound_blocks": {
+    "colourPrimary": "#1d4ed8",
+    "colourSecondary": "#6c8ce6",
+    "colourTertiary": "#143797"
+  },
+  "sensors_blocks": {
+    "colourPrimary": "#2ec4b6",
+    "colourSecondary": "#77d9d0",
+    "colourTertiary": "#20897f"
+  },
+  "motion_blocks": {
+    "colourPrimary": "#0f766e",
+    "colourSecondary": "#63a6a1",
+    "colourTertiary": "#0b534d"
+  },
+  "screen_blocks": {
+    "colourPrimary": "#9bcb3c",
+    "colourSecondary": "#bedd80",
+    "colourTertiary": "#6d8e2a"
+  },
   "math_blocks": {
     "colourPrimary": "#1f4d14",
     "colourSecondary": "#6d8b66",
@@ -66,31 +91,6 @@ const blockStyles = {
     "colourSecondary": "#cf896a",
     "colourTertiary": "#7f3412"
   },
-  "lights_blocks": {
-    "colourPrimary": "#ff4d1a",
-    "colourSecondary": "#ff8b6a",
-    "colourTertiary": "#b33612"
-  },
-  "sound_blocks": {
-    "colourPrimary": "#1d4ed8",
-    "colourSecondary": "#6c8ce6",
-    "colourTertiary": "#143797"
-  },
-  "sensors_blocks": {
-    "colourPrimary": "#2ec4b6",
-    "colourSecondary": "#77d9d0",
-    "colourTertiary": "#20897f"
-  },
-  "motion_blocks": {
-    "colourPrimary": "#0f766e",
-    "colourSecondary": "#63a6a1",
-    "colourTertiary": "#0b534d"
-  },
-  "screen_blocks": {
-    "colourPrimary": "#9bcb3c",
-    "colourSecondary": "#bedd80",
-    "colourTertiary": "#6d8e2a"
-  },
   "functions_blocks": {
     "colourPrimary": "#7a5200",
     "colourSecondary": "#a98f59",
@@ -111,15 +111,6 @@ const categoryStyles = {
   "control_category": {
     "colour": "#ff8f1f"
   },
-  "math_category": {
-    "colour": "#1f4d14"
-  },
-  "logic_category": {
-    "colour": "#6cc0f5"
-  },
-  "variables_category": {
-    "colour": "#b54a1a"
-  },
   "lights_category": {
     "colour": "#ff4d1a"
   },
@@ -134,6 +125,15 @@ const categoryStyles = {
   },
   "screen_category": {
     "colour": "#9bcb3c"
+  },
+  "math_category": {
+    "colour": "#1f4d14"
+  },
+  "logic_category": {
+    "colour": "#6cc0f5"
+  },
+  "variables_category": {
+    "colour": "#b54a1a"
   },
   "functions_category": {
     "colour": "#7a5200"
@@ -199,10 +199,10 @@ export const zonkBlockTextCss = `.blocklySvg .events_blocks > g > text.blocklyTe
 .blocklySvg .control_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .loop_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .procedure_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .lights_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .screen_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
+.blocklySvg .screen_blocks > g > text.blocklyText.blocklyFieldText,
+.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
 
 export function injectZonkBlockText(doc = document) {
   if (doc.getElementById("zonk-block-text")) return;

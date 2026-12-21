@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use zonk_errors::ZonkError;
 
 use crate::{
+    catalog::{Action, Catalog, ModuleBlock, Shape},
     music::{note_hz, read_morse, read_tune},
     program::{
         Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program, Scale,
@@ -22,69 +23,6 @@ const MOST_SCRIPTS: usize = 200;
 const LONGEST_TEXT: usize = 200;
 /// The block that makes a function. Students build its blocks under it.
 const FUNCTION_BLOCK: &str = "zonk_function";
-
-/// A block that a module file describes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ModuleBlock {
-    /// The module's ID.
-    pub module: String,
-    /// The module's name, for messages.
-    pub name: String,
-    /// The part of the module it uses.
-    pub signal: String,
-    /// What it does with that part.
-    pub action: Action,
-    /// The sockets the module can be plugged into.
-    pub sockets: Vec<String>,
-}
-
-/// What a module's block can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// Turns a light or relay on or off.
-    Set,
-    /// Flashes Morse code.
-    FlashMorse,
-    /// Says whether something is on or pressed.
-    IsOn,
-    /// Starts a stack when something turns on.
-    TurnedOn,
-    /// Plays a note for a time.
-    PlayNote,
-    /// Starts a tone.
-    StartTone,
-    /// Stops the sound.
-    StopTone,
-    /// Plays a tune.
-    PlayTune,
-    /// Plays Morse code.
-    PlayMorse,
-    /// Measures distance.
-    Distance,
-    /// Starts a stack when something comes closer.
-    CloserThan,
-    /// Gives a level from 0 to 100.
-    Level,
-    /// Gives the temperature.
-    Temperature,
-    /// Gives the humidity.
-    Humidity,
-    /// Starts a stack when a level goes above or below a number, as the block's choice says.
-    Passes,
-    /// Shows text on a screen's line.
-    Show,
-    /// Clears a screen.
-    ClearScreen,
-    /// Sets a screen's backlight color.
-    ScreenColor,
-    /// Turns a servo to an angle.
-    TurnServo,
-    /// Gives the angle a servo was last told.
-    ServoAngle,
-}
-
-/// The module blocks that are available, by block type.
-pub type Catalog = BTreeMap<String, ModuleBlock>;
 
 impl Program {
     /// Reads a saved project and gets it ready to run.
@@ -422,7 +360,12 @@ impl<'a> Compiler<'a> {
         Ok(Some(match block.kind.as_str() {
             "zonk_when_started" => Event::Started,
             "zonk_when_received" => Event::Message(self.message(block)?),
-            kind => match self.catalog.get(kind).map(|found| (found, found.action)) {
+            kind => match self
+                .catalog
+                .get(kind)
+                .filter(|found| found.action.shape() == Shape::Event)
+                .map(|found| (found, found.action))
+            {
                 Some((found, Action::TurnedOn)) => Event::TurnedOn(self.device(block, found)?),
                 Some((found, Action::CloserThan)) => {
                     let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
@@ -623,7 +566,8 @@ impl<'a> Compiler<'a> {
     }
 
     fn module_statement(&mut self, block: &'a Block) -> Outcome {
-        let Some(found) = self.catalog.get(&block.kind) else {
+        let found = self.catalog.get(&block.kind);
+        let Some(found) = found.filter(|found| found.action.shape() == Shape::Step) else {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
@@ -672,6 +616,7 @@ impl<'a> Compiler<'a> {
                 )?;
                 Does::ScreenColor(device)
             }
+            // Their shape isn't a step, so they never get here.
             Action::IsOn
             | Action::TurnedOn
             | Action::Distance
@@ -832,25 +777,39 @@ impl<'a> Compiler<'a> {
                 self.takes(block, &[("QUESTION", String)])?;
                 (Does::Ask { number: true }, Number)
             }
-            kind => match self.catalog.get(kind).map(|found| (found, found.action)) {
-                Some((found, Action::IsOn)) => (Does::IsOn(self.device(block, found)?), Boolean),
-                Some((found, Action::Distance)) => (
-                    Does::Distance(self.device(block, found)?, unit(block)?),
-                    Number,
-                ),
-                Some((found, Action::Level)) => (Does::Level(self.device(block, found)?), Number),
-                Some((found, Action::ServoAngle)) => {
-                    (Does::ServoAngle(self.device(block, found)?), Number)
-                }
-                Some((found, Action::Temperature)) => (
-                    Does::Temperature(self.device(block, found)?, scale(block)?),
-                    Number,
-                ),
-                Some((found, Action::Humidity)) => {
-                    (Does::Humidity(self.device(block, found)?), Number)
-                }
-                _ => return Err(unknown_block(block)),
-            },
+            kind => {
+                let found = self.catalog.get(kind);
+                let Some((found, gives)) =
+                    found.and_then(|found| Some((found, found.action.gives()?)))
+                else {
+                    return Err(unknown_block(block));
+                };
+                let device = self.device(block, found)?;
+                let does = match found.action {
+                    Action::IsOn => Does::IsOn(device),
+                    Action::Distance => Does::Distance(device, unit(block)?),
+                    Action::Level => Does::Level(device),
+                    Action::ServoAngle => Does::ServoAngle(device),
+                    Action::Temperature => Does::Temperature(device, scale(block)?),
+                    Action::Humidity => Does::Humidity(device),
+                    // Their shape isn't a value, so they never get here.
+                    Action::Set
+                    | Action::FlashMorse
+                    | Action::TurnedOn
+                    | Action::PlayNote
+                    | Action::StartTone
+                    | Action::StopTone
+                    | Action::PlayTune
+                    | Action::PlayMorse
+                    | Action::CloserThan
+                    | Action::Passes
+                    | Action::Show
+                    | Action::ClearScreen
+                    | Action::ScreenColor
+                    | Action::TurnServo => return Err(unknown_block(block)),
+                };
+                (does, gives)
+            }
         };
         self.step(block, does);
         self.begins(first, block);
@@ -1134,24 +1093,19 @@ fn scale(block: &Block) -> Outcome<Scale> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{block, catalog, number, project, slot, with_next};
+    use crate::testing::{block, catalog, number, project, slot, when_started, with_next};
 
     fn read(stacks: &[String]) -> Outcome<Program> {
         Program::read(&project(stacks), &catalog())
     }
 
-    /// A started stack with these blocks in it.
-    fn started(blocks: &[String]) -> String {
-        with_next(&block("zonk_when_started", "top", "", ""), blocks)
-    }
-
     fn steps(blocks: &[String]) -> Vec<Does> {
-        let program = read(&[started(blocks)]).unwrap();
+        let program = read(&[when_started(blocks)]).unwrap();
         program.steps.into_iter().map(|step| step.does).collect()
     }
 
     fn problem(body: String) -> (ZonkError, String) {
-        let problem = read(&[started(&[body])]).unwrap_err();
+        let problem = read(&[when_started(&[body])]).unwrap_err();
         (problem.error, problem.block.unwrap())
     }
 
@@ -1329,14 +1283,14 @@ mod tests {
         assert_eq!(problem(lone), (ZonkError::StopLoopOutside, "t".into()));
         // After a loop it has left, it is outside again.
         let forever = block("zonk_forever", "f", "", &inside(&[stop_loop("s")]));
-        let program = read(&[started(&[forever, stop_loop("late")])]);
+        let program = read(&[when_started(&[forever, stop_loop("late")])]);
         assert_eq!(program.unwrap_err().block.as_deref(), Some("late"));
     }
 
     #[test]
     fn loose_blocks_are_ignored_even_when_they_are_wrong() {
         let loose = block("nonsense", "x", "", "");
-        let program = read(&[loose, started(&[])]).unwrap();
+        let program = read(&[loose, when_started(&[])]).unwrap();
         assert_eq!(program.scripts.len(), 1);
         assert_eq!(program.steps.len(), 1);
     }
@@ -1410,7 +1364,7 @@ mod tests {
             ZonkError::WrongSocket { .. }
         ));
         let buzzer = block("mod:buzzer:stop", "z", r#""SOCKET":"D16""#, "");
-        let problem = read(&[started(&[light("D16"), buzzer])]).unwrap_err();
+        let problem = read(&[when_started(&[light("D16"), buzzer])]).unwrap_err();
         assert_eq!(problem.block, Some("z".into()));
         assert_eq!(
             problem.error,
@@ -1431,7 +1385,7 @@ mod tests {
             "",
         );
         let pressed = block("mod:led_button:when_pressed", "p", r#""SOCKET":"D16""#, "");
-        let program = read(&[started(&[light.clone(), light]), pressed]).unwrap();
+        let program = read(&[when_started(&[light.clone(), light]), pressed]).unwrap();
         let signals: Vec<_> = program
             .devices
             .iter()
@@ -1472,7 +1426,7 @@ mod tests {
         assert!(matches!(found.error, ZonkError::UnknownChoice { .. }));
         let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
         let log = block("zonk_log", "w", "", &slot("TEXT", &level));
-        let found = read(&[started(&[log])]).unwrap_err();
+        let found = read(&[when_started(&[log])]).unwrap_err();
         assert_eq!(
             found.error,
             ZonkError::WrongSocket {
@@ -1487,7 +1441,7 @@ mod tests {
         let temperature = |scale: &str| {
             let fields = format!(r#""SOCKET":"D5","SCALE":"{scale}""#);
             let reading = block("mod:air:temperature", "t", &fields, "");
-            read(&[started(&[block(
+            read(&[when_started(&[block(
                 "zonk_log",
                 "w",
                 "",
@@ -1505,7 +1459,7 @@ mod tests {
         ));
         let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
         let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
-        let program = read(&[started(&[wait])]).unwrap();
+        let program = read(&[when_started(&[wait])]).unwrap();
         assert!(
             program
                 .steps
@@ -1514,7 +1468,7 @@ mod tests {
         );
         let as_text = block("zonk_print", "p", "", &slot("TEXT", &humidity));
         assert!(
-            read(&[started(&[as_text])]).is_ok(),
+            read(&[when_started(&[as_text])]).is_ok(),
             "print takes any value"
         );
     }
@@ -1526,7 +1480,7 @@ mod tests {
             let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
             block("mod:screen:show", "s", &fields, &slot("TEXT", &text))
         };
-        let program = read(&[started(&[show("2")])]).unwrap();
+        let program = read(&[when_started(&[show("2")])]).unwrap();
         assert!(
             program
                 .steps
@@ -1534,7 +1488,7 @@ mod tests {
                 .any(|step| step.does == Does::Show(0, 2))
         );
         assert!(matches!(
-            read(&[started(&[show("3")])]).unwrap_err().error,
+            read(&[when_started(&[show("3")])]).unwrap_err().error,
             ZonkError::UnknownChoice { .. }
         ));
         let inputs = format!(
@@ -1545,7 +1499,7 @@ mod tests {
         );
         let color = block("mod:screen:color", "c", r#""SOCKET":"I2C""#, &inputs);
         assert!(matches!(
-            read(&[started(&[color])]).unwrap_err().error,
+            read(&[when_started(&[color])]).unwrap_err().error,
             ZonkError::WrongType { .. }
         ));
     }
@@ -1581,7 +1535,7 @@ mod tests {
             )
         };
         let ninety = block("zonk_number", "n", r#""NUM":90"#, "");
-        let program = read(&[started(&[turn(&ninety)])]).unwrap();
+        let program = read(&[when_started(&[turn(&ninety)])]).unwrap();
         assert!(
             program
                 .steps
@@ -1589,7 +1543,7 @@ mod tests {
                 .any(|step| step.does == Does::TurnServo(0))
         );
         assert!(matches!(
-            read(&[started(&[turn(&text)])]).unwrap_err().error,
+            read(&[when_started(&[turn(&text)])]).unwrap_err().error,
             ZonkError::WrongType { .. }
         ));
         let on_d5 = block(
@@ -1599,7 +1553,7 @@ mod tests {
             &number("DEGREES", 1.0),
         );
         assert!(matches!(
-            read(&[started(&[on_d5])]).unwrap_err().error,
+            read(&[when_started(&[on_d5])]).unwrap_err().error,
             ZonkError::WrongSocket { .. }
         ));
     }
@@ -1614,7 +1568,7 @@ mod tests {
                 &number("VALUE", 1.0),
             )
         };
-        let program = read(&[started(&[set("x"), set("y"), set("x")])]).unwrap();
+        let program = read(&[when_started(&[set("x"), set("y"), set("x")])]).unwrap();
         assert_eq!(program.variables, [Value::Number(0.0), Value::Number(0.0)]);
         assert_eq!(program.steps[5].does, Does::SetVariable(0));
     }
@@ -1629,7 +1583,7 @@ mod tests {
                 "",
             )
         };
-        let text = project(&[started(&[play("t1"), play("t1")])]);
+        let text = project(&[when_started(&[play("t1"), play("t1")])]);
         let with = |notes: &str| {
             text.replacen(
                 '{',
@@ -1647,8 +1601,8 @@ mod tests {
 
     #[test]
     fn too_many_stacks_are_refused() {
-        assert!(read(&vec![started(&[]); 200]).is_ok());
-        let problem = read(&vec![started(&[]); 201]).unwrap_err();
+        assert!(read(&vec![when_started(&[]); 200]).is_ok());
+        let problem = read(&vec![when_started(&[]); 201]).unwrap_err();
         assert!(matches!(problem.error, ZonkError::ProjectTooBig { .. }));
     }
 
@@ -1734,7 +1688,7 @@ mod tests {
 
     /// Reads a started stack in a project with these variables and their types.
     fn with_variables(variables: &str, blocks: &[String]) -> Outcome<Program> {
-        let text = project(&[started(blocks)]).replacen(
+        let text = project(&[when_started(blocks)]).replacen(
             '{',
             &format!(r#"{{"variables":[{variables}],"#),
             1,
@@ -1840,7 +1794,7 @@ mod tests {
             assert_eq!(steps[steps.len() - 2], Does::Log);
         }
         assert!(
-            read(&[started(&[with(
+            read(&[when_started(&[with(
                 "zonk_wait",
                 "w",
                 "",
@@ -1961,7 +1915,7 @@ mod tests {
             );
         }
         for op in ["equal", "not_equal"] {
-            assert!(read(&[started(&[log_of(&compare(op, &yes, &yes))])]).is_ok());
+            assert!(read(&[when_started(&[log_of(&compare(op, &yes, &yes))])]).is_ok());
         }
         let odd = block("zonk_boolean", "b", r#""BOOL":"maybe""#, "");
         assert_eq!(
@@ -1975,7 +1929,7 @@ mod tests {
     #[test]
     fn print_and_the_log_take_any_type() {
         for value in [text("s", "hi"), num("n", 1.0), boolean("b", "false")] {
-            assert!(read(&[started(&[log_of(&value)])]).is_ok());
+            assert!(read(&[when_started(&[log_of(&value)])]).is_ok());
             let print = with("zonk_print", "p", "", &[("TEXT", &value)]);
             assert!(steps(&[print]).contains(&Does::Print));
         }
