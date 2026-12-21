@@ -359,7 +359,10 @@ fn only_so_many_projects_run_at_once() {
     }
     let refused = bench.start("one more", &started(FOREVER)).unwrap_err();
     let most = MOST_RUNNING;
-    assert_eq!(refused.problem.error, ZonkError::TooManyRunning { most });
+    assert_eq!(
+        refused.problem.error.downcast_ref(),
+        Some(&RunError::TooManyRunning { most })
+    );
     // One that is running already can start again.
     assert!(bench.start("0", &started(FOREVER)).is_ok());
     bench.runner.shut_down().unwrap();

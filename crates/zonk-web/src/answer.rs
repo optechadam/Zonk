@@ -117,7 +117,12 @@ mod tests {
             (ZonkError::CheckpointMissing, StatusCode::NOT_FOUND),
             (ZonkError::ProjectChanged, StatusCode::CONFLICT),
             (ZonkError::StartsChanged, StatusCode::CONFLICT),
-            (ZonkError::RunBroke, StatusCode::INTERNAL_SERVER_ERROR),
+            (
+                ZonkError::from(zonk_runner::RunError::RunBroke {
+                    why: zonk_runner::Broke::Panicked("a bug".into()),
+                }),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
             (
                 ZonkError::StorageFailed {
                     detail: "disk".into(),

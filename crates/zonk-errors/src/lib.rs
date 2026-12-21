@@ -9,6 +9,9 @@ use std::{fmt, sync::Arc};
 
 use thiserror::Error;
 
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod testing;
+
 /// What kind of failure an error is. The web server gives each kind its own status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -394,22 +397,6 @@ pub enum ZonkError {
         /// The format it is saved in.
         format: u32,
     },
-    /// Another project has a lease on the socket.
-    #[error("socket_leased socket={socket} module={module:?} project={project:?}")]
-    SocketLeased {
-        /// The project that has it.
-        project: String,
-        /// What is plugged in there.
-        module: String,
-        /// The socket.
-        socket: String,
-    },
-    /// As many projects as possible are running.
-    #[error("too_many_running most={most}")]
-    TooManyRunning {
-        /// The most projects at once.
-        most: usize,
-    },
     /// The project starts with the Pi, but there is no version to start yet.
     #[error("never_run")]
     NeverRun,
@@ -450,9 +437,6 @@ pub enum ZonkError {
     /// The order asked for doesn't name exactly the projects that start with the Pi.
     #[error("starts_changed")]
     StartsChanged,
-    /// A running project stopped because of a bug in Zonk.
-    #[error("run_broke")]
-    RunBroke,
     /// The settings can't be read, so nobody knows whether there is a class code.
     #[error("class_code_unknown")]
     ClassCodeUnknown,
@@ -601,15 +585,12 @@ impl ZonkError {
             Self::OpenElsewhere => "open_elsewhere",
             Self::ProjectNewer { .. } => "project_newer",
             Self::TrashedProjectNewer { .. } => "trashed_project_newer",
-            Self::SocketLeased { .. } => "socket_leased",
-            Self::TooManyRunning { .. } => "too_many_running",
             Self::NeverRun => "never_run",
             Self::NotStarted { .. } => "not_started",
             Self::StartsSkipped { .. } => "starts_skipped",
             Self::StartClash { .. } => "start_clash",
             Self::StartBlocked { .. } => "start_blocked",
             Self::StartsChanged => "starts_changed",
-            Self::RunBroke => "run_broke",
             Self::ClassCodeUnknown => "class_code_unknown",
             Self::WrongCode => "wrong_code",
             Self::TooManyGuesses { .. } => "too_many_guesses",
@@ -640,9 +621,7 @@ impl ZonkError {
             Self::ProjectChanged
             | Self::OpenElsewhere
             | Self::NameTaken { .. }
-            | Self::SocketLeased { .. }
             | Self::StartsChanged
-            | Self::TooManyRunning { .. }
             | Self::SocketBusy { .. }
             | Self::StartClash { .. }
             | Self::StartBlocked { .. } => Kind::Clash,
@@ -660,7 +639,6 @@ impl ZonkError {
             | Self::BadModule { .. }
             | Self::StorageFailed { .. }
             | Self::StorageFull { .. }
-            | Self::RunBroke
             | Self::WebUnavailable { .. }
             | Self::BadSettings { .. }
             | Self::BadPiName { .. }
@@ -900,16 +878,6 @@ impl ZonkError {
                 "This project was made with a newer Zonk, so it can't come out of the trash here. Update Zonk, then try again."
                     .into()
             }
-            Self::SocketLeased {
-                project,
-                module,
-                socket,
-            } => format!(
-                "{project} is using the {module} on {socket}. Stop it first, or use another socket."
-            ),
-            Self::TooManyRunning { most } => {
-                format!("{most} projects are running already. Stop one first.")
-            }
             Self::NeverRun => {
                 "Press ZONK! on this project once, so I know which version to start.".into()
             }
@@ -935,10 +903,6 @@ impl ZonkError {
             ),
             Self::StartsChanged => {
                 "The projects that start with the Pi changed on another page. Here they are again."
-                    .into()
-            }
-            Self::RunBroke => {
-                "Something inside me broke, so I stopped this project. Press ZONK! to try again."
                     .into()
             }
             Self::ClassCodeUnknown => {
@@ -979,34 +943,9 @@ impl ZonkError {
 mod tests {
     use super::*;
 
-    const TECHNICAL: [&str; 8] = [
-        "gpio",
-        "error",
-        "errno",
-        "failed",
-        "invalid",
-        "null",
-        "timeout",
-        "exception",
-    ];
-
-    /// Makes the list of errors, and a match with an arm for each one listed. The match fails to
-    /// compile if an error is left out, so a new error can't miss the tests that check them all.
-    macro_rules! every {
-        ($($name:ident $({ $($fields:tt)* })?),* $(,)?) => {{
-            fn every_one_is_listed(error: &ZonkError) {
-                match error {
-                    $(ZonkError::$name { .. } => {})*
-                }
-            }
-            let _ = every_one_is_listed;
-            vec![$(ZonkError::$name $({ $($fields)* })?),*]
-        }};
-    }
-
     fn every_error() -> Vec<ZonkError> {
         let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
-        every![
+        crate::every![ZonkError:
             GpioUnavailable { detail: detail() },
             UnknownSocket { name: "D7".into() },
             SocketBusy { socket: socket() },
@@ -1131,12 +1070,6 @@ mod tests {
             OpenElsewhere,
             ProjectNewer { format: 2 },
             TrashedProjectNewer { format: 2 },
-            SocketLeased {
-                project: "Motion alarm".into(),
-                module: "distance sensor".into(),
-                socket: socket(),
-            },
-            TooManyRunning { most: 8 },
             NeverRun,
             NotStarted {
                 project: "Motion alarm".into(),
@@ -1156,7 +1089,6 @@ mod tests {
                 socket: socket(),
             },
             StartsChanged,
-            RunBroke,
             ClassCodeUnknown,
             WrongCode,
             TooManyGuesses { seconds: 30 },
@@ -1290,7 +1222,6 @@ mod tests {
             ),
             (ZonkError::ProjectMissing, Kind::Missing),
             (ZonkError::ProjectChanged, Kind::Clash),
-            (ZonkError::RunBroke, Kind::PiFailed),
             (
                 ZonkError::SocketBusy {
                     socket: "D5".into(),
@@ -1349,51 +1280,6 @@ mod tests {
         }
     }
 
-    /// The most letters a message can have, so it fits on a phone without scrolling.
-    const LONGEST_MESSAGE: usize = 120;
-
-    fn short_enough(message: &str) -> bool {
-        message.chars().count() <= LONGEST_MESSAGE
-    }
-
-    #[test]
-    fn a_message_is_measured_in_letters_not_bytes() {
-        let at_most = format!("It is 20 °C. {}", "a".repeat(LONGEST_MESSAGE - 13));
-        assert_eq!(at_most.chars().count(), LONGEST_MESSAGE);
-        assert!(short_enough(&at_most), "{at_most}");
-        assert!(!short_enough(&format!("{at_most}a")));
-    }
-
-    #[test]
-    fn each_code_is_its_own_and_starts_the_log_text() {
-        let mut codes = std::collections::BTreeSet::new();
-        for error in every_error() {
-            let code = error.code();
-            assert!(codes.insert(code), "two errors share {code}");
-            assert!(
-                code.chars()
-                    .all(|letter| letter.is_ascii_lowercase() || letter == '_'),
-                "{code}"
-            );
-            let text = error.to_string();
-            assert_eq!(text.split(' ').next(), Some(code), "{text}");
-        }
-    }
-
-    #[test]
-    fn messages_are_short_and_plain() {
-        for error in every_error() {
-            let message = error.message();
-            assert!(short_enough(&message), "too long: {message}");
-            for word in TECHNICAL {
-                assert!(
-                    !message.to_lowercase().contains(word),
-                    "{word} in: {message}"
-                );
-            }
-        }
-    }
-
     /// Names a kid or teacher chose, which can start a message as they wrote them.
     const CHOSEN_NAMES: [&str; 6] = [
         "average of two numbers",
@@ -1405,19 +1291,8 @@ mod tests {
     ];
 
     #[test]
-    fn messages_are_in_sentence_case_with_no_exclamation_marks_but_zonks() {
-        for error in every_error() {
-            let message = error.message();
-            let first = message.chars().next().unwrap_or(' ');
-            assert!(
-                !first.is_lowercase() || CHOSEN_NAMES.iter().any(|name| message.starts_with(name)),
-                "starts in lowercase: {message}"
-            );
-            assert!(
-                !message.replace("ZONK!", "").contains('!'),
-                "an exclamation mark: {message}"
-            );
-        }
+    fn every_error_has_its_own_code_and_a_short_plain_message() {
+        testing::check_every(&every_error(), &CHOSEN_NAMES);
     }
 
     #[test]

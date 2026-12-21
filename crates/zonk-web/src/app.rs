@@ -13,7 +13,8 @@ use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{
-    Edited, EventKind, Lease, Live, Refused, Request, RunId, Runner, Running, StartedBy, StoppedBy,
+    Broke, Edited, EventKind, Lease, Live, Refused, Request, RunError, RunId, Runner, Running,
+    StartedBy, StoppedBy,
 };
 use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
 use zonk_util::sync::lock;
@@ -458,8 +459,9 @@ impl App {
         let mut seed = [0; 8];
         getrandom::fill(&mut seed).map_err(|error| {
             tracing::error!(%error, "no random numbers");
+            let why = Broke::NoRandom(error.to_string());
             Refused {
-                problem: ZonkError::RunBroke.into(),
+                problem: ZonkError::from(RunError::RunBroke { why }).into(),
                 holder: None,
             }
         })?;

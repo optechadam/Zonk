@@ -17,6 +17,7 @@ use zonk_modules::{Connected, Modules};
 use zonk_util::sync::lock;
 
 use crate::{
+    error::{Broke, RunError},
     event::{Ask, Event, EventKind, StartedBy, StoppedBy},
     live::{Lease, Live, Phase, RunId, Running},
     thread::{Audience, Job},
@@ -220,7 +221,8 @@ impl Runner {
             Err(error) => {
                 tracing::error!(%error, "a project's thread couldn't start");
                 self.shared.end(id);
-                Err(refused(ZonkError::RunBroke))
+                let why = Broke::NoThread(error.to_string());
+                Err(refused(RunError::RunBroke { why }.into()))
             }
         }
     }
@@ -427,17 +429,18 @@ impl Runner {
                 taken.find(|lease| uses.iter().any(|wanted| wanted.socket == lease.socket))
             {
                 return Err(Refused {
-                    problem: Problem::from(ZonkError::SocketLeased {
+                    problem: Problem::from(ZonkError::from(RunError::SocketLeased {
                         project: active.name.clone(),
                         module: lease.module.clone(),
                         socket: lease.socket.clone(),
-                    }),
+                    })),
                     holder: Some(*run),
                 });
             }
         }
         if others >= MOST_RUNNING {
-            return Err(refused(ZonkError::TooManyRunning { most: MOST_RUNNING }));
+            let too_many = RunError::TooManyRunning { most: MOST_RUNNING };
+            return Err(refused(too_many.into()));
         }
         Ok(own)
     }
@@ -455,7 +458,10 @@ impl Runner {
         let (state, limit) = waited.unwrap_or_else(PoisonError::into_inner);
         drop(state);
         if limit.timed_out() {
-            Err(ZonkError::RunBroke)
+            Err(RunError::RunBroke {
+                why: Broke::DidntStop(STOP_LIMIT),
+            }
+            .into())
         } else {
             Ok(())
         }
