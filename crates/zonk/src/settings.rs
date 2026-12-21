@@ -10,6 +10,8 @@ use std::{
 
 use serde::Deserialize;
 use zonk_errors::ZonkError;
+
+use crate::error::ProgramError;
 use zonk_util::files::{Readers, write_whole};
 use zonk_web::Access;
 
@@ -146,7 +148,9 @@ impl Teacher {
         if fits {
             Ok(Some(name.to_owned()))
         } else {
-            Err(ZonkError::BadPiName { name: name.into() })
+            Err(ZonkError::from(ProgramError::BadPiName {
+                name: name.into(),
+            }))
         }
     }
 
@@ -200,10 +204,10 @@ pub fn module_files(machine: &Machine) -> (Vec<(String, String)>, Vec<ZonkError>
 }
 
 fn bad(file: &Path, error: &impl ToString) -> ZonkError {
-    ZonkError::BadSettings {
+    ZonkError::from(ProgramError::BadSettings {
         file: file.display().to_string(),
         detail: error.to_string(),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -237,7 +241,10 @@ mod tests {
             fs::write(&file, mistake).unwrap();
             let result = Machine::read(file.to_str());
             assert!(
-                matches!(result, Err(ZonkError::BadSettings { .. })),
+                matches!(
+                    result.map_err(|error| error.downcast_ref::<ProgramError>().cloned()),
+                    Err(Some(ProgramError::BadSettings { .. }))
+                ),
                 "{mistake}"
             );
         }
@@ -257,7 +264,10 @@ mod tests {
         let (last, access, problem) = Teacher::read(&machine);
         assert_eq!(last.name(), "zonk-07");
         assert!(access == rocket);
-        assert!(matches!(problem, Some(ZonkError::BadSettings { .. })));
+        assert!(matches!(
+            problem.as_ref().and_then(ZonkError::downcast_ref),
+            Some(ProgramError::BadSettings { .. })
+        ));
         // A card that can't be read for once doesn't take the class code away either.
         fs::remove_file(&file).unwrap();
         let (_, access, problem) = Teacher::read(&machine);
@@ -358,7 +368,7 @@ mod tests {
         let long = "x".repeat(64);
         for bad in ["Ms. Lee", "zonk_07", "-zonk", "zonk-", "zönk", &long] {
             fs::write(&file, format!("name = \"{bad}\"")).unwrap();
-            let wrong = ZonkError::BadPiName { name: bad.into() };
+            let wrong = ZonkError::from(ProgramError::BadPiName { name: bad.into() });
             assert_eq!(Teacher::wanted_name(&machine), Err(wrong.clone()));
             let (teacher, _, problem) = Teacher::read(&machine);
             assert_eq!(problem, Some(wrong));

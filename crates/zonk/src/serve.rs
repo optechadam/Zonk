@@ -17,6 +17,7 @@ use zonk_store::Store;
 use zonk_web::{Access, App, Recorder, Setup, record};
 
 use crate::{
+    error::ProgramError,
     options::{Options, ask_password},
     say,
     settings::{Machine, Teacher, module_files},
@@ -45,8 +46,10 @@ pub fn run(options: Options) -> Result<(), ZonkError> {
             stop.send(()).unwrap_or_default();
         }
     })
-    .map_err(|error| ZonkError::CtrlCUnavailable {
-        detail: error.to_string(),
+    .map_err(|error| {
+        ZonkError::from(ProgramError::CtrlCUnavailable {
+            detail: error.to_string(),
+        })
     })?;
     // Without its board the editor still opens, so it can say what is wrong.
     let board = Hat::open().map(|hat| Arc::new(hat) as Arc<dyn Board>);
