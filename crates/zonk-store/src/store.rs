@@ -110,9 +110,13 @@ impl Store {
 
     /// One project with its blocks.
     pub fn get(&self, id: &str) -> Result<Project, ZonkError> {
-        let known = self.known();
-        check_known(&known, id)?;
-        self.read(id)
+        // Read without holding up changes while the card is slow. Each change replaces the
+        // whole file, so the read finds the project as it was before a change or after it.
+        self.summary(id).ok_or(ZonkError::ProjectMissing)?;
+        self.read(id).map_err(|error| match self.summary(id) {
+            Some(_) => error,
+            None => ZonkError::ProjectMissing,
+        })
     }
 
     /// Makes a project. A name that is taken gets a number after it.
@@ -619,6 +623,8 @@ fn new_id() -> Result<String, ZonkError> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write as _;
+
     use zonk_util::log::logged;
 
     use super::*;
@@ -629,6 +635,33 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path()).unwrap();
         (folder, store)
+    }
+
+    /// Swaps a project's file for a pipe, so that reading it waits until the test writes to it.
+    /// Returns the file's text, to write.
+    fn slow_file(store: &Store, id: &str) -> (PathBuf, String) {
+        let path = store.folder_of(id).join(PROJECT_FILE);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        (path, text)
+    }
+
+    /// Opens a pipe to write to it. This waits until a read has started.
+    fn when_read_starts(pipe: &Path) -> fs::File {
+        fs::OpenOptions::new().write(true).open(pipe).unwrap()
+    }
+
+    /// What a change done on another thread gives back, or `None` if it took longer than
+    /// five seconds.
+    fn within<'scope, T: Send + 'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        change: impl FnOnce() -> T + Send + 'scope,
+    ) -> Option<T> {
+        let (done, result) = std::sync::mpsc::channel();
+        scope.spawn(move || done.send(change()).unwrap_or_default());
+        result.recv_timeout(Duration::from_secs(5)).ok()
     }
 
     fn names(list: &[Summary]) -> Vec<&str> {
@@ -1193,5 +1226,55 @@ mod tests {
         let id = store.create("Alarm", EMPTY).unwrap().id;
         assert!(store.log(&id).unwrap().newest(10).unwrap().is_empty());
         assert!(store.log("../x").is_err());
+    }
+
+    #[test]
+    fn a_change_goes_ahead_while_a_project_is_read_slowly() {
+        let (_folder, store) = store();
+        let slow = store.create("Slow", EMPTY).unwrap();
+        let other = store.create("Other", EMPTY).unwrap();
+        let (pipe, text) = slow_file(&store, &slow.id);
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(|| store.get(&slow.id));
+            let mut file = when_read_starts(&pipe);
+            let renamed = within(scope, || store.rename(&other.id, "Renamed"));
+            file.write_all(text.as_bytes()).unwrap();
+            drop(file);
+            assert_eq!(renamed, Some(Ok(())), "the change waited for the read");
+            assert_eq!(reading.join().unwrap().unwrap().name, "Slow");
+        });
+        assert_eq!(store.summary(&other.id).unwrap().name, "Renamed");
+    }
+
+    #[test]
+    fn a_project_deleted_while_it_is_read_is_missing() {
+        let (_folder, store) = store();
+        let project = store.create("Gone", EMPTY).unwrap();
+        let (pipe, _) = slow_file(&store, &project.id);
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(|| store.get(&project.id));
+            let mut file = when_read_starts(&pipe);
+            let deleted = within(scope, || store.delete(&project.id));
+            file.write_all(b"half a project").unwrap();
+            drop(file);
+            assert_eq!(deleted, Some(Ok(())), "the delete waited for the read");
+            assert_eq!(
+                reading.join().unwrap().err(),
+                Some(ZonkError::ProjectMissing)
+            );
+        });
+    }
+
+    #[test]
+    fn a_project_that_cant_be_read_says_why() {
+        let (_folder, store) = store();
+        let project = store.create("Broken", EMPTY).unwrap();
+        let path = store.folder_of(&project.id).join(PROJECT_FILE);
+        fs::write(&path, "half a project").unwrap();
+        let read = store.get(&project.id);
+        assert!(
+            matches!(read, Err(ZonkError::ProjectUnreadable { .. })),
+            "{read:?}"
+        );
     }
 }
