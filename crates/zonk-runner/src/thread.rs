@@ -11,6 +11,7 @@ use zonk_engine::{Device, DeviceId, Devices, Next, Report, Run};
 use zonk_errors::ZonkError;
 
 use crate::{
+    error::{Broke, RunError, panic_words},
     event::{Ask, Event, EventKind, StoppedBy},
     live::{InsideNow, Live, LiveProblem, Measured, Phase, ReadingNow},
 };
@@ -80,18 +81,22 @@ impl<D: Devices> Job<D> {
         let (phase, kind, words) = match ended {
             Ok(None) => (Phase::Finished, EventKind::Finished, "Finished."),
             Ok(Some(by)) => (Phase::Stopped, EventKind::Stopped, by.words()),
-            Err(_panic) => {
+            Err(panic) => {
+                let why = Broke::Panicked(panic_words(&*panic));
                 self.problem(
                     began,
                     audience,
                     EventKind::Problem,
-                    &ZonkError::RunBroke,
+                    &RunError::RunBroke { why }.into(),
                     None,
                 );
                 (Phase::Stopped, EventKind::Stopped, "Stopped.")
             }
         };
-        let safe = safe.unwrap_or(Err(ZonkError::RunBroke));
+        let safe = safe.unwrap_or_else(|panic| {
+            let why = Broke::Panicked(panic_words(&*panic));
+            Err(RunError::RunBroke { why }.into())
+        });
         audience.tell(self.event(began, kind, words.into()));
         if let Err(error) = safe {
             self.problem(began, audience, EventKind::NotSafe, &error, None);
@@ -306,7 +311,8 @@ mod tests {
         }
     }
 
-    struct Listener(Mutex<(Live, Vec<EventKind>)>);
+    /// What a job showed, the kind of each line it told the log, and each line's detail.
+    struct Listener(Mutex<(Live, Vec<EventKind>, Vec<Option<String>>)>);
 
     impl Audience for Listener {
         fn show(&self, change: &mut dyn FnMut(&mut Live)) {
@@ -314,7 +320,9 @@ mod tests {
         }
 
         fn tell(&self, event: Event) {
-            self.0.lock().unwrap().1.push(event.kind);
+            let mut heard = self.0.lock().unwrap();
+            heard.1.push(event.kind);
+            heard.2.push(event.detail);
         }
     }
 
@@ -356,11 +364,22 @@ mod tests {
 
     #[test]
     fn a_bug_ends_only_that_project_and_is_reported() {
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
         assert_eq!(job(true).work(&listener), Phase::Stopped);
         let heard = listener.0.into_inner().unwrap();
         assert_eq!(heard.1, [EventKind::Problem, EventKind::Stopped]);
-        assert_eq!(heard.0.problems[0].message, ZonkError::RunBroke.message());
+        let broke = RunError::RunBroke {
+            why: Broke::Panicked("a bug".into()),
+        };
+        assert_eq!(
+            heard.0.problems[0].message,
+            ZonkError::from(broke).message()
+        );
+        // The log says why.
+        assert_eq!(
+            heard.2[0].as_deref(),
+            Some("run_broke why=[the project's thread panicked: a bug]")
+        );
     }
 
     #[test]
@@ -374,12 +393,12 @@ mod tests {
                     {"type":"zonk_text","id":"u","fields":{"TEXT":"more"}}}}}}}}}}}}]}}"#;
         let mut job = job(false);
         job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
         let (keep, stop) = channel();
         job.asked = stop;
         assert_eq!(job.work(&listener), Phase::Finished);
         drop(keep);
-        let (live, events) = listener.0.into_inner().unwrap();
+        let (live, events, _) = listener.0.into_inner().unwrap();
         assert_eq!(live.console[0], "hello");
         assert_eq!(live.printed, 51, "50 in the first second, then a note");
         assert_eq!(
@@ -397,7 +416,7 @@ mod tests {
                     {"type":"zonk_text","id":"t","fields":{"TEXT":"How many?"}}}}}}}}}}]}}"#;
         let mut job = job(false);
         job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
         let (answer, asked) = channel();
         job.asked = asked;
         let phase = std::thread::scope(|scope| {
@@ -422,13 +441,13 @@ mod tests {
             working.join().unwrap()
         });
         assert_eq!(phase, Phase::Finished);
-        let (live, _) = listener.0.into_inner().unwrap();
+        let (live, _, _) = listener.0.into_inner().unwrap();
         assert_eq!(live.console, ["How many?", "3", "3"]);
     }
 
     #[test]
     fn with_nobody_left_to_stop_it_a_project_stops() {
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new())));
+        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
         assert_eq!(job(false).work(&listener), Phase::Stopped);
         assert_eq!(listener.0.into_inner().unwrap().1, [EventKind::Stopped]);
     }
