@@ -30,6 +30,7 @@ zonk serve                    Open the editor for web browsers, until Ctrl+C
 zonk run <project file>       Run one saved project
 zonk test                     Try the parts that are plugged in
 zonk all-off                  Turn off everything that is plugged in
+zonk set-name                 Give the Pi the name in the teacher's settings. Needs root
 zonk help                     Show this
 
 Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.";
@@ -149,8 +150,12 @@ mod tests {
             "-c, --config",
             "-l, --listen",
             "-p, --password",
+            "zonk serve",
             "zonk run",
-            "all-off",
+            "zonk test",
+            "zonk all-off",
+            "zonk set-name",
+            "zonk help",
         ] {
             assert!(HELP.contains(option), "{option}");
         }

@@ -138,13 +138,13 @@ fn pulse_for(degrees: f64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{FakePwms, place};
+    use crate::testing::FakePwms;
 
     #[test]
     fn an_angle_is_a_pulse_from_0_6_to_2_4_ms_every_20_ms() {
         let pwms = FakePwms::default();
         let servos = Servos::new(pwms.clone());
-        let mut arm = servos.add(&place("PWM", Wire::First)).unwrap();
+        let mut arm = servos.add(&Place::new("PWM", Wire::First)).unwrap();
         for degrees in [0.0, 90.0, 180.0, 45.5, -10.0, 900.0, f64::NAN] {
             arm.turn(degrees).unwrap();
         }
@@ -169,23 +169,23 @@ mod tests {
     fn one_servo_at_a_time_and_dropping_it_lets_go() {
         let pwms = FakePwms::default();
         let servos = Servos::new(pwms.clone());
-        let arm = servos.add(&place("PWM", Wire::First)).unwrap();
+        let arm = servos.add(&Place::new("PWM", Wire::First)).unwrap();
         assert_eq!(
-            servos.add(&place("PWM", Wire::First)).unwrap_err(),
+            servos.add(&Place::new("PWM", Wire::First)).unwrap_err(),
             ZonkError::SocketBusy {
                 socket: "PWM".into()
             }
         );
         drop(arm);
         assert_eq!(pwms.log(), ["open 0", "stop", "closed"]);
-        assert!(servos.add(&place("PWM", Wire::First)).is_ok());
+        assert!(servos.add(&Place::new("PWM", Wire::First)).is_ok());
     }
 
     #[test]
     fn only_the_pwm_sockets_first_wire_has_a_channel() {
         let servos = Servos::new(FakePwms::default());
         for (socket, wire) in [("D5", Wire::First), ("PWM", Wire::Second)] {
-            let error = servos.add(&place(socket, wire)).unwrap_err();
+            let error = servos.add(&Place::new(socket, wire)).unwrap_err();
             assert_eq!(
                 error,
                 ZonkError::WrongSocket {
@@ -196,7 +196,7 @@ mod tests {
             assert!(error.message().contains("Pick another socket"));
         }
         assert!(matches!(
-            servos.add(&place("A0", Wire::First)),
+            servos.add(&Place::new("A0", Wire::First)),
             Err(ZonkError::UnknownSocket { .. })
         ));
     }
@@ -206,7 +206,7 @@ mod tests {
         let pwms = FakePwms::default();
         pwms.turn_off();
         let servos = Servos::new(pwms.clone());
-        let error = servos.add(&place("PWM", Wire::First)).unwrap_err();
+        let error = servos.add(&Place::new("PWM", Wire::First)).unwrap_err();
         assert_eq!(
             error,
             ZonkError::PwmOff {
@@ -216,14 +216,14 @@ mod tests {
         );
         assert!(error.message().contains("Restart the Pi"));
         pwms.turn_on();
-        assert!(servos.add(&place("PWM", Wire::First)).is_ok());
+        assert!(servos.add(&Place::new("PWM", Wire::First)).is_ok());
     }
 
     #[test]
     fn a_failed_pulse_names_the_socket() {
         let pwms = FakePwms::default();
         let servos = Servos::new(pwms.clone());
-        let mut arm = servos.add(&place("PWM", Wire::First)).unwrap();
+        let mut arm = servos.add(&Place::new("PWM", Wire::First)).unwrap();
         pwms.fail();
         assert_eq!(
             arm.turn(90.0).unwrap_err(),

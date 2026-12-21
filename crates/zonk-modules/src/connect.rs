@@ -38,10 +38,7 @@ impl Connected {
             let signal = modules
                 .signal(&device.module, &device.signal)
                 .ok_or_else(|| wrong_part(&device.socket))?;
-            let place = |wire| Place {
-                socket: device.socket.clone(),
-                wire,
-            };
+            let place = |wire| Place::new(device.socket.clone(), wire);
             Ok(Part {
                 socket: device.socket.clone(),
                 kind: match signal {

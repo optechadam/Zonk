@@ -7,7 +7,7 @@ use zonk_errors::ZonkError;
 use crate::{
     program::Program,
     run::{Call, Doing, Next},
-    testing::{Bench, block, catalog, number, project, slot, with_next},
+    testing::{Bench, block, catalog, number, project, slot, when_started, with_next},
     value::Value,
 };
 
@@ -44,10 +44,6 @@ fn bench(functions: &[String], stacks: &[String]) -> Bench {
 fn problem(functions: &[String], stacks: &[String]) -> (ZonkError, Option<String>) {
     let problem = Program::read(&text(functions, stacks), &catalog()).unwrap_err();
     (problem.error, problem.block)
-}
-
-fn when_started(blocks: &[String]) -> String {
-    with_next(&block("zonk_when_started", "started", "", ""), blocks)
 }
 
 /// The function block for a function, with its blocks under it.

@@ -391,14 +391,6 @@ mod tests {
     use super::*;
     use crate::bus::testing::FakeBus;
 
-    fn place(socket: &str) -> Place {
-        let socket = socket.into();
-        Place {
-            socket,
-            wire: Wire::First,
-        }
-    }
-
     fn screens(fake: &FakeBus) -> Lcds {
         Lcds::new(Arc::new(Mutex::new(fake.bus())))
     }
@@ -434,7 +426,9 @@ mod tests {
     fn it_sets_up_the_screen_then_writes_only_the_lines_that_change() {
         let fake = FakeBus::default();
         fake.listen(TEXT);
-        let mut screen = screens(&fake).add(&place("I2C"), false).unwrap();
+        let mut screen = screens(&fake)
+            .add(&Place::new("I2C", Wire::First), false)
+            .unwrap();
         screen.show(1, "Hello").unwrap();
         screen.settle().unwrap();
         screen.clear().unwrap();
@@ -472,7 +466,9 @@ mod tests {
     fn many_quick_changes_are_written_a_few_times_ending_with_the_newest() {
         let fake = FakeBus::default();
         fake.listen(TEXT);
-        let mut screen = screens(&fake).add(&place("I2C"), false).unwrap();
+        let mut screen = screens(&fake)
+            .add(&Place::new("I2C", Wire::First), false)
+            .unwrap();
         screen.settle().unwrap();
         fake.take_written();
         for count in 0..50 {
@@ -489,7 +485,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let lcds = screens(&fake);
-        let mut screen = lcds.add(&place("I2C"), false).unwrap();
+        let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
         assert_eq!(
             screen.color(1, 2, 3),
             Err(ZonkError::NoBacklight {
@@ -497,15 +493,15 @@ mod tests {
             })
         );
         assert!(matches!(
-            lcds.add(&place("I2C"), true),
+            lcds.add(&Place::new("I2C", Wire::First), true),
             Err(ZonkError::SocketBusy { .. })
         ));
         assert!(matches!(
-            lcds.add(&place("D5"), false),
+            lcds.add(&Place::new("D5", Wire::First), false),
             Err(ZonkError::UnknownSocket { .. })
         ));
         drop(screen);
-        assert!(lcds.add(&place("I2C"), true).is_ok());
+        assert!(lcds.add(&Place::new("I2C", Wire::First), true).is_ok());
     }
 
     #[test]
@@ -514,21 +510,21 @@ mod tests {
         fake.listen(TEXT);
         let bus = Arc::new(Mutex::new(fake.bus()));
         let lcds = Lcds::new(Arc::clone(&bus));
-        let mut screen = lcds.add(&place("I2C"), false).unwrap();
+        let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
         // While the bus is busy, the writer waits for it with a change still to write.
         let busy = lock(&bus);
         screen.show(1, "Bye").unwrap();
         let dropping = thread::spawn(move || drop(screen));
         thread::sleep(Duration::from_millis(50));
         assert!(matches!(
-            lcds.add(&place("I2C"), false),
+            lcds.add(&Place::new("I2C", Wire::First), false),
             Err(ZonkError::SocketBusy { .. })
         ));
         drop(busy);
         dropping.join().unwrap();
         // The old writer finished its last change before the screen was free.
         assert_eq!(letters(&fake.take_written()).trim_end(), "Bye");
-        drop(lcds.add(&place("I2C"), false).unwrap());
+        drop(lcds.add(&Place::new("I2C", Wire::First), false).unwrap());
         assert_eq!(fake.take_written(), []);
     }
 
@@ -538,7 +534,9 @@ mod tests {
             let fake = FakeBus::default();
             fake.listen(TEXT);
             fake.listen(address);
-            let mut screen = screens(&fake).add(&place("I2C"), true).unwrap();
+            let mut screen = screens(&fake)
+                .add(&Place::new("I2C", Wire::First), true)
+                .unwrap();
             screen.color(10, 20, 30).unwrap();
             screen.show(1, "lit").unwrap();
             screen.settle().unwrap();
@@ -557,7 +555,9 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         fake.listen(LIGHT_V5);
-        let mut screen = screens(&fake).add(&place("I2C"), true).unwrap();
+        let mut screen = screens(&fake)
+            .add(&Place::new("I2C", Wire::First), true)
+            .unwrap();
         screen.clear().unwrap();
         fake.take_written();
         screen.show(1, "again").unwrap();
@@ -570,7 +570,9 @@ mod tests {
     #[test]
     fn a_missing_screen_or_light_is_said_when_it_is_next_used() {
         let fake = FakeBus::default();
-        let mut screen = screens(&fake).add(&place("I2C"), true).unwrap();
+        let mut screen = screens(&fake)
+            .add(&Place::new("I2C", Wire::First), true)
+            .unwrap();
         let missing = ZonkError::ScreenMissing {
             socket: "I2C".into(),
         };
