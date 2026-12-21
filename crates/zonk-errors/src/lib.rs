@@ -813,173 +813,187 @@ mod tests {
         "exception",
     ];
 
+    /// Makes the list of errors, and a match with an arm for each one listed. The match fails to
+    /// compile if an error is left out, so a new error can't miss the tests that check them all.
+    macro_rules! every {
+        ($($name:ident $({ $($fields:tt)* })?),* $(,)?) => {{
+            fn every_one_is_listed(error: &ZonkError) {
+                match error {
+                    $(ZonkError::$name { .. } => {})*
+                }
+            }
+            let _ = every_one_is_listed;
+            vec![$(ZonkError::$name $({ $($fields)* })?),*]
+        }};
+    }
+
     fn every_error() -> Vec<ZonkError> {
         let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
-        vec![
-            ZonkError::GpioUnavailable { detail: detail() },
-            ZonkError::UnknownSocket { name: "D7".into() },
-            ZonkError::SocketBusy { socket: socket() },
-            ZonkError::PinFailed {
+        every![
+            GpioUnavailable { detail: detail() },
+            UnknownSocket { name: "D7".into() },
+            SocketBusy { socket: socket() },
+            PinFailed {
                 socket: socket(),
                 detail: detail(),
             },
-            ZonkError::OutputNotSafe { socket: socket() },
-            ZonkError::SensorNoEcho {
+            OutputNotSafe { socket: socket() },
+            SensorNoEcho {
                 socket: socket(),
                 misses: 3,
             },
-            ZonkError::SensorTooLate { socket: socket() },
-            ZonkError::ClimateNoAnswer {
+            SensorTooLate { socket: socket() },
+            ClimateNoAnswer {
                 socket: socket(),
                 misses: 5,
             },
-            ZonkError::ScreenMissing {
+            ScreenMissing {
                 socket: "I2C".into(),
             },
-            ZonkError::NoBacklight {
+            NoBacklight {
                 socket: "I2C".into(),
             },
-            ZonkError::BusUnavailable { detail: detail() },
-            ZonkError::PwmOff {
+            BusUnavailable { detail: detail() },
+            PwmOff {
                 socket: "PWM".into(),
                 detail: detail(),
             },
-            ZonkError::BadCommand {
+            BadCommand {
                 hint: "Try: zonk test sockets".into(),
             },
-            ZonkError::Internal { detail: detail() },
-            ZonkError::CtrlCUnavailable { detail: detail() },
-            ZonkError::NoPasswordPrompt { detail: detail() },
-            ZonkError::PrintFailed { detail: detail() },
-            ZonkError::ProjectUnreadable { detail: detail() },
-            ZonkError::BadModule {
+            Internal { detail: detail() },
+            CtrlCUnavailable { detail: detail() },
+            NoPasswordPrompt { detail: detail() },
+            PrintFailed { detail: detail() },
+            ProjectUnreadable { detail: detail() },
+            BadModule {
                 file: "lamp.toml".into(),
                 detail: detail(),
             },
-            ZonkError::ProjectTooBig { detail: detail() },
-            ZonkError::StackTooLong { most: 500 },
-            ZonkError::ServoAngleUnknown,
-            ZonkError::NothingToStart,
-            ZonkError::EmptySlot,
-            ZonkError::UnknownBlock {
+            ProjectTooBig { detail: detail() },
+            StackTooLong { most: 500 },
+            ServoAngleUnknown,
+            NothingToStart,
+            EmptySlot,
+            UnknownBlock {
                 kind: "mod:x:y".into(),
             },
-            ZonkError::UnknownChoice {
+            UnknownChoice {
                 choice: "H9".into(),
             },
-            ZonkError::WrongSocket {
+            WrongSocket {
                 module: "distance sensor".into(),
                 socket: socket(),
             },
-            ZonkError::SocketShared {
+            SocketShared {
                 socket: socket(),
                 first: "distance sensor".into(),
                 second: "buzzer".into(),
             },
-            ZonkError::MissingTune,
-            ZonkError::BadTune {
+            MissingTune,
+            BadTune {
                 name: "chorus".into(),
                 detail: detail(),
             },
-            ZonkError::BadMorse { found: "S".into() },
-            ZonkError::DividedByZero,
-            ZonkError::WrongType {
+            BadMorse { found: "S".into() },
+            DividedByZero,
+            WrongType {
                 needs: "boolean".into(),
                 found: "number".into(),
             },
-            ZonkError::CannotOrder,
-            ZonkError::ChangeNotNumber {
+            CannotOrder,
+            ChangeNotNumber {
                 variable: "my greeting".into(),
                 kind: "string".into(),
             },
-            ZonkError::NotANumber {
+            NotANumber {
                 text: "twenty letters long…".into(),
             },
-            ZonkError::AnswerNotANumber {
+            AnswerNotANumber {
                 text: "twenty letters long…".into(),
             },
-            ZonkError::StringTooLong { most: 10_000 },
-            ZonkError::UnknownFunction,
-            ZonkError::FunctionHasNoBlocks {
+            StringTooLong { most: 10_000 },
+            UnknownFunction,
+            FunctionHasNoBlocks {
                 function: "blink the light slowly".into(),
             },
-            ZonkError::FunctionTwice {
+            FunctionTwice {
                 function: "blink the light slowly".into(),
             },
-            ZonkError::GivesNothing {
+            GivesNothing {
                 function: "blink the light slowly".into(),
             },
-            ZonkError::InputOutside {
+            InputOutside {
                 input: "times".into(),
                 function: "blink the light".into(),
             },
-            ZonkError::ReturnOutside,
-            ZonkError::StopLoopOutside,
-            ZonkError::MissingReturn {
+            ReturnOutside,
+            StopLoopOutside,
+            MissingReturn {
                 function: "average of two numbers".into(),
                 kind: "boolean".into(),
             },
-            ZonkError::ReturnNeedsValue {
+            ReturnNeedsValue {
                 function: "average of two numbers".into(),
                 kind: "boolean".into(),
             },
-            ZonkError::ReturnHasValue {
+            ReturnHasValue {
                 function: "blink the light slowly".into(),
             },
-            ZonkError::TooDeep { most: 100 },
-            ZonkError::ProjectMissing,
-            ZonkError::CheckpointMissing,
-            ZonkError::NameTaken {
+            TooDeep { most: 100 },
+            ProjectMissing,
+            CheckpointMissing,
+            NameTaken {
                 name: "Motion alarm".into(),
             },
-            ZonkError::BadName { most: 40 },
-            ZonkError::TooManyProjects { most: 200 },
-            ZonkError::StorageFailed { detail: detail() },
-            ZonkError::StorageFull { detail: detail() },
-            ZonkError::ProjectChanged,
-            ZonkError::OpenElsewhere,
-            ZonkError::ProjectNewer { format: 2 },
-            ZonkError::TrashedProjectNewer { format: 2 },
-            ZonkError::SocketLeased {
+            BadName { most: 40 },
+            TooManyProjects { most: 200 },
+            StorageFailed { detail: detail() },
+            StorageFull { detail: detail() },
+            ProjectChanged,
+            OpenElsewhere,
+            ProjectNewer { format: 2 },
+            TrashedProjectNewer { format: 2 },
+            SocketLeased {
                 project: "Motion alarm".into(),
                 module: "distance sensor".into(),
                 socket: socket(),
             },
-            ZonkError::TooManyRunning { most: 8 },
-            ZonkError::NeverRun,
-            ZonkError::NotStarted {
+            TooManyRunning { most: 8 },
+            NeverRun,
+            NotStarted {
                 project: "Motion alarm".into(),
                 reason: Box::new(ZonkError::NeverRun),
             },
-            ZonkError::StartsSkipped {
+            StartsSkipped {
                 projects: "Motion alarm and Doorbell".into(),
             },
-            ZonkError::StartClash {
+            StartClash {
                 project: "Motion alarm".into(),
                 module: "distance sensor".into(),
                 socket: socket(),
             },
-            ZonkError::StartBlocked {
+            StartBlocked {
                 project: "Doorbell".into(),
                 module: "buzzer".into(),
                 socket: socket(),
             },
-            ZonkError::StartsChanged,
-            ZonkError::RunBroke,
-            ZonkError::ClassCodeUnknown,
-            ZonkError::WrongCode,
-            ZonkError::TooManyGuesses { seconds: 30 },
-            ZonkError::NotLoggedIn,
-            ZonkError::BadRequest { detail: detail() },
-            ZonkError::WebUnavailable {
+            StartsChanged,
+            RunBroke,
+            ClassCodeUnknown,
+            WrongCode,
+            TooManyGuesses { seconds: 30 },
+            NotLoggedIn,
+            BadRequest { detail: detail() },
+            WebUnavailable {
                 port: 80,
                 detail: detail(),
             },
-            ZonkError::BadSettings {
+            BadSettings {
                 file: "settings.toml".into(),
                 detail: detail(),
             },
-            ZonkError::BadPiName {
+            BadPiName {
                 name: "Ms. Lee's Pi".into(),
             },
         ]
