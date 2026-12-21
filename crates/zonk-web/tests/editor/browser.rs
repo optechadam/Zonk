@@ -521,7 +521,9 @@ impl Server {
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_button_drawn_again_between_finding_and_clicking_is_found_again() {
-    let browser = Browser::logged_in();
+    let browser = Browser::open(Access::Code("rocket".into()), false);
+    // A blank page, so nothing of the editor's, such as the list of projects, covers the button.
+    browser.post("/url", &json!({ "url": "about:blank" }));
     browser.run(
         "const button = document.createElement('button');
          button.id = 'again';
