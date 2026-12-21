@@ -162,7 +162,7 @@ fn config(pin: u32, setup: Setup) -> Config {
 
 impl From<gpiocdev::Error> for PinFault {
     fn from(error: gpiocdev::Error) -> Self {
-        Self(error.to_string())
+        Self::said(error.to_string())
     }
 }
 

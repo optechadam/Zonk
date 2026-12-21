@@ -34,9 +34,25 @@ pub(crate) struct Edge {
     pub(crate) number: u32,
 }
 
-/// What the system said when a pin couldn't be used.
+/// Why a pin couldn't be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PinFault(pub(crate) String);
+pub(crate) enum PinFault {
+    /// Something else, such as another program, has the pin.
+    Busy,
+    /// Anything else, with what the system said.
+    Other(String),
+}
+
+impl PinFault {
+    /// The fault the system's words describe.
+    pub(crate) fn said(detail: String) -> Self {
+        if detail.to_lowercase().contains("busy") {
+            Self::Busy
+        } else {
+            Self::Other(detail)
+        }
+    }
+}
 
 /// A row of pins.
 pub(crate) trait Pins: fmt::Debug + Send + Sync {
@@ -165,13 +181,12 @@ impl Input for Button {
     }
 }
 
-/// Names the socket in a pin error, and tells "in use" apart from other failures.
-fn pin_error(socket: Socket, PinFault(detail): PinFault) -> ZonkError {
+/// Names the socket in a pin error.
+fn pin_error(socket: Socket, fault: PinFault) -> ZonkError {
     let socket = socket.to_string();
-    if detail.to_lowercase().contains("busy") {
-        ZonkError::SocketBusy { socket }
-    } else {
-        ZonkError::PinFailed { socket, detail }
+    match fault {
+        PinFault::Busy => ZonkError::SocketBusy { socket },
+        PinFault::Other(detail) => ZonkError::PinFailed { socket, detail },
     }
 }
 
@@ -285,5 +300,36 @@ mod tests {
         );
         assert_eq!(pins.log(), ["5 Output", "26 Output", "26 Released"]);
         drop(taken);
+    }
+
+    #[test]
+    fn a_pin_in_use_is_busy_and_anything_else_keeps_what_was_said() {
+        assert_eq!(
+            PinFault::said("Device or resource busy".into()),
+            PinFault::Busy
+        );
+        assert_eq!(PinFault::said("Resource BUSY".into()), PinFault::Busy);
+        assert_eq!(
+            PinFault::said("No such device".into()),
+            PinFault::Other("No such device".into())
+        );
+    }
+
+    #[test]
+    fn a_fault_becomes_an_error_that_names_the_socket() {
+        let socket = || "D16".parse::<Socket>().unwrap();
+        assert_eq!(
+            pin_error(socket(), PinFault::Busy),
+            ZonkError::SocketBusy {
+                socket: "D16".into()
+            }
+        );
+        assert_eq!(
+            pin_error(socket(), PinFault::Other("unplugged".into())),
+            ZonkError::PinFailed {
+                socket: "D16".into(),
+                detail: "unplugged".into()
+            }
+        );
     }
 }

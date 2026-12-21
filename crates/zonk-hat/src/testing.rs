@@ -107,7 +107,7 @@ impl Pins for FakePins {
     fn open(&self, pin: u32, setup: Setup) -> Result<Box<dyn Line>, PinFault> {
         let mut state = self.state();
         if !state.taken.insert(pin) {
-            return Err(PinFault("Device or resource busy".into()));
+            return Err(PinFault::Busy);
         }
         state.log.push(format!("{pin} {setup:?}"));
         let pins = self.clone();
@@ -129,7 +129,7 @@ impl FakeLine {
     fn working(&self) -> Result<MutexGuard<'_, State>, PinFault> {
         let state = self.pins.state();
         if state.failing {
-            Err(PinFault("unplugged".into()))
+            Err(PinFault::Other("unplugged".into()))
         } else {
             Ok(state)
         }
