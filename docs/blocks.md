@@ -143,7 +143,7 @@ The servo only fits the PWM socket, where the Pi's own PWM sends it a steady pul
 
 A screen shows two lines of 16 letters. "show" takes any type, like "print", so a number or true or false fits without a conversion block. Text longer than the line is cut off, and letters the screen doesn't have show as "?", except "°", which it has. Each color number runs from 0 to 255, so kids mix red, green and blue the way a real screen does. The plain screen's light is always on, so it has no color block. The two screens have different words on their blocks, so a block always says which screen it is for. Only one screen can be plugged in at a time, because both answer at the same I2C address.
 
-The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. Each has one "when" block with a choice of `>` or `<`, like the comparison blocks, in place of separate "goes above" and "goes below" blocks; projects that have those still open and run. It starts when the level crosses the number, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over.
+The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. Each has one "when" block with a choice of `>` or `<`, like the comparison blocks, in place of separate "goes above" and "goes below" blocks; projects that have those still open and run. It starts when the level crosses the number, or straight away if the level is already past it when the project starts, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over.
 
 The temperature and humidity sensor goes in a D socket. "temperature" offers °C or °F and gives one decimal place; "humidity" gives a whole number from 0 to 100, in percent. The sensor measures about once every two seconds, so a reading can be up to two seconds old. It has no event blocks yet: a "forever" with an "if" does the same job, and shows kids how an event works inside.
 
@@ -189,7 +189,7 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 |---|---|
 | "when started" or "when I receive" fires while its script is running | The script restarts from the top |
 | A button or distance event fires while its script is running | Ignored |
-| "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
+| "when distance is less than" | Fires once on crossing the line, or straight away if something is already that close when the project starts, then again only after the distance has gone at least 2 cm back above it. A button held down at the start isn't a press, though: it has to be let go first. "Above" and "below" events on other sensors work the same way |
 | A project starts | **Differs.** Every number variable is 0, every string is empty and every boolean is false, so a project behaves the same each time. Scratch keeps the old values |
 | A script starts again while the project is running | Variables keep their values |
 | "stop this loop" | **Zonk only.** Leaves the closest loop around it, like `break`. Inside a function it only leaves loops in that function. Outside a loop, the project doesn't run and the block is marked |

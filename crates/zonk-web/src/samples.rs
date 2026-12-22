@@ -1384,15 +1384,22 @@ mod tests {
     #[test]
     fn the_night_light_turns_on_in_the_dark_and_off_in_the_light() {
         let events = "when light level [A0] [<] [30]";
+        // Light at the start: the "off" stack starts straight away.
         assert_eq!(
             night_light(events, &[80.0, 10.0, 80.0, 10.0]),
-            ["on", "off", "on"]
+            ["off", "on", "off", "on"]
         );
         // A flicker around 30 doesn't switch it again.
-        assert_eq!(night_light(events, &[80.0, 29.0, 31.0, 29.0]), ["on"]);
-        // Dark from the start: nothing until it gets light, then dark again.
-        assert_eq!(night_light(events, &[10.0, 10.0]), Vec::<String>::new());
-        assert_eq!(night_light(events, &[10.0, 80.0, 10.0]), ["off", "on"]);
+        assert_eq!(
+            night_light(events, &[80.0, 29.0, 31.0, 29.0]),
+            ["off", "on"]
+        );
+        // Dark from the start: the LED comes on straight away, and only once.
+        assert_eq!(night_light(events, &[10.0, 10.0]), ["on"]);
+        assert_eq!(
+            night_light(events, &[10.0, 80.0, 10.0]),
+            ["on", "off", "on"]
+        );
         // The forever loop follows the level from the start.
         let looped = "    if light level [A0] < [30] then";
         let told = night_light(looped, &[10.0, 80.0]);
