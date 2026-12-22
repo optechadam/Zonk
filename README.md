@@ -6,7 +6,7 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's intended to be a learning language for kids and adults. Zonk attempts to be simple to pick up, while still allowing for more complex programming topics. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
-> **Version 0.3.0, early development, not ready for classrooms.** There is no release to download yet.
+> **Version 0.2.0, early development, not ready for classrooms.** Download it from [Releases](https://github.com/optechadam/Zonk/releases), and see [Install](#install).
 
 ![The Zonk editor with a doorbell project, and the lesson on measuring distance open beside the blocks](docs/images/editor-lessons.png)
 
@@ -31,6 +31,33 @@ when button [D16] pressed
   play note [E5] for [0.3] seconds on [D5]
   play note [C5] for [0.5] seconds on [D5]
 ```
+
+## Install
+
+Zonk needs a Raspberry Pi 4 with the 64-bit Raspberry Pi OS based on Debian 13. Download `zonk_<version>_arm64.deb` from [Releases](https://github.com/optechadam/Zonk/releases), and check it against `SHA256SUMS` from the same release. Then, in a terminal on the Pi, in the folder with the package:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS
+sudo dpkg -i zonk_0.3.0_arm64.deb
+```
+
+It turns on I2C for the analog and I2C sockets, and adds two lines to `/boot/firmware/config.txt`: one keeps a buzzer on `D5` quiet while the Pi starts, and one lets a servo use the `PWM` socket. Restart the Pi once for those to work.
+
+To update Zonk, install a newer package the same way. Projects and settings stay. `sudo dpkg -r zonk` removes the program and leaves the projects in `/var/lib/zonk`.
+
+### Zonk runs as a service
+
+The package installs Zonk as a systemd service called `zonk`. There's no program to open: it starts as soon as it's installed, and again every time the Pi turns on, before anyone logs in. It serves the editor on port 80 and runs the projects, so a project set to "Run when the Pi turns on" works with no screen or keyboard. If it ever stops, systemd starts it again within a second.
+
+The service runs as its own user, `zonk`, which may use only the pins, I2C, the network and its own folder, `/var/lib/zonk`, where projects, checkpoints and logs are kept. Its settings are in `/etc/zonk/zonk.toml`, and the Pi's name and class code in `zonk/settings.toml` on the boot partition. See the [teacher guide](docs/teacher-guide.md) for both.
+
+| To | Run |
+|---|---|
+| See whether it's running | `systemctl status zonk` |
+| Read what it says | `sudo journalctl -u zonk` |
+| Restart it, after changing `/etc/zonk/zonk.toml` | `sudo systemctl restart zonk` |
+| Stop it until the next start, to free the pins | `sudo systemctl stop zonk` |
+| Check the parts plugged in, with the service stopped | `zonk test` |
 
 ## What it does
 
