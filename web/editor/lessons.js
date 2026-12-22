@@ -4,7 +4,7 @@
 
 import { get } from "./api.js";
 import { kept } from "./kept.js";
-import { button, make } from "./page.js";
+import { bringIntoSight, button, make } from "./page.js";
 import { namesPart } from "./pointer.js";
 import { SidePanel, sign } from "./side.js";
 
@@ -222,7 +222,7 @@ export class LessonView {
     count.textContent = `Step ${at + 1} of ${items.length}`;
     back.disabled = at === 0;
     next.textContent = at === items.length - 1 ? "Done" : "Next";
-    items[at].scrollIntoView({ block: "nearest" });
+    bringIntoSight(items[at]);
     const part = [...items[at].querySelectorAll(".lesson-part")].at(-1);
     if (part) {
       this.#point(part);

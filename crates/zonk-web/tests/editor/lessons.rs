@@ -457,6 +457,18 @@ fn numbered_steps_go_one_at_a_time_and_ring_their_parts() {
                  .find((button) => button.textContent.trim() === 'Make a function')",
         )
     });
+    // The steps are low in the lesson, and the drawer low in its list. Each scrolls into sight in
+    // its own box, and the page around them stays still.
+    assert_eq!(
+        browser.run(
+            "const body = document.querySelector('.lesson-body');
+             const step = document.querySelector('ol.is-stepping > li.is-current').getBoundingClientRect();
+             const box = body.getBoundingClientRect();
+             return [document.scrollingElement.scrollTop, body.scrollTop > 0,
+                     step.top >= box.top && step.bottom <= box.bottom];"
+        ),
+        json!([0, true, true])
+    );
     // A step with no part has no ring.
     browser.click(".lesson-steps [data-go=next]");
     assert_eq!(

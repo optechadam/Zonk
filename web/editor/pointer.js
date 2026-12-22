@@ -1,6 +1,8 @@
 // Points at a part of the editor that a lesson names, with a ring around it. A lesson names a
 // part in bold, with the words on the part itself, such as **ZONK!** or **Keep open**.
 
+import { bringIntoSight } from "./page.js";
+
 /** How far the ring stands off the part, in pixels: a gap, then the ring. */
 const AWAY = 7;
 
@@ -100,7 +102,7 @@ export class Pointer {
     const part = findPart(words);
     if (!part) return false;
     // A drawer low in a long list can be out of sight.
-    part.scrollIntoView({ block: "center", inline: "nearest" });
+    bringIntoSight(part, { middle: true });
     this.#words = words;
     this.#ring = document.createElement("div");
     this.#ring.className = "pointer-ring";
