@@ -10,7 +10,11 @@ use std::{
 };
 
 use zonk_errors::{ProjectError, ZonkError};
-use zonk_util::{files::sync_folder, log::log_failure, sync::lock};
+use zonk_util::{
+    files::sync_folder,
+    log::log_failure,
+    sync::{Changes, Watch, lock},
+};
 
 use crate::{
     ProjectId, StoreError,
@@ -43,6 +47,8 @@ pub struct Store {
     listed: Mutex<BTreeMap<ProjectId, Summary>>,
     /// Log lines waiting to be written. Second in the lock order, after a log file.
     unsaved: Mutex<Unsaved>,
+    /// Counts changes to what pages see: the list, and how many lines each log has had.
+    changes: Changes,
 }
 
 /// Log lines that are waiting to be saved, so that pages can see them at once.
@@ -75,6 +81,7 @@ impl Store {
             known: Mutex::default(),
             listed: Mutex::default(),
             unsaved: Mutex::default(),
+            changes: Changes::new(),
         };
         for part in [store.projects(), store.trash()] {
             fs::create_dir_all(&part).map_err(|error| failed(&part, error))?;
@@ -105,6 +112,12 @@ impl Store {
         *store.listed() = known.projects.clone();
         *store.known() = known;
         Ok(store)
+    }
+
+    /// A way to wait until the list of projects, or the number of lines a log has had, changes.
+    #[must_use]
+    pub fn changes(&self) -> Watch {
+        self.changes.watch()
     }
 
     /// What went wrong while opening, for the status page.
@@ -350,6 +363,7 @@ impl Store {
         move_folder(&from, &to)?;
         known.projects.remove(id);
         self.listed().remove(id);
+        self.changes.changed();
         known.copied.remove(id);
         let extra = trash.len().saturating_add(1).saturating_sub(MOST_IN_TRASH);
         for old in trash.iter().take(extra) {
@@ -417,6 +431,8 @@ impl Store {
         let mut unsaved = self.unsaved();
         unsaved.held.entry(id.to_owned()).or_default().push(entry);
         *unsaved.added.entry(id.to_owned()).or_default() += 1;
+        drop(unsaved);
+        self.changes.changed();
     }
 
     /// Saves every line that is held. Gives back the projects whose log couldn't be written.
@@ -531,6 +547,7 @@ impl Store {
                     let id = project.id.clone();
                     known.projects.insert(id.clone(), project.summary());
                     self.listed().insert(id, project.summary());
+                    self.changes.changed();
                     return Ok(());
                 }
             }
@@ -842,6 +859,32 @@ mod tests {
         });
         assert_eq!(store.newest_lines(&id, 1000).unwrap().len(), 300);
         assert!(store.unsaved().held.is_empty());
+    }
+
+    #[test]
+    fn pages_hear_of_each_change_they_would_see() {
+        let (_folder, store) = store();
+        let mut changes = store.changes();
+        let mut heard = || {
+            let changed = changes.has_changed().unwrap();
+            changes.mark_unchanged();
+            changed
+        };
+        assert!(!heard());
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        assert!(heard(), "made");
+        store.rename(&id, "Bell").unwrap();
+        assert!(heard(), "renamed");
+        store.hold(&id, line("ring"));
+        assert!(heard(), "a log line");
+        assert_eq!(store.save_held(), []);
+        assert!(!store.get(&id).unwrap().name.is_empty());
+        assert!(
+            !heard(),
+            "saving lines and reading change nothing pages see"
+        );
+        store.delete(&id).unwrap();
+        assert!(heard(), "deleted");
     }
 
     #[test]

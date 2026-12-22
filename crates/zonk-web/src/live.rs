@@ -10,10 +10,11 @@ use axum::{
     response::Response,
 };
 use serde::Deserialize;
-use tokio::time::{Instant, MissedTickBehavior, interval};
+use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 
 use crate::app::{App, PAGE_GONE};
 
+/// A page looks again when something it shows may have changed, at most this often.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 /// Something is sent at least this often, so a page knows the Pi is still there.
 const SPEAK_EVERY: Duration = Duration::from_secs(3);
@@ -42,10 +43,14 @@ pub(crate) async fn connect(
 async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
     let mut project: Option<String> = None;
     let mut sent = String::new();
-    let mut spoke = Instant::now();
     let mut heard = Instant::now();
-    let mut looks = interval(LOOK_EVERY);
-    looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let [mut runs, mut projects, mut pages] = app.changes();
+    let mut speak = interval(SPEAK_EVERY);
+    speak.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    // Something to look at: it may have changed. The first look is at once.
+    let mut due = true;
+    let mut must_speak = false;
+    let mut look_at = Instant::now();
     loop {
         tokio::select! {
             message = socket.recv() => {
@@ -53,20 +58,34 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
                 let Message::Text(text) = message else { continue };
                 let Ok(says) = serde_json::from_str::<Says>(&text) else { return };
                 heard = Instant::now();
-                project = says.project;
+                if project != says.project {
+                    project = says.project;
+                    due = true;
+                }
                 if let Some(Ok(id)) = project.as_deref().map(str::parse) {
                     app.heard_from(&id, &page);
                 }
             }
-            _ = looks.tick() => {
+            // The app keeps what sends these until Zonk ends, and then nobody is left to tell.
+            changed = runs.changed() => { if changed.is_err() { return } due = true; }
+            changed = projects.changed() => { if changed.is_err() { return } due = true; }
+            changed = pages.changed() => { if changed.is_err() { return } due = true; }
+            // Who has a project open also changes as time passes, when a page goes quiet.
+            _ = speak.tick() => {
                 if heard.elapsed() > PAGE_GONE {
                     return;
                 }
+                due = true;
+                must_speak = true;
+            }
+            () = sleep_until(look_at), if due => {
+                due = false;
+                look_at = Instant::now() + LOOK_EVERY;
                 let Some(seen) = look(&app, &page, project.clone()).await else { return };
-                if seen == sent && spoke.elapsed() < SPEAK_EVERY {
+                if seen == sent && !must_speak {
                     continue;
                 }
-                spoke = Instant::now();
+                must_speak = false;
                 if socket.send(Message::Text(seen.as_str().into())).await.is_err() {
                     return;
                 }

@@ -14,7 +14,7 @@ use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
 use zonk_store::{Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
-use zonk_util::sync::lock;
+use zonk_util::sync::{Changes, Watch, lock};
 use zonk_wire::{Lease, Live, RunId, Running};
 
 use crate::{
@@ -81,6 +81,11 @@ pub struct App {
     pub(crate) lessons: String,
     problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
+    /// Counts changes to what pages see of `pages`.
+    changes: Changes,
+    /// How many times pages have looked, for tests.
+    #[cfg(test)]
+    pub(crate) looks: std::sync::atomic::AtomicU64,
 }
 
 #[derive(Default)]
@@ -141,6 +146,9 @@ impl App {
             runner: setup.runner,
             problems: Mutex::new(problems),
             pages: Mutex::default(),
+            changes: Changes::new(),
+            #[cfg(test)]
+            looks: std::sync::atomic::AtomicU64::new(0),
         })
     }
 
@@ -221,6 +229,7 @@ impl App {
         // Pages say so if the blocks have changed since.
         if self.store.get(id)?.workspace.get() == ran.workspace.get() {
             self.pages().ran.insert(id.clone(), ran.revision);
+            self.changes.changed();
         }
         Ok(())
     }
@@ -322,6 +331,7 @@ impl App {
         if editor == Editor::Nobody {
             let holder = (page.to_owned(), Instant::now());
             self.pages().editing.insert(id.clone(), holder);
+            self.changes.changed();
             editor = Editor::You;
         }
         Ok((project, editor))
@@ -336,6 +346,8 @@ impl App {
             .is_some_and(|(holder, _)| holder == page)
         {
             pages.editing.remove(id);
+            drop(pages);
+            self.changes.changed();
         }
     }
 
@@ -383,6 +395,7 @@ impl App {
         // Blocks that were only moved still do what runs, so pages say it is the newest version.
         if self.runner.stop_if_changed(id.as_str(), workspace.get()) == Edited::Same {
             self.pages().ran.insert(id.clone(), saved);
+            self.changes.changed();
         }
         Ok(saved)
     }
@@ -399,6 +412,7 @@ impl App {
         let workspace = project.workspace.get();
         let run = self.start(id.as_str(), &project.name, workspace, by, watching)?;
         self.pages().ran.insert(id.clone(), project.revision);
+        self.changes.changed();
         if by == StartedBy::Step {
             // Someone looking for a mistake doesn't want the Pi to start with this version.
             return Ok((run, None));
@@ -486,6 +500,9 @@ impl App {
 
     /// What one page should see now.
     pub(crate) fn seen(&self, page: &str, project: Option<&str>) -> Seen {
+        #[cfg(test)]
+        self.looks
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let asked = project.map(String::from);
         let project = project.and_then(|id| {
             let id: ProjectId = id.parse().ok()?;
@@ -543,6 +560,16 @@ impl App {
             rest.is_empty()
                 || (!number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit()))
         })
+    }
+
+    /// Ways to wait until what a page sees may have changed: the runs, the projects, and who
+    /// has each one open.
+    pub(crate) fn changes(&self) -> [Watch; 3] {
+        [
+            self.runner.changes(),
+            self.store.changes(),
+            self.changes.watch(),
+        ]
     }
 
     fn pages(&self) -> MutexGuard<'_, Pages> {
