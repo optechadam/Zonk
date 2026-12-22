@@ -133,7 +133,7 @@ when started
 
 This prints 1, 2, 3, 4 and 5. "repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
 
-A number variable starts at 0 each time you press ZONK!. Every variable holds one type of thing: a number, a string of letters, or true or false. [Remember things](#remember-things) tells you more.
+A number variable starts at 0 each time you press ZONK!. Every variable holds one type of thing: a number, a string of letters, or true or false. [Types](#types) tells you more.
 
 ### Leave a loop early
 
@@ -568,27 +568,23 @@ when button [D16] pressed
 
 The block shows what your code spells. This one says SOS. Tap the code to get buttons for dots, dashes and spaces.
 
-## Remember things
+## Types
 
-You met a number variable in [Loops and choices](#loops-and-choices). A **variable** is a name for something you want Zonk to remember, such as a score. Every variable holds one type of thing, and this lesson is about those types.
+You've already met three kinds of value without their names. "read analog" in [Analog pins](#analog-pins) gives a **number**. "read digital" in [Digital pins](#digital-pins) gives true or false. And `"hello Zonk"` in [Hello Zonk](#hello-zonk) is text. The kind of value is called its **type**. Real programming languages have types too, with the same names.
 
 ### Shapes and types
 
-Look at the ends of a block that gives a value. Its shape tells you what kind of value it gives, and it only fits a space with the same shape.
+Look at the ends of a block that gives a value. Its shape tells you its type, and it only fits a space with the same shape.
 
 | Shape | Type | What it holds | Examples |
 |---|---|---|---|
-| Round ends | **number** | Any number, whole or with decimals | `7`, `-2.5`, distance, timer |
-| Square ends | **string** | Text: letters, digits, spaces and symbols in a row | `"hello"`, `"D5"`, `"42"` |
-| Pointed ends | **boolean** | `true` or `false` | button pressed?, distance < 20 |
-
-The kind of value is called its **type**. Real programming languages have types too, with the same names.
-
-If you drop a block near a space that doesn't fit, Zonk tells you why, such as "That space needs a number, and this block gives a string."
+| Round ends | **number** | Any number, whole or with decimals | `7`, `-2.5`, read analog, distance, timer |
+| Square ends | **string** | Text: letters, digits, spaces and symbols in a row | `"hello Zonk"`, `"D5"`, `"42"` |
+| Pointed ends | **boolean** | `true` or `false` | read digital, button pressed?, distance < 20 |
 
 ### Make a variable
 
-Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. A variable keeps its type for good. If you need another type, make another variable.
+A **variable** is a name for something you want Zonk to remember, such as a score. You met a number variable in [Loops and choices](#loops-and-choices). Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. A variable keeps its type for good. If you need another type, make another variable.
 
 Each time your project starts, number variables go back to 0, strings go back to empty, and booleans go back to false. If you want to start from something else, use a "set" block under "when started".
 
@@ -596,7 +592,7 @@ Only number variables have a "change by" block. For the others, use "set".
 
 ### Turn one type into another
 
-Zonk never changes a value's type by itself. You use a block for it, so you can see it happen.
+Some languages change a value's type by themselves, and each guesses differently: `"3" + 4` gives `"34"` in one and 7 in another. Zonk never guesses. A space that needs a number takes only a number, and if you drop a block there that doesn't fit, Zonk tells you why, such as "That space needs a number, and this block gives a string." When you want another type, you use a block for it, so you can see it happen.
 
 | Block | Gives | Example |
 |---|---|---|
@@ -606,23 +602,26 @@ Zonk never changes a value's type by itself. You use a block for it, so you can 
 | is [string] a number? | boolean | `is "4x" a number?` gives false |
 | [boolean] as a string | string | `true as a string` gives `"true"` |
 
-**Try this:** make the doorbell count. Make a number variable called `presses`, and print a string that says how many:
+`+` with two strings joins them. So to print a reading with words in front, turn the number into a string first. With the light sensor still on `A0`:
 
 ```text
-when button [D16] pressed
-  change [presses] by [1]
-  print ["Pressed " + ((presses as a string) + " times")]
+when started
+  forever
+    print ["Light is " + (light level [A0] as a string)]
+    wait [1] seconds
 ```
 
-One + block joins two strings, so put one inside the other to join three.
+A distance has decimals. "format" rounds it as it turns it into a string, so `format 12.3456 with 2 decimal places` gives `"12.35"`.
 
-`+` with two strings joins them, and `×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Operators drawer, under **Strings**. "contains" and "is it a number?" give true or false, so they're in the Logic drawer.
+`×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Operators drawer, under **Strings**. "contains" and "is it a number?" give true or false, so they're in the Logic drawer.
+
+You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
+
+### Compare strings
 
 The compare block in the Logic drawer has < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) and > (more than). Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
 
 Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
-
-You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
 
 ### Print and log
 
@@ -638,6 +637,16 @@ Print what someone using your project should see, such as a score. Log what you'
 The console is a bar under your blocks. It opens the first time your project prints, and stays open while you work. Press its title, **Console**, to open or close it, and drag its top edge to make it bigger or smaller.
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
+
+**Try this:** make the doorbell count. Make a number variable called `presses`, and print a string that says how many:
+
+```text
+when button [D16] pressed
+  change [presses] by [1]
+  print ["Pressed " + ((presses as a string) + " times")]
+```
+
+One + block joins two strings, so put one inside the other to join three.
 
 ## Make your own blocks with functions
 
