@@ -130,7 +130,7 @@ impl App {
         let modules = setup.runner.modules();
         let mut problems = setup.problems;
         problems.extend(setup.runner.board_problem().cloned());
-        problems.extend(modules.problems.iter().cloned());
+        problems.extend(modules.problems.iter().cloned().map(ZonkError::from));
         problems.extend(setup.store.problems());
         let blocks = editor_blocks(modules, &setup.sockets);
         Ok(Self {

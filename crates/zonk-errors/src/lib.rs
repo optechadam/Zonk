@@ -158,14 +158,6 @@ pub enum ZonkError {
         /// What the system reported.
         detail: String,
     },
-    /// A module file has a mistake in it.
-    #[error("bad_module file={file:?} detail={detail:?}")]
-    BadModule {
-        /// The file's name.
-        file: String,
-        /// What to fix.
-        detail: String,
-    },
     /// A saved project is damaged.
     #[error("project_unreadable detail={detail:?}")]
     ProjectUnreadable {
@@ -381,7 +373,6 @@ impl ZonkError {
             Self::NoBacklight { .. } => "no_backlight",
             Self::BusUnavailable { .. } => "bus_unavailable",
             Self::PwmOff { .. } => "pwm_off",
-            Self::BadModule { .. } => "bad_module",
             Self::ProjectUnreadable { .. } => "project_unreadable",
             Self::ProjectTooBig { .. } => "project_too_big",
             Self::StackTooLong { .. } => "stack_too_long",
@@ -434,7 +425,6 @@ impl ZonkError {
             | Self::ScreenMissing { .. }
             | Self::BusUnavailable { .. }
             | Self::PwmOff { .. }
-            | Self::BadModule { .. }
             | Self::Internal { .. } => Kind::PiFailed,
             // What a page sends can cause these: the blocks, a name or the request needs
             // changing. Listed one by one, so a new error must be given a kind.
@@ -528,9 +518,6 @@ impl ZonkError {
             Self::BusUnavailable { .. } => {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
-            }
-            Self::BadModule { file, .. } => {
-                format!("I can't read the module file {file}. Ask your teacher to check it.")
             }
             Self::ProjectUnreadable { .. } => {
                 "I can't read this project. Try going back to an earlier copy.".into()
@@ -671,10 +658,6 @@ mod tests {
             },
             Internal { detail: detail() },
             ProjectUnreadable { detail: detail() },
-            BadModule {
-                file: "lamp.toml".into(),
-                detail: detail(),
-            },
             ProjectTooBig { detail: detail() },
             StackTooLong { most: 500 },
             ServoAngleUnknown,
@@ -868,13 +851,6 @@ mod tests {
             (
                 ZonkError::GpioUnavailable {
                     detail: "gone".into(),
-                },
-                Kind::PiFailed,
-            ),
-            (
-                ZonkError::BadModule {
-                    file: "lamp.toml".into(),
-                    detail: "odd".into(),
                 },
                 Kind::PiFailed,
             ),

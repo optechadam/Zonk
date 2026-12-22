@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use zonk_board::{Pull, Sockets, Wire};
 use zonk_engine::{Action, Catalog, Drawer, ModuleBlock, Slot};
-use zonk_errors::ZonkError;
+
+use crate::error::{BlockFault, Fault, ModuleError};
 
 const BUILT_IN: [(&str, &str); 17] = [
     (
@@ -59,7 +60,7 @@ const BUILT_IN: [(&str, &str); 17] = [
         include_str!("../../../modules/analog_reader.toml"),
     ),
 ];
-const SCHEMA: u32 = 1;
+pub(crate) const SCHEMA: u32 = 1;
 /// The parts Zonk has an icon for, in `brand/icons/parts/`. A module names one with `icon =`, so a
 /// new part can look like the one it is most like without a new program.
 pub const PART_ICONS: [&str; 17] = [
@@ -82,15 +83,15 @@ pub const PART_ICONS: [&str; 17] = [
     "analog",
 ];
 /// What every socket on the board supplies.
-const BOARD_VOLTAGE: &str = "3.3V";
+pub(crate) const BOARD_VOLTAGE: &str = "3.3V";
 
 /// The modules that can be used.
 #[derive(Debug, Clone, Default)]
 pub struct Modules {
     /// The ones that were read, in order.
     pub modules: Vec<Module>,
-    /// A `BadModule` for each file that was skipped.
-    pub problems: Vec<ZonkError>,
+    /// Each file that was skipped, and why.
+    pub problems: Vec<ModuleError>,
 }
 
 /// One thing to plug in.
@@ -213,7 +214,7 @@ impl SocketKind {
         }
     }
 
-    const fn word(self) -> &'static str {
+    pub(crate) const fn word(self) -> &'static str {
         match self {
             Self::Digital => "digital",
             Self::Analog => "analog",
@@ -287,16 +288,16 @@ impl Modules {
         for (file, text) in BUILT_IN.into_iter().chain(extra) {
             let module = read_module(text, sockets).and_then(|module| {
                 if found.modules.iter().any(|other| other.id == module.id) {
-                    Err(format!("another module already has the id {}", module.id))
+                    Err(Fault::IdTaken { id: module.id })
                 } else {
                     Ok(module)
                 }
             });
             match module {
                 Ok(module) => found.modules.push(module),
-                Err(detail) => found.problems.push(ZonkError::BadModule {
+                Err(fault) => found.problems.push(ModuleError {
                     file: file.to_owned(),
-                    detail,
+                    fault,
                 }),
             }
         }
@@ -330,38 +331,40 @@ impl Modules {
 }
 
 /// Reads one file. The error says what to fix, for whoever wrote the file.
-fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
-    let file: ModuleFile = toml::from_str(text).map_err(|error| error.to_string())?;
+fn read_module(text: &str, sockets: &Sockets) -> Result<Module, Fault> {
+    let file: ModuleFile =
+        toml::from_str(text).map_err(|error| Fault::NotToml(error.to_string()))?;
     if file.schema != SCHEMA {
-        return Err(format!("schema must be {SCHEMA}, not {}", file.schema));
+        return Err(Fault::WrongSchema { found: file.schema });
     }
     check_id(&file.id)?;
     if file.name.trim().is_empty() {
-        return Err("name is empty".into());
+        return Err(Fault::EmptyName);
     }
     if let Some(icon) = &file.icon
         && !PART_ICONS.contains(&icon.as_str())
     {
-        return Err(format!("icon must be one of {}", PART_ICONS.join(", ")));
+        return Err(Fault::UnknownIcon { icon: icon.clone() });
     }
     if !file.works_at.iter().any(|voltage| voltage == BOARD_VOLTAGE) {
-        return Err(format!(
-            "works_at must include \"{BOARD_VOLTAGE}\", which is what the sockets supply"
-        ));
+        return Err(Fault::WrongVoltage);
     }
     let kind = file.sockets;
     let Some(default_socket) = kind.names(sockets).first().cloned() else {
-        return Err(format!("this board has no {} sockets", kind.word()));
+        return Err(Fault::NoSockets { kind });
     };
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
-        let signal = read_signal(&signal).map_err(|error| format!("signal {name}: {error}"))?;
+        let signal = read_signal(&signal).map_err(|pin| Fault::BadPin {
+            signal: name.clone(),
+            pin,
+        })?;
         if signal.socket_kind() != kind {
-            return Err(format!(
-                "signal {name} needs sockets = \"{}\"",
-                signal.socket_kind().word()
-            ));
+            return Err(Fault::SignalNeedsSockets {
+                signal: name,
+                needs: signal.socket_kind(),
+            });
         }
         signals.insert(name, signal);
     }
@@ -369,15 +372,17 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
     wires.sort_unstable();
     wires.dedup();
     if wires.len() < signals.len() {
-        return Err("two signals use the same pin".into());
+        return Err(Fault::PinShared);
     }
     let mut blocks: Vec<BlockText> = Vec::new();
     for block in file.blocks {
         check_id(&block.id)?;
-        let block = read_block(&file.id, &block, &signals)
-            .map_err(|error| format!("block {}: {error}", block.id))?;
+        let block = read_block(&file.id, &block, &signals).map_err(|fault| Fault::Block {
+            block: block.id.clone(),
+            fault,
+        })?;
         if blocks.iter().any(|other| other.kind == block.kind) {
-            return Err(format!("two blocks are called {}", block.kind));
+            return Err(Fault::BlockTwice { kind: block.kind });
         }
         blocks.push(block);
     }
@@ -393,22 +398,21 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, String> {
     })
 }
 
-fn check_id(id: &str) -> Result<(), String> {
+fn check_id(id: &str) -> Result<(), Fault> {
     let allowed = |letter: char| matches!(letter, 'a'..='z' | '0'..='9' | '_');
     if !id.is_empty() && id.chars().all(allowed) {
         Ok(())
     } else {
-        Err(format!(
-            "\"{id}\" must use only small letters, digits and _"
-        ))
+        Err(Fault::BadId { id: id.to_owned() })
     }
 }
 
-fn read_signal(signal: &SignalFile) -> Result<Signal, String> {
+/// The signal, or else the pin it names that isn't 1 or 2.
+fn read_signal(signal: &SignalFile) -> Result<Signal, u8> {
     let wire = |pin: u8| match pin {
         1 => Ok(Wire::First),
         2 => Ok(Wire::Second),
-        _ => Err(format!("pin must be 1 or 2, not {pin}")),
+        _ => Err(pin),
     };
     Ok(match signal {
         SignalFile::DigitalOut { pin } => Signal::Output(wire(*pin)?),
@@ -507,24 +511,21 @@ fn read_block(
     module: &str,
     block: &BlockFile,
     signals: &BTreeMap<String, Signal>,
-) -> Result<BlockText, String> {
+) -> Result<BlockText, BlockFault> {
     let uses = &block.uses;
     let (signal, action) = uses
         .split_once('.')
-        .ok_or_else(|| format!("use must look like \"signal.action\", not \"{uses}\""))?;
-    let found = signals
-        .get(signal)
-        .ok_or_else(|| format!("there is no signal called {signal}"))?;
-    let (action, slots) = found
-        .action(action)
-        .ok_or_else(|| format!("{signal} can't do \"{action}\""))?;
+        .ok_or_else(|| BlockFault::BadUse { uses: uses.clone() })?;
+    let found = signals.get(signal).ok_or_else(|| BlockFault::NoSignal {
+        signal: signal.to_owned(),
+    })?;
+    let (action, slots) = found.action(action).ok_or_else(|| BlockFault::CantDo {
+        signal: signal.to_owned(),
+        action: action.to_owned(),
+    })?;
     let drawer = Drawer::from_id(&block.category).filter(|drawer| drawer.holds_modules());
-    let drawer = drawer.ok_or_else(|| {
-        let drawers = Drawer::ALL
-            .into_iter()
-            .filter(|drawer| drawer.holds_modules());
-        let ids: Vec<&str> = drawers.map(Drawer::id).collect();
-        format!("category must be one of {}", ids.join(", "))
+    let drawer = drawer.ok_or_else(|| BlockFault::UnknownCategory {
+        category: block.category.clone(),
     })?;
     Ok(BlockText {
         kind: format!("mod:{module}:{}", block.id),
@@ -536,7 +537,7 @@ fn read_block(
 }
 
 /// The words and slots in a block's text. Each slot it needs must be there once, and no other.
-fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Part>, String> {
+fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Part>, BlockFault> {
     let mut missing = needs.to_vec();
     let mut parts = Vec::new();
     let words = |parts: &mut Vec<Part>, words: &str| {
@@ -547,26 +548,27 @@ fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Part>, String> {
     let mut pieces = text.split('{');
     let before = pieces.next().unwrap_or_default();
     if before.contains('}') {
-        return Err("the text has a } without a {".into());
+        return Err(BlockFault::CloseFirst);
     }
     words(&mut parts, before);
     let mut slots = Vec::new();
     for piece in pieces {
         match piece.split_once('}') {
             Some((name, after)) if !after.contains('}') => slots.push((name, after)),
-            _ => return Err("each { in the text needs one }".into()),
+            _ => return Err(BlockFault::Unclosed),
         }
     }
     for (name, after) in slots {
         let place = Slot::from_name(name)
             .and_then(|slot| missing.iter().position(|&wanted| wanted == slot));
-        let place =
-            place.ok_or_else(|| format!("the slot {{{name}}} isn't needed, or is there twice"))?;
+        let place = place.ok_or_else(|| BlockFault::ExtraSlot {
+            name: name.to_owned(),
+        })?;
         parts.push(Part::Slot(missing.remove(place)));
         words(&mut parts, after);
     }
-    if let Some(slot) = missing.first() {
-        return Err(format!("the text needs the slot {{{}}}", slot.name()));
+    if let Some(&slot) = missing.first() {
+        return Err(BlockFault::MissingSlot { slot });
     }
     Ok(parts)
 }
@@ -599,17 +601,15 @@ mod tests {
             Ok(vec![Part::Slot(Slot::Socket)])
         );
         let refused = |text: &str| parts_of(text, &socket).unwrap_err();
+        let extra = |name: &str| BlockFault::ExtraSlot { name: name.into() };
+        assert_eq!(refused("on {sockets}"), extra("sockets"));
+        assert_eq!(refused("{socket} {socket}"), extra("socket"));
         assert_eq!(
-            refused("on {sockets}"),
-            "the slot {sockets} isn't needed, or is there twice"
+            refused("nothing"),
+            BlockFault::MissingSlot { slot: Slot::Socket }
         );
-        assert_eq!(
-            refused("{socket} {socket}"),
-            "the slot {socket} isn't needed, or is there twice"
-        );
-        assert_eq!(refused("nothing"), "the text needs the slot {socket}");
-        assert_eq!(refused("a } b {socket}"), "the text has a } without a {");
-        assert_eq!(refused("{socket"), "each { in the text needs one }");
+        assert_eq!(refused("a } b {socket}"), BlockFault::CloseFirst);
+        assert_eq!(refused("{socket"), BlockFault::Unclosed);
     }
 
     const GOOD: &str = r#"
@@ -642,6 +642,21 @@ use = "bulb.set"
 
     fn read(text: &str) -> Modules {
         Modules::read(&[("lamp.toml".into(), text.into())], &sockets())
+    }
+
+    /// What is wrong with lamp.toml, the only file that was skipped.
+    fn fault(found: &Modules) -> Fault {
+        match found.problems.as_slice() {
+            [ModuleError { file, fault }] if file == "lamp.toml" => fault.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn in_block(block: &str, fault: BlockFault) -> Fault {
+        Fault::Block {
+            block: block.into(),
+            fault,
+        }
     }
 
     #[test]
@@ -771,13 +786,13 @@ use = "bulb.set"
             ..sockets()
         };
         let found = Modules::read(&[("lamp.toml".into(), GOOD.into())], &no_digital);
-        assert!(
-            found.problems.iter().any(|problem| matches!(problem,
-                ZonkError::BadModule { file, detail }
-                    if file == "lamp.toml" && detail.contains("no digital sockets"))),
-            "{:?}",
-            found.problems
-        );
+        let lamp = ModuleError {
+            file: "lamp.toml".into(),
+            fault: Fault::NoSockets {
+                kind: SocketKind::Digital,
+            },
+        };
+        assert!(found.problems.contains(&lamp), "{:?}", found.problems);
         assert!(found.modules.iter().all(|module| module.id != "lamp"));
     }
 
@@ -887,7 +902,7 @@ use = "bulb.set"
         let signals = BTreeMap::from([("air".to_owned(), Signal::Climate(Wire::First))]);
         assert_eq!(
             read_block("weather", &no_scale, &signals).unwrap_err(),
-            "the text needs the slot {scale}"
+            BlockFault::MissingSlot { slot: Slot::Scale }
         );
     }
 
@@ -929,13 +944,11 @@ category = "screen"
 text = "panel {socket} red {red} green {green} blue {blue}"
 use = "text.color"
 "#;
-        let found = read(screen);
-        assert!(
-            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("text can't do \"color\"")),
-            "{:?}",
-            found.problems
-        );
+        let cant = BlockFault::CantDo {
+            signal: "text".into(),
+            action: "color".into(),
+        };
+        assert_eq!(fault(&read(screen)), in_block("color", cant));
         let lit = read(&screen.replace(
             r#"{ type = "text_screen" }"#,
             r#"{ type = "text_screen", backlight = true }"#,
@@ -946,13 +959,11 @@ use = "text.color"
     #[test]
     fn a_signal_must_fit_the_kind_of_socket() {
         let analog = GOOD.replace("sockets = \"digital\"", "sockets = \"analog\"");
-        let found = read(&analog);
-        assert!(
-            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("needs sockets = \"digital\"")),
-            "{:?}",
-            found.problems
-        );
+        let needs = |signal: &str| Fault::SignalNeedsSockets {
+            signal: signal.into(),
+            needs: SocketKind::Digital,
+        };
+        assert_eq!(fault(&read(&analog)), needs("bulb"));
         let level = r#"
 schema = 1
 id = "dial"
@@ -970,13 +981,7 @@ category = "sensors"
 text = "dial {socket}"
 use = "dial.level"
 "#;
-        let found = read(level);
-        assert!(
-            matches!(found.problems.as_slice(), [ZonkError::BadModule { detail, .. }]
-                if detail.contains("signal moved needs sockets = \"digital\"")),
-            "{:?}",
-            found.problems
-        );
+        assert_eq!(fault(&read(level)), needs("moved"));
         let fine = read(&level.replace("moved = { type = \"digital_in\", pin = 2 }\n", ""));
         assert_eq!(fine.problems, []);
         let dial = fine
@@ -1053,64 +1058,116 @@ use = "dial.level"
     }
 
     #[test]
-    fn a_bad_file_is_skipped_and_says_what_to_fix() {
-        for (from, to, hint) in [
-            ("schema = 1", "schema = 2", "schema must be 1"),
+    fn a_bad_file_is_skipped_and_says_what_is_wrong() {
+        let id = |id: &str| Fault::BadId { id: id.into() };
+        let set = |fault| in_block("set", fault);
+        let cant = |signal: &str, action: &str| {
+            set(BlockFault::CantDo {
+                signal: signal.into(),
+                action: action.into(),
+            })
+        };
+        let extra = |name: &str| set(BlockFault::ExtraSlot { name: name.into() });
+        for (from, to, wanted) in [
+            ("schema = 1", "schema = 2", Fault::WrongSchema { found: 2 }),
+            ("\"lamp\"", "\"Lamp 1\"", id("Lamp 1")),
+            ("\"lamp\"", "\"\"", id("")),
+            (
+                "\"lamp\"",
+                "\"buzzer\"",
+                Fault::IdTaken {
+                    id: "buzzer".into(),
+                },
+            ),
+            ("\"Lamp\"", "\" \"", Fault::EmptyName),
+            ("[\"3.3V\"]", "[\"5V\"]", Fault::WrongVoltage),
+            (
+                "works_at",
+                "icon = \"lamp\"\nworks_at",
+                Fault::UnknownIcon {
+                    icon: "lamp".into(),
+                },
+            ),
+            (
+                "works_at",
+                "icon = \"\"\nworks_at",
+                Fault::UnknownIcon {
+                    icon: String::new(),
+                },
+            ),
+            (
+                "pin = 1",
+                "pin = 3",
+                Fault::BadPin {
+                    signal: "bulb".into(),
+                    pin: 3,
+                },
+            ),
+            ("pin = 2", "pin = 1", Fault::PinShared),
+            ("bulb =", "Bulb =", id("Bulb")),
+            ("\"set\"", "\"Set\"", id("Set")),
+            (
+                "\"lights\"",
+                "\"magic\"",
+                set(BlockFault::UnknownCategory {
+                    category: "magic".into(),
+                }),
+            ),
+            (
+                "bulb.set",
+                "bulb",
+                set(BlockFault::BadUse {
+                    uses: "bulb".into(),
+                }),
+            ),
+            (
+                "bulb.set",
+                "horn.set",
+                set(BlockFault::NoSignal {
+                    signal: "horn".into(),
+                }),
+            ),
+            ("bulb.set", "bulb.sing", cant("bulb", "sing")),
+            ("bulb.set", "switch.set", cant("switch", "set")),
+            (
+                " {on_off}",
+                "",
+                set(BlockFault::MissingSlot { slot: Slot::OnOff }),
+            ),
+            ("{on_off}", "{on_off} {note}", extra("note")),
+            ("{on_off}", "{socket}", extra("socket")),
+            ("{on_off}", "{on_off", set(BlockFault::Unclosed)),
+            ("{on_off}", "{on_off}}", set(BlockFault::Unclosed)),
+            ("turn", "tu}rn", set(BlockFault::CloseFirst)),
+        ] {
+            assert!(GOOD.contains(from), "{from}");
+            let found = read(&GOOD.replacen(from, to, 1));
+            assert_eq!(found.modules.len(), BUILT_IN.len(), "{to}");
+            assert_eq!(fault(&found), wanted, "{to}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_doesnt_fit_the_format_says_what_the_reader_found() {
+        for (from, to, said) in [
             ("schema = 1", "", "missing field `schema`"),
-            ("\"lamp\"", "\"Lamp 1\"", "small letters"),
-            ("\"lamp\"", "\"\"", "small letters"),
-            ("\"lamp\"", "\"buzzer\"", "already has the id buzzer"),
-            ("\"Lamp\"", "\" \"", "name is empty"),
             ("\"digital\"", "\"round\"", "unknown variant `round`"),
             (
                 "works_at",
                 "default_socket = \"D16\"\nworks_at",
                 "unknown field `default_socket`",
             ),
-            ("[\"3.3V\"]", "[\"5V\"]", "must include \"3.3V\""),
             ("works_at", "color = 1\nworks_at", "unknown field `color`"),
-            (
-                "works_at",
-                "icon = \"lamp\"\nworks_at",
-                "icon must be one of button, led,",
-            ),
-            ("works_at", "icon = \"\"\nworks_at", "icon must be one of"),
             ("works_at", "icon = 1\nworks_at", "invalid type"),
-            ("pin = 1", "pin = 3", "signal bulb: pin must be 1 or 2"),
-            ("pin = 2", "pin = 1", "two signals use the same pin"),
             ("digital_out", "laser", "unknown variant `laser`"),
-            ("bulb =", "Bulb =", "small letters"),
-            ("\"set\"", "\"Set\"", "small letters"),
-            (
-                "\"lights\"",
-                "\"magic\"",
-                "block set: category must be one of",
-            ),
-            ("bulb.set", "bulb", "must look like"),
-            ("bulb.set", "horn.set", "no signal called horn"),
-            ("bulb.set", "bulb.sing", "bulb can't do \"sing\""),
-            ("bulb.set", "switch.set", "switch can't do \"set\""),
-            (" {on_off}", "", "needs the slot {on_off}"),
-            ("{on_off}", "{on_off} {note}", "{note} isn't needed"),
-            (
-                "{on_off}",
-                "{socket}",
-                "{socket} isn't needed, or is there twice",
-            ),
-            ("{on_off}", "{on_off", "needs one }"),
-            ("{on_off}", "{on_off}}", "needs one }"),
-            ("turn", "tu}rn", "a } without a {"),
         ] {
             assert!(GOOD.contains(from), "{from}");
             let found = read(&GOOD.replacen(from, to, 1));
             assert_eq!(found.modules.len(), BUILT_IN.len(), "{to}");
-            match found.problems.as_slice() {
-                [ZonkError::BadModule { file, detail }] => {
-                    assert_eq!(file, "lamp.toml");
-                    assert!(detail.contains(hint), "{detail}");
-                }
-                other => panic!("{to}: {other:?}"),
-            }
+            let Fault::NotToml(text) = fault(&found) else {
+                panic!("{to}: {:?}", found.problems);
+            };
+            assert!(text.contains(said), "{text}");
         }
     }
 
@@ -1118,16 +1175,18 @@ use = "dial.level"
     fn two_blocks_cannot_share_an_id() {
         let (_, block) = GOOD.split_once("[[blocks]]").unwrap();
         let found = read(&format!("{GOOD}[[blocks]]{block}"));
-        assert!(
-            found.problems[0]
-                .to_string()
-                .contains("two blocks are called mod:lamp:set")
-        );
+        let twice = Fault::BlockTwice {
+            kind: "mod:lamp:set".into(),
+        };
+        assert_eq!(fault(&found), twice);
     }
 
     #[test]
     fn a_typing_mistake_names_the_line() {
         let found = read(&GOOD.replacen("name = ", "name ", 1));
-        assert!(found.problems[0].to_string().contains("line 4"));
+        let Fault::NotToml(said) = fault(&found) else {
+            panic!("{:?}", found.problems);
+        };
+        assert!(said.contains("line 4"), "{said}");
     }
 }
