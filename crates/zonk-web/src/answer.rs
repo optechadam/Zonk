@@ -109,6 +109,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::HardwareError;
     use zonk_store::StoreError;
 
     use super::*;
@@ -147,16 +148,18 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
-                ZonkError::SocketBusy {
+                HardwareError::SocketBusy {
                     socket: "D5".into(),
-                },
+                }
+                .into(),
                 StatusCode::CONFLICT,
             ),
             (
-                ZonkError::PinFailed {
+                HardwareError::PinFailed {
                     socket: "D5".into(),
                     detail: "gone".into(),
-                },
+                }
+                .into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (

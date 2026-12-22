@@ -13,8 +13,8 @@ use std::{
     time::Duration,
 };
 
+use zonk_board::HardwareError;
 use zonk_board::{Air, Climate};
-use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
@@ -79,7 +79,7 @@ impl Dht {
     }
 
     /// Asks for a reading and waits for it, which takes about 30 ms.
-    pub fn ask(&mut self) -> Result<Heard, ZonkError> {
+    pub fn ask(&mut self) -> Result<Heard, HardwareError> {
         self.0.change(Setup::Output)?;
         // Edges left from before would spoil this answer.
         for _ in 0..MOST_EDGES {
@@ -221,7 +221,7 @@ impl Pace {
     };
 }
 
-type Latest = Arc<Mutex<Result<Option<Air>, ZonkError>>>;
+type Latest = Arc<Mutex<Result<Option<Air>, HardwareError>>>;
 
 /// Answers thrown away in a row.
 #[derive(Debug, Default)]
@@ -234,9 +234,9 @@ impl Misses {
     /// it answers again.
     fn after(
         &mut self,
-        asked: Result<Heard, ZonkError>,
+        asked: Result<Heard, HardwareError>,
         socket: &str,
-    ) -> Option<Result<Option<Air>, ZonkError>> {
+    ) -> Option<Result<Option<Air>, HardwareError>> {
         match asked {
             Ok(Heard { air: Ok(air), .. }) => {
                 if self.0 >= MISSES_ALLOWED {
@@ -261,7 +261,7 @@ impl Misses {
                     );
                 }
                 (self.0 >= MISSES_ALLOWED).then(|| {
-                    Err(ZonkError::ClimateNoAnswer {
+                    Err(HardwareError::ClimateNoAnswer {
                         socket: socket.to_owned(),
                         misses: self.0,
                     })
@@ -282,7 +282,7 @@ pub(crate) struct Measuring {
 }
 
 impl Measuring {
-    pub(crate) fn start(dht: Dht, pace: Pace) -> Result<Self, ZonkError> {
+    pub(crate) fn start(dht: Dht, pace: Pace) -> Result<Self, HardwareError> {
         let socket = dht.socket().to_string();
         let latest = Latest::new(Mutex::new(Ok(None)));
         let (stop, stopped) = channel::<()>();
@@ -307,7 +307,7 @@ impl Measuring {
                     }
                 }
             })
-            .map_err(|error| ZonkError::PinFailed {
+            .map_err(|error| HardwareError::PinFailed {
                 socket,
                 detail: error.to_string(),
             })?;
@@ -320,7 +320,7 @@ impl Measuring {
 }
 
 impl Climate for Measuring {
-    fn latest(&mut self) -> Result<Option<Air>, ZonkError> {
+    fn latest(&mut self) -> Result<Option<Air>, HardwareError> {
         lock(&self.latest).clone()
     }
 }
@@ -523,7 +523,7 @@ pub(crate) mod tests {
         assert_eq!(too_damp, Err(Garbled::OutOfRange));
     }
 
-    fn dht(pins: &FakePins) -> Result<Dht, ZonkError> {
+    fn dht(pins: &FakePins) -> Result<Dht, HardwareError> {
         let gpio = Gpio::new(pins.clone());
         Ok(Dht::new(
             gpio.open(&Place::new("D5", Wire::First), Setup::Pulses)?,
@@ -544,7 +544,7 @@ pub(crate) mod tests {
         let silent = sensor.ask().unwrap();
         assert_eq!(silent.edges, 0);
         pins.fail();
-        assert!(matches!(sensor.ask(), Err(ZonkError::PinFailed { .. })));
+        assert!(matches!(sensor.ask(), Err(HardwareError::PinFailed { .. })));
     }
 
     #[test]
@@ -588,7 +588,12 @@ pub(crate) mod tests {
         );
         wait_for(
             || sensor.latest(),
-            |latest| matches!(latest, Err(ZonkError::ClimateNoAnswer { misses: 5.., .. })),
+            |latest| {
+                matches!(
+                    latest,
+                    Err(HardwareError::ClimateNoAnswer { misses: 5.., .. })
+                )
+            },
         );
         pins.give_edges(&answer([50, 0, 20, 0, 70]));
         wait_for(
@@ -598,7 +603,7 @@ pub(crate) mod tests {
         pins.fail();
         wait_for(
             || sensor.latest(),
-            |latest| matches!(latest, Err(ZonkError::PinFailed { .. })),
+            |latest| matches!(latest, Err(HardwareError::PinFailed { .. })),
         );
     }
 
@@ -613,7 +618,7 @@ pub(crate) mod tests {
         assert!(dht(&pins).is_ok());
     }
 
-    fn garbled(why: Garbled) -> Result<Heard, ZonkError> {
+    fn garbled(why: Garbled) -> Result<Heard, HardwareError> {
         Ok(Heard {
             edges: 12,
             missed: 3,
@@ -632,7 +637,7 @@ pub(crate) mod tests {
         assert_eq!(notes, "");
         let (lost, notes) = logged(|| misses.after(garbled(Garbled::TooFewBits(30)), "D24"));
         let no_answer = |misses| {
-            Some(Err(ZonkError::ClimateNoAnswer {
+            Some(Err(HardwareError::ClimateNoAnswer {
                 socket: "D24".into(),
                 misses,
             }))
@@ -674,7 +679,7 @@ pub(crate) mod tests {
     #[test]
     fn a_pin_that_fails_is_passed_on_at_once_without_counting() {
         let mut misses = Misses::default();
-        let failed = ZonkError::PinFailed {
+        let failed = HardwareError::PinFailed {
             socket: "D24".into(),
             detail: "gone".into(),
         };

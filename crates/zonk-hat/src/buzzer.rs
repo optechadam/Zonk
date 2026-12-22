@@ -10,8 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zonk_board::HardwareError;
 use zonk_board::Tone;
-use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::socket::Socket;
@@ -25,15 +25,15 @@ const STOP_LIMIT: Duration = Duration::from_millis(100);
 /// Something that can be switched on and off.
 pub(crate) trait Pin: Send + 'static {
     /// Switches the pin.
-    fn set(&mut self, on: bool) -> Result<(), ZonkError>;
+    fn set(&mut self, on: bool) -> Result<(), HardwareError>;
 }
 
-type Failed = Arc<Mutex<Option<ZonkError>>>;
+type Failed = Arc<Mutex<Option<HardwareError>>>;
 
 enum Command {
     Start(f64),
     Quiet,
-    Stop(Sender<Result<(), ZonkError>>),
+    Stop(Sender<Result<(), HardwareError>>),
 }
 
 /// A passive buzzer. Silent when dropped.
@@ -48,14 +48,14 @@ pub(crate) struct Buzzer {
 
 impl Buzzer {
     /// A silent buzzer.
-    pub(crate) fn new(socket: Socket, pin: impl Pin) -> Result<Self, ZonkError> {
+    pub(crate) fn new(socket: Socket, pin: impl Pin) -> Result<Self, HardwareError> {
         let (commands, inbox) = channel();
         let failed = Failed::default();
         let failures = Arc::clone(&failed);
         let thread = thread::Builder::new()
             .name(format!("buzzer-{socket}"))
             .spawn(move || play(pin, &inbox, &failures))
-            .map_err(|error| ZonkError::PinFailed {
+            .map_err(|error| HardwareError::PinFailed {
                 socket: socket.to_string(),
                 detail: error.to_string(),
             })?;
@@ -67,18 +67,18 @@ impl Buzzer {
         })
     }
 
-    fn send(&self, command: Command) -> Result<(), ZonkError> {
+    fn send(&self, command: Command) -> Result<(), HardwareError> {
         let commands = self.commands.as_ref().ok_or_else(|| self.not_safe())?;
         commands.send(command).map_err(|_gone| self.not_safe())
     }
 
     /// What went wrong with the pin since the last command, if anything did.
-    fn last_failure(&self) -> Result<(), ZonkError> {
+    fn last_failure(&self) -> Result<(), HardwareError> {
         lock(&self.failed).take().map_or(Ok(()), Err)
     }
 
-    fn not_safe(&self) -> ZonkError {
-        ZonkError::OutputNotSafe {
+    fn not_safe(&self) -> HardwareError {
+        HardwareError::OutputNotSafe {
             socket: self.socket.clone(),
         }
     }
@@ -86,18 +86,18 @@ impl Buzzer {
 
 impl Tone for Buzzer {
     /// Moves the tone into the range 20 to 5,000 Hz.
-    fn start(&mut self, hz: f64) -> Result<(), ZonkError> {
+    fn start(&mut self, hz: f64) -> Result<(), HardwareError> {
         self.last_failure()?;
         self.send(Command::Start(hz))
     }
 
-    fn quiet(&mut self) -> Result<(), ZonkError> {
+    fn quiet(&mut self) -> Result<(), HardwareError> {
         // Asks for silence even after a failure, in case the pin works again.
         self.send(Command::Quiet)?;
         self.last_failure()
     }
 
-    fn stop(&mut self) -> Result<(), ZonkError> {
+    fn stop(&mut self) -> Result<(), HardwareError> {
         let (confirm, confirmed) = channel();
         self.send(Command::Stop(confirm))?;
         confirmed
@@ -202,7 +202,7 @@ mod tests {
     struct Recorder(Arc<Mutex<Vec<bool>>>);
 
     impl Pin for Recorder {
-        fn set(&mut self, on: bool) -> Result<(), ZonkError> {
+        fn set(&mut self, on: bool) -> Result<(), HardwareError> {
             self.0.lock().unwrap().push(on);
             Ok(())
         }
@@ -212,9 +212,9 @@ mod tests {
     struct Stuck;
 
     impl Pin for Stuck {
-        fn set(&mut self, _: bool) -> Result<(), ZonkError> {
+        fn set(&mut self, _: bool) -> Result<(), HardwareError> {
             let (socket, detail) = ("D5".into(), "stuck".into());
-            Err(ZonkError::PinFailed { socket, detail })
+            Err(HardwareError::PinFailed { socket, detail })
         }
     }
 
@@ -257,7 +257,7 @@ mod tests {
     fn a_stuck_pin_is_reported_once_by_the_next_command() {
         let mut buzzer = Buzzer::new(Socket::D5, Stuck).unwrap();
         let wait = || thread::sleep(Duration::from_millis(20));
-        let is_stuck = |result| matches!(result, Err(ZonkError::PinFailed { .. }));
+        let is_stuck = |result| matches!(result, Err(HardwareError::PinFailed { .. }));
         buzzer.start(1_000.0).unwrap();
         wait();
         assert!(is_stuck(buzzer.start(500.0)));
@@ -270,7 +270,10 @@ mod tests {
     fn stopping_a_stuck_pin_is_an_error() {
         let mut buzzer = Buzzer::new(Socket::D5, Stuck).unwrap();
         buzzer.start(1_000.0).unwrap();
-        assert!(matches!(buzzer.stop(), Err(ZonkError::PinFailed { .. })));
+        assert!(matches!(
+            buzzer.stop(),
+            Err(HardwareError::PinFailed { .. })
+        ));
     }
 
     #[test]

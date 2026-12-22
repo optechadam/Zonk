@@ -52,7 +52,9 @@ pub fn run(options: Options) -> Result<(), ZonkError> {
         })
     })?;
     // Without its board the editor still opens, so it can say what is wrong.
-    let board = Hat::open().map(|hat| Arc::new(hat) as Arc<dyn Board>);
+    let board = Hat::open()
+        .map(|hat| Arc::new(hat) as Arc<dyn Board>)
+        .map_err(ZonkError::from);
     let sockets = Hat::all_sockets();
     let systemd = Systemd::find();
     serve(
@@ -179,7 +181,7 @@ fn app(
 mod tests {
     use std::{fs, os::unix::net::UnixDatagram, thread, time::Duration};
 
-    use zonk_board::MemoryBoard;
+    use zonk_board::{HardwareError, MemoryBoard};
     use zonk_store::StoreError;
 
     use super::*;
@@ -319,9 +321,9 @@ mod tests {
             ..Machine::default()
         };
         let (_stop, stopped) = oneshot::channel();
-        let missing = ZonkError::GpioUnavailable {
+        let missing = ZonkError::from(HardwareError::GpioUnavailable {
             detail: "none".into(),
-        };
+        });
         let systemd = Systemd::default();
         let served = serve(
             &machine,

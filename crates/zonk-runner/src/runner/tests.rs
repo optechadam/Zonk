@@ -3,8 +3,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::{Board, MemoryBoard, Sockets};
+use zonk_board::{Board, HardwareError, MemoryBoard, Sockets};
 use zonk_engine::fixtures::started;
+use zonk_errors::Problem;
 
 use super::*;
 use crate::live::{CallNow, DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
@@ -309,7 +310,7 @@ fn pages_see_busy_blocks_readings_and_problems() {
             value: Some(Measured::Centimeters(42.0)),
         }]
     );
-    let lost = ZonkError::SensorNoEcho {
+    let lost = HardwareError::SensorNoEcho {
         socket: "D22".into(),
         misses: 3,
     };
@@ -372,9 +373,9 @@ fn only_so_many_projects_run_at_once() {
 #[test]
 fn without_a_board_starting_says_why() {
     let (sender, _events) = channel();
-    let missing = ZonkError::GpioUnavailable {
+    let missing = ZonkError::from(HardwareError::GpioUnavailable {
         detail: "no pins".into(),
-    };
+    });
     let sockets = Sockets {
         digital: vec!["D5".into(), "D16".into(), "D22".into()],
         analog: Vec::new(),

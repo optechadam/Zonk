@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
+use zonk_board::HardwareError;
 use zonk_errors::ZonkError;
 
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
@@ -158,7 +159,7 @@ impl Devices for Pretend {
         let socket = self.socket(device).to_owned();
         if self.broken {
             let detail = "broken".into();
-            return Err(ZonkError::PinFailed { socket, detail });
+            return Err(HardwareError::PinFailed { socket, detail }.into());
         }
         let what = match act {
             Act::Light(true) => "on".into(),

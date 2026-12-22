@@ -15,8 +15,10 @@ workspace = true
 memory = ["dep:zonk-util"]
 
 [dependencies]
+thiserror.workspace = true
 zonk-errors.workspace = true
 zonk-util = { workspace = true, optional = true }
 
 [dev-dependencies]
+zonk-errors = { workspace = true, features = ["test-fixtures"] }
 zonk-util.workspace = true

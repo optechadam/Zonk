@@ -7,8 +7,8 @@ use std::{
     time::Duration,
 };
 
+use zonk_board::HardwareError;
 use zonk_board::{Analog, Place, Wire};
-use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
@@ -29,7 +29,7 @@ pub(crate) struct Channel {
 impl Sensor for Channel {
     type Value = f64;
 
-    fn read(&mut self) -> Result<Option<f64>, ZonkError> {
+    fn read(&mut self) -> Result<Option<f64>, HardwareError> {
         lock(&self.bus).channel_level(self.channel).map(Some)
     }
 
@@ -57,7 +57,7 @@ impl Levels {
 
     /// Starts reading the sensor in a place. `UnknownSocket` if it isn't an analog socket, and
     /// `SocketBusy` if something else is reading it.
-    pub(crate) fn add(&self, place: &Place) -> Result<Reading, ZonkError> {
+    pub(crate) fn add(&self, place: &Place) -> Result<Reading, HardwareError> {
         let socket: AnalogSocket = place.socket.parse()?;
         let channel = match place.wire {
             Wire::First => socket.channel(),
@@ -65,7 +65,7 @@ impl Levels {
         };
         if !lock(&self.taken).insert(place.clone()) {
             let socket = place.socket.clone();
-            return Err(ZonkError::SocketBusy { socket });
+            return Err(HardwareError::SocketBusy { socket });
         }
         let sensor = Channel {
             bus: Arc::clone(&self.bus),
@@ -74,7 +74,7 @@ impl Levels {
         };
         let polling = self.background.add(sensor).map_err(|error| {
             lock(&self.taken).remove(place);
-            ZonkError::BusUnavailable {
+            HardwareError::BusUnavailable {
                 detail: error.to_string(),
             }
         })?;
@@ -96,7 +96,7 @@ pub(crate) struct Reading {
 }
 
 impl Analog for Reading {
-    fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.polling.as_ref().map_or(Ok(None), Polling::latest)
     }
 }
@@ -137,7 +137,7 @@ mod tests {
         let busy = levels.add(&Place::new("A2", Wire::First)).err();
         assert_eq!(
             busy,
-            Some(ZonkError::SocketBusy {
+            Some(HardwareError::SocketBusy {
                 socket: "A2".into()
             })
         );
@@ -150,7 +150,10 @@ mod tests {
     fn a_digital_socket_is_not_analog() {
         let levels = Levels::new(Arc::new(Mutex::new(FakeBus::default().bus())));
         let wrong = levels.add(&Place::new("D5", Wire::First)).err();
-        assert_eq!(wrong, Some(ZonkError::UnknownSocket { name: "D5".into() }));
+        assert_eq!(
+            wrong,
+            Some(HardwareError::UnknownSocket { name: "D5".into() })
+        );
     }
 
     #[test]
@@ -161,7 +164,7 @@ mod tests {
         let mut sensor = levels.add(&Place::new("A6", Wire::First)).unwrap();
         wait_for(|| sensor.latest(), |latest| *latest == Ok(Some(100.0)));
         fake.silence(true);
-        let gone = ZonkError::BusUnavailable {
+        let gone = HardwareError::BusUnavailable {
             detail: "the analog chip doesn't answer".into(),
         };
         wait_for(|| sensor.latest(), |latest| *latest == Err(gone.clone()));

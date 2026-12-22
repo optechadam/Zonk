@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use zonk_board::HardwareError;
 use zonk_board::{Place, SCREEN_LINES, Screen, screen_row};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
@@ -67,7 +68,7 @@ enum Command {
     /// Something changed.
     Look,
     /// Write it now, then say how it went.
-    Settle(Sender<Result<(), ZonkError>>),
+    Settle(Sender<Result<(), HardwareError>>),
 }
 
 /// Hands out the screen. Both kinds use the text chip's address, so there is one at a time.
@@ -86,15 +87,15 @@ impl Lcds {
     }
 
     /// Starts using the screen. `backlight` is for the RGB one.
-    pub(crate) fn add(&self, place: &Place, backlight: bool) -> Result<Lcd, ZonkError> {
+    pub(crate) fn add(&self, place: &Place, backlight: bool) -> Result<Lcd, HardwareError> {
         if place.socket != SOCKET {
             let name = place.socket.clone();
-            return Err(ZonkError::UnknownSocket { name });
+            return Err(HardwareError::UnknownSocket { name });
         }
         let mut taken = lock(&self.taken);
         if *taken {
             let socket = place.socket.clone();
-            return Err(ZonkError::SocketBusy { socket });
+            return Err(HardwareError::SocketBusy { socket });
         }
         let wanted = Arc::new(Mutex::new(Wanted::blank()));
         let problem = Arc::new(Mutex::new(None));
@@ -109,7 +110,7 @@ impl Lcds {
         let writer = thread::Builder::new()
             .name("screen".into())
             .spawn(move || writer.run(&inbox))
-            .map_err(|error| ZonkError::BusUnavailable {
+            .map_err(|error| HardwareError::BusUnavailable {
                 detail: error.to_string(),
             })?;
         *taken = true;
@@ -128,7 +129,7 @@ impl Lcds {
 #[derive(Debug)]
 pub(crate) struct Lcd {
     wanted: Arc<Mutex<Wanted>>,
-    problem: Arc<Mutex<Option<ZonkError>>>,
+    problem: Arc<Mutex<Option<HardwareError>>>,
     commands: Sender<Command>,
     backlight: bool,
     taken: Arc<Mutex<bool>>,
@@ -137,7 +138,7 @@ pub(crate) struct Lcd {
 
 impl Lcd {
     /// Changes what it should show, after giving any problem the thread found.
-    fn change(&self, how: impl FnOnce(&mut Wanted)) -> Result<(), ZonkError> {
+    fn change(&self, how: impl FnOnce(&mut Wanted)) -> Result<(), HardwareError> {
         if let Some(problem) = lock(&self.problem).take() {
             return Err(problem);
         }
@@ -151,18 +152,19 @@ impl Lcd {
 impl Screen for Lcd {
     fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError> {
         let place = screen_row(line)?;
-        self.change(|wanted| {
+        let shown = self.change(|wanted| {
             if let Some(row) = wanted.lines.get_mut(place) {
                 *row = characters(text);
             }
             wanted.lit = true;
-        })
+        });
+        Ok(shown?)
     }
 
-    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError> {
+    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError> {
         if !self.backlight {
             let socket = SOCKET.to_owned();
-            return Err(ZonkError::NoBacklight { socket });
+            return Err(HardwareError::NoBacklight { socket });
         }
         self.change(|wanted| {
             wanted.color = (red, green, blue);
@@ -171,7 +173,7 @@ impl Screen for Lcd {
         })
     }
 
-    fn clear(&mut self) -> Result<(), ZonkError> {
+    fn clear(&mut self) -> Result<(), HardwareError> {
         *lock(&self.wanted) = Wanted::blank();
         self.settle()
     }
@@ -179,9 +181,9 @@ impl Screen for Lcd {
 
 impl Lcd {
     /// Waits until the screen shows what it should.
-    fn settle(&self) -> Result<(), ZonkError> {
+    fn settle(&self) -> Result<(), HardwareError> {
         let (confirm, confirmed) = channel();
-        let missing = || ZonkError::ScreenMissing {
+        let missing = || HardwareError::ScreenMissing {
             socket: SOCKET.to_owned(),
         };
         self.commands
@@ -242,7 +244,7 @@ struct Written {
 struct Writer {
     bus: Arc<Mutex<Bus>>,
     wanted: Arc<Mutex<Wanted>>,
-    problem: Arc<Mutex<Option<ZonkError>>>,
+    problem: Arc<Mutex<Option<HardwareError>>>,
     backlight: bool,
     /// `None` until the screen has been set up.
     written: Option<Written>,
@@ -285,7 +287,7 @@ impl Writer {
     }
 
     /// Writes whatever differs from what it should show.
-    fn catch_up(&mut self) -> Result<(), ZonkError> {
+    fn catch_up(&mut self) -> Result<(), HardwareError> {
         let wanted = lock(&self.wanted).clone();
         let mut talk = Talk(&self.bus);
         let written = match self.written.as_mut() {
@@ -307,7 +309,7 @@ impl Writer {
             // A screen without the light chip still shows text, until a block wants a color.
             if wanted.chosen {
                 let socket = SOCKET.to_owned();
-                return Err(ZonkError::NoBacklight { socket });
+                return Err(HardwareError::NoBacklight { socket });
             }
         } else if self.backlight && written.light != Some(light) {
             let (red, green, blue) = light;
@@ -335,22 +337,24 @@ impl Writer {
 struct Talk<'a>(&'a Mutex<Bus>);
 
 impl Talk<'_> {
-    fn send(&mut self, address: u16, bytes: &[u8]) -> Result<(), ZonkError> {
+    fn send(&mut self, address: u16, bytes: &[u8]) -> Result<(), HardwareError> {
         let answer = lock(self.0).write(address, bytes)?;
         match answer {
             Answer::Value(_) => Ok(()),
-            Answer::Nobody | Answer::TimedOut | Answer::Fault(_) => Err(ZonkError::ScreenMissing {
-                socket: SOCKET.to_owned(),
-            }),
+            Answer::Nobody | Answer::TimedOut | Answer::Fault(_) => {
+                Err(HardwareError::ScreenMissing {
+                    socket: SOCKET.to_owned(),
+                })
+            }
         }
     }
 
-    fn command(&mut self, command: u8) -> Result<(), ZonkError> {
+    fn command(&mut self, command: u8) -> Result<(), HardwareError> {
         self.send(TEXT, &[0x80, command])
     }
 
     /// Whether a chip is at this address, by giving it its first setting.
-    fn answers(&mut self, address: u16, bytes: &[u8]) -> Result<bool, ZonkError> {
+    fn answers(&mut self, address: u16, bytes: &[u8]) -> Result<bool, HardwareError> {
         let answer = lock(self.0).write(address, bytes)?;
         Ok(matches!(answer, Answer::Value(_)))
     }
@@ -358,7 +362,7 @@ impl Talk<'_> {
 
 /// Sets up the text chip, and finds the light chip if there should be one. The steps and waits
 /// are the ones in Seeed's own library.
-fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, ZonkError> {
+fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, HardwareError> {
     // Two lines of letters 5 dots wide and 8 high, sent a few times so the chip catches it.
     for wait in [4_500, 150, 0, 0] {
         talk.command(0x28)?;
@@ -532,17 +536,17 @@ mod tests {
         let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
         assert_eq!(
             screen.color(1, 2, 3),
-            Err(ZonkError::NoBacklight {
+            Err(HardwareError::NoBacklight {
                 socket: "I2C".into()
             })
         );
         assert!(matches!(
             lcds.add(&Place::new("I2C", Wire::First), true),
-            Err(ZonkError::SocketBusy { .. })
+            Err(HardwareError::SocketBusy { .. })
         ));
         assert!(matches!(
             lcds.add(&Place::new("D5", Wire::First), false),
-            Err(ZonkError::UnknownSocket { .. })
+            Err(HardwareError::UnknownSocket { .. })
         ));
         drop(screen);
         assert!(lcds.add(&Place::new("I2C", Wire::First), true).is_ok());
@@ -562,7 +566,7 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         assert!(matches!(
             lcds.add(&Place::new("I2C", Wire::First), false),
-            Err(ZonkError::SocketBusy { .. })
+            Err(HardwareError::SocketBusy { .. })
         ));
         drop(busy);
         dropping.join().unwrap();
@@ -639,13 +643,13 @@ mod tests {
         let mut screen = screens(&fake)
             .add(&Place::new("I2C", Wire::First), true)
             .unwrap();
-        let missing = ZonkError::ScreenMissing {
+        let missing = HardwareError::ScreenMissing {
             socket: "I2C".into(),
         };
         assert_eq!(screen.clear(), Err(missing.clone()));
         let until = Instant::now() + Duration::from_secs(2);
         // The thread keeps the problem for the next block.
-        while screen.show(1, "x") != Err(missing.clone()) {
+        while screen.show(1, "x") != Err(missing.clone().into()) {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(5));
         }
@@ -659,11 +663,11 @@ mod tests {
             "text works without the light"
         );
         screen.color(1, 2, 3).unwrap();
-        let no_light = ZonkError::NoBacklight {
+        let no_light = HardwareError::NoBacklight {
             socket: "I2C".into(),
         };
         let until = Instant::now() + Duration::from_secs(2);
-        while screen.show(1, "x") != Err(no_light.clone()) {
+        while screen.show(1, "x") != Err(no_light.clone().into()) {
             assert!(Instant::now() < until, "a color needs the light chip");
             thread::sleep(Duration::from_millis(5));
         }

@@ -12,21 +12,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_errors::ZonkError;
+use zonk_board::HardwareError;
 use zonk_util::sync::lock;
 
 /// How long dropping a sensor waits for the thread to let go of it.
 const REMOVE_LIMIT: Duration = Duration::from_millis(500);
 
 /// The newest reading: `None` until the first one.
-type Latest<T> = Arc<Mutex<Result<Option<T>, ZonkError>>>;
+type Latest<T> = Arc<Mutex<Result<Option<T>, HardwareError>>>;
 
 /// A sensor the thread reads.
 pub(crate) trait Sensor: Send + 'static {
     type Value: Clone + Send + 'static;
 
     /// Reads once. The other sensors wait meanwhile, so this must be quick.
-    fn read(&mut self) -> Result<Option<Self::Value>, ZonkError>;
+    fn read(&mut self) -> Result<Option<Self::Value>, HardwareError>;
 
     /// The socket it is plugged into, for errors.
     fn socket(&self) -> String;
@@ -125,7 +125,7 @@ impl<S: Sensor> fmt::Debug for Polling<S> {
 
 impl<S: Sensor> Polling<S> {
     /// The newest reading, `None` until the first one, or why there is none.
-    pub(crate) fn latest(&self) -> Result<Option<S::Value>, ZonkError> {
+    pub(crate) fn latest(&self) -> Result<Option<S::Value>, HardwareError> {
         lock(&self.latest).clone()
     }
 }
@@ -148,7 +148,7 @@ impl<S: Sensor> Drop for Reading<S> {
     fn drop(&mut self) {
         if thread::panicking() {
             for (sensor, latest) in &self.0 {
-                *lock(latest) = Err(ZonkError::PinFailed {
+                *lock(latest) = Err(HardwareError::PinFailed {
                     socket: sensor.socket(),
                     detail: "the thread reading it stopped".into(),
                 });
@@ -220,7 +220,7 @@ mod tests {
     impl Sensor for Counter {
         type Value = u32;
 
-        fn read(&mut self) -> Result<Option<u32>, ZonkError> {
+        fn read(&mut self) -> Result<Option<u32>, HardwareError> {
             assert!(
                 !self.panic.swap(false, Ordering::SeqCst),
                 "a sensor's read panicked, for a test"
@@ -291,7 +291,7 @@ mod tests {
             || first.latest(),
             |latest| {
                 *latest
-                    == Err(ZonkError::PinFailed {
+                    == Err(HardwareError::PinFailed {
                         socket: "A2".into(),
                         detail: "the thread reading it stopped".into(),
                     })

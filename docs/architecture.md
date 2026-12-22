@@ -111,7 +111,7 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 | Program | `ProgramError` | `zonk` | 6: the command line, settings, the Pi's name, the terminal |
 | Shared | `ProjectError` and `Internal` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, and a mistake in Zonk itself |
 
-**Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, the store `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server and the command line.
+**Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, checkpoints and the log `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server, the command line, the store's calls that also read projects, and `Screen::show`, which can also find a mistake inside Zonk in the line it is given.
 
 **Looking for one error.** Code that must act on one particular error asks for its area's type: `error.downcast_ref::<StoreError>()`. This is rare; today it happens in a few places, such as a log line for a deleted project and the warning when a start clashes. Inside an area, matches stay exhaustive.
 

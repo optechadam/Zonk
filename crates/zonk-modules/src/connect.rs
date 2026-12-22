@@ -1,7 +1,8 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
 use zonk_board::{
-    Air, Analog, Board, Climate, Distance, Input, Output, Place, Screen, Servo, Tone, Wire,
+    Air, Analog, Board, Climate, Distance, HardwareError, Input, Output, Place, Screen, Servo,
+    Tone, Wire,
 };
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
@@ -69,16 +70,17 @@ impl Devices for Connected {
     fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError> {
         let part = self.part(device)?;
         match (&mut part.kind, act) {
-            (Kind::Output(output), Act::Light(on)) => output.set(on),
-            (Kind::Tone(tone), Act::Tone(hz)) => tone.start(hz),
-            (Kind::Tone(tone), Act::Silence) => tone.quiet(),
+            // Showing text can also find a mistake inside Zonk, so it gives a `ZonkError`.
             (Kind::Screen(screen), Act::Show { line, text }) => screen.show(line, &text),
+            (Kind::Output(output), Act::Light(on)) => Ok(output.set(on)?),
+            (Kind::Tone(tone), Act::Tone(hz)) => Ok(tone.start(hz)?),
+            (Kind::Tone(tone), Act::Silence) => Ok(tone.quiet()?),
             (Kind::Screen(screen), Act::ScreenColor(red, green, blue)) => {
-                screen.color(red, green, blue)
+                Ok(screen.color(red, green, blue)?)
             }
-            (Kind::Screen(screen), Act::ClearScreen) => screen.clear(),
-            (Kind::Servo(servo), Act::Angle(degrees)) => servo.turn(degrees),
-            (Kind::Servo(servo), Act::Relax) => servo.relax(),
+            (Kind::Screen(screen), Act::ClearScreen) => Ok(screen.clear()?),
+            (Kind::Servo(servo), Act::Angle(degrees)) => Ok(servo.turn(degrees)?),
+            (Kind::Servo(servo), Act::Relax) => Ok(servo.relax()?),
             _ => Err(wrong_part(&part.socket)),
         }
     }
@@ -86,8 +88,8 @@ impl Devices for Connected {
     fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError> {
         let part = self.part(device)?;
         match &mut part.kind {
-            Kind::Input(input) => input.is_on().map(Reading::On),
-            Kind::Output(output) => output.is_on().map(Reading::On),
+            Kind::Input(input) => Ok(Reading::On(input.is_on()?)),
+            Kind::Output(output) => Ok(Reading::On(output.is_on()?)),
             Kind::Distance(distance) => Ok(distance
                 .latest()?
                 .map_or(Reading::NotReady, Reading::Distance)),
@@ -124,9 +126,9 @@ impl Devices for Connected {
             let socket = &part.socket;
             result = result.and(done.map_err(|cause| {
                 tracing::warn!(%cause, socket, "a part couldn't be made safe");
-                ZonkError::OutputNotSafe {
+                ZonkError::from(HardwareError::OutputNotSafe {
                     socket: socket.clone(),
-                }
+                })
             }));
         }
         result
@@ -135,10 +137,11 @@ impl Devices for Connected {
 
 /// The engine and the module files disagree, which only a bug in Zonk can cause.
 fn wrong_part(socket: &str) -> ZonkError {
-    ZonkError::PinFailed {
+    HardwareError::PinFailed {
         socket: socket.to_owned(),
         detail: "no such part, or it can't do that".into(),
     }
+    .into()
 }
 
 #[cfg(test)]
@@ -261,7 +264,14 @@ mod tests {
         let board = MemoryBoard::new();
         let first = connect(&board).unwrap();
         assert_eq!(board.taken().len(), 7);
-        assert!(matches!(connect(&board), Err(ZonkError::SocketBusy { .. })));
+        let busy = connect(&board).err();
+        assert!(
+            matches!(
+                busy.as_ref().and_then(ZonkError::downcast_ref),
+                Some(HardwareError::SocketBusy { .. })
+            ),
+            "{busy:?}"
+        );
         assert_eq!(board.taken().len(), 7);
         drop(first);
         board.break_socket("D22");
@@ -289,9 +299,10 @@ mod tests {
         plain.act(0, hello).unwrap();
         assert_eq!(
             plain.act(0, Act::ScreenColor(1, 2, 3)),
-            Err(ZonkError::NoBacklight {
+            Err(HardwareError::NoBacklight {
                 socket: "I2C".into()
-            })
+            }
+            .into())
         );
         assert!(plain.read(0).is_err());
         assert!(!plain.is_sensor(0));
@@ -319,9 +330,9 @@ mod tests {
         connected.all_safe().unwrap();
         assert_eq!(board.told(), ["D16 off", "D5 stopped", "PWM relaxed"]);
         board.break_socket("D16");
-        let failed = ZonkError::OutputNotSafe {
+        let failed = ZonkError::from(HardwareError::OutputNotSafe {
             socket: "D16".into(),
-        };
+        });
         let (done, notes) = logged(|| connected.all_safe());
         assert_eq!(done, Err(failed));
         assert!(notes.contains("a part couldn't be made safe"), "{notes}");
