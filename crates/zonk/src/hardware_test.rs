@@ -258,7 +258,7 @@ fn bus() -> Result<(), ZonkError> {
     let found: Vec<String> = Bus::default()
         .scan()?
         .iter()
-        .map(|address| format!("{address:#04x}"))
+        .map(|address| address.to_string())
         .collect();
     say(&format!(
         "The bus works. Answering: {}",

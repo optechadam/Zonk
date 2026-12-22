@@ -11,6 +11,7 @@ use std::{
 use crate::{
     gpio::{Edge, Line, PinFault, Pins, Setup},
     servo::{PwmFault, PwmLine, Pwms},
+    socket::Pin,
 };
 
 /// Looks at a sensor's latest reading over and over until it is one that is wanted, for up to
@@ -34,9 +35,9 @@ pub struct FakePins(Arc<Mutex<State>>);
 #[derive(Debug, Default)]
 struct State {
     log: Vec<String>,
-    taken: BTreeSet<u32>,
-    outputs: BTreeSet<u32>,
-    levels: BTreeMap<u32, bool>,
+    taken: BTreeSet<Pin>,
+    outputs: BTreeSet<Pin>,
+    levels: BTreeMap<Pin, bool>,
     failing: bool,
     edges: VecDeque<Option<Edge>>,
     /// Given for every edge that isn't in `edges`.
@@ -58,15 +59,16 @@ impl FakePins {
     }
 
     pub fn level(&self, pin: u32) -> bool {
+        let pin = Pin::new(pin);
         self.state().levels.get(&pin).copied().unwrap_or(false)
     }
 
     pub fn set_level(&self, pin: u32, on: bool) {
-        self.state().levels.insert(pin, on);
+        self.state().levels.insert(Pin::new(pin), on);
     }
 
     pub fn leave_as_output(&self, pin: u32) {
-        self.state().outputs.insert(pin);
+        self.state().outputs.insert(Pin::new(pin));
     }
 
     /// The next edges, as rising and microseconds, numbered in turn. `None` is a wait that ends
@@ -104,7 +106,7 @@ impl FakePins {
 }
 
 impl Pins for FakePins {
-    fn open(&self, pin: u32, setup: Setup) -> Result<Box<dyn Line>, PinFault> {
+    fn open(&self, pin: Pin, setup: Setup) -> Result<Box<dyn Line>, PinFault> {
         let mut state = self.state();
         if !state.taken.insert(pin) {
             return Err(PinFault::Busy);
@@ -114,7 +116,7 @@ impl Pins for FakePins {
         Ok(Box::new(FakeLine { pins, pin }))
     }
 
-    fn is_output(&self, pin: u32) -> Result<bool, PinFault> {
+    fn is_output(&self, pin: Pin) -> Result<bool, PinFault> {
         Ok(self.state().outputs.contains(&pin))
     }
 }
@@ -122,7 +124,7 @@ impl Pins for FakePins {
 #[derive(Debug)]
 struct FakeLine {
     pins: FakePins,
-    pin: u32,
+    pin: Pin,
 }
 
 impl FakeLine {

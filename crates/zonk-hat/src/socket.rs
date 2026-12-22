@@ -4,6 +4,30 @@ use std::fmt;
 
 use zonk_board::{HardwareError, SocketId, SocketKind};
 
+/// One of the Pi's pins, by its BCM number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Pin(u32);
+
+impl Pin {
+    /// The pin with this BCM number.
+    #[must_use]
+    pub const fn new(bcm: u32) -> Self {
+        Self(bcm)
+    }
+
+    /// Its BCM number.
+    #[must_use]
+    pub const fn bcm(self) -> u32 {
+        self.0
+    }
+}
+
+impl fmt::Display for Pin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
 /// A digital or PWM socket on the Base HAT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Socket {
@@ -35,10 +59,10 @@ impl Socket {
         Self::Pwm,
     ];
 
-    /// The BCM number of the socket's first signal wire.
+    /// The pin of the socket's first signal wire.
     #[must_use]
-    pub const fn first_pin(self) -> u32 {
-        match self {
+    pub const fn first_pin(self) -> Pin {
+        Pin(match self {
             Self::D5 => 5,
             Self::D16 => 16,
             Self::D18 => 18,
@@ -46,13 +70,13 @@ impl Socket {
             Self::D24 => 24,
             Self::D26 => 26,
             Self::Pwm => 12,
-        }
+        })
     }
 
-    /// The BCM number of the socket's second signal wire.
+    /// The pin of the socket's second signal wire: the next one.
     #[must_use]
-    pub const fn second_pin(self) -> u32 {
-        self.first_pin() + 1
+    pub const fn second_pin(self) -> Pin {
+        Pin(self.first_pin().0 + 1)
     }
 }
 
@@ -60,7 +84,7 @@ impl fmt::Display for Socket {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Pwm => write!(formatter, "PWM"),
-            other => write!(formatter, "D{}", other.first_pin()),
+            other => write!(formatter, "D{}", other.first_pin().bcm()),
         }
     }
 }
@@ -111,8 +135,15 @@ mod tests {
     }
 
     #[test]
+    fn a_socket_has_two_pins_side_by_side() {
+        assert_eq!(Socket::D16.first_pin(), Pin::new(16));
+        assert_eq!(Socket::D16.second_pin().bcm(), 17);
+        assert_eq!(Socket::Pwm.first_pin().to_string(), "12");
+    }
+
+    #[test]
     fn no_two_sockets_share_a_pin() {
-        let pins: HashSet<u32> = Socket::ALL
+        let pins: HashSet<Pin> = Socket::ALL
             .iter()
             .flat_map(|socket| [socket.first_pin(), socket.second_pin()])
             .collect();
