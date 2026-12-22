@@ -2,7 +2,7 @@
 
 use zonk_board::{
     Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor,
-    Servo, Tone, Wire,
+    Servo, SocketId, Tone, Wire,
 };
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
@@ -38,7 +38,8 @@ impl Connected {
             let signal = modules
                 .signal(&device.module, &device.signal)
                 .ok_or_else(|| wrong_part(&device.socket))?;
-            let place = |wire| Place::new(device.socket.clone(), wire);
+            let socket: SocketId = device.socket.parse()?;
+            let place = |wire| Place::new(socket, wire);
             Ok(Part {
                 socket: device.socket.clone(),
                 kind: match signal {
@@ -283,6 +284,24 @@ mod tests {
             board.taken().is_empty(),
             "the ones before D22 were given back"
         );
+    }
+
+    #[test]
+    fn a_socket_the_board_does_not_have_takes_nothing() {
+        let board = MemoryBoard::new();
+        let modules = Modules::read(&[], &board.sockets());
+        let mut devices = devices();
+        devices.push(Device {
+            module: "buzzer".into(),
+            signal: "sound".into(),
+            socket: "D99".into(),
+        });
+        let unknown = Connected::new(&devices, &modules, &board).err();
+        assert_eq!(
+            unknown.as_ref().and_then(ZonkError::downcast_ref),
+            Some(&HardwareError::UnknownSocket { name: "D99".into() })
+        );
+        assert!(board.taken().is_empty());
     }
 
     #[test]

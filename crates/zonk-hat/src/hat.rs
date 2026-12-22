@@ -65,12 +65,12 @@ impl Hat {
 
     /// A distance sensor that measures only when asked, for testing one.
     pub fn ranger(&self, socket: &str) -> Result<Ranger, HardwareError> {
-        self.take_ranger(&Place::new(socket, Wire::First))
+        self.take_ranger(&Place::new(socket.parse()?, Wire::First))
     }
 
     /// A temperature and humidity sensor that reads only when asked, for testing one.
     pub fn dht(&self, socket: &str) -> Result<Dht, HardwareError> {
-        self.take_dht(&Place::new(socket, Wire::First))
+        self.take_dht(&Place::new(socket.parse()?, Wire::First))
     }
 
     fn take_dht(&self, place: &Place) -> Result<Dht, HardwareError> {
@@ -136,6 +136,8 @@ impl Board for Hat {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::SocketId;
+
     use super::*;
 
     /// A screen whose light can change color, and one whose light can't.
@@ -165,19 +167,24 @@ mod tests {
         assert_eq!(hat.sockets(), Sockets::base_hat());
         let first = |socket| Place::new(socket, Wire::First);
         for _ in 0..2 {
-            let mut light = hat.output(&first("D16")).unwrap();
-            let button = hat.input(&Place::new("D16", Wire::Second), BUTTON).unwrap();
-            let mut buzzer = hat.tone(&first("D5")).unwrap();
-            let mut servo = hat.servo(&first("PWM")).unwrap();
-            assert!(hat.servo(&first("PWM")).is_err());
-            let ranger = hat.distance(&first("D22")).unwrap();
+            let mut light = hat.output(&first(SocketId::D16)).unwrap();
+            let button = hat
+                .input(&Place::new(SocketId::D16, Wire::Second), BUTTON)
+                .unwrap();
+            let mut buzzer = hat.tone(&first(SocketId::D5)).unwrap();
+            let mut servo = hat.servo(&first(SocketId::PWM)).unwrap();
+            assert!(hat.servo(&first(SocketId::PWM)).is_err());
+            let ranger = hat.distance(&first(SocketId::D22)).unwrap();
             assert!(hat.ranger("D22").is_err());
-            let light_sensor = hat.analog(&first("A0")).unwrap();
-            let screen = hat.screen(&first("I2C"), COLOR).unwrap();
-            assert!(hat.screen(&first("I2C"), PLAIN).is_err());
-            assert!(hat.analog(&first("A0")).is_err());
-            assert!(hat.analog(&first("D5")).is_err(), "not an analog socket");
-            let air = hat.climate(&first("D18")).unwrap();
+            let light_sensor = hat.analog(&first(SocketId::A0)).unwrap();
+            let screen = hat.screen(&first(SocketId::I2C), COLOR).unwrap();
+            assert!(hat.screen(&first(SocketId::I2C), PLAIN).is_err());
+            assert!(hat.analog(&first(SocketId::A0)).is_err());
+            assert!(
+                hat.analog(&first(SocketId::D5)).is_err(),
+                "not an analog socket"
+            );
+            let air = hat.climate(&first(SocketId::D18)).unwrap();
             assert!(hat.dht("D18").is_err());
             assert_eq!(light.is_on(), Ok(false));
             light.set(true).unwrap();
