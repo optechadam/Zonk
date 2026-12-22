@@ -9,7 +9,28 @@ use crate::{
 };
 
 /// A device's place in [`Program::devices`].
-pub type DeviceId = usize;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId(usize);
+
+impl DeviceId {
+    /// The device at this place, counting from 0.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// Its place, counting from 0.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+impl std::fmt::Display for DeviceId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
 
 /// A project that is ready to run.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -297,4 +318,17 @@ pub(crate) enum Stop {
     This,
     Others,
     All,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_is_its_place_in_the_list() {
+        let third = DeviceId::new(2);
+        assert_eq!(third.index(), 2);
+        assert_eq!(third.to_string(), "2");
+        assert!(DeviceId::new(0) < third);
+    }
 }

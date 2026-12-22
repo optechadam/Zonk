@@ -203,6 +203,7 @@ impl<D: Devices> Job<D> {
 
     fn readings(&mut self) -> Vec<ReadingNow> {
         let parts = self.parts.iter().zip(&self.names).enumerate();
+        let parts = parts.map(|(place, part)| (DeviceId::new(place), part));
         let sensors = parts.filter(|(device, _)| self.devices.is_sensor(*device));
         let sensors: Vec<_> = sensors
             .map(|(device, (part, name))| (device, part.socket.clone(), name.clone()))
@@ -284,7 +285,8 @@ impl<D: Devices> Job<D> {
     }
 
     fn part(&self, device: DeviceId) -> String {
-        let part = self.parts.get(device).zip(self.names.get(device));
+        let place = device.index();
+        let part = self.parts.get(place).zip(self.names.get(place));
         part.map_or_else(
             || "sensor".into(),
             |(part, name)| format!("{name} on {}", part.socket),

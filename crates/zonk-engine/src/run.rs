@@ -1676,7 +1676,7 @@ mod tests {
             bench
                 .reports
                 .iter()
-                .any(|(_, report)| *report == Report::SensorBack(0))
+                .any(|(_, report)| *report == Report::SensorBack(DeviceId::new(0)))
         );
     }
 
@@ -1944,7 +1944,7 @@ mod tests {
             bench
                 .reports
                 .iter()
-                .any(|(_, report)| *report == Report::SensorBack(0))
+                .any(|(_, report)| *report == Report::SensorBack(DeviceId::new(0)))
         );
     }
 
@@ -1994,7 +1994,11 @@ mod tests {
         bench.set("D22", Ok(Reading::Distance(5.0)));
         assert_eq!(bench.until(1_000), Next::Finished);
         assert_eq!(bench.lines(), ["top", "other", "top", "5", "end"]);
-        assert!(bench.reports.contains(&(510, Report::SensorBack(0))));
+        assert!(
+            bench
+                .reports
+                .contains(&(510, Report::SensorBack(DeviceId::new(0))))
+        );
     }
 
     #[test]
@@ -2020,7 +2024,7 @@ mod tests {
         let back = bench
             .reports
             .iter()
-            .filter(|(_, report)| *report == Report::SensorBack(0));
+            .filter(|(_, report)| *report == Report::SensorBack(DeviceId::new(0)));
         assert_eq!(back.count(), 1);
     }
 

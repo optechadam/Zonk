@@ -983,13 +983,15 @@ impl<'a> Compiler<'a> {
             socket: socket.to_owned(),
         };
         let devices = &mut self.program.devices;
-        Ok(devices
-            .iter()
-            .position(|known| *known == device)
-            .unwrap_or_else(|| {
-                devices.push(device);
-                devices.len().saturating_sub(1)
-            }))
+        Ok(DeviceId::new(
+            devices
+                .iter()
+                .position(|known| *known == device)
+                .unwrap_or_else(|| {
+                    devices.push(device);
+                    devices.len().saturating_sub(1)
+                }),
+        ))
     }
 
     /// A variable's number and type. One the project doesn't list is a number, as before types.
@@ -1459,7 +1461,7 @@ mod tests {
             .map(|device| device.signal.as_str())
             .collect();
         assert_eq!(signals, ["light", "button"]);
-        assert_eq!(program.scripts[1].event, Event::TurnedOn(1));
+        assert_eq!(program.scripts[1].event, Event::TurnedOn(DeviceId::new(1)));
     }
 
     #[test]
@@ -1472,17 +1474,20 @@ mod tests {
         ] {
             let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"{unit}""#);
             let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();
-            assert_eq!(program.scripts[0].event, Event::CloserThan(0, expected));
+            assert_eq!(
+                program.scripts[0].event,
+                Event::CloserThan(DeviceId::new(0), expected)
+            );
         }
     }
 
     #[test]
     fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
         for (compare, limit, expected) in [
-            ("above", 40.0, Event::Above(0, 40.0)),
-            ("above", 150.0, Event::Above(0, 100.0)),
-            ("below", -5.0, Event::Below(0, 0.0)),
-            ("below", 12.5, Event::Below(0, 12.5)),
+            ("above", 40.0, Event::Above(DeviceId::new(0), 40.0)),
+            ("above", 150.0, Event::Above(DeviceId::new(0), 100.0)),
+            ("below", -5.0, Event::Below(DeviceId::new(0), 0.0)),
+            ("below", 12.5, Event::Below(DeviceId::new(0), 12.5)),
         ] {
             let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
             let program = read(&[block("mod:light:when_level", "l", &fields, "")]).unwrap();
@@ -1521,7 +1526,7 @@ mod tests {
         };
         for (scale, expected) in [("C", Scale::Celsius), ("F", Scale::Fahrenheit)] {
             let program = temperature(scale).unwrap();
-            let wanted = Does::Temperature(0, expected);
+            let wanted = Does::Temperature(DeviceId::new(0), expected);
             assert!(program.steps.iter().any(|step| step.does == wanted));
         }
         assert!(matches!(
@@ -1535,7 +1540,7 @@ mod tests {
             program
                 .steps
                 .iter()
-                .any(|step| step.does == Does::Humidity(0))
+                .any(|step| step.does == Does::Humidity(DeviceId::new(0)))
         );
         let as_text = block("zonk_print", "p", "", &slot("TEXT", &humidity));
         assert!(
@@ -1556,7 +1561,7 @@ mod tests {
             program
                 .steps
                 .iter()
-                .any(|step| step.does == Does::Show(0, 2))
+                .any(|step| step.does == Does::Show(DeviceId::new(0), 2))
         );
         assert!(matches!(
             block_error(&read(&[when_started(&[show("3")])]).unwrap_err().error),
@@ -1578,8 +1583,8 @@ mod tests {
     #[test]
     fn older_goes_above_and_goes_below_blocks_still_run() {
         for (kind, expected) in [
-            ("mod:light:when_above", Event::Above(0, 40.0)),
-            ("mod:light:when_below", Event::Below(0, 40.0)),
+            ("mod:light:when_above", Event::Above(DeviceId::new(0), 40.0)),
+            ("mod:light:when_below", Event::Below(DeviceId::new(0), 40.0)),
         ] {
             let older = block(kind, "l", r#""SOCKET":"A0","LIMIT":40"#, "");
             let program = read(&[older]).unwrap();
@@ -1611,7 +1616,7 @@ mod tests {
             program
                 .steps
                 .iter()
-                .any(|step| step.does == Does::TurnServo(0))
+                .any(|step| step.does == Does::TurnServo(DeviceId::new(0)))
         );
         assert!(matches!(
             block_error(&read(&[when_started(&[turn(&text)])]).unwrap_err().error),
@@ -1667,7 +1672,7 @@ mod tests {
         };
         let program = Program::read(&with("A4:1"), &catalog()).unwrap();
         assert_eq!(program.tunes.len(), 1);
-        assert_eq!(program.steps[1].does, Does::PlayTune(0, 0));
+        assert_eq!(program.steps[1].does, Does::PlayTune(DeviceId::new(0), 0));
         let damaged = Program::read(&with("A4"), &catalog()).unwrap_err();
         assert!(matches!(
             block_error(&damaged.error),
@@ -1702,7 +1707,11 @@ mod tests {
         );
         assert_eq!(
             steps(&[flash, play]),
-            [Does::FlashMorse(0, 0), Does::PlayMorse(1, 1), Does::End]
+            [
+                Does::FlashMorse(DeviceId::new(0), 0),
+                Does::PlayMorse(DeviceId::new(1), 1),
+                Does::End
+            ]
         );
         let wrong = block(
             "mod:buzzer:play_morse",
@@ -1863,8 +1872,11 @@ mod tests {
             ),
             (truth.clone(), Does::Give(Value::Boolean(true))),
             (boolean("f", "false"), Does::Give(Value::Boolean(false))),
-            (pressed.clone(), Does::IsOn(0)),
-            (distance, Does::Distance(0, Unit::Centimeters)),
+            (pressed.clone(), Does::IsOn(DeviceId::new(0))),
+            (
+                distance,
+                Does::Distance(DeviceId::new(0), Unit::Centimeters),
+            ),
         ] {
             let steps = steps(&[log_of(&value)]);
             assert_eq!(steps[steps.len() - 3], does, "{value}");
