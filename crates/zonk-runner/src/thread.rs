@@ -99,10 +99,11 @@ impl<D: Devices> Job<D> {
             let why = Broke::Panicked(panic_words(&*panic));
             Err(RunError::RunBroke { why }.into())
         });
-        audience.tell(self.event(began, kind, words.into()));
+        // The line that says how it ended comes last, so whoever watches knows it is over.
         if let Err(error) = safe {
             self.problem(began, audience, EntryKind::NotSafe, &error, None);
         }
+        audience.tell(self.event(began, kind, words.into()));
         audience.show(&mut |live| {
             live.phase = phase;
             live.ended = Some(words.to_owned());
@@ -229,11 +230,17 @@ impl<D: Devices> Job<D> {
             Report::LinesSkipped => {
                 audience.tell(self.event(began, EntryKind::LinesSkipped, TOO_MANY.into()));
             }
-            // The console is only for pages to show. It never goes in the log.
-            Report::Printed(line) | Report::Answered(line) => {
+            // What was typed is shown already, in the console of the page or terminal it came from.
+            Report::Answered(line) => audience.show(&mut |live| live.add_printed(line.clone())),
+            // The console never goes in the log, but a terminal shows it too.
+            Report::Printed(line) => {
                 audience.show(&mut |live| live.add_printed(line.clone()));
+                audience.tell(self.event(began, EntryKind::Printed, line));
             }
-            Report::PrintsSkipped => audience.show(&mut |live| live.add_printed(TOO_MANY.into())),
+            Report::PrintsSkipped => {
+                audience.show(&mut |live| live.add_printed(TOO_MANY.into()));
+                audience.tell(self.event(began, EntryKind::Printed, TOO_MANY.into()));
+            }
             Report::SensorBack(device) => {
                 let text = format!("The {} answers again.", self.part(device));
                 audience.tell(self.event(began, EntryKind::SensorBack, text));
@@ -387,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn printing_goes_to_the_console_and_never_to_the_log() {
+    fn printing_goes_to_the_console_and_is_told_as_printed() {
         let text = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
             {"type":"zonk_print","id":"p","inputs":{"TEXT":{"shadow":
                 {"type":"zonk_text","id":"t","fields":{"TEXT":"hello"}}}},
@@ -409,7 +416,10 @@ mod tests {
             live.console.back().map(String::as_str),
             Some("I left out some lines, because there were too many.")
         );
-        assert_eq!(events, [EntryKind::Finished]);
+        // Each printed line is told too, for a terminal. The recorder keeps them out of the log.
+        let mut wanted = vec![EntryKind::Printed; 51];
+        wanted.push(EntryKind::Finished);
+        assert_eq!(events, wanted);
     }
 
     #[test]

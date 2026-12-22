@@ -53,6 +53,9 @@ pub enum EntryKind {
     Wrote,
     /// Lines were left out.
     LinesSkipped,
+    /// A line printed in the console. It is for whoever is watching the run, and is never kept
+    /// in a log.
+    Printed,
 }
 
 impl EntryKind {
@@ -68,6 +71,7 @@ impl EntryKind {
             Self::SensorBack => "sensor_back",
             Self::Wrote => "wrote",
             Self::LinesSkipped => "lines_skipped",
+            Self::Printed => "printed",
         }
     }
 }

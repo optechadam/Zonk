@@ -7,6 +7,7 @@ mod event;
 mod live;
 mod recorder;
 mod runner;
+mod terminal;
 mod thread;
 
 pub use connect::Connected;
@@ -16,3 +17,4 @@ pub use error::{CHOSEN_NAMES, every_error};
 pub use event::{Event, StartedBy, StoppedBy};
 pub use recorder::{Recorder, record};
 pub use runner::{Edited, Refused, Request, Runner};
+pub use terminal::{Watched, terminal_line, watch};

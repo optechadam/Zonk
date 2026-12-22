@@ -364,8 +364,12 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
     bench.runner.stop_everything(StoppedBy::StopEverything);
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.problems.len(), 1);
-    let kinds = bench.kinds();
-    assert_eq!(kinds.last().unwrap().1, EntryKind::NotSafe);
+    // The line that says how it ended comes last, after the output that stayed on.
+    let kinds: Vec<EntryKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
+    assert_eq!(
+        kinds[kinds.len() - 2..],
+        [EntryKind::NotSafe, EntryKind::Stopped]
+    );
 }
 
 #[test]
