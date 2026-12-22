@@ -35,6 +35,22 @@ To try it from another computer, add `--listen 0.0.0.0:8080`, and `--password` i
 
 GitHub runs the same checks, builds the program for the Raspberry Pi, and makes sure every commit is signed off. `dev` goes into `main` when a release is ready.
 
+## Make a release
+
+Until 1.0, a release with new features raises the middle number, such as 0.3.0 to 0.4.0, and a release with only fixes raises the last, such as 0.3.0 to 0.3.1.
+
+1. Change `version` in the root `Cargo.toml` on `dev`, by pull request. Change the version in the README to match.
+2. Merge `dev` into `main`.
+3. Tag `main` with `v` and the version, and push the tag:
+
+   ```sh
+   git switch main && git pull
+   git tag -a v0.3.0 -m "Zonk 0.3.0"
+   git push origin v0.3.0
+   ```
+
+GitHub then checks that the tag is on `main` and matches the version, builds the package for the Pi, tests it, and makes a release with the package and its checksums in `SHA256SUMS`. A tag that fails the check makes no release: delete it, fix the cause, and tag again.
+
 ## Check your change
 
 ```sh

@@ -28,13 +28,13 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
 
 ## Before the first lesson
 
-1. **Install Zonk.** This is done in a terminal for now. The Pi needs the 64-bit Raspberry Pi OS based on Debian 13. Copy the Zonk package to the Pi, and in the same folder run:
+1. **Install Zonk.** This is done in a terminal for now. The Pi needs the 64-bit Raspberry Pi OS based on Debian 13. Download the package from [Releases](https://github.com/optechadam/Zonk/releases), copy it to the Pi, and in the same folder run:
 
    ```sh
-   sudo apt install ./zonk_0.3.0_arm64.deb
+   sudo dpkg -i zonk_0.3.0_arm64.deb
    ```
 
-   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. There is no package to download yet. It will come with the first release.
+   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
 2. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Turn the Pi off, put its SD card in any computer, and open `zonk/settings.toml`. Take away the `#` in front of the name and change it:
 
    ```toml
