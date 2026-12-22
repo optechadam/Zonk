@@ -1,10 +1,13 @@
 //! What a project becomes before it runs: a flat list of steps.
 
+use std::cmp::Ordering;
+
 use zonk_errors::ZonkError;
 
 use crate::{
     BlockError,
     music::{MorseStep, TuneNote},
+    random::Random,
     value::{Type, Value},
 };
 
@@ -160,36 +163,10 @@ pub(crate) enum Does {
     TurnServo(DeviceId),
     /// Leaves the angle a servo was last told.
     ServoAngle(DeviceId),
+    /// Takes a value and leaves the answer.
+    Unary(UnaryOp),
     /// Takes two values and leaves the answer.
-    Math(Math),
-    /// Takes a value and leaves the nearest whole number.
-    Round,
-    /// Takes two values and leaves whether it is true.
-    Compare(Comparison),
-    /// Takes two values and leaves whether both are true.
-    And,
-    /// Takes two values and leaves whether either is true.
-    Or,
-    /// Takes a value and leaves the opposite.
-    Not,
-    /// Takes two strings and leaves them joined.
-    Join,
-    /// Takes a string and a number, and leaves the string that many times.
-    RepeatString,
-    /// Takes two strings and leaves whether the second is in the first.
-    Contains,
-    /// Takes a string and leaves how many letters it has.
-    Length,
-    /// Takes a string and leaves it with no capitals.
-    Lowercase,
-    /// Takes a string and leaves the number written in it.
-    ToNumber,
-    /// Takes a string and leaves whether it is a number.
-    IsNumber,
-    /// Takes a value and leaves it written as a string.
-    Written,
-    /// Takes a number and how many decimal places, and leaves a string.
-    Format,
+    Binary(BinaryOp),
     /// Takes a value.
     SetVariable(usize),
     /// Takes a number to add.
@@ -293,6 +270,89 @@ impl Scale {
     }
 }
 
+/// An operation that takes one value and leaves one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnaryOp {
+    /// The nearest whole number.
+    Round,
+    /// The opposite.
+    Not,
+    /// How many letters a string has.
+    Length,
+    /// A string with no capitals.
+    Lowercase,
+    /// The number written in a string.
+    ToNumber,
+    /// Whether a string is a number.
+    IsNumber,
+    /// A value written as a string.
+    Written,
+}
+
+impl UnaryOp {
+    /// The answer for this value.
+    pub(crate) fn apply(self, value: &Value) -> Result<Value, ZonkError> {
+        Ok(match self {
+            Self::Round => value.rounded(),
+            Self::Not => Value::Boolean(!value.as_boolean()),
+            Self::Length => value.length(),
+            Self::Lowercase => value.lowercase()?,
+            Self::ToNumber => value.to_number()?,
+            Self::IsNumber => value.is_number(),
+            Self::Written => value.written(),
+        })
+    }
+}
+
+/// An operation that takes two values and leaves one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BinaryOp {
+    /// The answer to a sum.
+    Math(Math),
+    /// Whether a comparison is true.
+    Compare(Comparison),
+    /// Whether both are true.
+    And,
+    /// Whether either is true.
+    Or,
+    /// Two strings joined.
+    Join,
+    /// A string that many times.
+    RepeatString,
+    /// Whether the second string is in the first.
+    Contains,
+    /// A number written with that many decimal places.
+    Format,
+}
+
+impl BinaryOp {
+    /// The answer for these values. `random` is for a random number between them.
+    pub(crate) fn apply(
+        self,
+        left: &Value,
+        right: &Value,
+        random: &mut Random,
+    ) -> Result<Value, ZonkError> {
+        Ok(match self {
+            Self::Math(Math::Plus) => left.plus(right),
+            Self::Math(Math::Minus) => left.minus(right),
+            Self::Math(Math::Times) => left.times(right),
+            Self::Math(Math::Divide) => left.divided_by(right)?,
+            Self::Math(Math::Remainder) => left.remainder_of(right)?,
+            Self::Math(Math::Random) => {
+                Value::number(random.between(left.as_number(), right.as_number()))
+            }
+            Self::Compare(comparison) => Value::Boolean(comparison.holds(left.compare(right))),
+            Self::And => Value::Boolean(left.as_boolean() && right.as_boolean()),
+            Self::Or => Value::Boolean(left.as_boolean() || right.as_boolean()),
+            Self::Join => left.joined(right)?,
+            Self::RepeatString => left.repeated(right)?,
+            Self::Contains => left.contains(right),
+            Self::Format => left.formatted(right),
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Math {
     Plus,
@@ -313,6 +373,21 @@ pub(crate) enum Comparison {
     More,
 }
 
+impl Comparison {
+    /// Whether it is true of two values in this order. `None` is for values that can't be put in
+    /// order, which are only ever not equal.
+    fn holds(self, order: Option<Ordering>) -> bool {
+        match self {
+            Self::Less => order == Some(Ordering::Less),
+            Self::LessOrEqual => order.is_some_and(Ordering::is_le),
+            Self::Equal => order == Some(Ordering::Equal),
+            Self::NotEqual => order != Some(Ordering::Equal),
+            Self::MoreOrEqual => order.is_some_and(Ordering::is_ge),
+            Self::More => order == Some(Ordering::Greater),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop {
     This,
@@ -323,6 +398,49 @@ pub(crate) enum Stop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_operation_gives_its_answer() {
+        let mut random = Random::new(1);
+        let (two, three) = (Value::number(2.0), Value::number(3.0));
+        let math = |math, random: &mut Random| BinaryOp::Math(math).apply(&two, &three, random);
+        assert_eq!(math(Math::Plus, &mut random), Ok(Value::number(5.0)));
+        assert_eq!(math(Math::Minus, &mut random), Ok(Value::number(-1.0)));
+        let between = math(Math::Random, &mut random).unwrap().as_number();
+        assert!((2.0..=3.0).contains(&between));
+        let less = BinaryOp::Compare(Comparison::Less).apply(&two, &three, &mut random);
+        assert_eq!(less, Ok(Value::Boolean(true)));
+        let both = BinaryOp::And.apply(&Value::Boolean(true), &Value::Boolean(false), &mut random);
+        assert_eq!(both, Ok(Value::Boolean(false)));
+        assert_eq!(
+            UnaryOp::Not.apply(&Value::Boolean(true)),
+            Ok(Value::Boolean(false))
+        );
+        assert_eq!(
+            UnaryOp::Round.apply(&Value::number(2.5)),
+            Ok(Value::number(3.0))
+        );
+    }
+
+    #[test]
+    fn values_that_cant_be_put_in_order_are_only_not_equal() {
+        for comparison in [
+            Comparison::Less,
+            Comparison::LessOrEqual,
+            Comparison::Equal,
+            Comparison::NotEqual,
+            Comparison::MoreOrEqual,
+            Comparison::More,
+        ] {
+            assert_eq!(
+                comparison.holds(None),
+                comparison == Comparison::NotEqual,
+                "{comparison:?}"
+            );
+        }
+        assert!(Comparison::LessOrEqual.holds(Some(Ordering::Equal)));
+        assert!(!Comparison::More.holds(Some(Ordering::Equal)));
+    }
 
     #[test]
     fn a_device_is_its_place_in_the_list() {

@@ -11,8 +11,8 @@ use crate::{
     catalog::{Action, Catalog, ModuleBlock, Shape},
     music::{note_hz, read_morse, read_tune},
     program::{
-        Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program, Scale,
-        Script, Step, Stop, Unit,
+        BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
+        Scale, Script, Step, Stop, UnaryOp, Unit,
     },
     project::{Block, Field, Function, Project, with_room},
     value::{Type, Value},
@@ -443,7 +443,7 @@ impl<'a> Compiler<'a> {
                 let look = self.here();
                 self.fill(block, built_in)?;
                 if until {
-                    self.step(block, Does::Not);
+                    self.step(block, Does::Unary(UnaryOp::Not));
                 }
                 let check = self.step(block, Does::JumpIfFalse(0));
                 let leaves = self.loop_body(block, false)?;
@@ -739,11 +739,11 @@ impl<'a> Compiler<'a> {
                     "divide" => Math::Divide,
                     other => return Err(unknown_choice(block, other)),
                 };
-                (Does::Math(math), None)
+                (Does::Binary(BinaryOp::Math(math)), None)
             }
-            BuiltIn::Remainder => (Does::Math(Math::Remainder), None),
-            BuiltIn::Random => (Does::Math(Math::Random), None),
-            BuiltIn::Round => (Does::Round, None),
+            BuiltIn::Remainder => (Does::Binary(BinaryOp::Math(Math::Remainder)), None),
+            BuiltIn::Random => (Does::Binary(BinaryOp::Math(Math::Random)), None),
+            BuiltIn::Round => (Does::Unary(UnaryOp::Round), None),
             BuiltIn::Compare => {
                 let comparison = match choice(block, "OP")? {
                     "less" => Comparison::Less,
@@ -760,20 +760,22 @@ impl<'a> Compiler<'a> {
                     return Err(at(block, BlockError::CannotOrder));
                 }
                 self.value(block, "B", left)?;
-                (Does::Compare(comparison), None)
+                (Does::Binary(BinaryOp::Compare(comparison)), None)
             }
-            BuiltIn::And => (Does::And, None),
-            BuiltIn::Or => (Does::Or, None),
-            BuiltIn::Not => (Does::Not, None),
-            BuiltIn::Join => (Does::Join, None),
-            BuiltIn::StringTimes => (Does::RepeatString, None),
-            BuiltIn::Contains => (Does::Contains, None),
-            BuiltIn::Length => (Does::Length, None),
-            BuiltIn::Lowercase => (Does::Lowercase, None),
-            BuiltIn::AsNumber => (Does::ToNumber, None),
-            BuiltIn::IsNumber => (Does::IsNumber, None),
-            BuiltIn::NumberAsString | BuiltIn::BooleanAsString => (Does::Written, None),
-            BuiltIn::Format => (Does::Format, None),
+            BuiltIn::And => (Does::Binary(BinaryOp::And), None),
+            BuiltIn::Or => (Does::Binary(BinaryOp::Or), None),
+            BuiltIn::Not => (Does::Unary(UnaryOp::Not), None),
+            BuiltIn::Join => (Does::Binary(BinaryOp::Join), None),
+            BuiltIn::StringTimes => (Does::Binary(BinaryOp::RepeatString), None),
+            BuiltIn::Contains => (Does::Binary(BinaryOp::Contains), None),
+            BuiltIn::Length => (Does::Unary(UnaryOp::Length), None),
+            BuiltIn::Lowercase => (Does::Unary(UnaryOp::Lowercase), None),
+            BuiltIn::AsNumber => (Does::Unary(UnaryOp::ToNumber), None),
+            BuiltIn::IsNumber => (Does::Unary(UnaryOp::IsNumber), None),
+            BuiltIn::NumberAsString | BuiltIn::BooleanAsString => {
+                (Does::Unary(UnaryOp::Written), None)
+            }
+            BuiltIn::Format => (Does::Binary(BinaryOp::Format), None),
             BuiltIn::Ask => (Does::Ask { number: false }, None),
             BuiltIn::AskNumber => (Does::Ask { number: true }, None),
             // Their shape isn't a value, so they never get here.
@@ -1236,7 +1238,7 @@ mod tests {
         );
         let until = [
             no.clone(),
-            Does::Not,
+            Does::Unary(UnaryOp::Not),
             Does::JumpIfFalse(6),
             give(1.0),
             Does::Log,
@@ -1797,7 +1799,7 @@ mod tests {
         for (value, does) in [
             (
                 with("zonk_join", "j", "", &[("A", &string), ("B", &string)]),
-                Does::Join,
+                Does::Binary(BinaryOp::Join),
             ),
             (
                 with(
@@ -1806,7 +1808,7 @@ mod tests {
                     "",
                     &[("TEXT", &string), ("TIMES", &number)],
                 ),
-                Does::RepeatString,
+                Does::Binary(BinaryOp::RepeatString),
             ),
             (
                 with(
@@ -1815,31 +1817,31 @@ mod tests {
                     "",
                     &[("TEXT", &string), ("PART", &string)],
                 ),
-                Does::Contains,
+                Does::Binary(BinaryOp::Contains),
             ),
             (
                 with("zonk_length", "l", "", &[("TEXT", &string)]),
-                Does::Length,
+                Does::Unary(UnaryOp::Length),
             ),
             (
                 with("zonk_lowercase", "l", "", &[("TEXT", &string)]),
-                Does::Lowercase,
+                Does::Unary(UnaryOp::Lowercase),
             ),
             (
                 with("zonk_as_number", "a", "", &[("TEXT", &string)]),
-                Does::ToNumber,
+                Does::Unary(UnaryOp::ToNumber),
             ),
             (
                 with("zonk_is_number", "i", "", &[("TEXT", &string)]),
-                Does::IsNumber,
+                Does::Unary(UnaryOp::IsNumber),
             ),
             (
                 with("zonk_number_as_string", "w", "", &[("NUMBER", &number)]),
-                Does::Written,
+                Does::Unary(UnaryOp::Written),
             ),
             (
                 with("zonk_boolean_as_string", "w", "", &[("VALUE", &truth)]),
-                Does::Written,
+                Does::Unary(UnaryOp::Written),
             ),
             (
                 with(
@@ -1848,27 +1850,27 @@ mod tests {
                     "",
                     &[("NUMBER", &number), ("PLACES", &number)],
                 ),
-                Does::Format,
+                Does::Binary(BinaryOp::Format),
             ),
             (
                 compare("not_equal", &truth, &truth),
-                Does::Compare(Comparison::NotEqual),
+                Does::Binary(BinaryOp::Compare(Comparison::NotEqual)),
             ),
             (
                 compare("equal", &string, &string),
-                Does::Compare(Comparison::Equal),
+                Does::Binary(BinaryOp::Compare(Comparison::Equal)),
             ),
             (
                 compare("less", &string, &string),
-                Does::Compare(Comparison::Less),
+                Does::Binary(BinaryOp::Compare(Comparison::Less)),
             ),
             (
                 compare("less_or_equal", &string, &string),
-                Does::Compare(Comparison::LessOrEqual),
+                Does::Binary(BinaryOp::Compare(Comparison::LessOrEqual)),
             ),
             (
                 compare("more_or_equal", &string, &string),
-                Does::Compare(Comparison::MoreOrEqual),
+                Does::Binary(BinaryOp::Compare(Comparison::MoreOrEqual)),
             ),
             (truth.clone(), Does::Give(Value::Boolean(true))),
             (boolean("f", "false"), Does::Give(Value::Boolean(false))),
