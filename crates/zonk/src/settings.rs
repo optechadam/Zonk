@@ -62,8 +62,8 @@ pub struct Teacher {
 impl Machine {
     /// Reads the settings from a file, or from the usual place. Only the usual file may be
     /// missing.
-    pub fn read(file: Option<&str>) -> Result<Self, ZonkError> {
-        let path = Path::new(file.unwrap_or(MACHINE_FILE));
+    pub fn read(file: Option<&Path>) -> Result<Self, ZonkError> {
+        let path = file.unwrap_or(Path::new(MACHINE_FILE));
         match fs::read_to_string(path) {
             Ok(text) => toml::from_str(&text).map_err(|error| bad(path, &error)),
             Err(error) if error.kind() == ErrorKind::NotFound && file.is_none() => {
@@ -232,7 +232,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("zonk.toml");
         fs::write(&file, "port = 8080\naddress = \"0.0.0.0\"\n").unwrap();
-        let machine = Machine::read(file.to_str()).unwrap();
+        let machine = Machine::read(Some(&file)).unwrap();
         assert_eq!(
             (machine.port, machine.address.to_string().as_str()),
             (8080, "0.0.0.0")
@@ -240,7 +240,7 @@ mod tests {
         assert_eq!(machine.data_folder, Path::new("/var/lib/zonk"));
         for mistake in ["prot = 80", "port = 99999", "port ="] {
             fs::write(&file, mistake).unwrap();
-            let result = Machine::read(file.to_str());
+            let result = Machine::read(Some(&file));
             assert!(
                 matches!(
                     result.map_err(|error| error.downcast_ref::<ProgramError>().cloned()),
@@ -249,7 +249,7 @@ mod tests {
                 "{mistake}"
             );
         }
-        assert!(Machine::read(Some("no-such-file.toml")).is_err());
+        assert!(Machine::read(Some(Path::new("no-such-file.toml"))).is_err());
     }
 
     #[test]
