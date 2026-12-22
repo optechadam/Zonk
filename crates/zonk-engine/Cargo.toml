@@ -17,5 +17,9 @@ test-fixtures = []
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 zonk-board.workspace = true
 zonk-errors.workspace = true
+
+[dev-dependencies]
+zonk-errors = { workspace = true, features = ["test-fixtures"] }

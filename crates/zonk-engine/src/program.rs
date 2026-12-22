@@ -3,6 +3,7 @@
 use zonk_errors::ZonkError;
 
 use crate::{
+    BlockError,
     music::{MorseStep, TuneNote},
     value::{Type, Value},
 };
@@ -64,6 +65,12 @@ pub struct Problem {
 impl From<ZonkError> for Problem {
     fn from(error: ZonkError) -> Self {
         Self { error, block: None }
+    }
+}
+
+impl From<BlockError> for Problem {
+    fn from(error: BlockError) -> Self {
+        ZonkError::from(error).into()
     }
 }
 

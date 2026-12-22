@@ -459,12 +459,11 @@ const fn by_page(
 mod tests {
     use std::collections::BTreeSet;
 
-    use zonk_errors::ZonkError;
-
     use super::*;
     use crate::{
+        BlockError,
         program::{Problem, Program},
-        testing::{block, catalog, number, project, slot, when_started, with_next},
+        testing::{block, block_error, catalog, number, project, slot, when_started, with_next},
     };
 
     /// The ID of the block being tried, and of a block in one of its slots.
@@ -584,9 +583,9 @@ mod tests {
         }
     }
 
-    fn problem(built_in: BuiltIn, it: &str) -> (ZonkError, Option<String>) {
+    fn problem(built_in: BuiltIn, it: &str) -> (BlockError, Option<String>) {
         let problem = compiled(built_in, it).unwrap_err();
-        (problem.error, problem.block)
+        (block_error(&problem.error), problem.block)
     }
 
     /// Each choice of the block's list, or no choice if it has none.
@@ -632,7 +631,7 @@ mod tests {
             .filter(|built_in| !built_in.about().choices.is_empty());
         for built_in in with_lists {
             let it = example(built_in, Some("odd"), |_, takes| fitting(takes));
-            let odd = ZonkError::UnknownChoice {
+            let odd = BlockError::UnknownChoice {
                 choice: "odd".into(),
             };
             assert_eq!(
@@ -665,14 +664,14 @@ mod tests {
                     Takes::Condition | Takes::Stack => assert!(empty.is_ok(), "{kind} {name}"),
                     Takes::Value(_) | Takes::AnyValue => assert_eq!(
                         problem(built_in, &without(None)),
-                        (ZonkError::EmptySlot, Some(IT.into())),
+                        (BlockError::EmptySlot, Some(IT.into())),
                         "{kind} {name}"
                     ),
                 }
                 if let Some(wrong) = wrong(takes) {
                     let (error, at) = problem(built_in, &without(Some(wrong)));
                     assert!(
-                        matches!(error, ZonkError::WrongType { .. }),
+                        matches!(error, BlockError::WrongType { .. }),
                         "{kind} {name}: {error:?}"
                     );
                     assert_eq!(at.as_deref(), Some(INNER), "{kind} {name}");
@@ -687,11 +686,11 @@ mod tests {
     fn a_block_in_the_wrong_place_is_unknown_there() {
         let as_value = example(BuiltIn::Wait, None, |_, takes| fitting(takes));
         let in_log = block("zonk_log", "log", "", &slot("TEXT", &as_value));
-        let wait = ZonkError::UnknownBlock {
+        let wait = BlockError::UnknownBlock {
             kind: "zonk_wait".into(),
         };
         assert_eq!(problem(BuiltIn::Wait, &in_log), (wait, Some(IT.into())));
-        let timer = ZonkError::UnknownBlock {
+        let timer = BlockError::UnknownBlock {
             kind: "zonk_timer".into(),
         };
         let as_step = example(BuiltIn::Timer, None, |_, takes| fitting(takes));

@@ -2,9 +2,10 @@
 
 use std::{cmp::Ordering, time::Duration};
 
-use zonk_errors::ZonkError;
+use zonk_errors::{Problem as _, ZonkError};
 
 use crate::{
+    BlockError,
     program::{Comparison, DeviceId, Does, Math, Program, Stop},
     run::Call,
     value::Value,
@@ -541,7 +542,7 @@ impl ScriptRun {
             }
             Does::ServoAngle(device) => {
                 let degrees = world.angles.get(&device).copied();
-                let degrees = degrees.ok_or(ZonkError::ServoAngleUnknown)?;
+                let degrees = degrees.ok_or(BlockError::ServoAngleUnknown)?;
                 self.give_number(to_places(degrees, 10.0));
             }
             Does::PlayNote(device, hz) => {
@@ -572,7 +573,7 @@ impl ScriptRun {
             match Value::String(text.clone()).to_number() {
                 Ok(value) => value,
                 Err(_) => {
-                    let error = ZonkError::AnswerNotANumber {
+                    let error = BlockError::AnswerNotANumber {
                         text: crate::value::start_of(&text),
                     };
                     world.print(&error.message());
@@ -593,7 +594,7 @@ impl ScriptRun {
             return Ok(());
         };
         if self.frames.len() >= DEEPEST {
-            return Err(ZonkError::TooDeep { most: DEEPEST });
+            return Err(BlockError::TooDeep { most: DEEPEST }.into());
         }
         let inputs = self
             .values

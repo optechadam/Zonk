@@ -3,7 +3,7 @@
 
 use std::{cmp::Ordering, fmt};
 
-use zonk_errors::ZonkError;
+use crate::BlockError;
 
 /// The most letters a string can have, so a script can't fill the Pi's memory.
 pub const LONGEST_STRING: usize = 10_000;
@@ -21,6 +21,13 @@ pub enum Type {
     String,
     /// True or false.
     Boolean,
+}
+
+/// The name students see.
+impl fmt::Display for Type {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
 }
 
 impl Type {
@@ -71,7 +78,7 @@ impl Value {
     }
 
     /// A string. `StringTooLong` if it has more than [`LONGEST_STRING`] letters.
-    pub fn string(text: String) -> Result<Self, ZonkError> {
+    pub fn string(text: String) -> Result<Self, BlockError> {
         if text.chars().count() > LONGEST_STRING {
             return Err(too_long());
         }
@@ -145,12 +152,12 @@ impl Value {
     }
 
     /// Divides this number by the other. `DividedByZero` if the other is 0.
-    pub fn divided_by(&self, other: &Self) -> Result<Self, ZonkError> {
+    pub fn divided_by(&self, other: &Self) -> Result<Self, BlockError> {
         Ok(Self::number(self.as_number() / divisor(other)?))
     }
 
     /// What is left after dividing, with the sign of the divisor. `DividedByZero` if that is 0.
-    pub fn remainder_of(&self, other: &Self) -> Result<Self, ZonkError> {
+    pub fn remainder_of(&self, other: &Self) -> Result<Self, BlockError> {
         let divisor = divisor(other)?;
         let left = self.as_number() % divisor;
         let wrong_sign = left != 0.0 && (left < 0.0) != (divisor < 0.0);
@@ -170,13 +177,13 @@ impl Value {
     }
 
     /// Two strings joined, this one first. `StringTooLong` if the answer would be too long.
-    pub fn joined(&self, other: &Self) -> Result<Self, ZonkError> {
+    pub fn joined(&self, other: &Self) -> Result<Self, BlockError> {
         Self::string(format!("{}{}", self.as_str(), other.as_str()))
     }
 
     /// This string, a number of times in a row. A fraction is rounded down, and 0 or less gives
     /// an empty string. `StringTooLong` if the answer would be too long.
-    pub fn repeated(&self, times: &Self) -> Result<Self, ZonkError> {
+    pub fn repeated(&self, times: &Self) -> Result<Self, BlockError> {
         let text = self.as_str();
         let mut left = times.as_number().floor();
         if text.is_empty() || left < 1.0 {
@@ -207,16 +214,16 @@ impl Value {
 
     /// The string with every capital made small. `StringTooLong` in the rare case that this
     /// makes it too long.
-    pub fn lowercase(&self) -> Result<Self, ZonkError> {
+    pub fn lowercase(&self) -> Result<Self, BlockError> {
         Self::string(self.as_str().to_lowercase())
     }
 
     /// The number written in the string. `NotANumber` if it isn't one.
-    pub fn to_number(&self) -> Result<Self, ZonkError> {
+    pub fn to_number(&self) -> Result<Self, BlockError> {
         let text = self.as_str();
         read_number(text)
             .map(Self::Number)
-            .ok_or_else(|| ZonkError::NotANumber {
+            .ok_or_else(|| BlockError::NotANumber {
                 text: start_of(text),
             })
     }
@@ -358,16 +365,16 @@ fn count_of(letters: usize) -> f64 {
     u32::try_from(letters).map_or(f64::MAX, f64::from)
 }
 
-fn too_long() -> ZonkError {
-    ZonkError::StringTooLong {
+fn too_long() -> BlockError {
+    BlockError::StringTooLong {
         most: LONGEST_STRING,
     }
 }
 
-fn divisor(value: &Value) -> Result<f64, ZonkError> {
+fn divisor(value: &Value) -> Result<f64, BlockError> {
     let number = value.as_number();
     if number == 0.0 {
-        Err(ZonkError::DividedByZero)
+        Err(BlockError::DividedByZero)
     } else {
         Ok(number)
     }
@@ -431,10 +438,13 @@ mod tests {
     #[test]
     fn dividing_by_zero_is_an_error() {
         for zero in [number(0.0), number(-0.0)] {
-            assert_eq!(number(1.0).divided_by(&zero), Err(ZonkError::DividedByZero));
+            assert_eq!(
+                number(1.0).divided_by(&zero),
+                Err(BlockError::DividedByZero)
+            );
             assert_eq!(
                 number(1.0).remainder_of(&zero),
-                Err(ZonkError::DividedByZero)
+                Err(BlockError::DividedByZero)
             );
         }
     }
@@ -496,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_string_can_be_as_long_as_the_limit_but_no_longer() {
-        let most = || ZonkError::StringTooLong { most: 10_000 };
+        let most = || BlockError::StringTooLong { most: 10_000 };
         let longest = "é".repeat(LONGEST_STRING);
         assert!(Value::string(longest.clone()).is_ok());
         assert_eq!(Value::string(format!("{longest}e")), Err(most()));
@@ -525,7 +535,7 @@ mod tests {
         let grows = string(&"İ".repeat(LONGEST_STRING));
         assert!(matches!(
             grows.lowercase(),
-            Err(ZonkError::StringTooLong { .. })
+            Err(BlockError::StringTooLong { .. })
         ));
     }
 
@@ -547,7 +557,7 @@ mod tests {
         ] {
             assert_eq!(
                 string(text).to_number(),
-                Err(ZonkError::NotANumber { text: text.into() }),
+                Err(BlockError::NotANumber { text: text.into() }),
                 "{text}"
             );
             assert_eq!(string(text).is_number(), Value::Boolean(false), "{text}");
@@ -558,12 +568,15 @@ mod tests {
     fn a_long_string_that_isnt_a_number_is_cut_short_in_the_message() {
         let long = string(&"x".repeat(50));
         let shown = format!("{}…", "x".repeat(20));
-        assert_eq!(long.to_number(), Err(ZonkError::NotANumber { text: shown }));
+        assert_eq!(
+            long.to_number(),
+            Err(BlockError::NotANumber { text: shown })
+        );
         let exactly = string(&"é".repeat(20));
         let shown = "é".repeat(20);
         assert_eq!(
             exactly.to_number(),
-            Err(ZonkError::NotANumber { text: shown })
+            Err(BlockError::NotANumber { text: shown })
         );
     }
 

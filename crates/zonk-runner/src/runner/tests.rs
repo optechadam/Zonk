@@ -176,7 +176,10 @@ fn a_mistake_leaves_the_running_version_alone() {
     let refused = bench
         .start("a", &started(r#"{"type":"zonk_wait","id":"w"}"#))
         .unwrap_err();
-    assert_eq!(refused.problem.error, ZonkError::EmptySlot);
+    assert_eq!(
+        refused.problem.error,
+        zonk_engine::BlockError::EmptySlot.into()
+    );
     assert_eq!(refused.problem.block.as_deref(), Some("w"));
     assert_eq!(bench.runner.running()[0].run, run);
 }

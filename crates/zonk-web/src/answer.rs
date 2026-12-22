@@ -110,6 +110,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 #[cfg(test)]
 mod tests {
     use zonk_board::HardwareError;
+    use zonk_engine::BlockError;
     use zonk_store::StoreError;
 
     use super::*;
@@ -168,7 +169,7 @@ mod tests {
                 },
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
-            (ZonkError::EmptySlot, StatusCode::BAD_REQUEST),
+            (BlockError::EmptySlot.into(), StatusCode::BAD_REQUEST),
             (
                 WebError::BadRequest {
                     detail: "odd".into(),

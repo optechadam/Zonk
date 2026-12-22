@@ -7,6 +7,7 @@ use zonk_errors::ZonkError;
 
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
+    BlockError,
     catalog::{Action, Catalog, ModuleBlock},
     program::{DeviceId, Program},
     run::{Next, Run},
@@ -15,6 +16,14 @@ use crate::{
 
 /// The first three modules, a light sensor in the analog sockets, a temperature and humidity
 /// sensor, a screen on I2C and a servo.
+/// The block error inside a [`ZonkError`]. Fails the test if it is another kind of error.
+pub fn block_error(error: &ZonkError) -> BlockError {
+    error
+        .downcast_ref::<BlockError>()
+        .cloned()
+        .unwrap_or_else(|| panic!("not a block error: {error}"))
+}
+
 pub fn catalog() -> Catalog {
     let blocks = [
         (

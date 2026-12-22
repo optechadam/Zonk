@@ -6,6 +6,7 @@ use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, HardwareError};
 use zonk_errors::ZonkError;
 
 use crate::{
+    BlockError,
     built_in::{BuiltIn, Takes},
     catalog::{Action, Catalog, ModuleBlock, Shape},
     music::{note_hz, read_morse, read_tune},
@@ -153,7 +154,7 @@ impl<'a> Compiler<'a> {
         }
         let can_start = |script: &Script| !matches!(script.event, Event::Message(_));
         if !self.program.scripts.iter().any(can_start) {
-            return Err(ZonkError::NothingToStart.into());
+            return Err(BlockError::NothingToStart.into());
         }
         // A function's blocks can use more functions, which join the end of the list.
         let mut place = 0;
@@ -182,13 +183,13 @@ impl<'a> Compiler<'a> {
             Some([one]) => *one,
             Some([_, second, ..]) => {
                 let name = function.name.clone();
-                return Err(at(second, ZonkError::FunctionTwice { function: name }));
+                return Err(at(second, BlockError::FunctionTwice { function: name }));
             }
             _ => {
                 let name = function.name.clone();
                 return Err(at(
                     first_use,
-                    ZonkError::FunctionHasNoBlocks { function: name },
+                    BlockError::FunctionHasNoBlocks { function: name },
                 ));
             }
         };
@@ -204,9 +205,9 @@ impl<'a> Compiler<'a> {
         match function.gives {
             Some(kind) if !self.always_returns(define.next)? => Err(at(
                 define,
-                ZonkError::MissingReturn {
+                BlockError::MissingReturn {
                     function: function.name.clone(),
-                    kind: kind.name().into(),
+                    kind,
                 },
             )),
             _ => Ok(()),
@@ -264,7 +265,7 @@ impl<'a> Compiler<'a> {
         let id = choice(block, "FUNCTION")?;
         let project = self.project;
         let found = project.functions.iter().find(|found| found.id == id);
-        let found = found.ok_or_else(|| at(block, ZonkError::UnknownFunction))?;
+        let found = found.ok_or_else(|| at(block, BlockError::UnknownFunction))?;
         let place = number_of(&mut self.function_numbers, id);
         if place == self.used.len() {
             self.used.push((found, block));
@@ -315,7 +316,7 @@ impl<'a> Compiler<'a> {
             }),
             _ => Err(at(
                 block,
-                ZonkError::InputOutside {
+                BlockError::InputOutside {
                     input: input.name.clone(),
                     function: owner.name.clone(),
                 },
@@ -326,7 +327,7 @@ impl<'a> Compiler<'a> {
     /// A return block, which has to match what its function gives back.
     fn return_steps(&mut self, block: &'a Block, gives: bool) -> Outcome {
         let Some((_, function)) = self.current else {
-            return Err(at(block, ZonkError::ReturnOutside));
+            return Err(at(block, BlockError::ReturnOutside));
         };
         let name = || function.name.clone();
         match (gives, function.gives) {
@@ -339,12 +340,12 @@ impl<'a> Compiler<'a> {
                 self.step(block, Does::Return { value: false });
                 Ok(())
             }
-            (true, None) => Err(at(block, ZonkError::ReturnHasValue { function: name() })),
+            (true, None) => Err(at(block, BlockError::ReturnHasValue { function: name() })),
             (false, Some(kind)) => Err(at(
                 block,
-                ZonkError::ReturnNeedsValue {
+                BlockError::ReturnNeedsValue {
                     function: name(),
-                    kind: kind.name().into(),
+                    kind,
                 },
             )),
         }
@@ -483,7 +484,7 @@ impl<'a> Compiler<'a> {
                     "loop" => {
                         let repeat = match self.loops.last() {
                             Some(&(repeat, _)) => repeat,
-                            None => return Err(at(block, ZonkError::StopLoopOutside)),
+                            None => return Err(at(block, BlockError::StopLoopOutside)),
                         };
                         let leave = self.step(block, Does::LeaveLoop { to: 0, repeat });
                         if let Some((_, leaves)) = self.loops.last_mut() {
@@ -516,9 +517,9 @@ impl<'a> Compiler<'a> {
                 if kind != Type::Number {
                     let id = named(block, "VAR")?;
                     let saved = self.project.variables.iter().find(|saved| saved.id == id);
-                    let error = ZonkError::ChangeNotNumber {
+                    let error = BlockError::ChangeNotNumber {
                         variable: saved.map_or(id, |saved| &saved.name).to_owned(),
-                        kind: kind.name().into(),
+                        kind,
                     };
                     return Err(at(block, error));
                 }
@@ -561,9 +562,9 @@ impl<'a> Compiler<'a> {
             BuiltIn::ChangeInput => {
                 let input = self.input(block)?;
                 if input.kind != Type::Number {
-                    let error = ZonkError::ChangeNotNumber {
+                    let error = BlockError::ChangeNotNumber {
                         variable: input.name.to_owned(),
-                        kind: input.kind.name().into(),
+                        kind: input.kind,
                     };
                     return Err(at(block, error));
                 }
@@ -721,7 +722,7 @@ impl<'a> Compiler<'a> {
                 let (place, function) = self.function(block)?;
                 let Some(gives) = function.gives else {
                     let name = function.name.clone();
-                    return Err(at(block, ZonkError::GivesNothing { function: name }));
+                    return Err(at(block, BlockError::GivesNothing { function: name }));
                 };
                 self.arguments(block, function)?;
                 (Does::Call(place), Some(gives))
@@ -756,7 +757,7 @@ impl<'a> Compiler<'a> {
                 let left = self.any_value(block, "A")?;
                 let in_order = !matches!(comparison, Comparison::Equal | Comparison::NotEqual);
                 if in_order && left == Type::Boolean {
-                    return Err(at(block, ZonkError::CannotOrder));
+                    return Err(at(block, BlockError::CannotOrder));
                 }
                 self.value(block, "B", left)?;
                 (Does::Compare(comparison), None)
@@ -895,9 +896,9 @@ impl<'a> Compiler<'a> {
         if found == wanted {
             Ok(())
         } else {
-            let error = ZonkError::WrongType {
-                needs: wanted.name().into(),
-                found: found.name().into(),
+            let error = BlockError::WrongType {
+                needs: wanted,
+                found,
             };
             Err(at(inside, error))
         }
@@ -913,7 +914,7 @@ impl<'a> Compiler<'a> {
         let inside = block
             .inputs
             .get(slot)
-            .ok_or_else(|| at(block, ZonkError::EmptySlot))?;
+            .ok_or_else(|| at(block, BlockError::EmptySlot))?;
         self.block(*inside)
     }
 
@@ -959,8 +960,7 @@ impl<'a> Compiler<'a> {
                 HardwareError::WrongSocket {
                     module: found.name.clone(),
                     socket: socket.to_owned(),
-                }
-                .into(),
+                },
             ));
         }
         let (other_id, other_name) = self
@@ -970,7 +970,7 @@ impl<'a> Compiler<'a> {
         if *other_id != found.module {
             return Err(at(
                 block,
-                ZonkError::SocketShared {
+                BlockError::SocketShared {
                     socket: socket.to_owned(),
                     first: other_name.clone(),
                     second: found.name.clone(),
@@ -1020,7 +1020,7 @@ impl<'a> Compiler<'a> {
         if let Some(&known) = self.tunes.get(id) {
             return Ok(known);
         }
-        let missing = || at(block, ZonkError::MissingTune);
+        let missing = || at(block, BlockError::MissingTune);
         let tune = self.project.tunes.iter().find(|tune| tune.id == id);
         let tune = tune.ok_or_else(missing)?;
         let notes = read_tune(&tune.name, &tune.notes).map_err(|error| at(block, error))?;
@@ -1083,9 +1083,9 @@ fn number_of(known: &mut BTreeMap<String, usize>, id: &str) -> usize {
     *known.entry(id.to_owned()).or_insert(next)
 }
 
-fn at(block: &Block, error: ZonkError) -> Problem {
+fn at(block: &Block, error: impl Into<ZonkError>) -> Problem {
     Problem {
-        error,
+        error: error.into(),
         block: Some(block.id.clone()),
     }
 }
@@ -1093,7 +1093,7 @@ fn at(block: &Block, error: ZonkError) -> Problem {
 fn unknown_block(block: &Block) -> Problem {
     at(
         block,
-        ZonkError::UnknownBlock {
+        BlockError::UnknownBlock {
             kind: block.kind.clone(),
         },
     )
@@ -1102,7 +1102,7 @@ fn unknown_block(block: &Block) -> Problem {
 fn unknown_choice(block: &Block, choice: &str) -> Problem {
     at(
         block,
-        ZonkError::UnknownChoice {
+        BlockError::UnknownChoice {
             choice: choice.to_owned(),
         },
     )
@@ -1111,21 +1111,21 @@ fn unknown_choice(block: &Block, choice: &str) -> Problem {
 fn named<'b>(block: &'b Block, name: &str) -> Outcome<&'b str> {
     match block.fields.get(name) {
         Some(Field::Variable(id)) => Ok(id),
-        _ => Err(at(block, ZonkError::EmptySlot)),
+        _ => Err(at(block, BlockError::EmptySlot)),
     }
 }
 
 fn choice<'b>(block: &'b Block, name: &str) -> Outcome<&'b str> {
     match block.fields.get(name) {
         Some(Field::Text(text)) => Ok(text),
-        _ => Err(at(block, ZonkError::EmptySlot)),
+        _ => Err(at(block, BlockError::EmptySlot)),
     }
 }
 
 fn number_field(block: &Block, name: &str) -> Outcome<f64> {
     match block.fields.get(name) {
         Some(Field::Number(number)) => Ok(*number),
-        _ => Err(at(block, ZonkError::EmptySlot)),
+        _ => Err(at(block, BlockError::EmptySlot)),
     }
 }
 
@@ -1148,7 +1148,9 @@ fn scale(block: &Block) -> Outcome<Scale> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{block, catalog, number, project, slot, when_started, with_next};
+    use crate::testing::{
+        block, block_error, catalog, number, project, slot, when_started, with_next,
+    };
 
     fn read(stacks: &[String]) -> Outcome<Program> {
         Program::read(&project(stacks), &catalog())
@@ -1159,9 +1161,9 @@ mod tests {
         program.steps.into_iter().map(|step| step.does).collect()
     }
 
-    fn problem(body: String) -> (ZonkError, String) {
+    fn problem(body: String) -> (BlockError, String) {
         let problem = read(&[when_started(&[body])]).unwrap_err();
-        (problem.error, problem.block.unwrap())
+        (block_error(&problem.error), problem.block.unwrap())
     }
 
     fn give(number: f64) -> Does {
@@ -1332,10 +1334,10 @@ mod tests {
         // Outside a loop, or in an "if" that isn't in one, it can't work.
         assert_eq!(
             problem(stop_loop("s")),
-            (ZonkError::StopLoopOutside, "s".into())
+            (BlockError::StopLoopOutside, "s".into())
         );
         let lone = block("zonk_if", "i", "", &inside(&[stop_loop("t")]));
-        assert_eq!(problem(lone), (ZonkError::StopLoopOutside, "t".into()));
+        assert_eq!(problem(lone), (BlockError::StopLoopOutside, "t".into()));
         // After a loop it has left, it is outside again.
         let forever = block("zonk_forever", "f", "", &inside(&[stop_loop("s")]));
         let program = read(&[when_started(&[forever, stop_loop("late")])]);
@@ -1354,7 +1356,7 @@ mod tests {
     fn a_project_needs_something_to_start_it() {
         let waiting = block("zonk_when_received", "m", r#""MESSAGE":{"id":"go"}"#, "");
         for stacks in [vec![], vec![log("l")], vec![waiting]] {
-            assert_eq!(read(&stacks), Err(ZonkError::NothingToStart.into()));
+            assert_eq!(read(&stacks), Err(BlockError::NothingToStart.into()));
         }
     }
 
@@ -1373,13 +1375,13 @@ mod tests {
             ),
         ];
         for body in broken {
-            assert_eq!(problem(body), (ZonkError::EmptySlot, "b".into()));
+            assert_eq!(problem(body), (BlockError::EmptySlot, "b".into()));
         }
     }
 
     #[test]
     fn unknown_blocks_and_choices_are_named() {
-        let unknown = |kind: &str| ZonkError::UnknownBlock { kind: kind.into() };
+        let unknown = |kind: &str| BlockError::UnknownBlock { kind: kind.into() };
         assert_eq!(
             problem(block("mod:camera:snap", "b", "", "")).0,
             unknown("mod:camera:snap")
@@ -1403,7 +1405,7 @@ mod tests {
             let choice = "odd".into();
             assert_eq!(
                 problem(block(kind, "b", fields, "")).0,
-                ZonkError::UnknownChoice { choice }
+                BlockError::UnknownChoice { choice }
             );
         }
     }
@@ -1414,16 +1416,17 @@ mod tests {
             let fields = format!(r#""SOCKET":"{socket}","STATE":"on""#);
             block("mod:led_button:set_light", "b", &fields, "")
         };
+        let wrong = read(&[when_started(&[light("A0")])]).unwrap_err();
         assert!(matches!(
-            problem(light("A0")).0.downcast_ref(),
+            wrong.error.downcast_ref(),
             Some(HardwareError::WrongSocket { .. })
         ));
         let buzzer = block("mod:buzzer:stop", "z", r#""SOCKET":"D16""#, "");
         let problem = read(&[when_started(&[light("D16"), buzzer])]).unwrap_err();
         assert_eq!(problem.block, Some("z".into()));
         assert_eq!(
-            problem.error,
-            ZonkError::SocketShared {
+            block_error(&problem.error),
+            BlockError::SocketShared {
                 socket: "D16".into(),
                 first: "LED button".into(),
                 second: "buzzer".into()
@@ -1478,7 +1481,10 @@ mod tests {
         }
         let sideways = r#""SOCKET":"A0","COMPARE":"sideways","LIMIT":5"#;
         let found = read(&[block("mod:light:when_level", "l", sideways, "")]).unwrap_err();
-        assert!(matches!(found.error, ZonkError::UnknownChoice { .. }));
+        assert!(matches!(
+            block_error(&found.error),
+            BlockError::UnknownChoice { .. }
+        ));
         let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
         let log = block("zonk_log", "w", "", &slot("TEXT", &level));
         let found = read(&[when_started(&[log])]).unwrap_err();
@@ -1510,8 +1516,8 @@ mod tests {
             assert!(program.steps.iter().any(|step| step.does == wanted));
         }
         assert!(matches!(
-            temperature("K").unwrap_err().error,
-            ZonkError::UnknownChoice { .. }
+            block_error(&temperature("K").unwrap_err().error),
+            BlockError::UnknownChoice { .. }
         ));
         let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
         let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
@@ -1544,8 +1550,8 @@ mod tests {
                 .any(|step| step.does == Does::Show(0, 2))
         );
         assert!(matches!(
-            read(&[when_started(&[show("3")])]).unwrap_err().error,
-            ZonkError::UnknownChoice { .. }
+            block_error(&read(&[when_started(&[show("3")])]).unwrap_err().error),
+            BlockError::UnknownChoice { .. }
         ));
         let inputs = format!(
             "{},{},{}",
@@ -1555,8 +1561,8 @@ mod tests {
         );
         let color = block("mod:screen:color", "c", r#""SOCKET":"I2C""#, &inputs);
         assert!(matches!(
-            read(&[when_started(&[color])]).unwrap_err().error,
-            ZonkError::WrongType { .. }
+            block_error(&read(&[when_started(&[color])]).unwrap_err().error),
+            BlockError::WrongType { .. }
         ));
     }
 
@@ -1574,8 +1580,8 @@ mod tests {
         // so it isn't an event and nothing starts.
         let unknown = block("mod:air:when_above", "a", r#""SOCKET":"D5","LIMIT":4"#, "");
         assert_eq!(
-            read(&[unknown]).unwrap_err().error,
-            ZonkError::NothingToStart
+            block_error(&read(&[unknown]).unwrap_err().error),
+            BlockError::NothingToStart
         );
     }
 
@@ -1599,8 +1605,8 @@ mod tests {
                 .any(|step| step.does == Does::TurnServo(0))
         );
         assert!(matches!(
-            read(&[when_started(&[turn(&text)])]).unwrap_err().error,
-            ZonkError::WrongType { .. }
+            block_error(&read(&[when_started(&[turn(&text)])]).unwrap_err().error),
+            BlockError::WrongType { .. }
         ));
         let on_d5 = block(
             "mod:servo:turn",
@@ -1654,8 +1660,11 @@ mod tests {
         assert_eq!(program.tunes.len(), 1);
         assert_eq!(program.steps[1].does, Does::PlayTune(0, 0));
         let damaged = Program::read(&with("A4"), &catalog()).unwrap_err();
-        assert!(matches!(damaged.error, ZonkError::BadTune { .. }));
-        assert_eq!(problem(play("gone")).0, ZonkError::MissingTune);
+        assert!(matches!(
+            block_error(&damaged.error),
+            BlockError::BadTune { .. }
+        ));
+        assert_eq!(problem(play("gone")).0, BlockError::MissingTune);
     }
 
     #[test]
@@ -1689,7 +1698,7 @@ mod tests {
             r#""SOCKET":"D5","CODE":"SOS""#,
             "",
         );
-        assert_eq!(problem(wrong).0, ZonkError::BadMorse { found: "S".into() });
+        assert_eq!(problem(wrong).0, BlockError::BadMorse { found: "S".into() });
     }
 
     #[test]
@@ -1738,11 +1747,8 @@ mod tests {
         with("zonk_log", "l", "", &[("TEXT", value)])
     }
 
-    fn wrong(needs: &str, found: &str) -> ZonkError {
-        ZonkError::WrongType {
-            needs: needs.into(),
-            found: found.into(),
-        }
+    fn wrong(needs: Type, found: Type) -> BlockError {
+        BlockError::WrongType { needs, found }
     }
 
     /// Reads a started stack in a project with these variables and their types.
@@ -1862,12 +1868,12 @@ mod tests {
             .is_ok()
         );
         for (value, kind, id) in [
-            (string, "string", "t"),
-            (truth, "boolean", "b"),
-            (pressed, "boolean", "p"),
+            (string, Type::String, "t"),
+            (truth, Type::Boolean, "b"),
+            (pressed, Type::Boolean, "p"),
         ] {
             let inside = with("zonk_wait", "w", "", &[("SECONDS", &value)]);
-            assert_eq!(problem(inside), (wrong("number", kind), id.into()));
+            assert_eq!(problem(inside), (wrong(Type::Number, kind), id.into()));
         }
     }
 
@@ -1886,26 +1892,26 @@ mod tests {
                         &with("zonk_length", "len", "", &[("TEXT", &number)]),
                     )],
                 ),
-                "string",
-                "number",
+                Type::String,
+                Type::Number,
                 "n",
             ),
             (
                 with("zonk_if", "i", "", &[("CONDITION", &number)]),
-                "boolean",
-                "number",
+                Type::Boolean,
+                Type::Number,
                 "n",
             ),
             (
                 with("zonk_repeat_until", "u", "", &[("CONDITION", &string)]),
-                "boolean",
-                "string",
+                Type::Boolean,
+                Type::String,
                 "s",
             ),
             (
                 with("zonk_repeat", "r", "", &[("TIMES", &string)]),
-                "number",
-                "string",
+                Type::Number,
+                Type::String,
                 "s",
             ),
             (
@@ -1915,26 +1921,26 @@ mod tests {
                     r#""OP":"plus""#,
                     &[("A", &number), ("B", &string)],
                 )),
-                "number",
-                "string",
+                Type::Number,
+                Type::String,
                 "s",
             ),
             (
                 log_of(&with("zonk_not", "x", "", &[("A", &number)])),
-                "boolean",
-                "number",
+                Type::Boolean,
+                Type::Number,
                 "n",
             ),
             (
                 log_of(&compare("equal", &number, &string)),
-                "number",
-                "string",
+                Type::Number,
+                Type::String,
                 "s",
             ),
             (
                 log_of(&compare("more", &string, &number)),
-                "string",
-                "number",
+                Type::String,
+                Type::Number,
                 "n",
             ),
             (
@@ -1944,8 +1950,8 @@ mod tests {
                     "",
                     &[("A", &string), ("B", &number)],
                 )),
-                "string",
-                "number",
+                Type::String,
+                Type::Number,
                 "n",
             ),
             (
@@ -1955,8 +1961,8 @@ mod tests {
                     "",
                     &[("VALUE", &string)],
                 )),
-                "boolean",
-                "string",
+                Type::Boolean,
+                Type::String,
                 "s",
             ),
         ] {
@@ -1970,7 +1976,7 @@ mod tests {
         for op in ["less", "less_or_equal", "more_or_equal", "more"] {
             assert_eq!(
                 problem(log_of(&compare(op, &yes, &yes))),
-                (ZonkError::CannotOrder, "c".into())
+                (BlockError::CannotOrder, "c".into())
             );
         }
         for op in ["equal", "not_equal"] {
@@ -1979,7 +1985,7 @@ mod tests {
         let odd = block("zonk_boolean", "b", r#""BOOL":"maybe""#, "");
         assert_eq!(
             problem(log_of(&odd)).0,
-            ZonkError::UnknownChoice {
+            BlockError::UnknownChoice {
                 choice: "maybe".into()
             }
         );
@@ -2033,7 +2039,10 @@ mod tests {
             ]
         );
         let problem = with_variables(variables, &[set("s", &num("n", 1.0))]).unwrap_err();
-        assert_eq!(problem.error, wrong("string", "number"));
+        assert_eq!(
+            block_error(&problem.error),
+            wrong(Type::String, Type::Number)
+        );
         assert_eq!(problem.block, Some("n".into()));
         let problem = with_variables(
             variables,
@@ -2046,8 +2055,8 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(
-            (problem.error, problem.block),
-            (wrong("number", "boolean"), Some("get".into()))
+            (block_error(&problem.error), problem.block),
+            (wrong(Type::Number, Type::Boolean), Some("get".into()))
         );
     }
 
@@ -2066,17 +2075,21 @@ mod tests {
         let problem = with_variables(variables, &[change("s")]).unwrap_err();
         assert_eq!(problem.block, Some("ch".into()));
         assert_eq!(
-            problem.error,
-            ZonkError::ChangeNotNumber {
+            block_error(&problem.error),
+            BlockError::ChangeNotNumber {
                 variable: "greeting".into(),
-                kind: "string".into()
+                kind: Type::String
             }
         );
         let both = format!(r#"{variables},{{"id":"b","name":"done","type":"Boolean"}}"#);
         let problem = with_variables(&both, &[change("b")]).unwrap_err();
-        assert!(
-            matches!(problem.error, ZonkError::ChangeNotNumber { kind, .. } if kind == "boolean")
-        );
+        assert!(matches!(
+            block_error(&problem.error),
+            BlockError::ChangeNotNumber {
+                kind: Type::Boolean,
+                ..
+            }
+        ));
     }
 
     #[test]

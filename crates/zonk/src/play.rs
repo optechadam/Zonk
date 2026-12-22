@@ -130,7 +130,7 @@ fn block_line(problem: &Problem) -> String {
 #[cfg(test)]
 mod tests {
     use zonk_board::{HardwareError, MemoryBoard};
-    use zonk_engine::fixtures::started;
+    use zonk_engine::{BlockError, fixtures::started};
 
     use super::*;
 
@@ -291,7 +291,7 @@ mod tests {
     fn a_mistake_names_the_block_and_starts_nothing() {
         let board = MemoryBoard::new();
         let (result, lines) = shown(&started(r#"{"type":"zonk_wait","id":"w"}"#), &board, false);
-        assert_eq!(result, Err(ZonkError::EmptySlot));
+        assert_eq!(result, Err(BlockError::EmptySlot.into()));
         assert_eq!(lines, ["  block=w empty_slot"]);
         assert!(board.told().is_empty());
     }
@@ -308,7 +308,7 @@ mod tests {
         assert_eq!(line(Report::Printed("hello".into())), "hello");
         assert_eq!(line(Report::Wrote("note".into())), "  note");
         let problem = Problem {
-            error: ZonkError::DividedByZero,
+            error: BlockError::DividedByZero.into(),
             block: None,
         };
         let shown = line(Report::Problem(problem));
