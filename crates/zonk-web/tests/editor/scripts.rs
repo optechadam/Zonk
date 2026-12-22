@@ -33,7 +33,8 @@ fn morse_is_tidied_and_spelled() {
 fn notes_are_read_written_and_placed() {
     let browser = page();
     let found = browser.run(
-        "const { NOTES, freeName, place, readNotes, writeNotes } = await import('/editor/tunes.js');
+        "const { NOTES, freeName, place, readNotes, useNotes, writeNotes } = await import('/editor/tunes.js');
+         useNotes((await (await fetch('/api/blocks')).json()).notes);
          const again = (text) => { const notes = readNotes(text); return notes && writeNotes(notes); };
          const put = (text, note) => writeNotes(place(readNotes(text), note));
          return {

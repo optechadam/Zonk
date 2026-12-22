@@ -124,6 +124,7 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
     json!({
         "blocks": definitions,
         "toolbox": { "kind": "categoryToolbox", "contents": drawers },
+        "notes": note_names(),
         "modules": modules.modules.iter().map(|module| json!({
             "id": module.id,
             "name": module.name,
@@ -866,11 +867,17 @@ fn socket(sockets: &[String]) -> Json {
     json!({ "type": "field_zonk_socket", "name": "SOCKET", "options": options })
 }
 
-/// Every note from C3 to C7.
-fn notes() -> Json {
+/// Every note from C3 up to C7, the ones a block can play and a tune can have. The tune grid
+/// takes them from here too.
+fn note_names() -> Vec<String> {
     let named = (3..=6).flat_map(|octave| NOTES.map(|note| format!("{note}{octave}")));
-    let options: Vec<[String; 2]> = named
-        .chain(std::iter::once("C7".to_owned()))
+    named.chain(std::iter::once("C7".to_owned())).collect()
+}
+
+/// A choice of every note.
+fn notes() -> Json {
+    let options: Vec<[String; 2]> = note_names()
+        .into_iter()
         .map(|note| [note.replace('#', "♯"), note])
         .collect();
     json!({ "type": "field_dropdown", "name": "NOTE", "options": options })
@@ -1372,6 +1379,40 @@ mod tests {
             ]
         );
         assert_eq!(definition(&blocks, "zonk_and")["style"], "logic_blocks");
+    }
+
+    #[test]
+    fn the_notes_go_from_c3_to_c7_and_the_engine_plays_every_one() {
+        let (modules, blocks) = everything();
+        let notes: Vec<&str> = array(&blocks, "notes")
+            .iter()
+            .map(|note| note.as_str().unwrap())
+            .collect();
+        assert_eq!(notes.len(), 49);
+        assert_eq!((notes[0], notes[1], notes[48]), ("C3", "C#3", "C7"));
+        // The note block offers the same ones, with a sharp sign to read.
+        let choices = notes_choice();
+        assert_eq!(choices.len(), notes.len());
+        assert_eq!(choices[1], ["C♯3", "C#3"]);
+        // A tune with every one of them can be played.
+        let tune: Vec<String> = notes.iter().map(|note| format!("{note}:1")).collect();
+        let play = json!({
+            "type": "mod:buzzer:play_tune", "id": "play",
+            "fields": { "SOCKET": "D5", "TUNE": "tune" },
+        });
+        let start =
+            json!({ "type": "zonk_when_started", "id": "start", "next": { "block": play } });
+        let project = json!({
+            "blocks": { "blocks": [start] },
+            "zonk_tunes": [{ "id": "tune", "name": "every note", "notes": tune.join(" ") }],
+        });
+        let catalog = modules.catalog(&sockets());
+        let read = Program::read(&project.to_string(), &catalog);
+        assert!(read.is_ok(), "{read:?}");
+    }
+
+    fn notes_choice() -> Vec<[String; 2]> {
+        serde_json::from_value(notes()["options"].clone()).unwrap()
     }
 
     #[test]
