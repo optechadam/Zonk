@@ -151,6 +151,7 @@ impl Problem for WebError {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::HardwareError;
     use zonk_errors::{every, testing::check_every};
     use zonk_store::StoreError;
 
@@ -232,9 +233,12 @@ mod tests {
                 Kind::Mistake,
             ),
             (
-                not_started(ZonkError::SocketBusy {
-                    socket: "D5".into(),
-                }),
+                not_started(
+                    HardwareError::SocketBusy {
+                        socket: "D5".into(),
+                    }
+                    .into(),
+                ),
                 Kind::Clash,
             ),
             (not_started(StoreError::NeverRun.into()), Kind::Mistake),

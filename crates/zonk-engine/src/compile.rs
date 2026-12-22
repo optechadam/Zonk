@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL};
+use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, HardwareError};
 use zonk_errors::ZonkError;
 
 use crate::{
@@ -956,10 +956,11 @@ impl<'a> Compiler<'a> {
         if !found.sockets.iter().any(|allowed| allowed == socket) {
             return Err(at(
                 block,
-                ZonkError::WrongSocket {
+                HardwareError::WrongSocket {
                     module: found.name.clone(),
                     socket: socket.to_owned(),
-                },
+                }
+                .into(),
             ));
         }
         let (other_id, other_name) = self
@@ -1414,8 +1415,8 @@ mod tests {
             block("mod:led_button:set_light", "b", &fields, "")
         };
         assert!(matches!(
-            problem(light("A0")).0,
-            ZonkError::WrongSocket { .. }
+            problem(light("A0")).0.downcast_ref(),
+            Some(HardwareError::WrongSocket { .. })
         ));
         let buzzer = block("mod:buzzer:stop", "z", r#""SOCKET":"D16""#, "");
         let problem = read(&[when_started(&[light("D16"), buzzer])]).unwrap_err();
@@ -1483,10 +1484,11 @@ mod tests {
         let found = read(&[when_started(&[log])]).unwrap_err();
         assert_eq!(
             found.error,
-            ZonkError::WrongSocket {
+            HardwareError::WrongSocket {
                 module: "light sensor".into(),
                 socket: "D16".into()
             }
+            .into()
         );
     }
 
@@ -1607,8 +1609,11 @@ mod tests {
             &number("DEGREES", 1.0),
         );
         assert!(matches!(
-            read(&[when_started(&[on_d5])]).unwrap_err().error,
-            ZonkError::WrongSocket { .. }
+            read(&[when_started(&[on_d5])])
+                .unwrap_err()
+                .error
+                .downcast_ref(),
+            Some(HardwareError::WrongSocket { .. })
         ));
     }
 

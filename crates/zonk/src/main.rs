@@ -53,7 +53,7 @@ fn main() -> ExitCode {
 fn run(words: &[&str]) -> Result<(), ZonkError> {
     match words {
         [] => say(&about()),
-        ["all-off"] => Hat::open()?.all_off(),
+        ["all-off"] => Ok(Hat::open()?.all_off()?),
         ["help" | "-h" | "--help"] | ["serve", "-h" | "--help"] => say(HELP),
         ["serve", options @ ..] => serve::run(Options::read(options)?),
         ["set-name"] => name::run(),

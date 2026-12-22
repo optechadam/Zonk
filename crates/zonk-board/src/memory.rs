@@ -10,8 +10,8 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets,
-    Tone, Wire,
+    Air, Analog, Board, Climate, Distance, HardwareError, Input, Output, Place, Pull, Screen,
+    Servo, Sockets, Tone, Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -24,9 +24,9 @@ struct State {
     taken: BTreeSet<Place>,
     on: BTreeMap<String, bool>,
     lit: BTreeSet<Place>,
-    distances: BTreeMap<String, Result<Option<f64>, ZonkError>>,
-    levels: BTreeMap<String, Result<Option<f64>, ZonkError>>,
-    air: BTreeMap<String, Result<Option<Air>, ZonkError>>,
+    distances: BTreeMap<String, Result<Option<f64>, HardwareError>>,
+    levels: BTreeMap<String, Result<Option<f64>, HardwareError>>,
+    air: BTreeMap<String, Result<Option<Air>, HardwareError>>,
     broken: BTreeSet<String>,
     /// Sockets whose part panics, once, as it is given back.
     panicky: BTreeSet<String>,
@@ -62,17 +62,17 @@ impl MemoryBoard {
     }
 
     /// Sets what a distance sensor says.
-    pub fn set_distance(&self, socket: &str, reading: Result<Option<f64>, ZonkError>) {
+    pub fn set_distance(&self, socket: &str, reading: Result<Option<f64>, HardwareError>) {
         self.state().distances.insert(socket.into(), reading);
     }
 
     /// Sets what an analog sensor says.
-    pub fn set_level(&self, socket: &str, reading: Result<Option<f64>, ZonkError>) {
+    pub fn set_level(&self, socket: &str, reading: Result<Option<f64>, HardwareError>) {
         self.state().levels.insert(socket.into(), reading);
     }
 
     /// Sets what a temperature and humidity sensor says.
-    pub fn set_air(&self, socket: &str, reading: Result<Option<Air>, ZonkError>) {
+    pub fn set_air(&self, socket: &str, reading: Result<Option<Air>, HardwareError>) {
         self.state().air.insert(socket.into(), reading);
     }
 
@@ -91,11 +91,11 @@ impl MemoryBoard {
         lock(&self.0)
     }
 
-    fn take(&self, place: &Place) -> Result<Box<Taken>, ZonkError> {
+    fn take(&self, place: &Place) -> Result<Box<Taken>, HardwareError> {
         self.check(&place.socket)?;
         if !self.state().taken.insert(place.clone()) {
             let socket = place.socket.clone();
-            return Err(ZonkError::SocketBusy { socket });
+            return Err(HardwareError::SocketBusy { socket });
         }
         Ok(Box::new(Taken {
             board: self.clone(),
@@ -103,9 +103,9 @@ impl MemoryBoard {
         }))
     }
 
-    fn check(&self, socket: &str) -> Result<(), ZonkError> {
+    fn check(&self, socket: &str) -> Result<(), HardwareError> {
         if self.state().broken.contains(socket) {
-            Err(ZonkError::PinFailed {
+            Err(HardwareError::PinFailed {
                 socket: socket.into(),
                 detail: "broken for a test".into(),
             })
@@ -127,36 +127,36 @@ impl Board for MemoryBoard {
         }
     }
 
-    fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError> {
+    fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError> {
         Ok(self.take(place)?)
     }
 
-    fn input(&self, place: &Place, _: Pull, _: bool) -> Result<Box<dyn Input>, ZonkError> {
+    fn input(&self, place: &Place, _: Pull, _: bool) -> Result<Box<dyn Input>, HardwareError> {
         Ok(self.take(place)?)
     }
 
-    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, ZonkError> {
+    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError> {
         Ok(self.take(place)?)
     }
 
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError> {
+    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError> {
         Ok(self.take(place)?)
     }
 
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, ZonkError> {
+    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError> {
         Ok(self.take(place)?)
     }
 
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError> {
+    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError> {
         let taken = self.take(place)?;
         Ok(Box::new(MemoryScreen { taken, backlight }))
     }
 
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError> {
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError> {
         Ok(self.take(place)?)
     }
 
-    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, ZonkError> {
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
         Ok(self.take(place)?)
     }
 }
@@ -170,18 +170,18 @@ struct MemoryScreen {
 impl Screen for MemoryScreen {
     fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError> {
         crate::screen_row(line)?;
-        self.taken.tell(&format!("line {line} {text}"))
+        Ok(self.taken.tell(&format!("line {line} {text}"))?)
     }
 
-    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError> {
+    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError> {
         if !self.backlight {
             let socket = self.taken.place.socket.clone();
-            return Err(ZonkError::NoBacklight { socket });
+            return Err(HardwareError::NoBacklight { socket });
         }
         self.taken.tell(&format!("color {red} {green} {blue}"))
     }
 
-    fn clear(&mut self) -> Result<(), ZonkError> {
+    fn clear(&mut self) -> Result<(), HardwareError> {
         self.taken.tell("clear")
     }
 }
@@ -193,7 +193,7 @@ struct Taken {
 }
 
 impl Taken {
-    fn tell(&self, what: &str) -> Result<(), ZonkError> {
+    fn tell(&self, what: &str) -> Result<(), HardwareError> {
         let socket = &self.place.socket;
         self.board.check(socket)?;
         let wire = match self.place.wire {
@@ -227,7 +227,7 @@ impl Drop for Taken {
 }
 
 impl Output for Taken {
-    fn set(&mut self, on: bool) -> Result<(), ZonkError> {
+    fn set(&mut self, on: bool) -> Result<(), HardwareError> {
         self.tell(if on { "on" } else { "off" })?;
         let mut state = self.board.state();
         if on {
@@ -238,14 +238,14 @@ impl Output for Taken {
         Ok(())
     }
 
-    fn is_on(&mut self) -> Result<bool, ZonkError> {
+    fn is_on(&mut self) -> Result<bool, HardwareError> {
         self.board.check(&self.place.socket)?;
         Ok(self.board.state().lit.contains(&self.place))
     }
 }
 
 impl Input for Taken {
-    fn is_on(&mut self) -> Result<bool, ZonkError> {
+    fn is_on(&mut self) -> Result<bool, HardwareError> {
         self.board.check(&self.place.socket)?;
         let state = self.board.state();
         Ok(state.on.get(&self.place.socket).copied().unwrap_or(false))
@@ -253,31 +253,31 @@ impl Input for Taken {
 }
 
 impl Tone for Taken {
-    fn start(&mut self, hz: f64) -> Result<(), ZonkError> {
+    fn start(&mut self, hz: f64) -> Result<(), HardwareError> {
         self.tell(&format!("{hz:.0}"))
     }
 
-    fn quiet(&mut self) -> Result<(), ZonkError> {
+    fn quiet(&mut self) -> Result<(), HardwareError> {
         self.tell("quiet")
     }
 
-    fn stop(&mut self) -> Result<(), ZonkError> {
+    fn stop(&mut self) -> Result<(), HardwareError> {
         self.tell("stopped")
     }
 }
 
 impl Servo for Taken {
-    fn turn(&mut self, degrees: f64) -> Result<(), ZonkError> {
+    fn turn(&mut self, degrees: f64) -> Result<(), HardwareError> {
         self.tell(&format!("{degrees:.0} degrees"))
     }
 
-    fn relax(&mut self) -> Result<(), ZonkError> {
+    fn relax(&mut self) -> Result<(), HardwareError> {
         self.tell("relaxed")
     }
 }
 
 impl Distance for Taken {
-    fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.board.check(&self.place.socket)?;
         let state = self.board.state();
         let reading = state.distances.get(&self.place.socket).cloned();
@@ -286,7 +286,7 @@ impl Distance for Taken {
 }
 
 impl Analog for Taken {
-    fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.board.check(&self.place.socket)?;
         let state = self.board.state();
         let reading = state.levels.get(&self.place.socket).cloned();
@@ -295,7 +295,7 @@ impl Analog for Taken {
 }
 
 impl Climate for Taken {
-    fn latest(&mut self) -> Result<Option<Air>, ZonkError> {
+    fn latest(&mut self) -> Result<Option<Air>, HardwareError> {
         self.board.check(&self.place.socket)?;
         let state = self.board.state();
         let reading = state.air.get(&self.place.socket).cloned();
@@ -315,7 +315,7 @@ mod tests {
         let busy = board.tone(&first).err();
         assert_eq!(
             busy,
-            Some(ZonkError::SocketBusy {
+            Some(HardwareError::SocketBusy {
                 socket: "D16".into()
             })
         );
@@ -423,7 +423,7 @@ mod tests {
         }
         assert_eq!(
             plain.color(0, 0, 255),
-            Err(ZonkError::NoBacklight {
+            Err(HardwareError::NoBacklight {
                 socket: "I2C".into()
             })
         );
@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn every_sensor_fails_once_its_socket_breaks() {
         let board = MemoryBoard::new();
-        let broken = || ZonkError::PinFailed {
+        let broken = || HardwareError::PinFailed {
             socket: "D22".into(),
             detail: "broken for a test".into(),
         };

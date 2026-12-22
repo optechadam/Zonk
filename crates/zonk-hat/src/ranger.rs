@@ -7,7 +7,7 @@ use std::{
 };
 
 use zonk_board::FURTHEST_CM;
-use zonk_errors::ZonkError;
+use zonk_board::HardwareError;
 
 use crate::{
     gpio::{Setup, Wired},
@@ -65,7 +65,7 @@ impl Ranger {
     ///
     /// The kernel times the echo. On a very busy Pi it starts too late, so after a late ping the
     /// next ones are timed by watching the pin, which costs more processor time.
-    pub fn ping(&mut self) -> Result<Echo, ZonkError> {
+    pub fn ping(&mut self) -> Result<Echo, HardwareError> {
         self.talk()?;
         if self.watched_pings > 0 {
             self.watched_pings = self.watched_pings.saturating_sub(1);
@@ -78,7 +78,7 @@ impl Ranger {
         Ok(echo)
     }
 
-    fn hear(&self) -> Result<Echo, ZonkError> {
+    fn hear(&self) -> Result<Echo, HardwareError> {
         self.wired.change(Setup::Listen { edges: true })?;
         let Some(first) = self.wired.next_edge(START_LIMIT)? else {
             return Ok(Echo::NoAnswer);
@@ -90,7 +90,7 @@ impl Ranger {
         Ok(echo_between(first.at_ns, end.map(|edge| edge.at_ns)))
     }
 
-    fn watch(&self) -> Result<Echo, ZonkError> {
+    fn watch(&self) -> Result<Echo, HardwareError> {
         self.wired.change(Setup::Listen { edges: false })?;
         let look = || self.wired.reads_on();
         let Some(start) = watch_for(true, START_LIMIT, look, Instant::now)? else {
@@ -100,7 +100,7 @@ impl Ranger {
         Ok(echo_watched(start, end))
     }
 
-    fn talk(&self) -> Result<(), ZonkError> {
+    fn talk(&self) -> Result<(), HardwareError> {
         self.wired.change(Setup::Output)?;
         while self.wired.next_edge(Duration::ZERO)?.is_some() {}
         self.wired.turn(true)?;
@@ -131,9 +131,9 @@ impl Seen {
 fn watch_for(
     wanted: bool,
     limit: Duration,
-    mut look: impl FnMut() -> Result<bool, ZonkError>,
+    mut look: impl FnMut() -> Result<bool, HardwareError>,
     mut now: impl FnMut() -> Instant,
-) -> Result<Option<Seen>, ZonkError> {
+) -> Result<Option<Seen>, HardwareError> {
     let begin = now();
     let mut before = None;
     loop {
@@ -202,7 +202,7 @@ impl DistanceFilter {
 
     /// Adds one echo. `None` until there is a reading. `SensorNoEcho` after three misses in a row,
     /// or `SensorTooLate` after three seconds without one that could be timed.
-    pub fn add(&mut self, echo: Echo) -> Result<Option<f64>, ZonkError> {
+    pub fn add(&mut self, echo: Echo) -> Result<Option<f64>, HardwareError> {
         match echo {
             Echo::Distance(cm) => {
                 self.misses = 0;
@@ -217,14 +217,14 @@ impl DistanceFilter {
         }
         if self.misses >= MISSES_ALLOWED {
             self.recent.clear();
-            return Err(ZonkError::SensorNoEcho {
+            return Err(HardwareError::SensorNoEcho {
                 socket: self.socket.to_string(),
                 misses: self.misses,
             });
         }
         if self.late >= LATE_ALLOWED {
             self.recent.clear();
-            return Err(ZonkError::SensorTooLate {
+            return Err(HardwareError::SensorTooLate {
                 socket: self.socket.to_string(),
             });
         }
@@ -393,7 +393,7 @@ mod tests {
         assert_eq!(filter.add(Echo::NoAnswer), Ok(Some(20.0)));
         assert_eq!(
             filter.add(Echo::NoAnswer),
-            Err(ZonkError::SensorNoEcho {
+            Err(HardwareError::SensorNoEcho {
                 socket: "D22".into(),
                 misses: 3
             })
@@ -410,7 +410,7 @@ mod tests {
         let socket = "D22".into();
         assert_eq!(
             filter.add(Echo::Late),
-            Err(ZonkError::SensorTooLate { socket })
+            Err(HardwareError::SensorTooLate { socket })
         );
         assert_eq!(filter.add(Echo::Distance(20.0)), Ok(Some(20.0)));
         assert_eq!(filter.add(Echo::Late), Ok(Some(20.0)));

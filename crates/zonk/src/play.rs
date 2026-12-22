@@ -129,7 +129,7 @@ fn block_line(problem: &Problem) -> String {
 
 #[cfg(test)]
 mod tests {
-    use zonk_board::MemoryBoard;
+    use zonk_board::{HardwareError, MemoryBoard};
     use zonk_engine::fixtures::started;
 
     use super::*;
@@ -221,9 +221,10 @@ mod tests {
         assert!(began.elapsed() >= Duration::from_millis(30));
         assert_eq!(
             result,
-            Err(ZonkError::OutputNotSafe {
+            Err(HardwareError::OutputNotSafe {
                 socket: "D16".into()
-            })
+            }
+            .into())
         );
         assert!(lines[1].contains("block=light pin_failed"), "{lines:?}");
     }

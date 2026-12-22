@@ -1,7 +1,6 @@
 //! ZONK!, which is Stop while a project runs, and seeing what happens.
 
 use serde_json::{Value as Json, json};
-use zonk_errors::ZonkError;
 
 use crate::{browser::Browser, light, number, started, wait};
 
@@ -502,7 +501,7 @@ fn sensors_are_shown_while_a_project_runs() {
     browser.take_picture("readings");
     browser.board.set_distance(
         "D22",
-        Err(ZonkError::SensorNoEcho {
+        Err(zonk_board::HardwareError::SensorNoEcho {
             socket: "D22".into(),
             misses: 5,
         }),

@@ -77,87 +77,6 @@ impl Eq for AreaError {}
 /// Everything that can go wrong in Zonk.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ZonkError {
-    /// The computer's pins can't be opened.
-    #[error("gpio_unavailable detail={detail:?}")]
-    GpioUnavailable {
-        /// What the system reported.
-        detail: String,
-    },
-    /// No socket has this name.
-    #[error("unknown_socket name={name:?}")]
-    UnknownSocket {
-        /// The name that was asked for.
-        name: String,
-    },
-    /// Another program is using the socket.
-    #[error("socket_busy socket={socket}")]
-    SocketBusy {
-        /// The name printed on the board.
-        socket: String,
-    },
-    /// Reading or changing a socket's pin failed.
-    #[error("pin_failed socket={socket} detail={detail:?}")]
-    PinFailed {
-        /// The name printed on the board.
-        socket: String,
-        /// What the system reported.
-        detail: String,
-    },
-    /// An output didn't confirm that it is off.
-    #[error("output_not_safe socket={socket}")]
-    OutputNotSafe {
-        /// The name printed on the board.
-        socket: String,
-    },
-    /// A distance sensor didn't answer several times in a row.
-    #[error("sensor_no_echo socket={socket} misses={misses}")]
-    SensorNoEcho {
-        /// The name printed on the board.
-        socket: String,
-        /// Failed readings in a row.
-        misses: u32,
-    },
-    /// The Pi was too busy to time a distance sensor's echoes.
-    #[error("sensor_too_late socket={socket}")]
-    SensorTooLate {
-        /// The name printed on the board.
-        socket: String,
-    },
-    /// A temperature and humidity sensor gave no good reading several times in a row.
-    #[error("climate_no_answer socket={socket} misses={misses}")]
-    ClimateNoAnswer {
-        /// The name printed on the board.
-        socket: String,
-        /// Failed readings in a row.
-        misses: u32,
-    },
-    /// A screen on the I2C bus doesn't answer.
-    #[error("screen_missing socket={socket}")]
-    ScreenMissing {
-        /// The name printed on the board.
-        socket: String,
-    },
-    /// A block sets a backlight color, but the screen has no color backlight.
-    #[error("no_backlight socket={socket}")]
-    NoBacklight {
-        /// The name printed on the board.
-        socket: String,
-    },
-    /// The analog and I2C sockets can't be reached.
-    #[error("bus_unavailable detail={detail:?}")]
-    BusUnavailable {
-        /// What the system reported.
-        detail: String,
-    },
-    /// The Pi's PWM, which a servo needs, isn't turned on. It is, once the Pi restarts after
-    /// Zonk is installed.
-    #[error("pwm_off socket={socket} detail={detail:?}")]
-    PwmOff {
-        /// The name printed on the board.
-        socket: String,
-        /// What the system reported.
-        detail: String,
-    },
     /// A saved project is damaged.
     #[error("project_unreadable detail={detail:?}")]
     ProjectUnreadable {
@@ -193,14 +112,6 @@ pub enum ZonkError {
     UnknownChoice {
         /// What was chosen.
         choice: String,
-    },
-    /// A module doesn't fit this socket.
-    #[error("wrong_socket module={module:?} socket={socket}")]
-    WrongSocket {
-        /// The module's name.
-        module: String,
-        /// The socket that was picked.
-        socket: String,
     },
     /// Two modules are set to the same socket.
     #[error("socket_shared socket={socket} first={first:?} second={second:?}")]
@@ -361,18 +272,6 @@ impl ZonkError {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Area(area) => area.0.code(),
-            Self::GpioUnavailable { .. } => "gpio_unavailable",
-            Self::UnknownSocket { .. } => "unknown_socket",
-            Self::SocketBusy { .. } => "socket_busy",
-            Self::PinFailed { .. } => "pin_failed",
-            Self::OutputNotSafe { .. } => "output_not_safe",
-            Self::SensorNoEcho { .. } => "sensor_no_echo",
-            Self::SensorTooLate { .. } => "sensor_too_late",
-            Self::ClimateNoAnswer { .. } => "climate_no_answer",
-            Self::ScreenMissing { .. } => "screen_missing",
-            Self::NoBacklight { .. } => "no_backlight",
-            Self::BusUnavailable { .. } => "bus_unavailable",
-            Self::PwmOff { .. } => "pwm_off",
             Self::ProjectUnreadable { .. } => "project_unreadable",
             Self::ProjectTooBig { .. } => "project_too_big",
             Self::StackTooLong { .. } => "stack_too_long",
@@ -380,7 +279,6 @@ impl ZonkError {
             Self::EmptySlot => "empty_slot",
             Self::UnknownBlock { .. } => "unknown_block",
             Self::UnknownChoice { .. } => "unknown_choice",
-            Self::WrongSocket { .. } => "wrong_socket",
             Self::SocketShared { .. } => "socket_shared",
             Self::MissingTune => "missing_tune",
             Self::BadTune { .. } => "bad_tune",
@@ -413,31 +311,17 @@ impl ZonkError {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Area(area) => area.0.kind(),
-            Self::SocketBusy { .. } => Kind::Clash,
-            // Nothing a page sends can cause these: the parts, the card, the settings or Zonk
-            // itself failed.
-            Self::GpioUnavailable { .. }
-            | Self::PinFailed { .. }
-            | Self::OutputNotSafe { .. }
-            | Self::SensorNoEcho { .. }
-            | Self::SensorTooLate { .. }
-            | Self::ClimateNoAnswer { .. }
-            | Self::ScreenMissing { .. }
-            | Self::BusUnavailable { .. }
-            | Self::PwmOff { .. }
-            | Self::Internal { .. } => Kind::PiFailed,
+            // Nothing a page sends can cause this: Zonk itself failed.
+            Self::Internal { .. } => Kind::PiFailed,
             // What a page sends can cause these: the blocks, a name or the request needs
             // changing. Listed one by one, so a new error must be given a kind.
-            Self::UnknownSocket { .. }
-            | Self::NoBacklight { .. }
-            | Self::ProjectUnreadable { .. }
+            Self::ProjectUnreadable { .. }
             | Self::ProjectTooBig { .. }
             | Self::StackTooLong { .. }
             | Self::NothingToStart
             | Self::EmptySlot
             | Self::UnknownBlock { .. }
             | Self::UnknownChoice { .. }
-            | Self::WrongSocket { .. }
             | Self::SocketShared { .. }
             | Self::MissingTune
             | Self::BadTune { .. }
@@ -479,46 +363,6 @@ impl ZonkError {
     pub fn message(&self) -> String {
         match self {
             Self::Area(area) => area.0.message(),
-            Self::GpioUnavailable { .. } => {
-                "I can't reach the sockets. Is the green board pushed all the way onto the Pi?"
-                    .into()
-            }
-            Self::UnknownSocket { name } => {
-                format!("I don't have a socket called {name}. Check the name printed on the board.")
-            }
-            Self::SocketBusy { socket } => {
-                format!("Something else is using {socket}. Stop it first, then try again.")
-            }
-            Self::PinFailed { socket, .. } => {
-                format!("I lost touch with {socket}. Unplug it, plug it back in and try again.")
-            }
-            Self::OutputNotSafe { socket } => {
-                format!("I couldn't turn off {socket}. Unplug it, then turn the Pi off and on.")
-            }
-            Self::SensorNoEcho { socket, .. } => {
-                format!("I can't hear the distance sensor on {socket}. Is it plugged in?")
-            }
-            Self::SensorTooLate { socket } => format!(
-                "The Pi is too busy to measure distance on {socket}. Try stopping another project."
-            ),
-            Self::ClimateNoAnswer { socket, .. } => format!(
-                "I can't hear the temperature sensor on {socket}. Check its cable is pushed in."
-            ),
-            Self::ScreenMissing { socket } => format!(
-                "I can't find the screen on {socket}. Check its cable is pushed in, then try again."
-            ),
-            Self::NoBacklight { socket } => format!(
-                "The screen on {socket} has no color light. Take out the color block, or use the \
-                 LCD RGB Backlight screen."
-            ),
-            Self::PwmOff { socket, .. } => format!(
-                "The {socket} socket isn't ready for a servo yet. Restart the Pi once, then try \
-                 again."
-            ),
-            Self::BusUnavailable { .. } => {
-                "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
-                    .into()
-            }
             Self::ProjectUnreadable { .. } => {
                 "I can't read this project. Try going back to an earlier copy.".into()
             }
@@ -535,9 +379,6 @@ impl ZonkError {
             }
             Self::UnknownChoice { choice } => {
                 format!("I don't know what {choice} means on this block. Pick again from the list.")
-            }
-            Self::WrongSocket { module, socket } => {
-                format!("The {module} can't use {socket}. Pick another socket on this block.")
             }
             Self::SocketShared {
                 socket,
@@ -628,34 +469,6 @@ mod tests {
     fn every_error() -> Vec<ZonkError> {
         let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
         crate::every![ZonkError:
-            GpioUnavailable { detail: detail() },
-            UnknownSocket { name: "D7".into() },
-            SocketBusy { socket: socket() },
-            PinFailed {
-                socket: socket(),
-                detail: detail(),
-            },
-            OutputNotSafe { socket: socket() },
-            SensorNoEcho {
-                socket: socket(),
-                misses: 3,
-            },
-            SensorTooLate { socket: socket() },
-            ClimateNoAnswer {
-                socket: socket(),
-                misses: 5,
-            },
-            ScreenMissing {
-                socket: "I2C".into(),
-            },
-            NoBacklight {
-                socket: "I2C".into(),
-            },
-            BusUnavailable { detail: detail() },
-            PwmOff {
-                socket: "PWM".into(),
-                detail: detail(),
-            },
             Internal { detail: detail() },
             ProjectUnreadable { detail: detail() },
             ProjectTooBig { detail: detail() },
@@ -668,10 +481,6 @@ mod tests {
             },
             UnknownChoice {
                 choice: "H9".into(),
-            },
-            WrongSocket {
-                module: "distance sensor".into(),
-                socket: socket(),
             },
             SocketShared {
                 socket: socket(),
@@ -843,26 +652,10 @@ mod tests {
     fn each_error_has_a_kind() {
         for (error, kind) in [
             (
-                ZonkError::SocketBusy {
-                    socket: "D5".into(),
-                },
-                Kind::Clash,
-            ),
-            (
-                ZonkError::GpioUnavailable {
-                    detail: "gone".into(),
-                },
-                Kind::PiFailed,
-            ),
-            (
                 ZonkError::Internal {
                     detail: "bug".into(),
                 },
                 Kind::PiFailed,
-            ),
-            (
-                ZonkError::UnknownSocket { name: "D7".into() },
-                Kind::Mistake,
             ),
             (ZonkError::EmptySlot, Kind::Mistake),
             (ZonkError::from(OtherFailed), Kind::Mistake),
@@ -887,11 +680,10 @@ mod tests {
 
     #[test]
     fn log_text_keeps_the_detail() {
-        let error = ZonkError::SensorNoEcho {
-            socket: "D22".into(),
-            misses: 3,
+        let error = ZonkError::UnknownChoice {
+            choice: "H9".into(),
         };
-        assert_eq!(error.to_string(), "sensor_no_echo socket=D22 misses=3");
-        assert_eq!(error.code(), "sensor_no_echo");
+        assert_eq!(error.to_string(), r#"unknown_choice choice="H9""#);
+        assert_eq!(error.code(), "unknown_choice");
     }
 }

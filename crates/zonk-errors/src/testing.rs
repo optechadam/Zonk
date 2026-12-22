@@ -115,8 +115,8 @@ mod tests {
     #[should_panic(expected = "error in:")]
     fn a_technical_word_is_refused() {
         check_every(
-            &[ZonkError::UnknownSocket {
-                name: "error".into(),
+            &[ZonkError::FunctionTwice {
+                function: "error".into(),
             }],
             &[],
         );
@@ -137,8 +137,8 @@ mod tests {
     #[should_panic(expected = "too long")]
     fn a_long_message_is_refused() {
         check_every(
-            &[ZonkError::UnknownSocket {
-                name: "a".repeat(LONGEST_MESSAGE),
+            &[ZonkError::FunctionTwice {
+                function: "a".repeat(LONGEST_MESSAGE),
             }],
             &[],
         );

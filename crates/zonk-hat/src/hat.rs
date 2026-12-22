@@ -2,11 +2,11 @@
 
 use std::sync::{Arc, Mutex};
 
+use zonk_board::HardwareError;
 use zonk_board::{
     Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets, Tone,
     Wire,
 };
-use zonk_errors::ZonkError;
 
 use crate::{
     bus::{AnalogSocket, Bus},
@@ -34,7 +34,7 @@ pub struct Hat {
 
 impl Hat {
     /// Finds the sockets. `GpioUnavailable` if this isn't a Pi or access is denied.
-    pub fn open() -> Result<Self, ZonkError> {
+    pub fn open() -> Result<Self, HardwareError> {
         Ok(Self::with(
             Gpio::new(Header::open()?),
             Bus::default(),
@@ -71,25 +71,25 @@ impl Hat {
     }
 
     /// Turns off every pin that was left as an output. Tries them all, then returns the first error.
-    pub fn all_off(&self) -> Result<(), ZonkError> {
+    pub fn all_off(&self) -> Result<(), HardwareError> {
         self.gpio.all_off()
     }
 
     /// A distance sensor that measures only when asked, for testing one.
-    pub fn ranger(&self, socket: &str) -> Result<Ranger, ZonkError> {
+    pub fn ranger(&self, socket: &str) -> Result<Ranger, HardwareError> {
         self.take_ranger(&Place::new(socket, Wire::First))
     }
 
     /// A temperature and humidity sensor that reads only when asked, for testing one.
-    pub fn dht(&self, socket: &str) -> Result<Dht, ZonkError> {
+    pub fn dht(&self, socket: &str) -> Result<Dht, HardwareError> {
         self.take_dht(&Place::new(socket, Wire::First))
     }
 
-    fn take_dht(&self, place: &Place) -> Result<Dht, ZonkError> {
+    fn take_dht(&self, place: &Place) -> Result<Dht, HardwareError> {
         Ok(Dht::new(self.gpio.open(place, Setup::Pulses)?))
     }
 
-    fn take_ranger(&self, place: &Place) -> Result<Ranger, ZonkError> {
+    fn take_ranger(&self, place: &Place) -> Result<Ranger, HardwareError> {
         Ok(Ranger::new(self.gpio.open(place, Setup::Output)?))
     }
 }
@@ -99,40 +99,45 @@ impl Board for Hat {
         Self::all_sockets()
     }
 
-    fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError> {
+    fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError> {
         Ok(Box::new(Light(self.gpio.open(place, Setup::Output)?)))
     }
 
-    fn input(&self, place: &Place, pull: Pull, invert: bool) -> Result<Box<dyn Input>, ZonkError> {
+    fn input(
+        &self,
+        place: &Place,
+        pull: Pull,
+        invert: bool,
+    ) -> Result<Box<dyn Input>, HardwareError> {
         let setup = Setup::Switch { pull, invert };
         Ok(Box::new(Button(self.gpio.open(place, setup)?)))
     }
 
-    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, ZonkError> {
+    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError> {
         let wired = self.gpio.open(place, Setup::Output)?;
         Ok(Box::new(Buzzer::new(wired.socket, wired)?))
     }
 
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError> {
+    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError> {
         Ok(Box::new(self.rangers.add(self.take_ranger(place)?)?))
     }
 
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, ZonkError> {
+    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError> {
         Ok(Box::new(self.levels.add(place)?))
     }
 
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError> {
+    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError> {
         Ok(Box::new(self.screens.add(place, backlight)?))
     }
 
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError> {
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError> {
         Ok(Box::new(Measuring::start(
             self.take_dht(place)?,
             Pace::DHT11,
         )?))
     }
 
-    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, ZonkError> {
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
         Ok(Box::new(self.servos.add(place)?))
     }
 }

@@ -1,8 +1,10 @@
 //! What a board with sockets can do, whichever board it is.
 
+mod error;
 #[cfg(any(test, feature = "memory"))]
 mod memory;
 
+pub use error::HardwareError;
 #[cfg(any(test, feature = "memory"))]
 pub use memory::MemoryBoard;
 use zonk_errors::ZonkError;
@@ -65,56 +67,61 @@ pub trait Board: Send + Sync {
     /// The names of its sockets.
     fn sockets(&self) -> Sockets;
     /// Something to turn on and off. Starts off.
-    fn output(&self, place: &Place) -> Result<Box<dyn Output>, ZonkError>;
+    fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError>;
     /// Something that is on or off. `invert` is for modules that are low when on.
-    fn input(&self, place: &Place, pull: Pull, invert: bool) -> Result<Box<dyn Input>, ZonkError>;
+    fn input(
+        &self,
+        place: &Place,
+        pull: Pull,
+        invert: bool,
+    ) -> Result<Box<dyn Input>, HardwareError>;
     /// A buzzer. Starts silent.
-    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, ZonkError>;
+    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError>;
     /// An ultrasonic distance sensor.
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, ZonkError>;
+    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError>;
     /// Something that gives a level, in an analog socket.
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, ZonkError>;
+    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError>;
     /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
     /// change color.
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, ZonkError>;
+    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError>;
     /// A temperature and humidity sensor, read in the background.
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, ZonkError>;
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError>;
     /// A servo. Starts limp, until it is told an angle.
-    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, ZonkError>;
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError>;
 }
 
 /// A light or relay.
 pub trait Output: Send {
     /// Turns it on or off. It has happened when this returns.
-    fn set(&mut self, on: bool) -> Result<(), ZonkError>;
+    fn set(&mut self, on: bool) -> Result<(), HardwareError>;
     /// Whether its pin is on now, read back from the pin. A relay that is on but has nothing
     /// plugged in reads on too: only the pin can be read.
-    fn is_on(&mut self) -> Result<bool, ZonkError>;
+    fn is_on(&mut self) -> Result<bool, HardwareError>;
 }
 
 /// A button or other switch.
 pub trait Input: Send {
     /// Whether it is on now.
-    fn is_on(&mut self) -> Result<bool, ZonkError>;
+    fn is_on(&mut self) -> Result<bool, HardwareError>;
 }
 
 /// A buzzer.
 pub trait Tone: Send {
     /// Starts a tone, replacing the last one. Doesn't wait.
-    fn start(&mut self, hz: f64) -> Result<(), ZonkError>;
+    fn start(&mut self, hz: f64) -> Result<(), HardwareError>;
     /// Asks for silence. Doesn't wait.
-    fn quiet(&mut self) -> Result<(), ZonkError>;
+    fn quiet(&mut self) -> Result<(), HardwareError>;
     /// Stops, and waits until it is certainly silent.
-    fn stop(&mut self) -> Result<(), ZonkError>;
+    fn stop(&mut self) -> Result<(), HardwareError>;
 }
 
 /// A servo, which turns its arm to an angle and holds it there.
 pub trait Servo: Send {
     /// Turns to an angle from 0 to 180 degrees, and holds it. Doesn't wait for the arm to get
     /// there.
-    fn turn(&mut self, degrees: f64) -> Result<(), ZonkError>;
+    fn turn(&mut self, degrees: f64) -> Result<(), HardwareError>;
     /// Stops holding, so the arm can be turned by hand. It has happened when this returns.
-    fn relax(&mut self) -> Result<(), ZonkError>;
+    fn relax(&mut self) -> Result<(), HardwareError>;
 }
 
 /// The furthest a distance sensor measures, in centimeters. It reads this when nothing is in
@@ -127,13 +134,13 @@ pub const HIGHEST_LEVEL: u16 = 100;
 /// A distance sensor that measures by itself in the background.
 pub trait Distance: Send {
     /// The newest distance in centimeters, up to [`FURTHEST_CM`]. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
 }
 
 /// A sensor that gives a level, such as light or moisture, read in the background.
 pub trait Analog: Send {
     /// The newest level, from 0 to [`HIGHEST_LEVEL`]. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<f64>, ZonkError>;
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
 }
 
 /// What a temperature and humidity sensor measured.
@@ -148,7 +155,7 @@ pub struct Air {
 /// A temperature and humidity sensor that measures by itself in the background.
 pub trait Climate: Send {
     /// The newest measurement. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<Air>, ZonkError>;
+    fn latest(&mut self) -> Result<Option<Air>, HardwareError>;
 }
 
 /// How many lines of text every screen Zonk drives has.
@@ -171,9 +178,9 @@ pub trait Screen: Send {
     /// `Internal` for a line the screen doesn't have.
     fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError>;
     /// Sets the backlight's color, each from 0 to 255. Doesn't wait.
-    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), ZonkError>;
+    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError>;
     /// Clears the text and turns a color backlight off, and waits until that is certain.
-    fn clear(&mut self) -> Result<(), ZonkError>;
+    fn clear(&mut self) -> Result<(), HardwareError>;
 }
 
 #[cfg(test)]

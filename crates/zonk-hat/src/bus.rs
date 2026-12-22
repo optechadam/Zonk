@@ -3,7 +3,7 @@
 use std::{fmt, str::FromStr};
 
 use zonk_board::HIGHEST_LEVEL;
-use zonk_errors::ZonkError;
+use zonk_board::HardwareError;
 
 use crate::hardware::I2cBus;
 
@@ -48,13 +48,13 @@ impl fmt::Display for AnalogSocket {
 }
 
 impl FromStr for AnalogSocket {
-    type Err = ZonkError;
+    type Err = HardwareError;
 
-    fn from_str(name: &str) -> Result<Self, ZonkError> {
+    fn from_str(name: &str) -> Result<Self, HardwareError> {
         Self::ALL
             .into_iter()
             .find(|socket| socket.to_string().eq_ignore_ascii_case(name))
-            .ok_or_else(|| ZonkError::UnknownSocket {
+            .ok_or_else(|| HardwareError::UnknownSocket {
                 name: name.to_owned(),
             })
     }
@@ -74,10 +74,10 @@ pub(crate) enum Answer {
 
 /// A way to ask. `BusUnavailable` if the bus is off.
 pub(crate) trait I2c: fmt::Debug + Send {
-    fn read_byte(&mut self, address: u16) -> Result<Answer, ZonkError>;
-    fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError>;
+    fn read_byte(&mut self, address: u16) -> Result<Answer, HardwareError>;
+    fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError>;
     /// Sends bytes to an address. `Value(0)` if it took them.
-    fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError>;
+    fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError>;
 }
 
 /// The Pi's I2C bus.
@@ -117,7 +117,7 @@ impl Bus {
     }
 
     /// Addresses that answer. `BusUnavailable` if the bus is off or stuck.
-    pub fn scan(&mut self) -> Result<Vec<u16>, ZonkError> {
+    pub fn scan(&mut self) -> Result<Vec<u16>, HardwareError> {
         let mut found = Vec::new();
         let mut timeouts = 0_u32;
         for address in 0x03..=0x77 {
@@ -131,7 +131,7 @@ impl Bus {
                 Answer::Nobody | Answer::Fault(_) => timeouts = 0,
             }
             if timeouts > TIMEOUTS_ALLOWED {
-                return Err(ZonkError::BusUnavailable {
+                return Err(HardwareError::BusUnavailable {
                     detail: "bus stuck: requests time out".into(),
                 });
             }
@@ -140,18 +140,18 @@ impl Bus {
     }
 
     /// A socket's level from 0 to 100.
-    pub fn level(&mut self, socket: AnalogSocket) -> Result<f64, ZonkError> {
+    pub fn level(&mut self, socket: AnalogSocket) -> Result<f64, HardwareError> {
         self.channel_level(socket.channel())
     }
 
     /// Sends bytes to a chip. `Nobody` if no chip at that address took them.
-    pub(crate) fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
+    pub(crate) fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError> {
         let answer = self.i2c.write(address, bytes)?;
         Ok(self.heard(address, answer))
     }
 
     /// The level of one of the analog chip's eight channels, from 0 to 100.
-    pub(crate) fn channel_level(&mut self, channel: u8) -> Result<f64, ZonkError> {
+    pub(crate) fn channel_level(&mut self, channel: u8) -> Result<f64, HardwareError> {
         let register = FIRST_RAW_REGISTER | (channel & 0x07);
         for address in ANALOG_CHIPS {
             let answer = self.i2c.read_word(address, register)?;
@@ -159,7 +159,7 @@ impl Bus {
                 return Ok(percent(raw));
             }
         }
-        Err(ZonkError::BusUnavailable {
+        Err(HardwareError::BusUnavailable {
             detail: "the analog chip doesn't answer".into(),
         })
     }
@@ -178,7 +178,7 @@ pub(crate) mod testing {
 
     use zonk_util::sync::lock;
 
-    use super::{Answer, Bus, FIRST_RAW_REGISTER, I2c, ZonkError};
+    use super::{Answer, Bus, FIRST_RAW_REGISTER, HardwareError, I2c};
 
     #[derive(Debug, Default)]
     struct Chip {
@@ -221,11 +221,11 @@ pub(crate) mod testing {
     }
 
     impl I2c for FakeBus {
-        fn read_byte(&mut self, _: u16) -> Result<Answer, ZonkError> {
+        fn read_byte(&mut self, _: u16) -> Result<Answer, HardwareError> {
             Ok(Answer::Nobody)
         }
 
-        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
+        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError> {
             let chip = lock(&self.0);
             if address != 0x04 || chip.silent {
                 return Ok(Answer::Nobody);
@@ -237,7 +237,7 @@ pub(crate) mod testing {
                 .map_or(Answer::Nobody, |raw| Answer::Value(*raw)))
         }
 
-        fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, ZonkError> {
+        fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError> {
             let mut chip = lock(&self.0);
             if chip.silent || !chip.listening.contains(&address) {
                 return Ok(Answer::Nobody);
@@ -271,7 +271,7 @@ mod tests {
     }
 
     impl I2c for Fake {
-        fn read_byte(&mut self, address: u16) -> Result<Answer, ZonkError> {
+        fn read_byte(&mut self, address: u16) -> Result<Answer, HardwareError> {
             self.asked += 1;
             assert!(self.asked < 200);
             Ok(if self.answering.contains(&address) {
@@ -281,12 +281,12 @@ mod tests {
             })
         }
 
-        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, ZonkError> {
+        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError> {
             assert_eq!(register, 0x14, "channel 4");
             self.read_byte(address)
         }
 
-        fn write(&mut self, address: u16, _: &[u8]) -> Result<Answer, ZonkError> {
+        fn write(&mut self, address: u16, _: &[u8]) -> Result<Answer, HardwareError> {
             self.read_byte(address)
         }
     }
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn a_stuck_bus_is_an_error() {
         let stuck = bus(&[], Answer::TimedOut).scan();
-        assert!(matches!(stuck, Err(ZonkError::BusUnavailable { .. })));
+        assert!(matches!(stuck, Err(HardwareError::BusUnavailable { .. })));
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod tests {
             assert!((level - 49.99).abs() < 0.01);
         }
         let missing = bus(&[0x3E], Answer::Nobody).level(AnalogSocket::A4);
-        assert!(matches!(missing, Err(ZonkError::BusUnavailable { .. })));
+        assert!(matches!(missing, Err(HardwareError::BusUnavailable { .. })));
     }
 
     #[test]
@@ -337,7 +337,7 @@ mod tests {
         assert!(notes.contains("the I2C bus failed"), "{notes}");
 
         let (level, notes) = logged(|| bus(&[], fault()).level(AnalogSocket::A4));
-        assert!(matches!(level, Err(ZonkError::BusUnavailable { .. })));
+        assert!(matches!(level, Err(HardwareError::BusUnavailable { .. })));
         assert_eq!(notes.lines().count(), 1, "{notes}");
     }
 

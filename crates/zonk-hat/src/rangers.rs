@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use zonk_board::Distance;
-use zonk_errors::ZonkError;
+use zonk_board::HardwareError;
 
 use crate::{
     background::{Background, Polling, Sensor, Turns},
@@ -23,7 +23,7 @@ pub(crate) struct Pinged {
 impl Sensor for Pinged {
     type Value = f64;
 
-    fn read(&mut self) -> Result<Option<f64>, ZonkError> {
+    fn read(&mut self) -> Result<Option<f64>, HardwareError> {
         self.ranger.ping().and_then(|echo| self.filter.add(echo))
     }
 
@@ -44,11 +44,11 @@ impl Default for Rangers {
 
 impl Rangers {
     /// Starts measuring with a sensor.
-    pub(crate) fn add(&self, ranger: Ranger) -> Result<Measuring, ZonkError> {
+    pub(crate) fn add(&self, ranger: Ranger) -> Result<Measuring, HardwareError> {
         let socket = ranger.socket().to_string();
         let filter = DistanceFilter::new(ranger.socket());
         let polling = self.0.add(Pinged { ranger, filter });
-        let polling = polling.map_err(|error| ZonkError::PinFailed {
+        let polling = polling.map_err(|error| HardwareError::PinFailed {
             socket,
             detail: error.to_string(),
         })?;
@@ -61,7 +61,7 @@ impl Rangers {
 pub(crate) struct Measuring(Polling<Pinged>);
 
 impl Distance for Measuring {
-    fn latest(&mut self) -> Result<Option<f64>, ZonkError> {
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.0.latest()
     }
 }
@@ -76,7 +76,7 @@ mod tests {
         testing::{FakePins, wait_for},
     };
 
-    fn ranger(pins: &FakePins, socket: &str) -> Result<Ranger, ZonkError> {
+    fn ranger(pins: &FakePins, socket: &str) -> Result<Ranger, HardwareError> {
         let gpio = Gpio::new(pins.clone());
         Ok(Ranger::new(
             gpio.open(&Place::new(socket, Wire::First), Setup::Output)?,
@@ -102,14 +102,14 @@ mod tests {
         let mut sensor = rangers.add(ranger(&pins, "D22").unwrap()).unwrap();
         wait_for(
             || sensor.latest(),
-            |latest| matches!(latest, Err(ZonkError::SensorNoEcho { .. })),
+            |latest| matches!(latest, Err(HardwareError::SensorNoEcho { .. })),
         );
         pins.echo(Some(1_160));
         wait_for(|| sensor.latest(), |latest| *latest == Ok(Some(20.0)));
         pins.fail();
         wait_for(
             || sensor.latest(),
-            |latest| matches!(latest, Err(ZonkError::PinFailed { .. })),
+            |latest| matches!(latest, Err(HardwareError::PinFailed { .. })),
         );
     }
 

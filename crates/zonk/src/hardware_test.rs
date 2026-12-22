@@ -7,7 +7,7 @@ use std::{
 };
 
 use zonk_board::{Board, Output, Place, Pull, Tone, Wire};
-use zonk_errors::ZonkError;
+use zonk_errors::{Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
 use crate::{error::ProgramError, say};
@@ -125,7 +125,7 @@ fn servo(socket: &str) -> Result<(), ZonkError> {
 }
 
 fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {
-    Hat::open()?.tone(&Place::new(socket, Wire::First))
+    Ok(Hat::open()?.tone(&Place::new(socket, Wire::First))?)
 }
 
 fn tone(socket: &str, hz: f64) -> Result<(), ZonkError> {

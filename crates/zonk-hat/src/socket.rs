@@ -2,7 +2,7 @@
 
 use std::{fmt, str::FromStr};
 
-use zonk_errors::ZonkError;
+use zonk_board::HardwareError;
 
 /// A digital or PWM socket on the Base HAT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -66,13 +66,13 @@ impl fmt::Display for Socket {
 }
 
 impl FromStr for Socket {
-    type Err = ZonkError;
+    type Err = HardwareError;
 
-    fn from_str(name: &str) -> Result<Self, ZonkError> {
+    fn from_str(name: &str) -> Result<Self, HardwareError> {
         Self::ALL
             .into_iter()
             .find(|socket| socket.to_string().eq_ignore_ascii_case(name))
-            .ok_or_else(|| ZonkError::UnknownSocket {
+            .ok_or_else(|| HardwareError::UnknownSocket {
                 name: name.to_owned(),
             })
     }
@@ -96,7 +96,7 @@ mod tests {
     fn unknown_names_are_refused() {
         assert_eq!(
             "D7".parse::<Socket>(),
-            Err(ZonkError::UnknownSocket { name: "D7".into() })
+            Err(HardwareError::UnknownSocket { name: "D7".into() })
         );
     }
 

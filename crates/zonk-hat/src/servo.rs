@@ -8,8 +8,8 @@ use std::{
     time::Duration,
 };
 
+use zonk_board::HardwareError;
 use zonk_board::{Place, Servo, Wire};
-use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::socket::Socket;
@@ -56,24 +56,24 @@ impl Servos {
     }
 
     /// Takes the servo on a socket. Only the PWM socket's first wire has a channel.
-    pub(crate) fn add(&self, place: &Place) -> Result<Arm, ZonkError> {
+    pub(crate) fn add(&self, place: &Place) -> Result<Arm, HardwareError> {
         let socket: Socket = place.socket.parse()?;
         let name = socket.to_string();
         // Only the PWM socket's first wire has a PWM channel.
         if socket != Socket::Pwm || place.wire != Wire::First {
-            return Err(ZonkError::WrongSocket {
+            return Err(HardwareError::WrongSocket {
                 module: "servo".into(),
                 socket: name,
             });
         }
         let mut taken = lock(&self.taken);
         if *taken {
-            return Err(ZonkError::SocketBusy { socket: name });
+            return Err(HardwareError::SocketBusy { socket: name });
         }
         let line = self
             .pwms
             .open(0)
-            .map_err(|PwmFault(detail)| ZonkError::PwmOff {
+            .map_err(|PwmFault(detail)| HardwareError::PwmOff {
                 socket: name.clone(),
                 detail,
             })?;
@@ -95,8 +95,8 @@ pub(crate) struct Arm {
 }
 
 impl Arm {
-    fn failed(&self, PwmFault(detail): PwmFault) -> ZonkError {
-        ZonkError::PinFailed {
+    fn failed(&self, PwmFault(detail): PwmFault) -> HardwareError {
+        HardwareError::PinFailed {
             socket: self.socket.clone(),
             detail,
         }
@@ -104,13 +104,13 @@ impl Arm {
 }
 
 impl Servo for Arm {
-    fn turn(&mut self, degrees: f64) -> Result<(), ZonkError> {
+    fn turn(&mut self, degrees: f64) -> Result<(), HardwareError> {
         let high = pulse_for(degrees);
         let done = self.line.pulse(PERIOD, high);
         done.map_err(|fault| self.failed(fault))
     }
 
-    fn relax(&mut self) -> Result<(), ZonkError> {
+    fn relax(&mut self) -> Result<(), HardwareError> {
         let done = self.line.stop();
         done.map_err(|fault| self.failed(fault))
     }
@@ -137,6 +137,8 @@ fn pulse_for(degrees: f64) -> Duration {
 
 #[cfg(test)]
 mod tests {
+    use zonk_errors::Problem;
+
     use super::*;
     use crate::testing::FakePwms;
 
@@ -172,7 +174,7 @@ mod tests {
         let arm = servos.add(&Place::new("PWM", Wire::First)).unwrap();
         assert_eq!(
             servos.add(&Place::new("PWM", Wire::First)).unwrap_err(),
-            ZonkError::SocketBusy {
+            HardwareError::SocketBusy {
                 socket: "PWM".into()
             }
         );
@@ -188,7 +190,7 @@ mod tests {
             let error = servos.add(&Place::new(socket, wire)).unwrap_err();
             assert_eq!(
                 error,
-                ZonkError::WrongSocket {
+                HardwareError::WrongSocket {
                     module: "servo".into(),
                     socket: socket.into()
                 }
@@ -197,7 +199,7 @@ mod tests {
         }
         assert!(matches!(
             servos.add(&Place::new("A0", Wire::First)),
-            Err(ZonkError::UnknownSocket { .. })
+            Err(HardwareError::UnknownSocket { .. })
         ));
     }
 
@@ -209,7 +211,7 @@ mod tests {
         let error = servos.add(&Place::new("PWM", Wire::First)).unwrap_err();
         assert_eq!(
             error,
-            ZonkError::PwmOff {
+            HardwareError::PwmOff {
                 socket: "PWM".into(),
                 detail: "no PWM".into()
             }
@@ -227,7 +229,7 @@ mod tests {
         pwms.fail();
         assert_eq!(
             arm.turn(90.0).unwrap_err(),
-            ZonkError::PinFailed {
+            HardwareError::PinFailed {
                 socket: "PWM".into(),
                 detail: "unplugged".into()
             }

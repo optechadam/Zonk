@@ -2,8 +2,8 @@
 
 use std::{fmt, sync::Arc, time::Duration};
 
+use zonk_board::HardwareError;
 use zonk_board::{Input, Output, Place, Pull, Wire};
-use zonk_errors::ZonkError;
 
 use crate::{buzzer::Pin, socket::Socket};
 
@@ -80,7 +80,7 @@ impl Gpio {
         Self(Arc::new(pins))
     }
 
-    pub(crate) fn open(&self, place: &Place, setup: Setup) -> Result<Wired, ZonkError> {
+    pub(crate) fn open(&self, place: &Place, setup: Setup) -> Result<Wired, HardwareError> {
         let socket: Socket = place.socket.parse()?;
         let pin = match place.wire {
             Wire::First => socket.first_pin(),
@@ -94,7 +94,7 @@ impl Gpio {
     }
 
     /// Turns off every pin that was left as an output. Tries them all, then returns the first error.
-    pub(crate) fn all_off(&self) -> Result<(), ZonkError> {
+    pub(crate) fn all_off(&self) -> Result<(), HardwareError> {
         let mut result = Ok(());
         for socket in Socket::ALL {
             for pin in [socket.first_pin(), socket.second_pin()] {
@@ -122,31 +122,31 @@ pub(crate) struct Wired {
 }
 
 impl Wired {
-    pub(crate) fn turn(&self, on: bool) -> Result<(), ZonkError> {
+    pub(crate) fn turn(&self, on: bool) -> Result<(), HardwareError> {
         self.line
             .set(on)
             .map_err(|fault| pin_error(self.socket, fault))
     }
 
-    pub(crate) fn reads_on(&self) -> Result<bool, ZonkError> {
+    pub(crate) fn reads_on(&self) -> Result<bool, HardwareError> {
         self.line
             .is_on()
             .map_err(|fault| pin_error(self.socket, fault))
     }
 
-    pub(crate) fn change(&self, setup: Setup) -> Result<(), ZonkError> {
+    pub(crate) fn change(&self, setup: Setup) -> Result<(), HardwareError> {
         let done = self.line.change(setup);
         done.map_err(|fault| pin_error(self.socket, fault))
     }
 
-    pub(crate) fn next_edge(&self, limit: Duration) -> Result<Option<Edge>, ZonkError> {
+    pub(crate) fn next_edge(&self, limit: Duration) -> Result<Option<Edge>, HardwareError> {
         let edge = self.line.next_edge(limit);
         edge.map_err(|fault| pin_error(self.socket, fault))
     }
 }
 
 impl Pin for Wired {
-    fn set(&mut self, on: bool) -> Result<(), ZonkError> {
+    fn set(&mut self, on: bool) -> Result<(), HardwareError> {
         self.turn(on)
     }
 }
@@ -156,11 +156,11 @@ impl Pin for Wired {
 pub(crate) struct Light(pub(crate) Wired);
 
 impl Output for Light {
-    fn set(&mut self, on: bool) -> Result<(), ZonkError> {
+    fn set(&mut self, on: bool) -> Result<(), HardwareError> {
         self.0.turn(on)
     }
 
-    fn is_on(&mut self) -> Result<bool, ZonkError> {
+    fn is_on(&mut self) -> Result<bool, HardwareError> {
         self.0.reads_on()
     }
 }
@@ -176,17 +176,17 @@ impl Drop for Light {
 pub(crate) struct Button(pub(crate) Wired);
 
 impl Input for Button {
-    fn is_on(&mut self) -> Result<bool, ZonkError> {
+    fn is_on(&mut self) -> Result<bool, HardwareError> {
         self.0.reads_on()
     }
 }
 
 /// Names the socket in a pin error.
-fn pin_error(socket: Socket, fault: PinFault) -> ZonkError {
+fn pin_error(socket: Socket, fault: PinFault) -> HardwareError {
     let socket = socket.to_string();
     match fault {
-        PinFault::Busy => ZonkError::SocketBusy { socket },
-        PinFault::Other(detail) => ZonkError::PinFailed { socket, detail },
+        PinFault::Busy => HardwareError::SocketBusy { socket },
+        PinFault::Other(detail) => HardwareError::PinFailed { socket, detail },
     }
 }
 
@@ -229,10 +229,10 @@ mod tests {
         let again = gpio.open(&Place::new("D16", Wire::First), Setup::Output);
         assert_eq!(
             again.unwrap_err(),
-            ZonkError::SocketBusy { socket: socket() }
+            HardwareError::SocketBusy { socket: socket() }
         );
         pins.fail();
-        let failed = ZonkError::PinFailed {
+        let failed = HardwareError::PinFailed {
             socket: socket(),
             detail: "unplugged".into(),
         };
@@ -243,7 +243,7 @@ mod tests {
         let unknown = gpio.open(&Place::new("D7", Wire::First), Setup::Output);
         assert_eq!(
             unknown.unwrap_err(),
-            ZonkError::UnknownSocket { name: "D7".into() }
+            HardwareError::UnknownSocket { name: "D7".into() }
         );
     }
 
@@ -294,7 +294,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             gpio.all_off(),
-            Err(ZonkError::SocketBusy {
+            Err(HardwareError::SocketBusy {
                 socket: "D5".into()
             })
         );
@@ -323,13 +323,13 @@ mod tests {
         let socket = || "D16".parse::<Socket>().unwrap();
         assert_eq!(
             pin_error(socket(), PinFault::Busy),
-            ZonkError::SocketBusy {
+            HardwareError::SocketBusy {
                 socket: "D16".into()
             }
         );
         assert_eq!(
             pin_error(socket(), PinFault::Other("unplugged".into())),
-            ZonkError::PinFailed {
+            HardwareError::PinFailed {
                 socket: "D16".into(),
                 detail: "unplugged".into()
             }

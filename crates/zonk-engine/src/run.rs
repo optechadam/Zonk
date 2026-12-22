@@ -815,6 +815,8 @@ impl SensorEvent {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::HardwareError;
+
     use super::*;
     use crate::{
         program::Does,
@@ -993,7 +995,7 @@ mod tests {
 
     fn no_echo() -> ZonkError {
         let socket = "D22".into();
-        ZonkError::SensorNoEcho { socket, misses: 3 }
+        HardwareError::SensorNoEcho { socket, misses: 3 }.into()
     }
 
     /// Runs a started stack for a minute and returns what it wrote.
@@ -1656,10 +1658,10 @@ mod tests {
     #[test]
     fn a_lost_temperature_sensor_stops_its_script_and_brings_it_back() {
         let mut bench = Bench::new(&[when_started(&[log_value(&air("humidity", ""))])]);
-        let lost = ZonkError::ClimateNoAnswer {
+        let lost = ZonkError::from(HardwareError::ClimateNoAnswer {
             socket: "D5".into(),
             misses: 5,
-        };
+        });
         bench.set("D5", Err(lost));
         bench.until(300);
         assert_eq!(bench.problems(), ["0 humidity climate_no_answer"]);
@@ -1927,9 +1929,9 @@ mod tests {
     #[test]
     fn a_lost_level_sensor_is_reported_and_its_event_works_again() {
         let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
-        let lost = ZonkError::BusUnavailable {
+        let lost = ZonkError::from(HardwareError::BusUnavailable {
             detail: "the analog chip doesn't answer".into(),
-        };
+        });
         bench.set("A0", Err(lost));
         bench.until(300);
         assert_eq!(bench.problems().len(), 1, "{:?}", bench.problems());
