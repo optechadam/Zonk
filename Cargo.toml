@@ -19,6 +19,7 @@ zonk-runner = { path = "crates/zonk-runner" }
 zonk-store = { path = "crates/zonk-store" }
 zonk-util = { path = "crates/zonk-util" }
 zonk-web = { path = "crates/zonk-web" }
+zonk-wire = { path = "crates/zonk-wire" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 ctrlc = { version = "3", features = ["termination"] }

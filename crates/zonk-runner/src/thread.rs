@@ -9,11 +9,12 @@ use std::{
 
 use zonk_engine::{Device, DeviceId, Devices, Next, Report, Run};
 use zonk_errors::ZonkError;
+use zonk_wire::{Live, LiveProblem, Phase, ReadingNow};
 
 use crate::{
     error::{Broke, RunError, panic_words},
     event::{Ask, Event, EventKind, StoppedBy},
-    live::{InsideNow, Live, LiveProblem, Measured, Phase, ReadingNow},
+    live::{inside_now, measured},
 };
 
 /// How often pages can see something new.
@@ -188,7 +189,7 @@ impl<D: Devices> Job<D> {
         let mut blocks = before;
         blocks.extend(busy.iter().cloned());
         let readings = self.readings();
-        let inside = Some(InsideNow::from(self.run.inside()));
+        let inside = Some(inside_now(self.run.inside()));
         audience.show(&mut |live| {
             live.phase = phase;
             live.inside.clone_from(&inside);
@@ -209,7 +210,7 @@ impl<D: Devices> Job<D> {
             .map(|(device, socket, module)| ReadingNow {
                 socket,
                 module,
-                value: self.devices.read(device).ok().and_then(Measured::from),
+                value: self.devices.read(device).ok().and_then(measured),
             })
             .collect()
     }
@@ -288,7 +289,7 @@ mod tests {
     use zonk_engine::{Act, Catalog, Program, Reading};
 
     use super::*;
-    use crate::live::{DoingNow, QuestionNow};
+    use zonk_wire::{DoingNow, QuestionNow};
 
     /// Breaks in a way that only a bug could.
     struct Buggy;

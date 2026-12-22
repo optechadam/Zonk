@@ -9,7 +9,8 @@ use axum::{
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use zonk_errors::{Kind, ProjectError, ZonkError};
-use zonk_runner::{Refused, RunId};
+use zonk_runner::Refused;
+use zonk_wire::RunId;
 
 use crate::WebError;
 
