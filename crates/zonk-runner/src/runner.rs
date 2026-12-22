@@ -406,9 +406,9 @@ impl Runner {
     }
 
     fn name_of(&self, module: &str) -> String {
-        let mut modules = self.modules.modules.iter();
-        let found = modules.find(|found| found.id == module);
-        found.map_or_else(|| module.to_owned(), |found| found.name.clone())
+        let mut modules = self.modules.modules().iter();
+        let found = modules.find(|found| found.id() == module);
+        found.map_or_else(|| module.to_owned(), |found| found.name().to_owned())
     }
 
     fn run_of(&self, project: &str) -> Option<RunId> {

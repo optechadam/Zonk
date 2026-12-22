@@ -42,4 +42,5 @@ tower.workspace = true
 ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
+zonk-modules = { workspace = true, features = ["test-fixtures"] }
 zonk-web = { workspace = true, features = ["test-fixtures"] }

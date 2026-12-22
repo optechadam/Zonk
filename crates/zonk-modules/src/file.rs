@@ -94,32 +94,32 @@ fn usual_voltages() -> Vec<String> {
 #[derive(Debug, Clone, Default)]
 pub struct Modules {
     /// The ones that were read, in order.
-    pub modules: Vec<Module>,
+    modules: Vec<Module>,
     /// Each file that was skipped, and why.
-    pub problems: Vec<ModuleError>,
+    problems: Vec<ModuleError>,
 }
 
 /// One thing to plug in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Module {
     /// The ID used in saved projects. Never changes.
-    pub id: String,
+    id: String,
     /// The name people see.
-    pub name: String,
+    name: String,
     /// The kind of socket it plugs into.
-    pub sockets: SocketKind,
+    sockets: SocketKind,
     /// The socket its blocks start with: the board's first socket of its kind, so every new
     /// block of a kind starts on the same one.
-    pub default_socket: String,
+    default_socket: String,
     /// Whether someone has tried it on a real board.
-    pub tested: bool,
+    tested: bool,
     /// One of [`PART_ICONS`], shown at the start of its blocks. Without one, each block shows
     /// its drawer's icon.
-    pub icon: Option<String>,
+    icon: Option<String>,
     /// Its parts.
-    pub signals: BTreeMap<String, Signal>,
+    signals: BTreeMap<String, Signal>,
     /// Its blocks.
-    pub blocks: Vec<BlockText>,
+    blocks: Vec<BlockText>,
 }
 
 /// What kind of part it is, and how it is wired.
@@ -247,7 +247,77 @@ struct BlockFile {
     uses: String,
 }
 
+impl Module {
+    /// The ID used in saved projects. Never changes.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The name people see.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The kind of socket it plugs into.
+    #[must_use]
+    pub const fn sockets(&self) -> SocketKind {
+        self.sockets
+    }
+
+    /// The socket its blocks start with.
+    #[must_use]
+    pub fn default_socket(&self) -> &str {
+        &self.default_socket
+    }
+
+    /// Whether someone has tried it on a real board.
+    #[must_use]
+    pub const fn tested(&self) -> bool {
+        self.tested
+    }
+
+    /// The icon at the start of its blocks, if it has one.
+    #[must_use]
+    pub fn icon(&self) -> Option<&str> {
+        self.icon.as_deref()
+    }
+
+    /// Its blocks.
+    #[must_use]
+    pub fn blocks(&self) -> &[BlockText] {
+        &self.blocks
+    }
+}
+
 impl Modules {
+    /// The ones that were read, in order.
+    #[must_use]
+    pub fn modules(&self) -> &[Module] {
+        &self.modules
+    }
+
+    /// Each file that was skipped, and why.
+    #[must_use]
+    pub fn problems(&self) -> &[ModuleError] {
+        &self.problems
+    }
+
+    /// Keeps only the modules `keep` says to, for other crates' tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn retain(&mut self, keep: impl FnMut(&Module) -> bool) {
+        self.modules.retain(keep);
+    }
+
+    /// Takes every module's icon away, for other crates' tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub fn forget_icons(&mut self) {
+        for module in &mut self.modules {
+            module.icon = None;
+        }
+    }
+
     /// The modules that come with Zonk, then these extra files, given as name and contents.
     #[must_use]
     pub fn read(extra: &[(String, String)], sockets: &Sockets) -> Self {
@@ -580,6 +650,24 @@ mod tests {
         );
         assert_eq!(refused("a } b {socket}"), BlockFault::CloseFirst);
         assert_eq!(refused("{socket"), BlockFault::Unclosed);
+    }
+
+    #[test]
+    fn a_module_is_seen_through_its_getters() {
+        let mut found = read(GOOD);
+        assert_eq!(found.problems(), []);
+        let lamp = found.modules().iter().find(|module| module.id() == "lamp");
+        let lamp = lamp.unwrap();
+        assert_eq!((lamp.name(), lamp.default_socket()), ("Lamp", "D5"));
+        assert_eq!(
+            (lamp.sockets(), lamp.tested(), lamp.icon()),
+            (SocketKind::Digital, false, None)
+        );
+        assert_eq!(lamp.blocks().len(), lamp.blocks.len());
+        found.retain(|module| module.id() != "lamp");
+        assert!(found.modules().iter().all(|module| module.id() != "lamp"));
+        found.forget_icons();
+        assert!(found.modules().iter().all(|module| module.icon().is_none()));
     }
 
     #[test]
