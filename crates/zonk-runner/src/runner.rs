@@ -15,12 +15,12 @@ use zonk_engine::{Catalog, Problem, Program, Run};
 use zonk_errors::ZonkError;
 use zonk_modules::Modules;
 use zonk_util::sync::lock;
+use zonk_wire::{Lease, Live, RunId, Running};
 
 use crate::{
     connect::Connected,
     error::{Broke, RunError},
     event::{Ask, Event, EventKind, StartedBy, StoppedBy},
-    live::{Lease, Live, Phase, RunId, Running},
     thread::{Audience, Job},
 };
 
@@ -523,14 +523,6 @@ fn refused(error: ZonkError) -> Refused {
     Refused {
         problem: error.into(),
         holder: None,
-    }
-}
-
-impl Phase {
-    /// Whether the project still has its sockets.
-    #[must_use]
-    pub const fn active(self) -> bool {
-        matches!(self, Self::Running | Self::KeepingOn)
     }
 }
 

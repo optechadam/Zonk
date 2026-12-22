@@ -8,7 +8,9 @@ use zonk_engine::fixtures::started;
 use zonk_errors::Problem;
 
 use super::*;
-use crate::live::{CallNow, DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
+use zonk_wire::{
+    CallNow, DoingNow, LiveProblem, Measured, Phase, ReadingNow, ValueNow, VariableNow,
+};
 
 const FOREVER: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
     {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":

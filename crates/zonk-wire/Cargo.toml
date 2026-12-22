@@ -1,0 +1,17 @@
+[package]
+name = "zonk-wire"
+description = "What a running project is doing now, as the JSON that pages and other Zonk programs read"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

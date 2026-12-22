@@ -1682,6 +1682,7 @@ dependencies = [
  "zonk-modules",
  "zonk-store",
  "zonk-util",
+ "zonk-wire",
 ]
 
 [[package]]
@@ -1734,4 +1735,13 @@ dependencies = [
  "zonk-store",
  "zonk-util",
  "zonk-web",
+ "zonk-wire",
+]
+
+[[package]]
+name = "zonk-wire"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
