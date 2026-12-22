@@ -4,7 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use zonk_board::HardwareError;
 use zonk_board::{
-    Air, Board, Input, InputSettings, Output, Place, Screen, Sensor, Servo, Sockets, Tone, Wire,
+    Air, Board, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor, Servo,
+    Sockets, Tone, Wire,
 };
 
 use crate::{
@@ -125,8 +126,12 @@ impl Board for Hat {
         Ok(Box::new(self.levels.add(place)?))
     }
 
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError> {
-        Ok(Box::new(self.screens.add(place, backlight)?))
+    fn screen(
+        &self,
+        place: &Place,
+        settings: ScreenSettings,
+    ) -> Result<Box<dyn Screen>, HardwareError> {
+        Ok(Box::new(self.screens.add(place, settings.backlight)?))
     }
 
     fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError> {
@@ -144,6 +149,10 @@ impl Board for Hat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A screen whose light can change color, and one whose light can't.
+    const COLOR: ScreenSettings = ScreenSettings { backlight: true };
+    const PLAIN: ScreenSettings = ScreenSettings { backlight: false };
 
     /// A Grove button: pulled up, and low when pressed.
     const BUTTON: InputSettings = InputSettings {
@@ -182,8 +191,8 @@ mod tests {
             let ranger = hat.distance(&first("D22")).unwrap();
             assert!(hat.ranger("D22").is_err());
             let light_sensor = hat.analog(&first("A0")).unwrap();
-            let screen = hat.screen(&first("I2C"), true).unwrap();
-            assert!(hat.screen(&first("I2C"), false).is_err());
+            let screen = hat.screen(&first("I2C"), COLOR).unwrap();
+            assert!(hat.screen(&first("I2C"), PLAIN).is_err());
             assert!(hat.analog(&first("A0")).is_err());
             assert!(hat.analog(&first("D5")).is_err(), "not an analog socket");
             let air = hat.climate(&first("D18")).unwrap();
