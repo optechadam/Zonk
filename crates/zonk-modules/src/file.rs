@@ -610,18 +610,8 @@ text = "turn lamp {socket} {on_off}"
 use = "bulb.set"
 "#;
 
-    fn sockets() -> Sockets {
-        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
-        Sockets {
-            digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
-            analog: names(&["A0", "A2", "A4", "A6"]),
-            i2c: names(&["I2C"]),
-            pwm: names(&["PWM"]),
-        }
-    }
-
     fn read(text: &str) -> Modules {
-        Modules::read(&[("lamp.toml".into(), text.into())], &sockets())
+        Modules::read(&[("lamp.toml".into(), text.into())], &Sockets::base_hat())
     }
 
     /// What is wrong with lamp.toml, the only file that was skipped.
@@ -641,7 +631,7 @@ use = "bulb.set"
 
     #[test]
     fn the_built_in_modules_are_good() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(found.problems, []);
         let ids: Vec<_> = found
             .modules
@@ -670,7 +660,7 @@ use = "bulb.set"
                 "analog_reader",
             ]
         );
-        let catalog = found.catalog(&sockets());
+        let catalog = found.catalog(&Sockets::base_hat());
         assert_eq!(catalog.len(), 40);
         assert_eq!(catalog["mod:servo:angle"].action, Action::ServoAngle);
         let digital = &catalog["mod:digital_reader:read"];
@@ -737,21 +727,21 @@ use = "bulb.set"
 
     #[test]
     fn new_blocks_start_on_the_boards_first_socket_of_their_kind() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(found.problems, []);
         for module in &found.modules {
-            let first = match module.sockets {
-                SocketKind::Digital => "D5",
-                SocketKind::Analog => "A0",
-                SocketKind::I2c => "I2C",
-                SocketKind::Pwm => "PWM",
-            };
-            assert_eq!(module.default_socket, first, "{}", module.id);
+            let first = module.sockets.names(&Sockets::base_hat()).first().cloned();
+            assert_eq!(
+                Some(&module.default_socket),
+                first.as_ref(),
+                "{}",
+                module.id
+            );
         }
         // Another board's first socket, not the HAT's.
         let other = Sockets {
             digital: vec!["G4".into(), "G17".into()],
-            ..sockets()
+            ..Sockets::base_hat()
         };
         let lamp = Modules::read(&[("lamp.toml".into(), GOOD.into())], &other);
         assert_eq!(lamp.problems, []);
@@ -763,7 +753,7 @@ use = "bulb.set"
     fn a_module_needs_a_socket_of_its_kind_on_the_board() {
         let no_digital = Sockets {
             digital: Vec::new(),
-            ..sockets()
+            ..Sockets::base_hat()
         };
         let found = Modules::read(&[("lamp.toml".into(), GOOD.into())], &no_digital);
         let lamp = ModuleError {
@@ -778,7 +768,7 @@ use = "bulb.set"
 
     #[test]
     fn the_built_in_modules_have_been_tried_on_a_pi_or_are_named_as_still_to_try() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         let untried: Vec<_> = found
             .modules
             .iter()
@@ -790,7 +780,7 @@ use = "bulb.set"
 
     #[test]
     fn the_new_digital_parts_use_the_first_wire_and_read_on_when_high() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         for (module, signal) in [("motion_sensor", "motion"), ("touch_sensor", "touch")] {
             assert_eq!(
                 found.signal(module, signal),
@@ -809,7 +799,7 @@ use = "bulb.set"
                 "{module}"
             );
         }
-        let catalog = found.catalog(&sockets());
+        let catalog = found.catalog(&Sockets::base_hat());
         let actions = [
             ("mod:motion_sensor:when_motion", Action::TurnedOn),
             ("mod:motion_sensor:motion_seen", Action::IsOn),
@@ -828,7 +818,7 @@ use = "bulb.set"
 
     #[test]
     fn analog_parts_give_levels_and_offer_only_analog_sockets() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         for (module, signal) in [
             ("light_sensor", "light"),
             ("moisture_sensor", "moisture"),
@@ -841,7 +831,7 @@ use = "bulb.set"
                 "{module}"
             );
         }
-        let catalog = found.catalog(&sockets());
+        let catalog = found.catalog(&Sockets::base_hat());
         for (kind, action) in [
             ("mod:light_sensor:level", Action::Level),
             ("mod:light_sensor:when_level", Action::Passes),
@@ -862,12 +852,12 @@ use = "bulb.set"
 
     #[test]
     fn the_temperature_sensor_gives_temperature_and_humidity_from_a_digital_socket() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(
             found.signal("temp_humidity", "air"),
             Some(Signal::Climate(Wire::First))
         );
-        let catalog = found.catalog(&sockets());
+        let catalog = found.catalog(&Sockets::base_hat());
         let temperature = &catalog["mod:temp_humidity:temperature"];
         assert_eq!(temperature.action, Action::Temperature);
         assert_eq!(temperature.sockets.len(), 6);
@@ -888,7 +878,7 @@ use = "bulb.set"
 
     #[test]
     fn screens_are_on_i2c_and_only_a_backlight_can_change_color() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(
             found.signal("lcd", "text"),
             Some(Signal::TextScreen { backlight: false })
@@ -897,7 +887,7 @@ use = "bulb.set"
             found.signal("lcd_rgb", "text"),
             Some(Signal::TextScreen { backlight: true })
         );
-        let catalog = found.catalog(&sockets());
+        let catalog = found.catalog(&Sockets::base_hat());
         for (kind, action) in [
             ("mod:lcd:show", Action::Show),
             ("mod:lcd:clear", Action::ClearScreen),
@@ -1003,7 +993,7 @@ use = "dial.level"
 
     #[test]
     fn every_built_in_module_names_the_icon_of_its_part() {
-        let found = Modules::read(&[], &sockets());
+        let found = Modules::read(&[], &Sockets::base_hat());
         let icons: Vec<_> = found
             .modules
             .iter()
