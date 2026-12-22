@@ -650,7 +650,30 @@ One + block joins two strings, so put one inside the other to join three.
 
 ## Make your own blocks with functions
 
-When you build the same blocks in more than one place, make them a **function** once and use it wherever you need it. Programmers do this all the time. If you change a function, every place that uses it changes too.
+When you build the same blocks in more than one place, make them a **function** once and use it wherever you need it. Programmers do this all the time.
+
+### Blocks built twice
+
+Here the button blinks the LED three times, and the touch sensor blinks it once. The blinking blocks are built twice:
+
+```text
+when button [D16] pressed
+  repeat [3]
+    turn LED [D18] [on]
+    wait [0.2] seconds
+    turn LED [D18] [off]
+    wait [0.2] seconds
+when touch sensor [D24] touched
+  repeat [1]
+    turn LED [D18] [on]
+    wait [0.2] seconds
+    turn LED [D18] [off]
+    wait [0.2] seconds
+```
+
+To make both blink slower, you'd have to change four waits, and it's easy to miss one. A function puts the blinking in one place.
+
+### Make a function
 
 1. Open the **Functions** drawer and press **Make a function**.
 2. Type a name, such as `blink`.
@@ -658,11 +681,56 @@ When you build the same blocks in more than one place, make them a **function** 
 4. Pick what it **gives back**: nothing, a number, a string or a boolean. Most functions give back nothing.
 5. Press **Make it**. A **function blink (times: number)** block appears. Build the function's blocks under it.
 
-The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. To start a project with a function called `main`, put **call main** under **when started**. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
+The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
 
-An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this passing by value.
+Move one copy of the blinking blocks under the function block, put **times** in the repeat, and call it from both stacks:
 
-A function that gives something back has a call block with the shape of its type, so `call average a (2) b (4)` fits anywhere a number does. It also has a call block for a stack, which runs the function and ignores its answer. Inside it, **return** ends the function and gives back the answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
+```text
+function blink (times: number)
+  repeat [times]
+    turn LED [D18] [on]
+    wait [0.2] seconds
+    turn LED [D18] [off]
+    wait [0.2] seconds
+when button [D16] pressed
+  call blink times [3]
+when touch sensor [D24] touched
+  call blink times [1]
+```
+
+Now change a wait in `blink`, and both stacks blink slower. If you change a function, every place that uses it changes too. To start a project with a function called `main`, put **call main** under **when started**.
+
+### Inputs are copies
+
+An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this **passing by value**.
+
+```text
+function countdown (from: number)
+  repeat [while] from > [0]
+    print [from]
+    change [from] by [-1]
+when started
+  set [start] to [3]
+  call countdown from [start]
+  print [start]
+```
+
+This prints 3, 2 and 1, then 3 again: `countdown` changed its copy, and `start` is still 3.
+
+### Give back a value
+
+A function can work something out and give back the answer. Pick a type under **gives back** when you make it. Inside it, **return** ends the function and gives back the answer:
+
+```text
+function average (a: number, b: number) gives number
+  return [(a + b) ÷ [2]]
+when started
+  print [call average a [2] b [4]]
+```
+
+This prints 3. A function that gives something back has a call block with the shape of its type, so `call average a (2) b (4)` fits anywhere a number does. It also has a call block for a stack, which runs the function and ignores its answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
+
+### Change or delete a function
 
 Right-click the function block and pick **Change name or inputs** to rename it or change its inputs. Every block that uses it changes too. An input's type, and what the function gives back, can't change: remove the input and add a new one instead. A function that something still uses can't go in the trash. Pick **Delete function** to delete it together with the blocks that use it, and press Undo if you didn't mean to.
 
@@ -670,12 +738,16 @@ A function can use other functions, and even itself. If functions go more than 1
 
 ### Debug a function
 
-[The debugger](#find-bugs-with-the-debugger) works inside functions too. Press **Step** on a call block and your project goes into the function and pauses before its first block. Two more buttons help:
+[The debugger](#find-bugs-with-the-debugger) works inside functions too. Add a breakpoint to **call countdown from**, and press ZONK!. When your project pauses there, press **Step**: it goes into `countdown` and pauses before its first block. Two more buttons help:
 
 - **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
 - **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
 
 While a stack is inside a function, the debugger's **Blocks** list also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first.
+
+Step into `countdown` and watch its call stack: `from` goes down with each round, while `start` in Variables stays at 3.
+
+**Try this:** make a function called `is dark` that gives back a boolean: whether the light level is below 30. Then use it in the night light from [Analog pins](#analog-pins), in place of the compare block.
 
 ## Set up your building space
 
