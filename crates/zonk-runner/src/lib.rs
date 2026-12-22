@@ -4,6 +4,7 @@
 mod error;
 mod event;
 mod live;
+mod recorder;
 mod runner;
 mod thread;
 
@@ -15,4 +16,5 @@ pub use live::{
     CallNow, DoingNow, InsideNow, Lease, Live, LiveProblem, Measured, Phase, QuestionNow,
     ReadingNow, RunId, Running, StackNow, ValueNow, VariableNow,
 };
+pub use recorder::{Recorder, record};
 pub use runner::{Edited, Refused, Request, Runner};

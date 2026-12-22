@@ -55,7 +55,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
 | `zonk-hat` | Base HAT drivers | The web, the engine |
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
-| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now | GPIO, the web |
+| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log | GPIO, the web |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
