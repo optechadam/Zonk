@@ -27,14 +27,20 @@ const CHECKPOINT_EVERY: Duration = Duration::from_secs(600);
 const PROJECT_FILE: &str = "project.json";
 
 /// The projects on disk. One change happens at a time.
+///
+/// Lock order: `unsaved`, then `known`, then `listed`. A thread that holds one may take a later
+/// one, never an earlier one. Saving log lines holds `unsaved` and looks a project up in `known`;
+/// a change holds `known` and updates `listed`.
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
-    /// Held for each change, while it is written.
+    /// Held for each change, while it is written. Second in the lock order.
     known: Mutex<Known>,
     /// A copy of the projects in `known`, kept up to date as each change is written. Pages look
-    /// at it ten times a second, so it is never held while the card writes.
+    /// at it ten times a second, so it is never held while the card writes. Last in the lock
+    /// order.
     listed: Mutex<BTreeMap<String, Summary>>,
+    /// Log lines waiting to be written. First in the lock order.
     unsaved: Mutex<Unsaved>,
 }
 
@@ -690,6 +696,40 @@ mod tests {
 
     fn texts(lines: &[Entry]) -> Vec<&str> {
         lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    #[test]
+    fn saving_log_lines_and_changing_projects_at_once_never_wait_on_each_other() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let store = std::sync::Arc::new(store);
+        let (done, finished) = std::sync::mpsc::channel();
+        // Saving lines takes `unsaved` then `known`; a change takes `known` then `listed`. In
+        // the wrong order, these two would sooner or later each hold what the other waits for.
+        let lines = {
+            let (store, id, done) = (std::sync::Arc::clone(&store), id.clone(), done.clone());
+            std::thread::spawn(move || {
+                for _ in 0..30 {
+                    store.hold(&id, line("ring"));
+                    assert_eq!(store.save_held(), []);
+                    assert!(!store.newest_lines(&id, 5).unwrap().is_empty());
+                }
+                done.send("lines").unwrap();
+            })
+        };
+        let changes = std::thread::spawn(move || {
+            for turn in 0..30 {
+                store.rename(&id, &format!("Doorbell {turn}")).unwrap();
+                assert_eq!(store.list().len(), 1);
+            }
+            done.send("changes").unwrap();
+        });
+        for _ in 0..2 {
+            let finished = finished.recv_timeout(Duration::from_secs(20));
+            assert!(finished.is_ok(), "the store's locks waited on each other");
+        }
+        lines.join().unwrap();
+        changes.join().unwrap();
     }
 
     #[test]
