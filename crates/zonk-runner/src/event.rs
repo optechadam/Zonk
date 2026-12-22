@@ -2,6 +2,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
+use zonk_errors::words;
 use zonk_store::Entry;
 
 /// Something that happened to a running project: the line for its log.
@@ -29,10 +30,10 @@ pub enum StartedBy {
 impl StartedBy {
     pub(crate) const fn words(self) -> &'static str {
         match self {
-            Self::Zonk => "Started with ZONK!",
-            Self::Step => "Started, one step at a time.",
-            Self::Pi => "Started because the Pi turned on.",
-            Self::Terminal => "Started from the terminal.",
+            Self::Zonk => words::STARTED_WITH_ZONK,
+            Self::Step => words::STARTED_STEP_BY_STEP,
+            Self::Pi => words::STARTED_BY_THE_PI,
+            Self::Terminal => words::STARTED_FROM_THE_TERMINAL,
         }
     }
 }
@@ -81,13 +82,13 @@ pub enum StoppedBy {
 impl StoppedBy {
     pub(crate) const fn words(self) -> &'static str {
         match self {
-            Self::Stop => "Stopped.",
-            Self::StopEverything => "Stopped, along with everything else.",
-            Self::Restart => "Stopped, to start again.",
-            Self::Deleted => "Stopped, because the project was deleted.",
-            Self::Shutdown => "Stopped, because Zonk was turned off.",
-            Self::Changed => "Stopped, because the blocks changed.",
-            Self::NothingToAnswer => "Stopped, because nothing is left to answer.",
+            Self::Stop => words::STOPPED,
+            Self::StopEverything => words::STOPPED_WITH_EVERYTHING,
+            Self::Restart => words::STOPPED_TO_START_AGAIN,
+            Self::Deleted => words::STOPPED_DELETED,
+            Self::Shutdown => words::STOPPED_ZONK_TURNED_OFF,
+            Self::Changed => words::STOPPED_BLOCKS_CHANGED,
+            Self::NothingToAnswer => words::STOPPED_NOTHING_TO_ANSWER,
         }
     }
 }

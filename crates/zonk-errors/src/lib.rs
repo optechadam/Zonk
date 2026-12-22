@@ -5,6 +5,8 @@
 //! Each area has its own error type, in the crate that owns it. Each implements [`Problem`] and
 //! travels inside a [`ZonkError`]. The errors no one area owns are here: [`ProjectError`] and
 //! [`Internal`].
+//!
+//! The other sentences people read are in [`words`].
 
 use std::{fmt, sync::Arc};
 
@@ -12,6 +14,7 @@ use thiserror::Error;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
+pub mod words;
 
 /// What kind of failure an error is. The web server gives each kind its own status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -59,24 +59,30 @@ pub fn check_every(errors: &[ZonkError], chosen_names: &[&str]) {
         );
         let text = error.to_string();
         assert_eq!(text.split(' ').next(), Some(code), "{text}");
-        let message = error.message();
-        assert!(short_enough(&message), "too long: {message}");
-        for word in TECHNICAL {
-            assert!(
-                !message.to_lowercase().contains(word),
-                "{word} in: {message}"
-            );
-        }
-        let first = message.chars().next().unwrap_or(' ');
+        check_plain(&error.message(), chosen_names);
+    }
+}
+
+/// Checks one message or sentence: short, plain, in sentence case and with no exclamation mark
+/// but in ZONK!. It may start with one of `chosen_names`, names that a kid or teacher chose and
+/// that keep the case they wrote them in. Panics, naming it, if it isn't.
+pub fn check_plain(message: &str, chosen_names: &[&str]) {
+    assert!(short_enough(message), "too long: {message}");
+    for word in TECHNICAL {
         assert!(
-            !first.is_lowercase() || chosen_names.iter().any(|name| message.starts_with(name)),
-            "starts in lowercase: {message}"
-        );
-        assert!(
-            !message.replace("ZONK!", "").contains('!'),
-            "an exclamation mark: {message}"
+            !message.to_lowercase().contains(word),
+            "{word} in: {message}"
         );
     }
+    let first = message.chars().next().unwrap_or(' ');
+    assert!(
+        !first.is_lowercase() || chosen_names.iter().any(|name| message.starts_with(name)),
+        "starts in lowercase: {message}"
+    );
+    assert!(
+        !message.replace("ZONK!", "").contains('!'),
+        "an exclamation mark: {message}"
+    );
 }
 
 #[cfg(test)]

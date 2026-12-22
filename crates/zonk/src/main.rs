@@ -17,7 +17,7 @@ use std::{
     process::ExitCode,
 };
 
-use zonk_errors::ZonkError;
+use zonk_errors::{ZonkError, words};
 use zonk_hat::Hat;
 
 use crate::{error::ProgramError, options::Options};
@@ -37,19 +37,19 @@ struct Command {
 const COMMANDS: [Command; 7] = [
     Command {
         usage: "",
-        about: "Show the version and license",
+        about: words::HELP_ABOUT,
         options: &[],
         run: |_| say(&about()),
     },
     Command {
         usage: "serve",
-        about: "Open the editor for web browsers, until Ctrl+C",
+        about: words::HELP_SERVE,
         options: &options::FLAGS,
         run: |options| serve::run(Options::read(options)?),
     },
     Command {
         usage: "run <project file>",
-        about: "Run one saved project",
+        about: words::HELP_RUN,
         options: &[],
         run: |words| match words {
             [file] => play::run(file),
@@ -58,13 +58,13 @@ const COMMANDS: [Command; 7] = [
     },
     Command {
         usage: "test",
-        about: "Try the parts that are plugged in",
+        about: words::HELP_TEST,
         options: &[],
         run: hardware_test::run,
     },
     Command {
         usage: "all-off",
-        about: "Turn off everything that is plugged in",
+        about: words::HELP_ALL_OFF,
         options: &[],
         run: |words| match words {
             [] => Ok(Hat::open()?.all_off()?),
@@ -73,7 +73,7 @@ const COMMANDS: [Command; 7] = [
     },
     Command {
         usage: "set-name",
-        about: "Give the Pi the name in the teacher's settings. Needs root",
+        about: words::HELP_SET_NAME,
         options: &[],
         run: |words| match words {
             [] => name::run(),
@@ -82,7 +82,7 @@ const COMMANDS: [Command; 7] = [
     },
     Command {
         usage: "help",
-        about: "Show this",
+        about: words::HELP_HELP,
         options: &[],
         run: |_| say(&help()),
     },
@@ -103,10 +103,7 @@ fn help() -> String {
         }
     }
     lines.push(String::new());
-    lines.push(
-        "Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card."
-            .into(),
-    );
+    lines.push(words::HELP_WITHOUT_OPTIONS.into());
     lines.join("\n")
 }
 
@@ -139,7 +136,7 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
 
 fn bad_command() -> ZonkError {
     ZonkError::from(ProgramError::BadCommand {
-        hint: "Try: zonk help".into(),
+        hint: words::TRY_HELP.into(),
     })
 }
 
@@ -150,7 +147,7 @@ fn read_words(words: impl Iterator<Item = OsString>) -> Result<Vec<String>, Zonk
         .map(|word| {
             word.into_string().map_err(|_not_text| {
                 ZonkError::from(ProgramError::BadCommand {
-                    hint: "One of the words isn't text I can read. Try: zonk help".into(),
+                    hint: words::WORD_NOT_TEXT.into(),
                 })
             })
         })
@@ -181,6 +178,25 @@ mod tests {
     use zonk_errors::ProjectError;
 
     use super::*;
+
+    #[test]
+    fn the_help_says_each_command_and_option_word_for_word() {
+        let lines = [
+            "zonk                          Show the version and license",
+            "zonk serve                    Open the editor for web browsers, until Ctrl+C",
+            "  -c, --config <file>         Use this settings file, not /etc/zonk/zonk.toml",
+            "  -l, --listen <address>      Who can reach it and where: 0.0.0.0:8080, 0.0.0.0 or :8080",
+            "  -p, --password              Pick a password that opens the editor. Zonk asks you for it",
+            "zonk run <project file>       Run one saved project",
+            "zonk test                     Try the parts that are plugged in",
+            "zonk all-off                  Turn off everything that is plugged in",
+            "zonk set-name                 Give the Pi the name in the teacher's settings. Needs root",
+            "zonk help                     Show this",
+            "",
+            "Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.",
+        ];
+        assert_eq!(help(), lines.join("\n"));
+    }
 
     #[test]
     fn about_names_the_license_and_source() {
