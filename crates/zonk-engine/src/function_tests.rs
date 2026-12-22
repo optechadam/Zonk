@@ -5,9 +5,10 @@ use std::collections::BTreeSet;
 use crate::{
     BlockError,
     program::Program,
-    run::{Call, Doing, Next},
+    run::Next,
     testing::{Bench, block, block_error, catalog, number, project, slot, when_started, with_next},
     value::{Type, Value},
+    view::{Call, Doing},
 };
 
 /// A function for the project's list: its ID and name, its inputs as `(id, type)`, and what it

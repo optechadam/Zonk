@@ -21,6 +21,7 @@ mod script;
 #[cfg(test)]
 mod testing;
 mod value;
+mod view;
 mod world;
 
 pub use built_in::{About, BuiltIn, Takes};
@@ -31,6 +32,7 @@ pub use error::CHOSEN_NAMES;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
 pub use program::{Device, DeviceId, Problem, Program};
-pub use run::{Call, Doing, Inside, Next, Question, Run, Stack};
+pub use run::{Next, Run};
 pub use value::{Type, Value};
+pub use view::{Call, Doing, Inside, Question, Stack};
 pub use world::{Act, Devices, Reading, Report};

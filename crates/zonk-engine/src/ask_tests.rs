@@ -7,10 +7,11 @@ use zonk_errors::Problem as _;
 use crate::{
     BlockError,
     program::Program,
-    run::{Doing, Next, Question},
+    run::Next,
     testing::{
         Bench, block, block_error, catalog, number, project, slot, when_started_as, with_next,
     },
+    view::{Doing, Question},
 };
 
 fn text(words: &str) -> String {
