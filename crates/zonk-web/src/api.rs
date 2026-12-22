@@ -12,7 +12,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
-use zonk_runner::{StartedBy, StoppedBy};
+use zonk_runner::{Runner, StartedBy, StoppedBy};
 use zonk_store::{Entry, Kind, ProjectId, StoreError};
 use zonk_wire::RunId;
 
@@ -56,15 +56,10 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         )
         .route("/api/trash", get(trash))
         .route("/api/trash/{id}/restore", post(restore))
-        .route("/api/runs/{run}/stop", post(stop))
-        .route("/api/runs/{run}/pause", post(pause))
-        .route("/api/runs/{run}/step", post(step))
-        .route("/api/runs/{run}/step-over", post(step_over))
-        .route("/api/runs/{run}/step-out", post(step_out))
         .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
         .route("/api/runs/{run}/slow", post(set_slow))
         .route("/api/runs/{run}/answer", post(give_answer))
-        .route("/api/runs/{run}/keep-going", post(keep_going))
+        .route("/api/runs/{run}/{action}", post(act))
         .route("/api/stop-everything", post(stop_everything))
         .route("/api/tune/play", post(play_tune))
         .route("/api/tune/stop", post(stop_tune))
@@ -365,34 +360,58 @@ fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
         .transpose()
 }
 
-async fn pause(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.pause(run);
+/// Something a page asks a run to do, named by the end of the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunAction {
+    Stop,
+    Pause,
+    Step,
+    StepOver,
+    StepOut,
+    KeepGoing,
+}
+
+impl RunAction {
+    /// Every action, with the word that names it.
+    const ALL: [(&str, Self); 6] = [
+        ("stop", Self::Stop),
+        ("pause", Self::Pause),
+        ("step", Self::Step),
+        ("step-over", Self::StepOver),
+        ("step-out", Self::StepOut),
+        ("keep-going", Self::KeepGoing),
+    ];
+
+    fn named(word: &str) -> Option<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|(name, _)| *name == word)
+            .map(|(_, action)| action)
+    }
+
+    /// Asks the run. A run that has ended has nothing to do.
+    fn ask(self, runner: &Runner, run: RunId) {
+        match self {
+            Self::Stop => runner.stop(run, StoppedBy::Stop),
+            Self::Pause => runner.pause(run),
+            Self::Step => runner.step(run),
+            Self::StepOver => runner.step_over(run),
+            Self::StepOut => runner.step_out(run),
+            Self::KeepGoing => runner.keep_going(run),
+        }
+    }
+}
+
+async fn act(State(app): Shared, Path((run, action)): Path<(RunId, String)>) -> Answer {
+    let action = RunAction::named(&action).ok_or_else(no_such_address)?;
+    action.ask(&app.runner, run);
     done()
 }
 
-async fn step(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.step(run);
-    done()
-}
-
-async fn step_over(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.step_over(run);
-    done()
-}
-
-async fn step_out(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.step_out(run);
-    done()
-}
-
-async fn keep_going(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.keep_going(run);
-    done()
-}
-
-async fn stop(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.stop(run, StoppedBy::Stop);
-    done()
+/// The answer to an address that isn't one.
+pub(crate) fn no_such_address() -> Failure {
+    Failure::from(WebError::BadRequest {
+        detail: "no such address".into(),
+    })
 }
 
 async fn stop_everything(State(app): Shared) -> Answer {

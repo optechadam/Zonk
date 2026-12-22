@@ -759,6 +759,31 @@ async fn the_start_order_says_which_projects_get_their_sockets() {
 }
 
 #[tokio::test]
+async fn a_run_is_asked_to_do_each_thing_by_name() {
+    let bench = bench().await;
+    for action in [
+        "stop",
+        "pause",
+        "step",
+        "step-over",
+        "step-out",
+        "keep-going",
+    ] {
+        let reply = bench
+            .post(&format!("/api/runs/99/{action}"), json!({}))
+            .await;
+        assert_eq!(reply.code(), "ok", "{action}");
+    }
+    let nowhere = bench.post("/api/nowhere", json!({})).await;
+    let unknown = bench.post("/api/runs/99/dance", json!({})).await;
+    assert_eq!(
+        (unknown.status, unknown.code()),
+        (nowhere.status, nowhere.code())
+    );
+    assert_eq!(unknown.code(), "bad_request");
+}
+
+#[tokio::test]
 async fn every_project_route_says_an_id_that_isnt_one_is_missing() {
     let bench = bench().await;
     let page = json!({ "page": "a" });
