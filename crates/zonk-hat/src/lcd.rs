@@ -394,6 +394,7 @@ fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, HardwareError
 #[cfg(test)]
 mod tests {
     use zonk_board::Wire;
+    use zonk_errors::Internal;
 
     use super::*;
     use crate::bus::testing::FakeBus;
@@ -439,7 +440,13 @@ mod tests {
         screen.show(2, "Kept").unwrap();
         for line in [0, 3] {
             assert!(
-                matches!(screen.show(line, "Lost"), Err(ZonkError::Internal { .. })),
+                matches!(
+                    screen
+                        .show(line, "Lost")
+                        .as_ref()
+                        .map_err(ZonkError::downcast_ref::<Internal>),
+                    Err(Some(Internal { .. }))
+                ),
                 "line {line}"
             );
         }

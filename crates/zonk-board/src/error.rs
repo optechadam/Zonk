@@ -185,49 +185,52 @@ impl Problem for HardwareError {
     }
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<HardwareError> {
+    let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
+    zonk_errors::every![HardwareError:
+        GpioUnavailable { detail: detail() },
+        UnknownSocket { name: "D7".into() },
+        WrongSocket {
+            module: "distance sensor".into(),
+            socket: socket(),
+        },
+        SocketBusy { socket: socket() },
+        PinFailed {
+            socket: socket(),
+            detail: detail(),
+        },
+        OutputNotSafe { socket: socket() },
+        SensorNoEcho {
+            socket: socket(),
+            misses: 3,
+        },
+        SensorTooLate { socket: socket() },
+        ClimateNoAnswer {
+            socket: socket(),
+            misses: 5,
+        },
+        ScreenMissing {
+            socket: "I2C".into(),
+        },
+        NoBacklight {
+            socket: "I2C".into(),
+        },
+        BusUnavailable { detail: detail() },
+        PwmOff {
+            socket: "PWM".into(),
+            detail: detail(),
+        },
+    ]
+}
+
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{ZonkError, every, testing::check_every};
+    use zonk_errors::{ZonkError, testing::check_every};
 
     use super::*;
-
-    fn every_error() -> Vec<HardwareError> {
-        let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
-        every![HardwareError:
-            GpioUnavailable { detail: detail() },
-            UnknownSocket { name: "D7".into() },
-            WrongSocket {
-                module: "distance sensor".into(),
-                socket: socket(),
-            },
-            SocketBusy { socket: socket() },
-            PinFailed {
-                socket: socket(),
-                detail: detail(),
-            },
-            OutputNotSafe { socket: socket() },
-            SensorNoEcho {
-                socket: socket(),
-                misses: 3,
-            },
-            SensorTooLate { socket: socket() },
-            ClimateNoAnswer {
-                socket: socket(),
-                misses: 5,
-            },
-            ScreenMissing {
-                socket: "I2C".into(),
-            },
-            NoBacklight {
-                socket: "I2C".into(),
-            },
-            BusUnavailable { detail: detail() },
-            PwmOff {
-                socket: "PWM".into(),
-                detail: detail(),
-            },
-        ]
-    }
 
     #[test]
     fn every_error_has_its_own_code_and_a_short_plain_message() {

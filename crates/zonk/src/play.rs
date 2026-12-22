@@ -10,7 +10,7 @@ use std::{
 
 use zonk_board::Board;
 use zonk_engine::{Next, Problem, Program, Report, Run};
-use zonk_errors::ZonkError;
+use zonk_errors::{ProjectError, ZonkError};
 use zonk_hat::Hat;
 use zonk_modules::{Connected, Modules};
 
@@ -27,7 +27,7 @@ enum Heard {
 
 /// Runs a project file on this Pi. Ctrl+C stops it safely, and lines typed answer "ask".
 pub fn run(file: &str) -> Result<(), ZonkError> {
-    let text = fs::read_to_string(file).map_err(|error| ZonkError::ProjectUnreadable {
+    let text = fs::read_to_string(file).map_err(|error| ProjectError::Unreadable {
         detail: format!("{file}: {error}"),
     })?;
     let (stop, stopped) = channel();

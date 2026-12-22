@@ -2,7 +2,7 @@
 
 use std::{cmp::Ordering, time::Duration};
 
-use zonk_errors::{Problem as _, ZonkError};
+use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
     BlockError,
@@ -779,8 +779,8 @@ fn to_places(number: f64, parts: f64) -> f64 {
 }
 
 /// Something the compiler promised isn't there.
-const fn internal(detail: String) -> ZonkError {
-    ZonkError::Internal { detail }
+fn internal(detail: String) -> ZonkError {
+    Internal { detail }.into()
 }
 
 /// The silence at the end of a note, so repeated notes sound separate.

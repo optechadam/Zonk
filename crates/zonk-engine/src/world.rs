@@ -6,7 +6,7 @@ use std::{
     time::Duration,
 };
 
-use zonk_errors::ZonkError;
+use zonk_errors::{Internal, ZonkError};
 
 use crate::{
     program::{DeviceId, Problem},
@@ -76,9 +76,10 @@ pub(crate) fn wrong_reading(
     reading: Reading,
     wanted: &dyn fmt::Debug,
 ) -> ZonkError {
-    ZonkError::Internal {
+    Internal {
         detail: format!("device {device} gave {reading:?} for {wanted:?}"),
     }
+    .into()
 }
 
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).

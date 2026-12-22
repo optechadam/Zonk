@@ -48,7 +48,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 
 | Crate | Contents | Must not depend on |
 |---|---|---|
-| `zonk-errors` | `ZonkError`, the one error type | Any other Zonk crate |
+| `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns | Any other Zonk crate |
 | `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
 | `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
@@ -64,7 +64,7 @@ A crate is created at the milestone that needs it. Editor files live in `web/`, 
 
 ## Errors
 
-Every failure is a `ZonkError`, an enum with typed fields. Each error has two faces:
+Every failure is a `ZonkError`, which holds one area's error with its typed fields (see [Errors by area](#errors-by-area)). Each error has two faces:
 
 | Part | For | Example |
 |---|---|---|
@@ -74,11 +74,11 @@ Every failure is a `ZonkError`, an enum with typed fields. Each error has two fa
 - A message says what happened, then what to try, in plain words. It never blames the kid.
 - The place it happened (project, script, block, socket) is attached once, where the engine or web server catches it.
 - The browser gets the code, message, block and socket. It never gets the detail.
-- A test goes through every variant and checks that its message exists, is short and contains no technical words from a banned list.
+- A test goes through every error of every area and checks that its message exists, is short and contains no technical words from a banned list.
 
 ### Errors by area
 
-Agreed. The `Problem` trait, the kinds and the `Area` variant are built, and the areas move into their own types one at a time. Before the move, `ZonkError` was one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
+Built. Before it, `ZonkError` was one enum of 77 errors in `zonk-errors`, below every other crate. That caused three problems:
 
 - Every crate depends on it and every feature edits it, so a new error rebuilds everything.
 - It can't name the other crates' types, so their values become strings: `WrongType` holds the names of types, not the engine's `Type`.
@@ -96,7 +96,7 @@ The plan keeps `ZonkError` as the one type every crate shares and passes on, and
 
 Its `Display` text stays the log text, `code key=value …`, and `source()` gives the cause.
 
-**`ZonkError` holds one error from one area.** It becomes `ZonkError(Arc<dyn Problem>)`. Sharing it is cheap, since many pages and threads see the same error, and the area's error inside it keeps its typed fields and its cause. Any `Problem` turns into a `ZonkError` with `?`.
+**`ZonkError` holds one error from one area.** It is `ZonkError(Arc<dyn Problem>)`. Sharing it is cheap, since many pages and threads see the same error, and the area's error inside it keeps its typed fields and its cause. Any `Problem` turns into a `ZonkError` with `?`.
 
 **Each area's errors live in the crate that owns them:**
 
@@ -115,11 +115,11 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 
 **Looking for one error.** Code that must act on one particular error asks for its area's type: `error.downcast_ref::<StoreError>()`. This is rare; today it happens in a few places, such as a log line for a deleted project and the warning when a start clashes. Inside an area, matches stay exhaustive.
 
-**Comparing errors.** Area errors derive `PartialEq` where their fields allow, so most tests compare them directly. An error that holds a cause is compared with `matches!`. `ZonkError` itself isn't compared; a test asks for the area error inside it.
+**Comparing errors.** Area errors derive `PartialEq` where their fields allow, so most tests compare them directly. An error that holds a cause is compared with `matches!`. Two `ZonkError`s are equal when their codes and log text are; a test that looks for one error asks for the area error inside it with `downcast_ref`.
 
-**Tests.** Each area lists every one of its errors with the macro that fails to compile when one is left out. A test in `zonk`, which sees every crate, gathers every area's list and checks what the one-enum tests check today: codes are unique and lowercase, each code starts its log text, and messages are short and plain.
+**Tests.** Each area lists every one of its errors in `every_error`, with the macro that fails to compile when one is left out, and checks them with `check_every`. Each crate shares its list behind its `test-fixtures` feature. A test in `zonk`, which sees every crate, gathers every area's list and checks all 77 together: codes are unique across every area and lowercase, each code starts its log text, and messages are short and plain.
 
-**Moving to it one area at a time.** During the move, `ZonkError` stays an enum with one more variant, `Area(Arc<dyn Problem>)`. Each pull request moves one area's errors out of the enum into its own type, keeping every message, code and status. Once the last area has moved, the enum becomes the struct above.
+**How it was moved.** During the move, `ZonkError` stayed an enum with one more variant, `Area(Arc<dyn Problem>)`. Each pull request moved one area's errors out of the enum into its own type, keeping every message, code and status. Once the last area had moved, the enum became the struct above.
 
 **Other ways considered:**
 
