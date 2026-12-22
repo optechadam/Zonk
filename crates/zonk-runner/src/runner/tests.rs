@@ -667,3 +667,65 @@ fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
     bench.wait_for("a", |_| !bench.board.told().is_empty());
     bench.runner.stop(run, StoppedBy::Stop);
 }
+
+/// Starts this many projects at once on threads, each needing D16. Gives each project's result.
+fn race(runner: &Runner, racers: usize, round: usize) -> Vec<(String, Result<RunId, Refused>)> {
+    let ready = std::sync::Barrier::new(racers);
+    let workspace = started(&light("D16"));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..racers)
+            .map(|racer| {
+                let (ready, workspace) = (&ready, &workspace);
+                scope.spawn(move || {
+                    let project = format!("p{round}-{racer}");
+                    let name = format!("Project {project}");
+                    let breakpoints = BTreeSet::new();
+                    ready.wait();
+                    let result = runner.start(Request {
+                        project: &project,
+                        name: &name,
+                        workspace,
+                        by: StartedBy::Zonk,
+                        seed: 1,
+                        breakpoints: &breakpoints,
+                        slow: None,
+                    });
+                    (project, result)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|racer| racer.join().unwrap())
+            .collect()
+    })
+}
+
+#[test]
+fn of_several_starts_racing_for_one_socket_exactly_one_wins() {
+    let bench = bench();
+    // Each round can only show a missing lock by chance, so there are many. Without the lock
+    // that makes starts take turns, this failed 9 runs in 10.
+    for round in 0..150 {
+        let results = race(&bench.runner, 12, round);
+        let won: Vec<_> = results
+            .iter()
+            .filter(|(_, result)| result.is_ok())
+            .collect();
+        assert_eq!(won.len(), 1, "exactly one start gets the socket");
+        let (winner, run) = (&won[0].0, *won[0].1.as_ref().unwrap());
+        for (_, result) in results.iter().filter(|(_, result)| result.is_err()) {
+            let refused = result.as_ref().unwrap_err();
+            assert_eq!(refused.holder, Some(run));
+            assert_eq!(
+                refused.problem.error.message(),
+                format!(
+                    "Project {winner} is using the LED button on D16. Stop it first, or use \
+                     another socket."
+                )
+            );
+        }
+        assert_eq!(bench.board.taken(), ["D16"]);
+        bench.runner.stop_project(winner, StoppedBy::Stop).unwrap();
+    }
+}
