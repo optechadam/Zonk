@@ -89,15 +89,16 @@ impl Problem for ProgramError {
     }
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{ZonkError, every, testing::check_every};
+    use zonk_errors::{ZonkError, testing::check_every};
 
     use super::*;
 
     fn every_error() -> Vec<ProgramError> {
         let detail = || "ERRNO 5".to_owned();
-        every![ProgramError:
+        zonk_errors::every![ProgramError:
             BadSettings {
                 file: "settings.toml".into(),
                 detail: detail(),
@@ -112,6 +113,36 @@ mod tests {
             NoPasswordPrompt { detail: detail() },
             PrintFailed { detail: detail() },
         ]
+    }
+
+    /// Turns one area's errors into `ZonkError`s.
+    fn shared<P: Problem>(errors: Vec<P>) -> impl Iterator<Item = ZonkError> {
+        errors.into_iter().map(ZonkError::from)
+    }
+
+    /// Every error in Zonk, from every area: no two areas share a code, and every message is
+    /// short and plain.
+    #[test]
+    fn every_area_together_has_its_own_codes_and_short_plain_messages() {
+        let errors: Vec<ZonkError> = zonk_errors::every_error()
+            .into_iter()
+            .chain(shared(zonk_board::every_error()))
+            .chain(shared(zonk_modules::every_error()))
+            .chain(shared(zonk_engine::every_error()))
+            .chain(shared(zonk_store::every_error()))
+            .chain(shared(zonk_runner::every_error()))
+            .chain(shared(zonk_web::every_error()))
+            .chain(shared(every_error()))
+            .collect();
+        let chosen = [
+            &zonk_engine::CHOSEN_NAMES[..],
+            &zonk_runner::CHOSEN_NAMES,
+            &zonk_web::CHOSEN_NAMES,
+        ]
+        .concat();
+        check_every(&errors, &chosen);
+        // Shared 3, hardware 13, modules 1, blocks 28, storage 12, running 3, web 11, program 6.
+        assert_eq!(errors.len(), 77);
     }
 
     #[test]

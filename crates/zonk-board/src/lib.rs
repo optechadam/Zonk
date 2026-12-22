@@ -5,9 +5,11 @@ mod error;
 mod memory;
 
 pub use error::HardwareError;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 #[cfg(any(test, feature = "memory"))]
 pub use memory::MemoryBoard;
-use zonk_errors::ZonkError;
+use zonk_errors::{Internal, ZonkError};
 
 /// One of the two signal wires in a socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -167,8 +169,10 @@ pub fn screen_row(line: u8) -> Result<usize, ZonkError> {
     usize::from(line)
         .checked_sub(1)
         .filter(|row| *row < SCREEN_LINES)
-        .ok_or_else(|| ZonkError::Internal {
-            detail: format!("line {line} on a screen with {SCREEN_LINES} lines"),
+        .ok_or_else(|| {
+            ZonkError::from(Internal {
+                detail: format!("line {line} on a screen with {SCREEN_LINES} lines"),
+            })
         })
 }
 
@@ -201,7 +205,12 @@ mod tests {
         assert_eq!(screen_row(2), Ok(1));
         for line in [0, 3, u8::MAX] {
             assert!(
-                matches!(screen_row(line), Err(ZonkError::Internal { .. })),
+                matches!(
+                    screen_row(line)
+                        .as_ref()
+                        .map_err(ZonkError::downcast_ref::<Internal>),
+                    Err(Some(Internal { .. }))
+                ),
                 "line {line}"
             );
         }

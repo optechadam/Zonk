@@ -184,6 +184,17 @@ fn module_drawers() -> String {
     drawers.map(Drawer::id).collect::<Vec<_>>().join(", ")
 }
 
+/// Every error of this area, for the tests that check them all. A module file has one error,
+/// whatever is wrong in it.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<ModuleError> {
+    vec![ModuleError {
+        file: "lamp.toml".into(),
+        fault: Fault::EmptyName,
+    }]
+}
+
 #[cfg(test)]
 mod tests {
     use zonk_errors::{ZonkError, testing::check_every};
@@ -199,8 +210,10 @@ mod tests {
 
     #[test]
     fn a_bad_module_has_a_short_plain_message_and_the_fault_in_the_log() {
+        let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
+        check_every(&errors, &[]);
         let error = ZonkError::from(bad(Fault::EmptyName));
-        check_every(std::slice::from_ref(&error), &[]);
+        assert_eq!(errors, std::slice::from_ref(&error));
         assert_eq!(
             error.message(),
             "I can't read the module file lamp.toml. Ask your teacher to check it."

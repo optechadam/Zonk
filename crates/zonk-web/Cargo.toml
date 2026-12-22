@@ -11,8 +11,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-# `testing`, an app on a board in memory, for the tests in a real browser.
-test-fixtures = ["zonk-board/memory"]
+# `testing`, an app on a board in memory, for the tests in a real browser, and `every_error`.
+test-fixtures = ["zonk-board/memory", "zonk-errors/test-fixtures"]
 
 [dependencies]
 axum.workspace = true

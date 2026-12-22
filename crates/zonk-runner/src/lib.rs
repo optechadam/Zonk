@@ -8,6 +8,8 @@ mod runner;
 mod thread;
 
 pub use error::{Broke, RunError};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::{CHOSEN_NAMES, every_error};
 pub use event::{Event, EventKind, StartedBy, StoppedBy};
 pub use live::{
     CallNow, DoingNow, InsideNow, Lease, Live, LiveProblem, Measured, Phase, QuestionNow,

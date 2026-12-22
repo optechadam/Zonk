@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, HardwareError};
-use zonk_errors::ZonkError;
+use zonk_errors::{Internal, ProjectError, ZonkError};
 
 use crate::{
     BlockError,
@@ -149,7 +149,7 @@ impl<'a> Compiler<'a> {
             });
             if self.program.scripts.len() > MOST_SCRIPTS {
                 let detail = format!("more than {MOST_SCRIPTS} scripts");
-                return Err(ZonkError::ProjectTooBig { detail }.into());
+                return Err(ZonkError::from(ProjectError::TooBig { detail }).into());
             }
         }
         let can_start = |script: &Script| !matches!(script.event, Event::Message(_));
@@ -1005,7 +1005,7 @@ impl<'a> Compiler<'a> {
         }
         // Each new variable's type was added above, so every variable has one.
         let kind = self.variable_kinds.get(place).copied();
-        let missing = || ZonkError::Internal {
+        let missing = || Internal {
             detail: format!("variable {place} has no type"),
         };
         Ok((place, kind.ok_or_else(|| at(block, missing()))?))
@@ -1033,7 +1033,7 @@ impl<'a> Compiler<'a> {
     fn block(&self, place: usize) -> Outcome<&'a Block> {
         self.project.blocks.get(place).ok_or_else(|| {
             let detail = format!("no block at {place}");
-            ZonkError::ProjectUnreadable { detail }.into()
+            ZonkError::from(ProjectError::Unreadable { detail }).into()
         })
     }
 
@@ -1671,7 +1671,10 @@ mod tests {
     fn too_many_stacks_are_refused() {
         assert!(read(&vec![when_started(&[]); 200]).is_ok());
         let problem = read(&vec![when_started(&[]); 201]).unwrap_err();
-        assert!(matches!(problem.error, ZonkError::ProjectTooBig { .. }));
+        assert!(matches!(
+            problem.error.downcast_ref(),
+            Some(ProjectError::TooBig { .. })
+        ));
     }
 
     #[test]

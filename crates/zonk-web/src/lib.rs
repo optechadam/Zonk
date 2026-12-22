@@ -18,7 +18,11 @@ pub mod testing;
 
 pub use app::{App, Setup};
 pub use class_code::Access;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::CHOSEN_NAMES;
 pub use error::WebError;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 pub use recorder::{Recorder, record};
 pub use server::{router, serve};
 

@@ -8,7 +8,7 @@ use axum::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
-use zonk_errors::{Kind, ZonkError};
+use zonk_errors::{Kind, ProjectError, ZonkError};
 use zonk_runner::{Refused, RunId};
 
 use crate::WebError;
@@ -95,7 +95,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
         let bytes = bytes.map_err(|error| {
             let detail = error.to_string();
             if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-                ZonkError::ProjectTooBig { detail }
+                ZonkError::from(ProjectError::TooBig { detail })
             } else {
                 WebError::BadRequest { detail }.into()
             }
@@ -111,6 +111,7 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 mod tests {
     use zonk_board::HardwareError;
     use zonk_engine::BlockError;
+    use zonk_errors::Internal;
     use zonk_store::StoreError;
 
     use super::*;
@@ -164,9 +165,10 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
-                ZonkError::Internal {
+                Internal {
                     detail: "bug".into(),
-                },
+                }
+                .into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (BlockError::EmptySlot.into(), StatusCode::BAD_REQUEST),

@@ -298,92 +298,96 @@ impl zonk_errors::Problem for BlockError {
     }
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<BlockError> {
+    let function = || "blink the light slowly".to_owned();
+    zonk_errors::every![BlockError:
+        StackTooLong { most: 500 },
+        NothingToStart,
+        EmptySlot,
+        UnknownBlock {
+            kind: "mod:x:y".into(),
+        },
+        UnknownChoice {
+            choice: "H9".into(),
+        },
+        SocketShared {
+            socket: "D5".into(),
+            first: "distance sensor".into(),
+            second: "buzzer".into(),
+        },
+        MissingTune,
+        BadTune {
+            name: "chorus".into(),
+            detail: "ERRNO 5".into(),
+        },
+        BadMorse { found: "S".into() },
+        DividedByZero,
+        ServoAngleUnknown,
+        WrongType {
+            needs: Type::Boolean,
+            found: Type::Number,
+        },
+        CannotOrder,
+        ChangeNotNumber {
+            variable: "my greeting".into(),
+            kind: Type::String,
+        },
+        NotANumber {
+            text: "twenty letters long…".into(),
+        },
+        AnswerNotANumber {
+            text: "twenty letters long…".into(),
+        },
+        StringTooLong { most: 10_000 },
+        UnknownFunction,
+        FunctionHasNoBlocks {
+            function: function(),
+        },
+        FunctionTwice {
+            function: function(),
+        },
+        GivesNothing {
+            function: function(),
+        },
+        InputOutside {
+            input: "times".into(),
+            function: "blink the light".into(),
+        },
+        ReturnOutside,
+        StopLoopOutside,
+        MissingReturn {
+            function: "average of two numbers".into(),
+            kind: Type::Boolean,
+        },
+        ReturnNeedsValue {
+            function: "average of two numbers".into(),
+            kind: Type::Boolean,
+        },
+        ReturnHasValue {
+            function: function(),
+        },
+        TooDeep { most: 100 },
+    ]
+}
+
+/// Names a kid or teacher chose, which can start a message as they wrote them.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub const CHOSEN_NAMES: [&str; 5] = [
+    "average of two numbers",
+    "blink the light",
+    "chorus",
+    "my greeting",
+    "times",
+];
+
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{Problem as _, ZonkError, every, testing::check_every};
+    use zonk_errors::{Problem as _, ZonkError, testing::check_every};
 
     use super::*;
-
-    fn every_error() -> Vec<BlockError> {
-        let function = || "blink the light slowly".to_owned();
-        every![BlockError:
-            StackTooLong { most: 500 },
-            NothingToStart,
-            EmptySlot,
-            UnknownBlock {
-                kind: "mod:x:y".into(),
-            },
-            UnknownChoice {
-                choice: "H9".into(),
-            },
-            SocketShared {
-                socket: "D5".into(),
-                first: "distance sensor".into(),
-                second: "buzzer".into(),
-            },
-            MissingTune,
-            BadTune {
-                name: "chorus".into(),
-                detail: "ERRNO 5".into(),
-            },
-            BadMorse { found: "S".into() },
-            DividedByZero,
-            ServoAngleUnknown,
-            WrongType {
-                needs: Type::Boolean,
-                found: Type::Number,
-            },
-            CannotOrder,
-            ChangeNotNumber {
-                variable: "my greeting".into(),
-                kind: Type::String,
-            },
-            NotANumber {
-                text: "twenty letters long…".into(),
-            },
-            AnswerNotANumber {
-                text: "twenty letters long…".into(),
-            },
-            StringTooLong { most: 10_000 },
-            UnknownFunction,
-            FunctionHasNoBlocks {
-                function: function(),
-            },
-            FunctionTwice {
-                function: function(),
-            },
-            GivesNothing {
-                function: function(),
-            },
-            InputOutside {
-                input: "times".into(),
-                function: "blink the light".into(),
-            },
-            ReturnOutside,
-            StopLoopOutside,
-            MissingReturn {
-                function: "average of two numbers".into(),
-                kind: Type::Boolean,
-            },
-            ReturnNeedsValue {
-                function: "average of two numbers".into(),
-                kind: Type::Boolean,
-            },
-            ReturnHasValue {
-                function: function(),
-            },
-            TooDeep { most: 100 },
-        ]
-    }
-
-    /// Names a kid or teacher chose, which can start a message as they wrote them.
-    const CHOSEN_NAMES: [&str; 5] = [
-        "average of two numbers",
-        "blink the light",
-        "chorus",
-        "my greeting",
-        "times",
-    ];
 
     #[test]
     fn every_error_has_its_own_code_and_a_short_plain_message() {

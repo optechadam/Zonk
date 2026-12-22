@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_errors::ZonkError;
+use zonk_errors::{ProjectError, ZonkError};
 use zonk_util::{files::sync_folder, log::log_failure, sync::lock};
 
 use crate::{
@@ -523,7 +523,7 @@ impl Store {
     /// Any other failure may pass, and a rescue would cost the project its settings.
     fn is_damaged(&self, id: &str, error: &ZonkError) -> bool {
         let file = self.folder_of(id).join(PROJECT_FILE);
-        matches!(error, ZonkError::ProjectUnreadable { .. })
+        matches!(error.downcast_ref(), Some(ProjectError::Unreadable { .. }))
             || matches!(file.try_exists(), Ok(false))
     }
 
@@ -560,9 +560,11 @@ impl Store {
 
 fn read_project(folder: &Path) -> Result<Project, ZonkError> {
     let text = read(&folder.join(PROJECT_FILE))?;
-    serde_json::from_str(&text).map_err(|error| ZonkError::ProjectUnreadable {
-        detail: format!("{}: {error}", folder.display()),
-    })
+    Ok(
+        serde_json::from_str(&text).map_err(|error| ProjectError::Unreadable {
+            detail: format!("{}: {error}", folder.display()),
+        })?,
+    )
 }
 
 fn move_folder(from: &Path, to: &Path) -> Result<(), StoreError> {
@@ -577,9 +579,10 @@ fn with_id(project: Project, id: &str) -> Result<Project, ZonkError> {
     if project.id == id {
         Ok(project)
     } else {
-        Err(ZonkError::ProjectUnreadable {
+        Err(ProjectError::Unreadable {
             detail: format!("{id} has the ID of {}", project.id),
-        })
+        }
+        .into())
     }
 }
 
@@ -1063,8 +1066,10 @@ mod tests {
         let (_folder, store, undeleted) =
             undelete_changed(|text, id| text.replace(id, "someone-else"));
         assert!(matches!(
-            undeleted,
-            Err(ZonkError::ProjectUnreadable { .. })
+            undeleted
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::Unreadable { .. }))
         ));
         assert_eq!(store.deleted().unwrap().len(), 1);
         assert!(store.list().is_empty());
@@ -1074,8 +1079,10 @@ mod tests {
     fn a_damaged_project_in_the_trash_is_left_out_and_noted() {
         let (_folder, store, undeleted) = undelete_changed(|_, _| "{".into());
         assert!(matches!(
-            undeleted,
-            Err(ZonkError::ProjectUnreadable { .. })
+            undeleted
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::Unreadable { .. }))
         ));
         let (deleted, notes) = logged(|| store.deleted().unwrap());
         assert!(deleted.is_empty());
@@ -1130,9 +1137,12 @@ mod tests {
         assert_eq!(names(&store.list()), ["Alarm"]);
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
         let problems = store.problems();
+        let [problem] = &problems[..] else {
+            panic!("{problems:?}");
+        };
         assert!(matches!(
-            problems[..],
-            [ZonkError::ProjectUnreadable { .. }]
+            problem.downcast_ref(),
+            Some(ProjectError::Unreadable { .. })
         ));
     }
 
@@ -1296,7 +1306,11 @@ mod tests {
         fs::write(&path, "half a project").unwrap();
         let read = store.get(&project.id);
         assert!(
-            matches!(read, Err(ZonkError::ProjectUnreadable { .. })),
+            matches!(
+                read.as_ref()
+                    .map_err(ZonkError::downcast_ref::<ProjectError>),
+                Err(Some(ProjectError::Unreadable { .. }))
+            ),
             "{read:?}"
         );
     }

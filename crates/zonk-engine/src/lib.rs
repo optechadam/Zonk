@@ -26,6 +26,10 @@ mod world;
 pub use built_in::{About, BuiltIn, Takes};
 pub use catalog::{Action, Catalog, Drawer, ModuleBlock, Shape, Slot};
 pub use error::BlockError;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::CHOSEN_NAMES;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 pub use program::{Device, DeviceId, Problem, Program};
 pub use project::{Block, Field, Function, Input, Project, Tune, Variable};
 pub use run::{Call, Doing, Inside, Next, Question, Run, Stack};

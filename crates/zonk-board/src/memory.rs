@@ -305,6 +305,8 @@ impl Climate for Taken {
 
 #[cfg(test)]
 mod tests {
+    use zonk_errors::Internal;
+
     use super::*;
 
     #[test]
@@ -417,7 +419,13 @@ mod tests {
         plain.show(1, "hello").unwrap();
         for line in [0, 3] {
             assert!(
-                matches!(plain.show(line, "lost"), Err(ZonkError::Internal { .. })),
+                matches!(
+                    plain
+                        .show(line, "lost")
+                        .as_ref()
+                        .map_err(ZonkError::downcast_ref::<Internal>),
+                    Err(Some(Internal { .. }))
+                ),
                 "line {line}"
             );
         }

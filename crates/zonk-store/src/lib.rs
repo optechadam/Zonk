@@ -10,6 +10,8 @@ mod store;
 
 pub use checkpoints::{Checkpoint, Kind};
 pub use error::StoreError;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 pub use log::{Entry, Log};
 pub use project::{Project, Summary};
 pub use stamp::Stamp;

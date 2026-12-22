@@ -100,6 +100,8 @@ fn say(text: &str) -> Result<(), ZonkError> {
 
 #[cfg(test)]
 mod tests {
+    use zonk_errors::ProjectError;
+
     use super::*;
 
     #[test]
@@ -112,7 +114,12 @@ mod tests {
     #[test]
     fn a_missing_project_file_is_unreadable() {
         let result = run(&["run", "no-such-project.json"]);
-        assert!(matches!(result, Err(ZonkError::ProjectUnreadable { .. })));
+        assert!(matches!(
+            result
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::Unreadable { .. }))
+        ));
     }
 
     #[test]

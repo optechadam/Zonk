@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use zonk_errors::ZonkError;
+use zonk_errors::{ProjectError, ZonkError};
 
 use crate::{StoreError, stamp::Stamp};
 
@@ -81,9 +81,9 @@ impl Project {
 pub(crate) fn read_workspace(text: &str) -> Result<Box<RawValue>, ZonkError> {
     if text.len() > MOST_BYTES {
         let detail = format!("{} bytes", text.len());
-        return Err(ZonkError::ProjectTooBig { detail });
+        return Err(ProjectError::TooBig { detail }.into());
     }
-    let unreadable = |detail: String| ZonkError::ProjectUnreadable { detail };
+    let unreadable = |detail: String| ZonkError::from(ProjectError::Unreadable { detail });
     let workspace: Box<RawValue> =
         serde_json::from_str(text).map_err(|error| unreadable(error.to_string()))?;
     if workspace.get().starts_with('{') {
@@ -128,11 +128,21 @@ mod tests {
         );
         for bad in ["", "[]", "7", "{", "{} {}"] {
             let result = read_workspace(bad);
-            assert!(matches!(result, Err(ZonkError::ProjectUnreadable { .. })));
+            assert!(matches!(
+                result
+                    .as_ref()
+                    .map_err(ZonkError::downcast_ref::<ProjectError>),
+                Err(Some(ProjectError::Unreadable { .. }))
+            ));
         }
         let big = format!("{{\"a\":\"{}\"}}", "x".repeat(MOST_BYTES));
         let result = read_workspace(&big);
-        assert!(matches!(result, Err(ZonkError::ProjectTooBig { .. })));
+        assert!(matches!(
+            result
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::TooBig { .. }))
+        ));
     }
 
     #[test]

@@ -34,5 +34,9 @@ zonk-web.workspace = true
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
 tempfile.workspace = true
 ureq.workspace = true
-zonk-board = { workspace = true, features = ["memory"] }
+zonk-board = { workspace = true, features = ["memory", "test-fixtures"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }
+zonk-modules = { workspace = true, features = ["test-fixtures"] }
+zonk-runner = { workspace = true, features = ["test-fixtures"] }
+zonk-store = { workspace = true, features = ["test-fixtures"] }
+zonk-web = { workspace = true, features = ["test-fixtures"] }
