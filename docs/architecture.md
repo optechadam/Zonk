@@ -319,7 +319,7 @@ Autosave must never save a damaged copy. Tested in Blockly 13.5.1: one unknown b
 - `workspace` is exactly what Blockly saved.
 - A file with a newer `format` opens read-only with "This project was made with a newer Zonk."
 - Names are unique, ignoring capitals.
-- The store makes one change at a time. It has three locks: `unsaved` for log lines not yet written, `known` for each change while it is written, and `listed` for the copy of the project list that pages read ten times a second. A thread that needs more than one takes them in that order, so two threads can never wait on each other. `listed` is only held for a moment, never while the card writes.
+- The store makes one change at a time. Its locks, in order: one for each project's log file, held while lines are added to it or it is read; `unsaved` for log lines not yet written; `known` for each change while it is written; and `listed` for the copy of the project list that pages read ten times a second. A thread that needs more than one takes them in that order, so two threads can never wait on each other. `unsaved` and `listed` are only held for a moment, never while the card writes. A log line stays in `unsaved` until it is in the file, so a page reading the log finds each line once; only a page reading the log being written waits for that write.
 
 ## Network messages (later revision)
 

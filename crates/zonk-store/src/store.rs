@@ -5,7 +5,7 @@ use std::{
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -28,28 +28,33 @@ const PROJECT_FILE: &str = "project.json";
 
 /// The projects on disk. One change happens at a time.
 ///
-/// Lock order: `unsaved`, then `known`, then `listed`. A thread that holds one may take a later
-/// one, never an earlier one. Saving log lines holds `unsaved` and looks a project up in `known`;
-/// a change holds `known` and updates `listed`.
+/// Lock order: a project's log file, then `unsaved`, then `known`, then `listed`. A thread that
+/// holds one may take a later one, never an earlier one. Saving log lines holds the log file
+/// while it writes, and takes `unsaved` and `known` for a moment each; a change holds `known` and
+/// updates `listed`. Nothing holds `unsaved` while the card writes.
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
-    /// Held for each change, while it is written. Second in the lock order.
+    /// Held for each change, while it is written. Third in the lock order.
     known: Mutex<Known>,
     /// A copy of the projects in `known`, kept up to date as each change is written. Pages look
     /// at it ten times a second, so it is never held while the card writes. Last in the lock
     /// order.
     listed: Mutex<BTreeMap<ProjectId, Summary>>,
-    /// Log lines waiting to be written. First in the lock order.
+    /// Log lines waiting to be written. Second in the lock order, after a log file.
     unsaved: Mutex<Unsaved>,
 }
 
 /// Log lines that are waiting to be saved, so that pages can see them at once.
 #[derive(Debug, Default)]
 struct Unsaved {
+    /// Lines stay here until they are in the file, so a page always finds each line in one place.
     held: BTreeMap<ProjectId, Vec<Entry>>,
     /// How many lines each project has had since Zonk started.
     added: BTreeMap<ProjectId, u64>,
+    /// Held while lines are added to a project's log file, and while it is read. First in the
+    /// lock order.
+    files: BTreeMap<ProjectId, Arc<Mutex<()>>>,
 }
 
 #[derive(Debug, Default)]
@@ -415,27 +420,50 @@ impl Store {
     }
 
     /// Saves every line that is held. Gives back the projects whose log couldn't be written.
-    /// Lines for a project that is gone are dropped.
+    /// Lines for a project that is gone are dropped. Lines that can't be written are dropped
+    /// too, so a broken card doesn't fill the memory.
     pub fn save_held(&self) -> Vec<(ProjectId, ZonkError)> {
-        // Pages wait while the lines go to disk, so they never see them in neither place.
-        let mut unsaved = self.unsaved();
+        let waiting: Vec<ProjectId> = self.unsaved().held.keys().cloned().collect();
         let mut failed = Vec::new();
-        for (id, entries) in std::mem::take(&mut unsaved.held) {
+        for id in waiting {
+            let file = self.log_file(&id);
+            let _writing = lock(&file);
+            let entries = self.unsaved().held.get(&id).cloned().unwrap_or_default();
             let added = self.log(&id).and_then(|log| Ok(log.add(&entries)?));
+            // Lines held while these were written stay, for the next time.
+            let mut unsaved = self.unsaved();
+            if let Some(held) = unsaved.held.get_mut(&id) {
+                held.drain(..entries.len().min(held.len()));
+                if held.is_empty() {
+                    unsaved.held.remove(&id);
+                }
+            }
             match added {
                 Ok(()) => {}
-                Err(error) if error.downcast_ref() == Some(&StoreError::ProjectMissing) => {}
+                Err(error) if error.downcast_ref() == Some(&StoreError::ProjectMissing) => {
+                    unsaved.files.remove(&id);
+                }
                 Err(error) => failed.push((id, error)),
             }
         }
         failed
     }
 
+    /// The lock on a project's log file.
+    fn log_file(&self, id: &ProjectId) -> Arc<Mutex<()>> {
+        Arc::clone(self.unsaved().files.entry(id.clone()).or_default())
+    }
+
     /// The newest lines of a project's log, oldest first, with the ones still held.
     /// `ProjectMissing` if there is no such project.
     pub fn newest_lines(&self, id: &ProjectId, most: usize) -> Result<Vec<Entry>, ZonkError> {
+        // A line is held until it is in the file, and the file doesn't change while it is read,
+        // so each line is found once.
+        let log = self.log(id)?;
+        let file = self.log_file(id);
+        let _reading = lock(&file);
+        let mut lines = log.newest(most)?;
         let unsaved = self.unsaved();
-        let mut lines = self.log(id)?.newest(most)?;
         lines.extend(unsaved.held.get(id).into_iter().flatten().cloned());
         let extra = lines.len().saturating_sub(most);
         lines.drain(..extra);
@@ -747,6 +775,73 @@ mod tests {
         }
         lines.join().unwrap();
         changes.join().unwrap();
+    }
+
+    #[test]
+    fn a_slow_log_write_holds_up_no_one_else() {
+        let (_folder, store) = store();
+        let slow = store.create("Slow", EMPTY).unwrap();
+        let other = store.create("Other", EMPTY).unwrap();
+        store.hold(&other.id, line("ring"));
+        assert_eq!(store.save_held(), []);
+        // Writing to a pipe waits until something reads it, as a slow card would.
+        let pipe = store.folder_of(&slow.id).join("log.jsonl");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        store.hold(&slow.id, line("one"));
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| store.save_held());
+            let file = store.log_file(&slow.id);
+            while file.try_lock().is_ok() {
+                std::thread::yield_now();
+            }
+            let others = within(scope, || {
+                store.hold(&slow.id, line("two"));
+                let added = store.lines_added(&slow.id);
+                let lines = store.newest_lines(&other.id, 10).unwrap();
+                store.rename(&other.id, "Renamed").unwrap();
+                (added, texts(&lines).join(" "))
+            });
+            // The write ends before anything is checked, so a test that fails doesn't hang.
+            let mut reading = fs::File::open(&pipe).unwrap();
+            std::io::Read::read_to_end(&mut reading, &mut Vec::new()).unwrap();
+            assert_eq!(
+                others,
+                Some((2, "ring".into())),
+                "they waited for the write"
+            );
+            // A pipe can't be synced, so the write fails, and its line is dropped.
+            let failed = saving.join().unwrap();
+            assert_eq!(failed.len(), 1);
+            assert_eq!(failed[0].0, slow.id);
+        });
+        fs::remove_file(&pipe).unwrap();
+        assert_eq!(texts(&store.newest_lines(&slow.id, 10).unwrap()), ["two"]);
+    }
+
+    #[test]
+    fn a_log_read_while_lines_are_saved_has_each_line_once() {
+        let (_folder, store) = store();
+        let id = store.create("Counter", EMPTY).unwrap().id;
+        std::thread::scope(|scope| {
+            let writing = scope.spawn(|| {
+                for number in 0..300 {
+                    store.hold(&id, line(&number.to_string()));
+                    if number % 7 == 0 {
+                        assert_eq!(store.save_held(), []);
+                    }
+                }
+                assert_eq!(store.save_held(), []);
+            });
+            while !writing.is_finished() {
+                let lines = store.newest_lines(&id, 1000).unwrap();
+                let numbers: Vec<usize> = lines.iter().map(|l| l.text.parse().unwrap()).collect();
+                assert_eq!(numbers, (0..numbers.len()).collect::<Vec<_>>());
+            }
+            writing.join().unwrap();
+        });
+        assert_eq!(store.newest_lines(&id, 1000).unwrap().len(), 300);
+        assert!(store.unsaved().held.is_empty());
     }
 
     #[test]
