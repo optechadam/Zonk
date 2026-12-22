@@ -25,6 +25,10 @@ use crate::{
     systemd::Systemd,
 };
 
+/// The web server's threads. Pages ask for little, and each running project has a thread of its
+/// own, so two leave the Pi 4's other cores to the projects.
+const WEB_THREADS: usize = 2;
+
 /// Serves the editor. Ctrl+C or systemd stops it.
 pub fn run(options: Options) -> Result<(), ZonkError> {
     tracing_subscriber::fmt()
@@ -101,7 +105,7 @@ fn serve(
     let (app, recorder) = app(machine, password, board, sockets, store)?;
     let start = Start::begin(&machine.data_folder, &Moment::now());
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(WEB_THREADS)
         .enable_all()
         .build()
         .map_err(|error| WebError::WebUnavailable {
