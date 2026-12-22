@@ -116,7 +116,7 @@ Each one builds on the last. Times are up to you and your group.
 
 **Predict, run, explain.** Before students press ZONK!, ask what they think will happen. Afterward, ask what really happened and why.
 
-**Breakpoints and stepping** are what programmers use in real tools such as Visual Studio Code. Students can try them from the first loop: put a breakpoint inside the loop and watch a counter go up with each round.
+**Breakpoints and stepping** are what programmers use in real tools such as Visual Studio Code. Students meet them straight after their first loops, in a lesson with a bug planted in it: a loop meant to add up 1 to 10 prints 45, because its counter starts at 0. Ask the class to guess the answer before anyone runs it. Then let them find the bug with slow motion and a breakpoint before you show them. An off-by-one mistake like this one is among the most common bugs in real programs.
 
 **Teach functions by finding copies.** Start from a project where students built the same blocks twice, such as a siren under two buttons. Ask what they'd have to do to make both sirens faster. Then make a "siren" function, move one copy of the blocks under it, and replace both copies with the siren block. Change the siren once and both buttons change. Next, give it a number input called `times`, and show that the input is a copy: changing `times` inside the function doesn't change the variable that was put in. A function that gives back a value, such as `average`, fits in a space like any number block. Step into a function with the debugger to see its inputs in the call stack, and use Step over to run it all at once.
 

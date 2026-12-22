@@ -268,11 +268,11 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
             "document.querySelectorAll('.lesson-blocks')[6].scrollIntoView({ block: 'center' });",
         );
         browser.take_picture(&format!("lesson-game-{look}"));
-        // Another lesson puts the blocks away. The next one has no samples.
+        // Another lesson puts the blocks away. The next one has only one sample.
         browser.press("Next: Find bugs with the debugger");
         lesson_says(&browser, "Find bugs with the debugger");
-        browser.wait_for(&format!("{} === {areas};", AREAS.trim_end_matches(';')));
-        assert_eq!(browser.run(SAMPLES), json!([]));
+        browser.wait_for(&format!("{} === {areas} + 1;", AREAS.trim_end_matches(';')));
+        assert_eq!(browser.run(SAMPLES).as_array().unwrap().len(), 1);
     }
 }
 
@@ -638,4 +638,97 @@ fn a_breakpoint_opens_the_debugger_in_place_of_the_lessons() {
     // The lessons are where they were.
     browser.click("#lessons");
     lesson_says(&browser, "Hello Zonk");
+}
+
+/// The id of the block in the main area whose words start with these.
+fn block_saying(browser: &Browser, words: &str) -> String {
+    let id = browser.run(&format!(
+        "const block = Blockly.getMainWorkspace().getAllBlocks(false)
+             .find((block) => block.toString().startsWith({}));
+         return block?.id ?? null;",
+        json!(words)
+    ));
+    id.as_str()
+        .unwrap_or_else(|| panic!("no block says {words}"))
+        .to_owned()
+}
+
+/// Presses a button in the debugger. The lesson beside it has buttons with the same words, which
+/// ring that part of the editor.
+fn in_debugger(browser: &Browser, words: &str) {
+    browser.run(&format!(
+        "[...document.querySelectorAll('#debugger-panel button')]
+             .find((button) => button.textContent === {}).click();",
+        json!(words)
+    ));
+}
+
+/// The lines in the console.
+fn printed(browser: &Browser) -> Json {
+    browser.run(
+        "return [...document.querySelectorAll('#console-panel .console li:not(.is-empty)')].map((line) => line.textContent);",
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_lesson_finds_its_planted_bug_with_a_breakpoint() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        browser.click("#lessons");
+        browser.press("Find bugs with the debugger");
+        browser.wait_for("return !!document.querySelector('.lesson-blocks')?.dataset.blocks;");
+        // The project is the lesson's own sample.
+        let sample = browser
+            .run("return JSON.parse(document.querySelector('.lesson-blocks').dataset.blocks);");
+        browser.open_project("Add up", &sample);
+        // Guess, then run: it prints 45, not 55.
+        browser.click("#run");
+        browser.until("it prints 45", || printed(&browser) == json!(["45"]));
+        browser.wait_for("return document.querySelector('#state').textContent === 'Finished.';");
+        // A breakpoint pauses before the first number is added, and count is 0.
+        let add = block_saying(&browser, "change total by");
+        right_click(&browser, &add);
+        browser.press("Add breakpoint");
+        browser.click("#run");
+        browser.wait_for(&format!(
+            "return document.querySelector('.zonk-paused')?.dataset.id === {};",
+            json!(add)
+        ));
+        browser.wait_for(
+            "const panel = document.querySelector('#debugger-panel');
+             return !panel.hidden && panel.textContent.includes('count number0')
+                 && panel.textContent.includes('total number0');",
+        );
+        browser.wait_for_words("Paused");
+        // The picture shows the whole stack and the variables, with the console folded away.
+        browser.click("#console");
+        browser.wait_for(
+            "return document.querySelector('#console').getAttribute('aria-expanded') === 'false';",
+        );
+        browser.run(
+            "Blockly.getMainWorkspace().scrollCenter();
+             [...document.querySelectorAll('#debugger-panel h3, #debugger-panel h2')]
+                 .find((title) => title.textContent === 'Variables')?.scrollIntoView({ block: 'start' });",
+        );
+        browser.take_picture(&format!("lesson-debug-{look}"));
+        // Continue runs round the loop to the breakpoint again.
+        in_debugger(&browser, "Continue");
+        browser.wait_for(
+            "return document.querySelector('#debugger-panel').textContent.includes('count number1');",
+        );
+        // Fixed, it prints 55.
+        let set = block_saying(&browser, "set count to");
+        browser.run(&format!(
+            "Blockly.getMainWorkspace().getBlockById({}).getInputTargetBlock('VALUE').setFieldValue(1, 'NUM');",
+            json!(set)
+        ));
+        browser.wait_for_words("Stopped, because the blocks changed.");
+        in_debugger(&browser, "Remove");
+        browser.click("#run");
+        browser.wait_for(
+            "return [...document.querySelectorAll('#console-panel .console li')].some((line) => line.textContent === '55');",
+        );
+    }
 }

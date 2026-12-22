@@ -218,12 +218,43 @@ when started
 
 ## Find bugs with the debugger
 
-The debugger lets you watch your project one block at a time. Press **Debugger** at the right edge of the page to open it beside your blocks, and press it again to close it.
+Every programmer writes **bugs**: blocks that don't do what they meant. Finding and fixing them is called **debugging**, and the **debugger** helps by letting you watch your project one block at a time.
+
+Here is a project with a bug hidden in it. It's meant to add up the numbers from 1 to 10, which makes 55. Make two number variables, `count` and `total`, and build it:
+
+```text
+when started
+  set [count] to [0]
+  repeat [10]
+    change [total] by [count]
+    change [count] by [1]
+  print [total]
+```
+
+### Guess, then run
+
+Before you press ZONK!, guess what it prints. Then press it. The console says 45, not 55. The blocks look right, so where did 10 go? Time to debug.
+
+### Watch it in slow motion
+
+Press **Debugger** at the right edge of the page to open it beside your blocks. Turn on **Slow motion** and press ZONK! again. Every block turns gray except the one running now, so you can follow the path round the loop. Watch the **Variables** list in the debugger: `count` and `total` change as each block runs.
+
+### Pause at a breakpoint and step
+
+Turn slow motion off. Right-click **change total by count**, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. Press ZONK!, and your project pauses just before that block, the first time round the loop.
+
+Look at `count` in Variables. It's 0, so the first number added to `total` is 0. Press **Step** to do one block, and guess what will change before each press. Press **Continue** to run on to the breakpoint again, the next time round. The loop adds 0, 1, 2 and so on up to 9. It never adds 10.
+
+### Fix it
+
+The bug is in **set count to 0**: the counter starts in the wrong place. Change the 0 to 1. Changing the blocks stops the paused run. Click the stop sign to take the breakpoint off, and press ZONK!. Now it prints 55.
+
+**Try this:** add up the numbers from 1 to 100 instead. Guess first: it's more than you might think.
+
+### What the debugger can do
 
 - **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
 - **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
-- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
-- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
 - **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
 - **Continue:** runs on until the next breakpoint.
 - **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade, and the slower Rev runs: one stride for each block. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
@@ -235,7 +266,7 @@ The debugger also shows:
 | Part | What it shows |
 |---|---|
 | Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
-| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block. A stack inside a function also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first |
+| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
 
@@ -244,6 +275,8 @@ Drag the debugger's title left or right to make it wider or narrower, or move to
 Zonk remembers your breakpoints, slow motion and the debugger's size in this web browser. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
 
 Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
+
+The debugger has two more buttons for functions, **Step over** and **Step out**. [Make your own blocks with functions](#make-your-own-blocks-with-functions) shows them.
 
 ## Make a doorbell
 
@@ -508,6 +541,15 @@ A function that gives something back has a call block with the shape of its type
 Right-click the function block and pick **Change name or inputs** to rename it or change its inputs. Every block that uses it changes too. An input's type, and what the function gives back, can't change: remove the input and add a new one instead. A function that something still uses can't go in the trash. Pick **Delete function** to delete it together with the blocks that use it, and press Undo if you didn't mean to.
 
 A function can use other functions, and even itself. If functions go more than 100 deep inside each other, Zonk stops that stack, because it probably never stops on its own.
+
+### Debug a function
+
+[The debugger](#find-bugs-with-the-debugger) works inside functions too. Press **Step** on a call block and your project goes into the function and pauses before its first block. Two more buttons help:
+
+- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
+- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
+
+While a stack is inside a function, the debugger's **Blocks** list also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first.
 
 ## Set up your building space
 

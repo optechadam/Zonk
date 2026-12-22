@@ -1046,6 +1046,20 @@ mod tests {
     }
 
     #[test]
+    fn the_planted_bug_in_the_debugger_lesson_prints_45_until_it_is_fixed() {
+        let buggy = sample_with("change [total] by [count]");
+        assert_eq!(printed(&buggy), ["45"]);
+        let fixed = buggy.replace("set [count] to [0]", "set [count] to [1]");
+        assert_ne!(fixed, buggy);
+        assert_eq!(printed(&fixed), ["55"]);
+        // Try this: 1 to 100.
+        assert_eq!(
+            printed(&fixed.replace("repeat [10]", "repeat [100]")),
+            ["5050"]
+        );
+    }
+
+    #[test]
     fn the_guessing_game_is_won_in_seven_guesses_or_fewer() {
         let mut game = bench(&sample_with("Guess my number"));
         let (mut lowest, mut highest) = (1, 100);
