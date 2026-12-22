@@ -1366,7 +1366,10 @@ async fn a_live_page_sees_the_project_run() {
     };
     assert!(connect("http://evil.example".into()).await.is_err());
     let (mut page, _) = connect(format!("http://{address}")).await.unwrap();
-    let mut wait_for = async |open: Option<&str>, wanted: &dyn Fn(&Json) -> bool| {
+    type Page = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+    let wait_for = async |page: &mut Page, open: Option<&str>, wanted: &dyn Fn(&Json) -> bool| {
         let says = json!({ "project": open }).to_string();
         page.send(Message::Text(says.into())).await.unwrap();
         loop {
@@ -1378,29 +1381,47 @@ async fn a_live_page_sees_the_project_run() {
             }
         }
     };
-    let first = wait_for(None, &|_| true).await;
+    let first = wait_for(&mut page, None, &|_| true).await;
     assert_eq!(
         first,
         json!({ "running": [], "asked": null, "project": null })
     );
-    let gone = wait_for(Some("gone"), &|seen| seen["asked"] == "gone").await;
+    let gone = wait_for(&mut page, Some("gone"), &|seen| seen["asked"] == "gone").await;
     assert_eq!(gone["project"], Json::Null);
-    let before = wait_for(Some(&id), &|seen| !seen["project"].is_null()).await;
+    let before = wait_for(&mut page, Some(&id), &|seen| !seen["project"].is_null()).await;
     assert_eq!(before["asked"], json!(id));
     assert_eq!(before["project"]["editor"], "you");
     assert!(before["project"]["live"].is_null());
+    // While nothing changes, nothing is looked at, and the page hears nothing until it is time
+    // to say the Pi is there.
+    let looks = || bench.app.looks.load(std::sync::atomic::Ordering::Relaxed);
+    let looked = looks();
+    let quiet = tokio::time::timeout(Duration::from_millis(1_500), page.next()).await;
+    assert!(quiet.is_err(), "an idle page got {quiet:?}");
+    assert_eq!(looks(), looked, "an idle page was looked at");
+    // A change made elsewhere reaches it without it asking.
+    bench
+        .post(
+            &format!("/api/projects/{id}/name"),
+            json!({ "page": "a", "name": "Bell" }),
+        )
+        .await;
+    let next = tokio::time::timeout(Duration::from_secs(1), page.next()).await;
+    let text = next.unwrap().unwrap().unwrap().into_text().unwrap();
+    let renamed: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(renamed["project"]["name"], "Bell");
     bench
         .post(&format!("/api/projects/{id}/run"), json!({}))
         .await;
-    let keeping = wait_for(Some(&id), &|seen| {
+    let keeping = wait_for(&mut page, Some(&id), &|seen| {
         seen["project"]["live"]["phase"] == "keeping_on"
     });
     let keeping = keeping.await;
     assert_eq!(keeping["project"]["ran_revision"], 1);
-    assert_eq!(keeping["running"][0]["name"], "Alarm");
+    assert_eq!(keeping["running"][0]["name"], "Bell");
     assert_eq!(keeping["running"][0]["uses"][0]["socket"], "D16");
     bench.app.shut_down().unwrap();
-    let after = wait_for(Some(&id), &|seen| seen["running"] == json!([])).await;
+    let after = wait_for(&mut page, Some(&id), &|seen| seen["running"] == json!([])).await;
     assert_eq!(after["project"]["live"]["phase"], "stopped");
     // Nonsense ends the connection.
     page.send(Message::Text("what?".into())).await.unwrap();

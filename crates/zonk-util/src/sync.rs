@@ -12,6 +12,9 @@ pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Waits for the changes that a [`Changes`] counts.
+pub type Watch = watch::Receiver<u64>;
+
 /// Counts changes to something, so that whoever shows it can wait for the next one instead of
 /// looking again and again.
 #[derive(Debug)]
@@ -31,7 +34,7 @@ impl Changes {
 
     /// A way to wait for the next change. It hears of changes made after this call.
     #[must_use]
-    pub fn watch(&self) -> watch::Receiver<u64> {
+    pub fn watch(&self) -> Watch {
         self.0.subscribe()
     }
 }

@@ -582,7 +582,7 @@ A bad project or setting must never need a terminal to fix.
 | `GET /api/lessons` | The user guide as lessons: its first words, each `##` section as HTML, and its last words. Block samples carry their blocks |
 | `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
 
-Live updates are combined and sent at most 10 times a second.
+Live updates are combined and sent at most 10 times a second. The runner, the store and the server each count changes to what pages see, over a `tokio::sync::watch` channel, so a page's connection looks again only after a change. While nothing changes, it only says every 3 seconds that the Pi is still there.
 
 ### Editor
 
