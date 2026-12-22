@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
 
-use crate::stamp::Stamp;
+use crate::{StoreError, stamp::Stamp};
 
 /// The newest format this Zonk can write.
 pub(crate) const FORMAT: u32 = 1;
@@ -94,14 +94,14 @@ pub(crate) fn read_workspace(text: &str) -> Result<Box<RawValue>, ZonkError> {
 }
 
 /// Tidies a name. `BadName` if nothing is left or it is too long.
-pub(crate) fn read_name(name: &str) -> Result<String, ZonkError> {
+pub(crate) fn read_name(name: &str) -> Result<String, StoreError> {
     let words: Vec<&str> = name
         .split(|letter: char| letter.is_whitespace() || letter.is_control())
         .filter(|word| !word.is_empty())
         .collect();
     let name = words.join(" ");
     if name.is_empty() || name.chars().count() > LONGEST_NAME {
-        Err(ZonkError::BadName { most: LONGEST_NAME })
+        Err(StoreError::BadName { most: LONGEST_NAME })
     } else {
         Ok(name)
     }
@@ -116,7 +116,7 @@ mod tests {
         assert_eq!(read_name("  Motion \n alarm ").unwrap(), "Motion alarm");
         assert_eq!(read_name(&"é".repeat(40)).unwrap().chars().count(), 40);
         for bad in ["", " \t ", &"x".repeat(41)] {
-            assert_eq!(read_name(bad), Err(ZonkError::BadName { most: 40 }));
+            assert_eq!(read_name(bad), Err(StoreError::BadName { most: 40 }));
         }
     }
 

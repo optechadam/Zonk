@@ -95,8 +95,8 @@ mod tests {
     fn plain_errors_pass() {
         check_every(
             &[
-                ZonkError::NeverRun,
-                ZonkError::ProjectChanged,
+                ZonkError::EmptySlot,
+                ZonkError::DividedByZero,
                 ZonkError::FunctionHasNoBlocks {
                     function: "blink".into(),
                 },
@@ -106,16 +106,16 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "two errors share never_run")]
+    #[should_panic(expected = "two errors share empty_slot")]
     fn a_code_used_twice_is_refused() {
-        check_every(&[ZonkError::NeverRun, ZonkError::NeverRun], &[]);
+        check_every(&[ZonkError::EmptySlot, ZonkError::EmptySlot], &[]);
     }
 
     #[test]
     #[should_panic(expected = "error in:")]
     fn a_technical_word_is_refused() {
         check_every(
-            &[ZonkError::NameTaken {
+            &[ZonkError::UnknownSocket {
                 name: "error".into(),
             }],
             &[],
@@ -137,7 +137,7 @@ mod tests {
     #[should_panic(expected = "too long")]
     fn a_long_message_is_refused() {
         check_every(
-            &[ZonkError::NameTaken {
+            &[ZonkError::UnknownSocket {
                 name: "a".repeat(LONGEST_MESSAGE),
             }],
             &[],

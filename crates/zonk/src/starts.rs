@@ -1,12 +1,12 @@
 //! Remembers how Zonk ended, so that a project that brings it down can't do so again and again.
 
 use std::{
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 
 use serde::{Deserialize, Serialize};
-use zonk_errors::ZonkError;
+use zonk_store::StoreError;
 use zonk_util::files::{Readers, write_whole};
 
 const FILE: &str = "starts.json";
@@ -88,17 +88,10 @@ impl Start {
     }
 
     fn keep(&self) {
-        let text = serde_json::to_vec(&self.record).map_err(|error| ZonkError::StorageFailed {
-            detail: error.to_string(),
-        });
-        let kept = text.and_then(|text| {
-            write_whole(&self.file, &text, Readers::Owner).map_err(|error| {
-                ZonkError::StorageFailed {
-                    detail: error.to_string(),
-                }
-            })
-        });
-        if let Err(error) = kept {
+        let text = serde_json::to_vec(&self.record).map_err(io::Error::from);
+        let kept = text.and_then(|text| write_whole(&self.file, &text, Readers::Owner));
+        if let Err(cause) = kept {
+            let error = StoreError::failed(self.file.display(), cause);
             tracing::warn!(%error, "this start wasn't noted");
         }
     }

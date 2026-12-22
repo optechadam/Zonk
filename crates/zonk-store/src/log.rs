@@ -7,9 +7,8 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
-use zonk_errors::ZonkError;
 
-use crate::{files::failed, stamp::Stamp};
+use crate::{StoreError, files::failed, stamp::Stamp};
 
 const MOST_BYTES: u64 = 1_000_000;
 /// How much of a log is read at a time, from its end.
@@ -50,7 +49,7 @@ impl Log {
     }
 
     /// Adds lines at the end. `StorageFailed` if the project was deleted.
-    pub fn add(&self, entries: &[Entry]) -> Result<(), ZonkError> {
+    pub fn add(&self, entries: &[Entry]) -> Result<(), StoreError> {
         let [old, newest] = self.files();
         let write = || -> io::Result<()> {
             if fs::metadata(&newest).is_ok_and(|about| about.len() >= MOST_BYTES) {
@@ -66,11 +65,11 @@ impl Log {
             file.write_all(&text)?;
             file.sync_data()
         };
-        write().map_err(|error| failed(&newest, &error))
+        write().map_err(|error| failed(&newest, error))
     }
 
     /// The newest lines, oldest first. Lines cut short by a power cut are left out.
-    pub fn newest(&self, most: usize) -> Result<Vec<Entry>, ZonkError> {
+    pub fn newest(&self, most: usize) -> Result<Vec<Entry>, StoreError> {
         let mut entries: Vec<Entry> = Vec::new();
         // Pages ask often, so only the end is read: newest file first, newest line first.
         for path in self.files().iter().rev() {
@@ -80,13 +79,13 @@ impl Log {
             let file = match File::open(path) {
                 Ok(file) => file,
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
-                Err(error) => return Err(failed(path, &error)),
+                Err(error) => return Err(failed(path, error)),
             };
             let read = read_backwards(file, |line| {
                 entries.extend(serde_json::from_slice(line).ok());
                 entries.len() >= most
             });
-            read.map_err(|error| failed(path, &error))?;
+            read.map_err(|error| failed(path, error))?;
         }
         entries.reverse();
         Ok(entries)
@@ -290,7 +289,7 @@ mod tests {
         let log = Log::in_folder(folder.path().join("gone"));
         assert!(matches!(
             log.add(&[line("x")]),
-            Err(ZonkError::StorageFailed { .. })
+            Err(StoreError::StorageFailed { .. })
         ));
         fs::create_dir_all(folder.path().join("gone/log.jsonl")).unwrap();
         assert!(log.newest(1).is_err());

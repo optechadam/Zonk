@@ -204,7 +204,7 @@ impl App {
             detail: Some(error.to_string()),
             block: None,
         };
-        let written = self.store.log(id).and_then(|log| log.add(&[entry]));
+        let written = self.store.log(id).and_then(|log| Ok(log.add(&[entry])?));
         if let Err(error) = written {
             tracing::error!(%error, id, "a log couldn't be written");
         }

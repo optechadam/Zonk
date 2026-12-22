@@ -179,6 +179,7 @@ mod tests {
     use std::{fs, os::unix::net::UnixDatagram, thread, time::Duration};
 
     use zonk_board::MemoryBoard;
+    use zonk_store::StoreError;
 
     use super::*;
 
@@ -330,6 +331,12 @@ mod tests {
             stopped,
             |_| {},
         );
-        assert!(matches!(served, Err(ZonkError::StorageFailed { .. })));
+        assert!(
+            matches!(
+                served.as_ref().map_err(ZonkError::downcast_ref),
+                Err(Some(StoreError::StorageFailed { .. }))
+            ),
+            "{served:?}"
+        );
     }
 }

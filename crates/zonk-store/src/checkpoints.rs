@@ -8,10 +8,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use zonk_errors::ZonkError;
 use zonk_util::log::log_failure;
 
 use crate::{
+    StoreError,
     files::{failed, names_in, write_text},
     stamp::Stamp,
 };
@@ -72,7 +72,7 @@ impl Checkpoints {
     }
 
     /// The numbers of the checkpoints, oldest first.
-    fn numbers(&self) -> Result<Vec<u64>, ZonkError> {
+    fn numbers(&self) -> Result<Vec<u64>, StoreError> {
         let names = names_in(&self.0)?;
         let numbers = names.iter().filter_map(|name| name.strip_suffix(".json"));
         Ok(numbers.filter_map(|number| number.parse().ok()).collect())
@@ -80,15 +80,15 @@ impl Checkpoints {
 
     /// One checkpoint. `CheckpointMissing` if it isn't there, or is damaged, which the log notes.
     /// `StorageFailed` if the card won't give it back.
-    pub(crate) fn get(&self, number: u64) -> Result<Saved, ZonkError> {
+    pub(crate) fn get(&self, number: u64) -> Result<Saved, StoreError> {
         let file = self.file(number);
         let text = fs::read_to_string(&file).map_err(|error| match error.kind() {
-            ErrorKind::NotFound => ZonkError::CheckpointMissing,
-            _ => failed(&file, &error),
+            ErrorKind::NotFound => StoreError::CheckpointMissing,
+            _ => failed(&file, error),
         })?;
         serde_json::from_str(&text).map_err(|error| {
             tracing::warn!(%error, file = %file.display(), "a checkpoint is damaged");
-            ZonkError::CheckpointMissing
+            StoreError::CheckpointMissing
         })
     }
 
@@ -96,13 +96,13 @@ impl Checkpoints {
     /// noted in the log.
     fn readable(&self, number: u64) -> Option<Saved> {
         match self.get(number) {
-            Err(ZonkError::CheckpointMissing) => None,
+            Err(StoreError::CheckpointMissing) => None,
             got => log_failure(got, "a checkpoint was left out"),
         }
     }
 
     /// Every checkpoint that can be read, newest first.
-    pub(crate) fn list(&self) -> Result<Vec<Checkpoint>, ZonkError> {
+    pub(crate) fn list(&self) -> Result<Vec<Checkpoint>, StoreError> {
         let numbers = self.numbers()?.into_iter().rev();
         Ok(numbers
             .filter_map(|number| {
@@ -118,14 +118,14 @@ impl Checkpoints {
     }
 
     /// The newest checkpoint that can be read.
-    pub(crate) fn newest(&self) -> Result<Option<(u64, Saved)>, ZonkError> {
+    pub(crate) fn newest(&self) -> Result<Option<(u64, Saved)>, StoreError> {
         let mut numbers = self.numbers()?.into_iter().rev();
         Ok(numbers.find_map(|number| Some((number, self.readable(number)?))))
     }
 
     /// Keeps a copy and returns its number. A copy that is the same as the newest one isn't kept
     /// twice. `keep` is never cleared away, because the Pi may start with it.
-    pub(crate) fn add(&self, mut saved: Saved, keep: Option<u64>) -> Result<u64, ZonkError> {
+    pub(crate) fn add(&self, mut saved: Saved, keep: Option<u64>) -> Result<u64, StoreError> {
         let newest = self.newest()?;
         if let Some((number, last)) = &newest
             && last.workspace.get() == saved.workspace.get()
@@ -136,7 +136,7 @@ impl Checkpoints {
             }
             return Ok(*number);
         }
-        fs::create_dir_all(&self.0).map_err(|error| failed(&self.0, &error))?;
+        fs::create_dir_all(&self.0).map_err(|error| failed(&self.0, error))?;
         let number = self
             .numbers()?
             .last()
@@ -146,14 +146,13 @@ impl Checkpoints {
         Ok(number)
     }
 
-    fn write(&self, number: u64, saved: &Saved) -> Result<(), ZonkError> {
-        let text = serde_json::to_string(saved).map_err(|error| ZonkError::StorageFailed {
-            detail: error.to_string(),
-        })?;
-        write_text(&self.file(number), &text)
+    fn write(&self, number: u64, saved: &Saved) -> Result<(), StoreError> {
+        let file = self.file(number);
+        let text = serde_json::to_string(saved).map_err(|error| failed(&file, error.into()))?;
+        write_text(&file, &text)
     }
 
-    fn clear_old(&self, keep: Option<u64>) -> Result<(), ZonkError> {
+    fn clear_old(&self, keep: Option<u64>) -> Result<(), StoreError> {
         let all = self.list()?;
         let (named, automatic): (Vec<_>, Vec<_>) =
             all.into_iter().partition(|found| found.name.is_some());
@@ -165,13 +164,13 @@ impl Checkpoints {
         Ok(())
     }
 
-    fn remove(&self, number: u64) -> Result<(), ZonkError> {
+    fn remove(&self, number: u64) -> Result<(), StoreError> {
         let file = self.file(number);
-        fs::remove_file(&file).map_err(|error| failed(&file, &error))
+        fs::remove_file(&file).map_err(|error| failed(&file, error))
     }
 
     /// Removes the oldest automatic checkpoint, to make room. Returns whether there was one.
-    pub(crate) fn remove_oldest(&self, keep: Option<u64>) -> Result<bool, ZonkError> {
+    pub(crate) fn remove_oldest(&self, keep: Option<u64>) -> Result<bool, StoreError> {
         let all = self.list()?;
         let oldest = all
             .iter()
@@ -240,7 +239,10 @@ mod tests {
         assert!(notes.contains("a checkpoint is damaged"), "{notes}");
         assert!(notes.contains("2.json"), "{notes}");
         assert_eq!(checkpoints.newest().unwrap().unwrap().0, 1);
-        assert_eq!(checkpoints.get(2).err(), Some(ZonkError::CheckpointMissing));
+        assert_eq!(
+            checkpoints.get(2).err(),
+            Some(StoreError::CheckpointMissing)
+        );
         assert_eq!(checkpoints.add(copy(3, None), None), Ok(3));
     }
 
@@ -249,7 +251,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let checkpoints = Checkpoints::of(folder.path());
         let (got, notes) = logged(|| checkpoints.get(7));
-        assert_eq!(got.err(), Some(ZonkError::CheckpointMissing));
+        assert_eq!(got.err(), Some(StoreError::CheckpointMissing));
         assert_eq!(notes, "");
     }
 
@@ -264,7 +266,7 @@ mod tests {
         fs::create_dir(checkpoints.file(2)).unwrap();
         assert!(matches!(
             checkpoints.get(2),
-            Err(ZonkError::StorageFailed { .. })
+            Err(StoreError::StorageFailed { .. })
         ));
         let (newest, notes) = logged(|| checkpoints.newest().unwrap());
         assert_eq!(newest.unwrap().0, 1);

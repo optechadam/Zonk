@@ -8,6 +8,7 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
+use zonk_store::StoreError;
 use zonk_util::files::{Readers, write_whole};
 
 use crate::settings::{Machine, Teacher};
@@ -53,7 +54,7 @@ fn read_names(file: &Path) -> Result<String, ZonkError> {
     match fs::read_to_string(file) {
         Ok(text) => Ok(text),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(failed(file, &error)),
+        Err(error) => Err(failed(file, error)),
     }
 }
 
@@ -81,18 +82,23 @@ fn write_if_new(
     if now == new {
         return Ok(());
     }
-    write(file, new).map_err(|error| failed(file, &error))
+    write(file, new).map_err(|error| failed(file, error))
 }
 
-fn failed(file: &Path, error: &io::Error) -> ZonkError {
-    ZonkError::StorageFailed {
-        detail: format!("{}: {error}", file.display()),
-    }
+fn failed(file: &Path, error: io::Error) -> ZonkError {
+    StoreError::failed(file.display(), error).into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn is_storage_failed(result: &Result<(), ZonkError>) -> bool {
+        matches!(
+            result.as_ref().map_err(ZonkError::downcast_ref),
+            Err(Some(StoreError::StorageFailed { .. }))
+        )
+    }
 
     fn places(folder: &Path) -> Places {
         Places {
@@ -132,7 +138,7 @@ mod tests {
         let hosts = b"127.0.0.1\tlocalhost\n\xff\n".as_slice();
         fs::write(&places.hosts, hosts).unwrap();
         let result = places.set("zonk-07");
-        assert!(matches!(result, Err(ZonkError::StorageFailed { .. })));
+        assert!(is_storage_failed(&result), "{result:?}");
         assert_eq!(fs::read(&places.hosts).unwrap(), hosts);
     }
 
@@ -162,6 +168,6 @@ mod tests {
             Ok(())
         );
         let failed = write_if_new(file, "", "zonk-07\n", replace);
-        assert!(matches!(failed, Err(ZonkError::StorageFailed { .. })));
+        assert!(is_storage_failed(&failed), "{failed:?}");
     }
 }

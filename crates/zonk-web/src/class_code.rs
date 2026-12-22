@@ -13,6 +13,7 @@ use std::{
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zonk_errors::ZonkError;
+use zonk_store::StoreError;
 use zonk_util::{
     files::{Readers, write_whole},
     sync::lock,
@@ -184,15 +185,13 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
 /// that can't be read is left as it is, because a new one would log everyone out.
 pub fn read_secret(folder: &Path) -> Result<[u8; 64], ZonkError> {
     let file = folder.join("secret");
-    let failed = |error: &dyn fmt::Display| ZonkError::StorageFailed {
-        detail: format!("{}: {error}", file.display()),
-    };
-    if let Some(secret) = kept_secret(fs::read(&file)).map_err(|error| failed(&error))? {
+    let failed = |error| StoreError::failed(file.display(), error);
+    if let Some(secret) = kept_secret(fs::read(&file)).map_err(failed)? {
         return Ok(secret);
     }
     let mut secret = [0; 64];
-    getrandom::fill(&mut secret).map_err(|error| failed(&error))?;
-    write_whole(&file, &secret, Readers::Owner).map_err(|error| failed(&error))?;
+    getrandom::fill(&mut secret).map_err(|error| failed(io::Error::other(error)))?;
+    write_whole(&file, &secret, Readers::Owner).map_err(failed)?;
     Ok(secret)
 }
 
@@ -343,7 +342,13 @@ mod tests {
         let file = folder.path().join("secret");
         fs::create_dir(&file).unwrap();
         let result = read_secret(folder.path());
-        assert!(matches!(result, Err(ZonkError::StorageFailed { .. })));
+        assert!(
+            matches!(
+                result.as_ref().map_err(ZonkError::downcast_ref),
+                Err(Some(StoreError::StorageFailed { .. }))
+            ),
+            "{result:?}"
+        );
         assert!(file.is_dir());
     }
 

@@ -343,63 +343,6 @@ pub enum ZonkError {
         /// The most functions that can run inside each other.
         most: usize,
     },
-    /// No project has this ID.
-    #[error("project_missing")]
-    ProjectMissing,
-    /// That checkpoint isn't kept any more.
-    #[error("checkpoint_missing")]
-    CheckpointMissing,
-    /// Another project has this name.
-    #[error("name_taken name={name:?}")]
-    NameTaken {
-        /// The name.
-        name: String,
-    },
-    /// A name is empty or too long.
-    #[error("bad_name most={most}")]
-    BadName {
-        /// The most letters a name can have.
-        most: usize,
-    },
-    /// The Pi keeps no more projects than this.
-    #[error("too_many_projects most={most}")]
-    TooManyProjects {
-        /// The most projects.
-        most: usize,
-    },
-    /// A file couldn't be read or written.
-    #[error("storage_failed detail={detail:?}")]
-    StorageFailed {
-        /// What the system reported.
-        detail: String,
-    },
-    /// The SD card is full.
-    #[error("storage_full detail={detail:?}")]
-    StorageFull {
-        /// What the system reported.
-        detail: String,
-    },
-    /// Someone else changed the project since this page opened it.
-    #[error("project_changed")]
-    ProjectChanged,
-    /// A newer Zonk made the project.
-    #[error("project_newer format={format}")]
-    ProjectNewer {
-        /// The format it is saved in.
-        format: u32,
-    },
-    /// A newer Zonk made a project in the trash, so it can't be brought back without losing parts.
-    #[error("trashed_project_newer format={format}")]
-    TrashedProjectNewer {
-        /// The format it is saved in.
-        format: u32,
-    },
-    /// The project starts with the Pi, but there is no version to start yet.
-    #[error("never_run")]
-    NeverRun,
-    /// The order asked for doesn't name exactly the projects that start with the Pi.
-    #[error("starts_changed")]
-    StartsChanged,
     /// Zonk found itself in a state its own code should never reach, such as a sensor giving the
     /// wrong kind of reading. A bug in Zonk, never the project's fault.
     #[error("internal detail={detail:?}")]
@@ -470,18 +413,6 @@ impl ZonkError {
             Self::ReturnNeedsValue { .. } => "return_needs_value",
             Self::ReturnHasValue { .. } => "return_has_value",
             Self::TooDeep { .. } => "too_deep",
-            Self::ProjectMissing => "project_missing",
-            Self::CheckpointMissing => "checkpoint_missing",
-            Self::NameTaken { .. } => "name_taken",
-            Self::BadName { .. } => "bad_name",
-            Self::TooManyProjects { .. } => "too_many_projects",
-            Self::StorageFailed { .. } => "storage_failed",
-            Self::StorageFull { .. } => "storage_full",
-            Self::ProjectChanged => "project_changed",
-            Self::ProjectNewer { .. } => "project_newer",
-            Self::TrashedProjectNewer { .. } => "trashed_project_newer",
-            Self::NeverRun => "never_run",
-            Self::StartsChanged => "starts_changed",
             Self::Internal { .. } => "internal",
         }
     }
@@ -491,11 +422,7 @@ impl ZonkError {
     pub fn kind(&self) -> Kind {
         match self {
             Self::Area(area) => area.0.kind(),
-            Self::ProjectMissing | Self::CheckpointMissing => Kind::Missing,
-            Self::ProjectChanged
-            | Self::NameTaken { .. }
-            | Self::StartsChanged
-            | Self::SocketBusy { .. } => Kind::Clash,
+            Self::SocketBusy { .. } => Kind::Clash,
             // Nothing a page sends can cause these: the parts, the card, the settings or Zonk
             // itself failed.
             Self::GpioUnavailable { .. }
@@ -508,8 +435,6 @@ impl ZonkError {
             | Self::BusUnavailable { .. }
             | Self::PwmOff { .. }
             | Self::BadModule { .. }
-            | Self::StorageFailed { .. }
-            | Self::StorageFull { .. }
             | Self::Internal { .. } => Kind::PiFailed,
             // What a page sends can cause these: the blocks, a name or the request needs
             // changing. Listed one by one, so a new error must be given a kind.
@@ -545,12 +470,7 @@ impl ZonkError {
             | Self::MissingReturn { .. }
             | Self::ReturnNeedsValue { .. }
             | Self::ReturnHasValue { .. }
-            | Self::TooDeep { .. }
-            | Self::BadName { .. }
-            | Self::TooManyProjects { .. }
-            | Self::ProjectNewer { .. }
-            | Self::TrashedProjectNewer { .. }
-            | Self::NeverRun => Kind::Mistake,
+            | Self::TooDeep { .. } => Kind::Mistake,
         }
     }
 
@@ -707,43 +627,6 @@ impl ZonkError {
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
-            Self::ProjectMissing => "I can't find this project. It may have been deleted.".into(),
-            Self::CheckpointMissing => {
-                "That checkpoint is gone, because newer ones took its place. Pick another one."
-                    .into()
-            }
-            Self::NameTaken { name } => {
-                format!("You already have a project called {name}. Try another name.")
-            }
-            Self::BadName { most } => format!("Give it a name with 1 to {most} letters."),
-            Self::TooManyProjects { most } => {
-                format!("You have {most} projects, and I can't keep more. Delete one first.")
-            }
-            Self::StorageFailed { .. } => {
-                "I couldn't use the SD card. Keep this page open and tell your teacher.".into()
-            }
-            Self::StorageFull { .. } => {
-                "The SD card is full. Keep this page open and delete a project you don't need."
-                    .into()
-            }
-            Self::ProjectChanged => {
-                "This project was changed on another page. I kept your blocks as a checkpoint."
-                    .into()
-            }
-            Self::ProjectNewer { .. } => {
-                "This project was made with a newer Zonk. You can look, but not change it.".into()
-            }
-            Self::TrashedProjectNewer { .. } => {
-                "This project was made with a newer Zonk, so it can't come out of the trash here. Update Zonk, then try again."
-                    .into()
-            }
-            Self::NeverRun => {
-                "Press ZONK! on this project once, so I know which version to start.".into()
-            }
-            Self::StartsChanged => {
-                "The projects that start with the Pi changed on another page. Here they are again."
-                    .into()
-            }
             Self::Internal { .. } => {
                 "Something inside me went wrong with this block. Press ZONK! to try again.".into()
             }
@@ -863,20 +746,6 @@ mod tests {
                 function: "blink the light slowly".into(),
             },
             TooDeep { most: 100 },
-            ProjectMissing,
-            CheckpointMissing,
-            NameTaken {
-                name: "Motion alarm".into(),
-            },
-            BadName { most: 40 },
-            TooManyProjects { most: 200 },
-            StorageFailed { detail: detail() },
-            StorageFull { detail: detail() },
-            ProjectChanged,
-            ProjectNewer { format: 2 },
-            TrashedProjectNewer { format: 2 },
-            NeverRun,
-            StartsChanged,
             // A tuple variant, written with its field's number.
             Area {
                 0: AreaError(Arc::new(sample("the card said no")))
@@ -969,7 +838,11 @@ mod tests {
                 "other_failed".into()
             )
         );
-        assert!(ZonkError::NeverRun.downcast_ref::<SampleFailed>().is_none());
+        assert!(
+            ZonkError::EmptySlot
+                .downcast_ref::<SampleFailed>()
+                .is_none()
+        );
     }
 
     #[test]
@@ -979,15 +852,13 @@ mod tests {
         assert_eq!(error, ZonkError::from(sample("full")));
         assert_ne!(error, ZonkError::from(sample("gone")));
         assert_ne!(error, ZonkError::from(OtherFailed));
-        assert_ne!(error, ZonkError::NeverRun);
+        assert_ne!(error, ZonkError::EmptySlot);
         assert!(format!("{error:?}").contains("SampleFailed"));
     }
 
     #[test]
     fn each_error_has_a_kind() {
         for (error, kind) in [
-            (ZonkError::ProjectMissing, Kind::Missing),
-            (ZonkError::ProjectChanged, Kind::Clash),
             (
                 ZonkError::SocketBusy {
                     socket: "D5".into(),

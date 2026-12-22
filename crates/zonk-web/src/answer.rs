@@ -109,6 +109,8 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
 
 #[cfg(test)]
 mod tests {
+    use zonk_store::StoreError;
+
     use super::*;
 
     #[test]
@@ -130,10 +132,10 @@ mod tests {
                 .into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
-            (ZonkError::ProjectMissing, StatusCode::NOT_FOUND),
-            (ZonkError::CheckpointMissing, StatusCode::NOT_FOUND),
-            (ZonkError::ProjectChanged, StatusCode::CONFLICT),
-            (ZonkError::StartsChanged, StatusCode::CONFLICT),
+            (StoreError::ProjectMissing.into(), StatusCode::NOT_FOUND),
+            (StoreError::CheckpointMissing.into(), StatusCode::NOT_FOUND),
+            (StoreError::ProjectChanged.into(), StatusCode::CONFLICT),
+            (StoreError::StartsChanged.into(), StatusCode::CONFLICT),
             (
                 ZonkError::from(zonk_runner::RunError::RunBroke {
                     why: zonk_runner::Broke::Panicked("a bug".into()),
@@ -141,9 +143,7 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
-                ZonkError::StorageFailed {
-                    detail: "disk".into(),
-                },
+                StoreError::failed("disk", std::io::Error::other("gone")).into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
