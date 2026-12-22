@@ -10,7 +10,6 @@ mod files;
 mod guard;
 mod lessons;
 mod live;
-mod recorder;
 mod samples;
 mod server;
 #[cfg(any(test, feature = "test-fixtures"))]
@@ -23,7 +22,6 @@ pub use error::CHOSEN_NAMES;
 pub use error::WebError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
-pub use recorder::{Recorder, record};
 pub use server::{router, serve};
 
 #[cfg(test)]

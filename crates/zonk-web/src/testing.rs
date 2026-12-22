@@ -9,10 +9,10 @@ use std::{
 use zonk_board::{Board, MemoryBoard};
 use zonk_errors::ZonkError;
 use zonk_modules::Modules;
-use zonk_runner::Runner;
+use zonk_runner::{Recorder, Runner, record};
 use zonk_store::Store;
 
-use crate::{Access, App, Recorder, Setup, record};
+use crate::{Access, App, Setup};
 
 /// The Pi's name in tests.
 pub const NAME: &str = "zonk-07";

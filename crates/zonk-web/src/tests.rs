@@ -15,9 +15,10 @@ use axum::{
 use serde_json::{Value as Json, json};
 use tower::ServiceExt;
 use zonk_board::MemoryBoard;
+use zonk_runner::Recorder;
 use zonk_store::Store;
 
-use crate::{Access, App, Recorder, router, serve, testing::app_on};
+use crate::{Access, App, router, serve, testing::app_on};
 
 const HOST: &str = "zonk-07.local";
 

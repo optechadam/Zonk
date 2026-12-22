@@ -11,8 +11,9 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_runner::{Event, EventKind};
 use zonk_store::{Entry, Stamp, Store, StoreError};
+
+use crate::{Event, EventKind};
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);

@@ -22,9 +22,11 @@ zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true
 zonk-modules.workspace = true
+zonk-store.workspace = true
 zonk-util.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
 zonk-board = { workspace = true, features = ["memory"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }
