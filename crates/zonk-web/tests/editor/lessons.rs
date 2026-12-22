@@ -733,26 +733,43 @@ fn the_debugger_lesson_finds_its_planted_bug_with_a_breakpoint() {
     }
 }
 
+/// Opens a lesson about parts and waits until its samples are drawn as blocks. Gives each one's
+/// words.
+fn parts_lesson(browser: &Browser, title: &str, count: usize) -> Vec<String> {
+    browser.open_project("Parts", &started(&[light("light", "on")]));
+    browser.click("#lessons");
+    browser.press(title);
+    browser.wait_for(&format!(
+        "const all = [...document.querySelectorAll('.lesson-blocks')];
+         return all.length === {count} && all.every((figure) => figure.classList.contains('is-drawn'));"
+    ));
+    let samples = browser.run(SAMPLES);
+    samples
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|sample| sample[1].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Takes a picture with each of these samples in the middle of the lesson.
+fn sample_pictures(browser: &Browser, look: &str, pictures: &[(usize, &str)]) {
+    for (at, name) in pictures {
+        browser.run(&format!(
+            "document.querySelectorAll('.lesson-blocks')[{at}].scrollIntoView({{ block: 'center' }});
+             document.scrollingElement.scrollTop = 0;"
+        ));
+        browser.take_picture(&format!("lesson-{name}-{look}"));
+    }
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_digital_pins_lesson_draws_its_samples_as_blocks() {
     for dark in [false, true] {
         let look = if dark { "dark" } else { "light" };
         let browser = Browser::logged_in_with(dark);
-        browser.open_project("Parts", &started(&[light("light", "on")]));
-        browser.click("#lessons");
-        browser.press("Digital pins");
-        browser.wait_for(
-            "const all = [...document.querySelectorAll('.lesson-blocks')];
-             return all.length === 5 && all.every((figure) => figure.classList.contains('is-drawn'));",
-        );
-        let samples = browser.run(SAMPLES);
-        let words: Vec<&str> = samples
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|sample| sample[1].as_str().unwrap())
-            .collect();
+        let words = parts_lesson(&browser, "Digital pins", 5);
         for (at, part) in [
             (0, "read digital"),
             (1, "touch sensor"),
@@ -762,12 +779,25 @@ fn the_digital_pins_lesson_draws_its_samples_as_blocks() {
         ] {
             assert!(words[at].contains(part), "{part} in {}", words[at]);
         }
-        for (at, name) in [(0, "digital"), (4, "doorbell")] {
-            browser.run(&format!(
-                "document.querySelectorAll('.lesson-blocks')[{at}].scrollIntoView({{ block: 'center' }});
-                 document.scrollingElement.scrollTop = 0;"
-            ));
-            browser.take_picture(&format!("lesson-{name}-{look}"));
+        sample_pictures(&browser, look, &[(0, "digital"), (4, "doorbell")]);
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_analog_pins_lesson_draws_its_samples_as_blocks() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Analog pins", 4);
+        for (at, part) in [
+            (0, "read analog"),
+            (1, "light level"),
+            (2, "when light level"),
+            (3, "else"),
+        ] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
         }
+        sample_pictures(&browser, look, &[(0, "analog"), (2, "night-light")]);
     }
 }

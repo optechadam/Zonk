@@ -1121,6 +1121,55 @@ mod tests {
     }
 
     #[test]
+    fn an_analog_pin_reads_a_number_whichever_block_reads_it() {
+        for line in ["print [read analog [A0]]", "print [light level [A0]]"] {
+            let mut bench = bench_with_parts(&sample_with(line));
+            assert_eq!(bench.devices.sockets, ["A0"]);
+            bench.set("A0", Ok(Reading::Level(62.0)));
+            bench.until(400);
+            bench.set("A0", Ok(Reading::Level(8.0)));
+            bench.until(900);
+            assert_eq!(bench.printed(), ["62", "8"], "{line}");
+        }
+    }
+
+    /// The LED's turns in a night light sample, as the light level goes through these.
+    fn night_light(line: &str, levels: &[f64]) -> Vec<String> {
+        let mut bench = bench_with_parts(&sample_with(line));
+        let mut now = 0;
+        for &level in levels {
+            bench.set("A0", Ok(Reading::Level(level)));
+            now += 200;
+            bench.until(now);
+        }
+        bench
+            .devices
+            .told
+            .iter()
+            .filter_map(|told| told.split_once(" D18 ").map(|(_, what)| what.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_night_light_turns_on_in_the_dark_and_off_in_the_light() {
+        let events = "when light level [A0] [<] [30]";
+        assert_eq!(
+            night_light(events, &[80.0, 10.0, 80.0, 10.0]),
+            ["on", "off", "on"]
+        );
+        // A flicker around 30 doesn't switch it again.
+        assert_eq!(night_light(events, &[80.0, 29.0, 31.0, 29.0]), ["on"]);
+        // Dark from the start: nothing until it gets light, then dark again.
+        assert_eq!(night_light(events, &[10.0, 10.0]), Vec::<String>::new());
+        assert_eq!(night_light(events, &[10.0, 80.0, 10.0]), ["off", "on"]);
+        // The forever loop follows the level from the start.
+        let looped = "    if light level [A0] < [30] then";
+        let told = night_light(looped, &[10.0, 80.0]);
+        assert_eq!(told.first().map(String::as_str), Some("on"));
+        assert_eq!(told.last().map(String::as_str), Some("off"));
+    }
+
+    #[test]
     fn the_guessing_game_is_won_in_seven_guesses_or_fewer() {
         let mut game = bench(&sample_with("Guess my number"));
         let (mut lowest, mut highest) = (1, 100);
