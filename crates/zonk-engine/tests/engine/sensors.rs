@@ -263,7 +263,7 @@ fn going_below_happens_once_until_the_level_rises_back() {
     let mut bench = Bench::new(&[when_light(false, 30.0, &[log("dark")])]);
     let mut now = 0;
     for (level, count) in [
-        (20.0, 0),
+        (40.0, 0),
         (35.0, 0),
         (29.5, 1),
         (31.5, 1),
@@ -288,7 +288,46 @@ fn a_level_event_at_the_ends_can_still_happen_again() {
         bench.set("A0", Ok(Reading::Level(level)));
         bench.until(now);
     }
-    assert_eq!(bench.lines(), ["above", "below", "above"]);
+    assert_eq!(bench.lines(), ["below", "above", "below", "above"]);
+}
+
+#[test]
+fn a_level_already_past_its_number_at_the_start_happens_straight_away_and_once() {
+    let mut bench = Bench::new(&[when_light(false, 30.0, &[log("dark")])]);
+    for (now, level) in [(100, 10.0), (200, 12.0), (300, 33.0), (400, 10.0)] {
+        bench.set("A0", Ok(Reading::Level(level)));
+        bench.until(now);
+    }
+    assert_eq!(
+        bench.lines(),
+        ["dark", "dark"],
+        "dark at the start, then again only after going at least 2 back past 30"
+    );
+
+    let mut bench = Bench::new(&[when_light(true, 30.0, &[log("bright")])]);
+    for (now, level) in [(100, 80.0), (200, 90.0)] {
+        bench.set("A0", Ok(Reading::Level(level)));
+        bench.until(now);
+    }
+    assert_eq!(bench.lines(), ["bright"]);
+}
+
+#[test]
+fn a_level_sensor_lost_and_back_while_still_past_its_number_happens_again() {
+    let mut bench = Bench::new(&[when_light(false, 30.0, &[log("dark")])]);
+    let lost = ZonkError::from(HardwareError::BusUnavailable {
+        detail: "the analog chip doesn't answer".into(),
+    });
+    for (now, reading) in [
+        (100, Ok(Reading::Level(10.0))),
+        (200, Err(lost)),
+        (300, Ok(Reading::Level(10.0))),
+        (400, Ok(Reading::Level(10.0))),
+    ] {
+        bench.set("A0", reading);
+        bench.until(now);
+    }
+    assert_eq!(bench.lines(), ["dark", "dark"]);
 }
 
 #[test]
@@ -343,9 +382,14 @@ fn a_lost_level_sensor_is_reported_and_its_event_works_again() {
 }
 
 #[test]
-fn something_already_close_at_the_start_must_move_away_first() {
+fn something_already_close_at_the_start_happens_once_until_it_moves_away() {
     let mut bench = Bench::new(&[when_closer(20.0, &[log("close")])]);
-    for (now, cm, count) in [(100, 10.0, 0), (200, 25.0, 0), (300, 10.0, 1)] {
+    for (now, cm, count) in [
+        (100, 10.0, 1),
+        (200, 15.0, 1),
+        (300, 25.0, 1),
+        (400, 10.0, 2),
+    ] {
         bench.set("D22", Ok(Reading::Distance(cm)));
         bench.until(now);
         assert_eq!(bench.lines().len(), count);
@@ -412,8 +456,8 @@ fn a_lost_sensor_event_is_reported_once_and_works_again() {
     assert_eq!(bench.problems(), ["110 closer sensor_no_echo"]);
     assert_eq!(
         bench.lines(),
-        ["close"],
-        "not for being close when it came back"
+        ["close", "close"],
+        "close when it came back counts as its first reading"
     );
     let back = bench
         .reports

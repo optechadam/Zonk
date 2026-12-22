@@ -625,7 +625,9 @@ enum Trigger {
 }
 
 impl SensorEvent {
-    /// Whether this reading makes the event happen. It must first be seen not to be the case.
+    /// Whether this reading makes the event happen. A level or distance already past its number
+    /// at the first reading happens straight away, so a night light started in the dark comes on.
+    /// A button must first be seen let go, so one held down at the start isn't a press.
     fn happened(&mut self, reading: Reading) -> Result<bool, ZonkError> {
         let (is_so, can_rearm) = match (reading, self.trigger) {
             (Reading::NotReady, _) => return Ok(false),
@@ -643,7 +645,9 @@ impl SensorEvent {
             ),
             (reading, trigger) => return Err(wrong_reading(self.device, reading, &trigger)),
         };
-        let armed = self.armed.unwrap_or(!is_so);
+        let armed = self
+            .armed
+            .unwrap_or(!matches!(self.trigger, Trigger::TurnsOn) || !is_so);
         self.armed = Some((armed && !is_so) || can_rearm);
         Ok(armed && is_so)
     }

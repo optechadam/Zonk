@@ -408,7 +408,7 @@ when started
 
 ### Project: a night light
 
-Pick a number between your dark one and your light one. Here it's 30. **when light level** starts its stack when the level crosses your number: pick `<` for when it goes below, and `>` for when it goes above. Two stacks make a night light:
+Pick a number between your dark one and your light one. Here it's 30. **when light level** starts its stack when the level goes past your number: pick `<` for below it, and `>` for above it. Two stacks make a night light:
 
 ```text
 when light level [A0] [<] [30]
@@ -419,7 +419,7 @@ when light level [A0] [>] [30]
 
 Press ZONK!, then cover the sensor. The LED turns on, and when you take your hand away it turns off. A level has to move a little way back past your number before its stack can start again, so a flicker around 30 doesn't switch it on and off.
 
-These stacks start only when the level crosses 30. If it's already dark when you press ZONK!, nothing happens until it gets light and then dark again. To follow the level from the start, check it again and again in a forever loop:
+If it's already dark when you press ZONK!, the `<` stack starts straight away, so the LED comes on. After that, each stack starts once each time the level goes past 30, not again and again while it stays there. Another way to write it checks the level again and again in a forever loop:
 
 ```text
 when started
