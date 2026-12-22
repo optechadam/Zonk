@@ -1,0 +1,15 @@
+Package: zonk
+Version: @VERSION@
+Architecture: @ARCHITECTURE@
+Installed-Size: @SIZE@
+Maintainer: The Zonk project <https://github.com/optechadam/Zonk/issues>
+Depends: libc6 (>= 2.34), systemd
+Suggests: avahi-daemon
+Section: education
+Priority: optional
+Homepage: https://github.com/optechadam/Zonk
+Description: block coding for real buttons, buzzers, lights and sensors
+ Kids build programs from blocks in a web browser. The programs run on a
+ Raspberry Pi with a Seeed Grove Base HAT, with or without a screen.
+ .
+ The editor is a web page that this package serves. It needs no internet.

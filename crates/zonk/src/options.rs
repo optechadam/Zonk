@@ -1,0 +1,225 @@
+//! What can be typed after `zonk serve`. It counts for this run only, and more than the settings.
+
+use std::{
+    io,
+    net::{IpAddr, SocketAddr},
+};
+
+use zonk_errors::ZonkError;
+
+use crate::error::ProgramError;
+
+const BY_ITSELF: &str = "Type --password by itself, and I'll ask you for it.";
+/// How often someone can type two different passwords before Zonk gives up.
+const MOST_TRIES: usize = 3;
+
+/// The options of `zonk serve`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// A settings file to use in place of the usual one.
+    pub config: Option<String>,
+    /// The network address to listen on.
+    pub address: Option<IpAddr>,
+    /// The port to listen on.
+    pub port: Option<u16>,
+    /// Whether to ask for a password, to use in place of the class code in the settings.
+    pub password: bool,
+}
+
+impl Options {
+    /// Reads them. `BadCommand` says what to change.
+    pub fn read(words: &[&str]) -> Result<Self, ZonkError> {
+        let mut options = Self::default();
+        let mut words = words.iter().copied();
+        while let Some(word) = words.next() {
+            let (name, joined) = match word.split_once('=') {
+                Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+                _ => (word, None),
+            };
+            let mut value = || {
+                let value = joined.or_else(|| words.next());
+                value.ok_or_else(|| wrong(format!("Type something after {name}.")))
+            };
+            match name {
+                "-c" | "--config" => options.config = Some(value()?.to_owned()),
+                "-l" | "--listen" => options.listen(value()?)?,
+                "-p" | "--password" if joined.is_none() => options.password = true,
+                // Not repeated, because this may be the password.
+                "-p" | "--password" => return Err(wrong(BY_ITSELF.into())),
+                _ if name.starts_with('-') => {
+                    return Err(wrong(format!("I don't know {name}. Try: zonk help")));
+                }
+                _ if options.password => return Err(wrong(BY_ITSELF.into())),
+                _ => {
+                    return Err(wrong(format!(
+                        "If {word} is a settings file, type --config {word}."
+                    )));
+                }
+            }
+        }
+        Ok(options)
+    }
+
+    /// Reads an address, a port after a colon, or both.
+    fn listen(&mut self, text: &str) -> Result<(), ZonkError> {
+        if let Ok(both) = text.parse::<SocketAddr>() {
+            (self.address, self.port) = (Some(both.ip()), Some(both.port()));
+        } else if let Ok(address) = text.parse() {
+            self.address = Some(address);
+        } else if let Some(Ok(port)) = text.strip_prefix(':').map(str::parse) {
+            self.port = Some(port);
+        } else {
+            return Err(wrong(format!(
+                "{text} isn't an address. Try 0.0.0.0:8080, 0.0.0.0 or :8080."
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Asks for a new password twice, so a slip of the finger can't lock everyone out. `prompt` shows
+/// a question and gives what was typed.
+pub fn ask_password(
+    mut prompt: impl FnMut(&str) -> io::Result<String>,
+) -> Result<String, ZonkError> {
+    let mut ask = |question: &str| {
+        prompt(question).map_err(|error| {
+            ZonkError::from(ProgramError::NoPasswordPrompt {
+                detail: error.to_string(),
+            })
+        })
+    };
+    let mut hint = "";
+    for _try in 0..MOST_TRIES {
+        let password = ask(&format!("{hint}Pick a password: "))?;
+        // An empty class code in the settings means none. Here it must be a mistake.
+        if password.trim().is_empty() {
+            hint = "That was empty. ";
+            continue;
+        }
+        if ask("Type it again: ")? == password {
+            return Ok(password);
+        }
+        hint = "Those weren't the same. ";
+    }
+    Err(wrong(
+        "I didn't get the same password twice. Start again.".into(),
+    ))
+}
+
+fn wrong(hint: String) -> ZonkError {
+    ZonkError::from(ProgramError::BadCommand { hint })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(words: &[&str]) -> Options {
+        Options::read(words).unwrap_or_else(|error| panic!("{words:?}: {error}"))
+    }
+
+    #[test]
+    fn an_address_a_port_or_both_can_be_given() {
+        let any = IpAddr::from([0, 0, 0, 0]);
+        for (text, address, port) in [
+            ("0.0.0.0:8080", Some(any), Some(8080)),
+            ("0.0.0.0", Some(any), None),
+            (":8080", None, Some(8080)),
+            ("[::1]:80", "::1".parse().ok(), Some(80)),
+            ("::1", "::1".parse().ok(), None),
+        ] {
+            let joined = format!("--listen={text}");
+            for words in [&["-l", text][..], &["--listen", text], &[&joined]] {
+                let options = read(words);
+                assert_eq!((options.address, options.port), (address, port), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn options_come_in_any_order() {
+        for words in [
+            &["-c", "zonk.toml", "-p"][..],
+            &["--password", "--config", "zonk.toml"],
+            &["-p", "--config=zonk.toml"],
+        ] {
+            let options = read(words);
+            assert!(options.password);
+            assert_eq!(options.config.as_deref(), Some("zonk.toml"));
+        }
+        assert_eq!(read(&[]), Options::default());
+    }
+
+    #[test]
+    fn a_password_typed_in_the_command_is_refused_and_never_repeated() {
+        for words in [
+            &["-p", "rocket"][..],
+            &["--password=rocket"],
+            &["--password="],
+        ] {
+            let error = Options::read(words).unwrap_err();
+            assert!(error.message().contains("by itself"), "{words:?}");
+            assert!(!format!("{error} {}", error.message()).contains("rocket"));
+        }
+    }
+
+    /// Answers the questions in order. Gives the questions and the result.
+    fn answer(answers: &[&str]) -> (Vec<String>, Result<String, ZonkError>) {
+        let mut answers = answers.iter();
+        let mut asked = Vec::new();
+        let result = ask_password(|question| {
+            asked.push(question.to_owned());
+            let answer = answers.next().map(|answer| (*answer).to_owned());
+            answer.ok_or_else(|| io::Error::other("no terminal"))
+        });
+        (asked, result)
+    }
+
+    #[test]
+    fn a_password_has_to_be_typed_the_same_twice() {
+        let (asked, password) = answer(&["rocket", "rocket"]);
+        assert_eq!(password.as_deref(), Ok("rocket"));
+        assert_eq!(asked, ["Pick a password: ", "Type it again: "]);
+        let (asked, password) = answer(&["rocket", "rockte", "  ", "comet", "comet"]);
+        assert_eq!(password.as_deref(), Ok("comet"));
+        assert_eq!(asked[2], "Those weren't the same. Pick a password: ");
+        assert_eq!(asked[3], "That was empty. Pick a password: ");
+    }
+
+    #[test]
+    fn asking_for_a_password_ends() {
+        let (asked, password) = answer(&["a", "b", "c", "d", "e", "f", "g", "g"]);
+        assert_eq!(asked.len(), 6);
+        assert!(
+            password
+                .unwrap_err()
+                .message()
+                .contains("the same password")
+        );
+        // For example when no terminal is there to type in.
+        let (_, password) = answer(&["a"]);
+        let error = password.unwrap_err();
+        assert!(error.message().contains("class_code"));
+        // What the system said is for the log only.
+        assert!(!error.message().contains("no terminal"));
+        assert!(error.to_string().contains("no terminal"));
+    }
+
+    #[test]
+    fn mistakes_say_what_to_change() {
+        for (words, says) in [
+            (&["-l"][..], "after -l"),
+            (&["-l", "8080"], "8080 isn't an address"),
+            (&["-l", "0.0.0.0:99999"], "isn't an address"),
+            (&["-l", "zonk-07:80"], "isn't an address"),
+            (&["-x"], "I don't know -x"),
+            (&["--listen-on=1"], "I don't know --listen-on"),
+            (&["--config"], "after --config"),
+            (&["zonk.toml"], "type --config zonk.toml"),
+        ] {
+            let message = Options::read(words).err().unwrap().message();
+            assert!(message.contains(says), "{words:?}: {message}");
+        }
+    }
+}

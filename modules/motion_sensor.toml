@@ -1,0 +1,24 @@
+schema = 1
+id = "motion_sensor"
+name = "motion sensor"
+sockets = "digital"
+icon = "motion"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# The Grove mini PIR motion sensor is on while it sees something warm move, and for a few seconds
+# after. It needs about a minute to settle after the Pi turns on.
+[signals]
+motion = { type = "digital_in", pin = 1, pull = "down" }
+
+[[blocks]]
+id = "when_motion"
+category = "events"
+text = "when motion sensor {socket} sees movement"
+use = "motion.turned_on"
+
+[[blocks]]
+id = "motion_seen"
+category = "sensors"
+text = "motion sensor {socket} sees movement?"
+use = "motion.is_on"

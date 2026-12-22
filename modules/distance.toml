@@ -1,0 +1,22 @@
+schema = 1
+id = "distance"
+name = "distance sensor"
+sockets = "digital"
+icon = "distance"
+works_at = ["3.3V", "5V"]
+tested = true
+
+[signals]
+echo = { type = "pulse_echo", pin = 1 }
+
+[[blocks]]
+id = "when_closer"
+category = "events"
+text = "when distance {socket} is less than {limit} {unit}"
+use = "echo.closer_than"
+
+[[blocks]]
+id = "distance"
+category = "sensors"
+text = "distance {socket} in {unit}"
+use = "echo.distance"

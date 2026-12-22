@@ -1,0 +1,269 @@
+// The lists that open over the blocks: projects and checkpoints.
+
+import { ask, get, page, post, project } from "./api.js";
+import { askFor, button, confirmWith, dialog, make, when } from "./page.js";
+
+const WHY = {
+  run: "When you pressed ZONK!",
+  time: "While you were working",
+  asked: "Saved by you",
+  before: "Before your blocks were replaced",
+  other_page: "From another page",
+};
+
+/** Runs something that can fail, and shows why if it does. */
+const trying = (problem, action) => async () => {
+  problem.textContent = "";
+  try {
+    await action();
+  } catch (error) {
+    problem.textContent = error.message;
+  }
+};
+
+const problemLine = () => make("p", { class: "problem", role: "alert" });
+
+/** The list of projects. Returns the ID of the one to open, or nothing. */
+export function chooseProject(current) {
+  return dialog("My projects", (close) => {
+    const problem = problemLine();
+    const list = make("ul", { class: "list" });
+    const fill = async () => {
+      const [projects, deleted] = await Promise.all([get("/api/projects"), get("/api/trash")]);
+      list.replaceChildren(...projects.map(({ id, name, changed, start_with_pi: starts }) =>
+        make("li", {},
+          make("button", {
+            type: "button",
+            class: "item",
+            "aria-current": id === current ? "true" : null,
+            onclick: () => close(id),
+          }, make("strong", {}, name), make("small", {}, id === current ? "Open now" : `Changed ${when(changed)}`),
+            starts ? make("small", {}, "Runs when the Pi turns on") : null),
+          button("Rename", trying(problem, async () => {
+            const words = await askFor(`Rename ${name}`, { value: name, done: "Rename it" });
+            if (!words) return;
+            await post(project(id, "/name"), { page, name: words });
+            await fill();
+          })),
+          button("Delete", trying(problem, async () => {
+            const sure = await confirmWith(`Delete ${name}?`,
+              "It stops if it's running. You can get it back from Deleted projects.", "Delete it");
+            if (!sure) return;
+            await ask("DELETE", project(id), { page });
+            if (id === current) close("");
+            else await fill();
+          })))));
+      if (projects.length === 0) list.append(make("li", {}, "No projects yet."));
+      trash.hidden = deleted.length === 0;
+      gone.replaceChildren(...deleted.map(({ id, name }) =>
+        make("li", {}, make("span", { class: "item" }, name),
+          button("Get it back", trying(problem, async () => {
+            await post(`/api/trash/${id}/restore`);
+            await fill();
+          })))));
+    };
+    const gone = make("ul", { class: "list" });
+    const trash = make("details", { hidden: true }, make("summary", {}, "Deleted projects"), gone);
+    trying(problem, fill)();
+    return [
+      make("div", { class: "row" },
+        button("New project", trying(problem, async () => {
+          const name = await askFor("Name your project", { value: "My project", done: "Make it" });
+          if (name) close((await post("/api/projects", { name })).id);
+        }), "z-stop"),
+        current ? button("Back to my blocks", () => close()) : null),
+      problem, list, trash,
+    ];
+  });
+}
+
+/**
+ * The projects that start when the Pi turns on, from the top down. They can be moved, turned off
+ * and added.
+ */
+export function chooseStarts() {
+  return dialog("Start with the Pi", (close) => {
+    const problem = problemLine();
+    const list = make("ul", { class: "list starts" });
+    const others = make("ul", { class: "list" });
+    const othersPart = make("div", {}, make("h3", {}, "Other projects"), others);
+    let order = [];
+    /** The project the arrows move. */
+    let chosen = null;
+    const switchStart = (id, on) => post(project(id, "/start-with-pi"), { on });
+    const move = async (from, to) => {
+      if (to === from || to < 0 || to >= order.length) return;
+      const ids = [...order];
+      ids.splice(to, 0, ...ids.splice(from, 1));
+      try {
+        await post("/api/starts", { ids });
+      } finally {
+        await fill();
+      }
+    };
+    const handle = (name, at) => make("button", {
+      type: "button",
+      class: "z-btn z-plain handle",
+      "aria-label": `Move ${name}: drag it, or use the up and down arrow keys`,
+      title: "Drag to move",
+      onpointerdown: (event) => drag(event, at),
+      onkeydown: (event) => {
+        const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+        if (!step) return;
+        event.preventDefault();
+        choose(order[at]);
+        trying(problem, () => move(at, at + step))();
+      },
+    }, grip());
+    /** Follows the pointer with one row, makes room for it, and moves it where it's let go. */
+    const drag = (event, from) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      const rows = [...list.children];
+      const boxes = rows.map((row) => row.getBoundingClientRect());
+      const row = rows[from];
+      choose(order[from]);
+      const room = (boxes[1]?.top ?? boxes[0].bottom) - boxes[0].top;
+      const startY = event.clientY;
+      const grabbed = event.currentTarget;
+      let to = from;
+      grabbed.setPointerCapture(event.pointerId);
+      row.classList.add("is-dragged");
+      const follow = (moved) => {
+        const by = moved.clientY - startY;
+        const middle = (boxes[from].top + boxes[from].bottom) / 2 + by;
+        to = boxes.filter((box, at) => at !== from && (box.top + box.bottom) / 2 < middle).length;
+        row.style.transform = `translateY(${by}px)`;
+        rows.forEach((other, at) => {
+          if (at === from) return;
+          const shift = (at > from && at <= to) ? -room : (at < from && at >= to) ? room : 0;
+          other.style.transform = shift ? `translateY(${shift}px)` : "";
+        });
+      };
+      const end = (done) => {
+        grabbed.removeEventListener("pointermove", follow);
+        grabbed.removeEventListener("pointerup", end);
+        grabbed.removeEventListener("pointercancel", end);
+        for (const other of rows) other.style.transform = "";
+        row.classList.remove("is-dragged");
+        if (done.type === "pointerup") trying(problem, () => move(from, to))();
+      };
+      grabbed.addEventListener("pointermove", follow);
+      grabbed.addEventListener("pointerup", end);
+      grabbed.addEventListener("pointercancel", end);
+    };
+    const fill = async () => {
+      const [starts, projects] = await Promise.all([get("/api/starts"), get("/api/projects")]);
+      order = starts.map(({ id }) => id);
+      if (!order.includes(chosen)) chosen = order[0] ?? null;
+      list.replaceChildren(...starts.map(({ id, name, problem: why }, at) =>
+        make("li", {},
+          handle(name, at),
+          make("button", {
+            type: "button",
+            class: "item",
+            "data-id": id,
+            "aria-pressed": String(id === chosen),
+            onclick: () => choose(id),
+          },
+          make("strong", {}, `${at + 1}. ${name}`),
+          why
+            ? make("small", { class: "is-problem" }, `Won't start. ${why}`)
+            : make("small", {}, "Starts with the version last run with ZONK!")))));
+      choose(chosen);
+      if (starts.length === 0) list.append(make("li", {}, "No projects start with the Pi yet."));
+      const rest = projects.filter((found) => !found.start_with_pi);
+      othersPart.hidden = rest.length === 0;
+      others.replaceChildren(...rest.map(({ id, name }) =>
+        make("li", {}, make("span", { class: "item" }, name),
+          button("Start it too", trying(problem, async () => {
+            await switchStart(id, true);
+            await fill();
+          })))));
+    };
+    const at = () => order.indexOf(chosen);
+    const up = arrow("Move up", "M9 3l6 7h-4v5H7v-5H3z", trying(problem, () => move(at(), at() - 1)));
+    const down = arrow("Move down", "M9 15l6-7h-4V3H7v5H3z", trying(problem, () => move(at(), at() + 1)));
+    const off = button("Don't start", trying(problem, async () => {
+      await switchStart(chosen, false);
+      await fill();
+    }));
+    /** Marks the project the arrows move, and which arrows can move it. */
+    const choose = (id) => {
+      chosen = id;
+      for (const item of list.querySelectorAll(".item[data-id]")) {
+        item.setAttribute("aria-pressed", String(item.dataset.id === id));
+      }
+      up.disabled = at() <= 0;
+      down.disabled = at() < 0 || at() >= order.length - 1;
+      off.disabled = at() < 0;
+    };
+    trying(problem, fill)();
+    return [
+      make("p", {}, "These projects start by themselves when the Pi turns on, from the top down. If two use the same socket, the higher one gets it. Pick one and move it with the arrows, or drag it by its handle."),
+      make("div", { class: "row starts-tools" }, up, down, off),
+      problem, list, othersPart,
+      make("div", { class: "row" }, button("Close", () => close(), "z-stop")),
+    ];
+  });
+}
+
+/** A button with only an arrow on it. `label` says what it does. */
+function arrow(label, path, onclick) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  svg.setAttribute("aria-hidden", "true");
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  shape.setAttribute("d", path);
+  svg.append(shape);
+  return make("button", { type: "button", class: "z-btn z-plain arrow", "aria-label": label, title: label, onclick }, svg);
+}
+
+/** Six dots, the usual sign that something can be dragged. */
+function grip() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 18 18");
+  svg.setAttribute("aria-hidden", "true");
+  for (const [x, y] of [[6, 3], [12, 3], [6, 9], [12, 9], [6, 15], [12, 15]]) {
+    const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    dot.setAttribute("cx", x);
+    dot.setAttribute("cy", y);
+    dot.setAttribute("r", 1.8);
+    svg.append(dot);
+  }
+  return svg;
+}
+
+/** The list of checkpoints. Returns true if the blocks were replaced. */
+export function chooseCheckpoint(id, canChange) {
+  return dialog("Checkpoints", (close) => {
+    const problem = problemLine();
+    const list = make("ul", { class: "list" });
+    const fill = async () => {
+      const found = await get(project(id, "/checkpoints"));
+      list.replaceChildren(...found.map(({ number, kind, name, made }) =>
+        make("li", {},
+          make("span", { class: "item" },
+            make("strong", {}, name ?? WHY[kind] ?? "Checkpoint"), make("small", {}, when(made))),
+          canChange ? button("Go back to this", trying(problem, async () => {
+            await post(project(id, `/checkpoints/${number}/go-back`), { page });
+            close(true);
+          })) : null)));
+      if (found.length === 0) list.append(make("li", {}, "None yet. Pressing ZONK! makes one."));
+    };
+    trying(problem, fill)();
+    return [
+      make("p", {}, "Earlier copies of your project. Your newest blocks are kept too, so you can always come back."),
+      make("div", { class: "row" },
+        canChange ? button("Save a checkpoint", trying(problem, async () => {
+          const name = await askFor("Name this checkpoint", { value: "works great", done: "Save it" });
+          if (!name) return;
+          await post(project(id, "/checkpoints"), { name });
+          await fill();
+        }), "z-stop") : null,
+        button("Close", () => close())),
+      problem, list,
+    ];
+  }).then(Boolean);
+}
+

@@ -1,0 +1,1303 @@
+//! All the projects on this Pi.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, ErrorKind},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+    time::{Duration, Instant},
+};
+
+use zonk_errors::ZonkError;
+use zonk_util::{files::sync_folder, log::log_failure, sync::lock};
+
+use crate::{
+    StoreError,
+    checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
+    files::{failed, names_in, read, write_text},
+    log::{Entry, Log},
+    project::{FORMAT, Project, Summary, read_name, read_workspace},
+    stamp::Stamp,
+};
+
+const MOST_PROJECTS: usize = 200;
+const MOST_IN_TRASH: usize = 20;
+const CHECKPOINT_EVERY: Duration = Duration::from_secs(600);
+const PROJECT_FILE: &str = "project.json";
+
+/// The projects on disk. One change happens at a time.
+#[derive(Debug)]
+pub struct Store {
+    folder: PathBuf,
+    /// Held for each change, while it is written.
+    known: Mutex<Known>,
+    /// A copy of the projects in `known`, kept up to date as each change is written. Pages look
+    /// at it ten times a second, so it is never held while the card writes.
+    listed: Mutex<BTreeMap<String, Summary>>,
+    unsaved: Mutex<Unsaved>,
+}
+
+/// Log lines that are waiting to be saved, so that pages can see them at once.
+#[derive(Debug, Default)]
+struct Unsaved {
+    held: BTreeMap<String, Vec<Entry>>,
+    /// How many lines each project has had since Zonk started.
+    added: BTreeMap<String, u64>,
+}
+
+#[derive(Debug, Default)]
+struct Known {
+    projects: BTreeMap<String, Summary>,
+    /// When each project last got a checkpoint, or was opened.
+    copied: BTreeMap<String, Instant>,
+    problems: Vec<ZonkError>,
+}
+
+impl Store {
+    /// Opens the folder, and makes it if it isn't there. A damaged project comes back from its
+    /// newest checkpoint. A project that can't be read for another reason, such as a card that
+    /// fails for a moment, is left as it is and named in [`Store::problems`].
+    pub fn open(folder: &Path) -> Result<Self, ZonkError> {
+        let store = Self {
+            folder: folder.to_owned(),
+            known: Mutex::default(),
+            listed: Mutex::default(),
+            unsaved: Mutex::default(),
+        };
+        for part in [store.projects(), store.trash()] {
+            fs::create_dir_all(&part).map_err(|error| failed(&part, error))?;
+        }
+        let mut known = Known::default();
+        for id in names_in(&store.projects())? {
+            let read = store.read(&id).or_else(|error| {
+                if store.is_damaged(&id, &error) {
+                    store.rescue(&id, error)
+                } else {
+                    Err(error)
+                }
+            });
+            match read {
+                Ok(project) => {
+                    known.projects.insert(id, project.summary());
+                }
+                Err(error) => known.problems.push(error),
+            }
+        }
+        *store.listed() = known.projects.clone();
+        *store.known() = known;
+        Ok(store)
+    }
+
+    /// What went wrong while opening, for the status page.
+    #[must_use]
+    pub fn problems(&self) -> Vec<ZonkError> {
+        self.known().problems.clone()
+    }
+
+    /// Every project, the last one changed first.
+    #[must_use]
+    pub fn list(&self) -> Vec<Summary> {
+        let mut all: Vec<Summary> = self.listed().values().cloned().collect();
+        all.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
+        all
+    }
+
+    /// One project without its blocks. `None` if there is no such project.
+    #[must_use]
+    pub fn summary(&self, id: &str) -> Option<Summary> {
+        self.listed().get(id).cloned()
+    }
+
+    /// One project with its blocks.
+    pub fn get(&self, id: &str) -> Result<Project, ZonkError> {
+        // Read without holding up changes while the card is slow. Each change replaces the
+        // whole file, so the read finds the project as it was before a change or after it.
+        self.summary(id).ok_or(StoreError::ProjectMissing)?;
+        self.read(id).map_err(|error| match self.summary(id) {
+            Some(_) => error,
+            None => StoreError::ProjectMissing.into(),
+        })
+    }
+
+    /// Makes a project. A name that is taken gets a number after it.
+    pub fn create(&self, name: &str, workspace: &str) -> Result<Project, ZonkError> {
+        let name = read_name(name)?;
+        let workspace = read_workspace(workspace)?;
+        let mut known = self.known();
+        if known.projects.len() >= MOST_PROJECTS {
+            return Err(StoreError::TooManyProjects {
+                most: MOST_PROJECTS,
+            }
+            .into());
+        }
+        let project = Project {
+            format: FORMAT,
+            id: new_id()?,
+            name: free_name(&known, &name)?,
+            revision: 1,
+            start_with_pi: false,
+            start_place: 0,
+            last_run: None,
+            changed: Stamp::now(),
+            workspace,
+        };
+        let folder = self.folder_of(&project.id);
+        fs::create_dir(&folder).map_err(|error| failed(&folder, error))?;
+        if let Err(error) = self.write(&mut known, &project) {
+            // Without its file, the folder is nothing. Left behind, it only takes up room.
+            log_failure(
+                fs::remove_dir_all(&folder),
+                "a half-made project wasn't cleared away",
+            );
+            return Err(error);
+        }
+        Ok(project)
+    }
+
+    /// Saves blocks that were changed from `base`, the revision the page had. Returns the new
+    /// revision. `ProjectChanged` if there is a newer one; the blocks are then a checkpoint.
+    pub fn save(&self, id: &str, base: u64, workspace: &str) -> Result<u64, ZonkError> {
+        let workspace = read_workspace(workspace)?;
+        let mut known = self.known();
+        let mut project = self.read_to_change(&known, id)?;
+        if project.workspace.get() == workspace.get() {
+            return Ok(project.revision);
+        }
+        if base != project.revision {
+            let other = Project {
+                workspace,
+                ..project
+            };
+            self.copy(&mut known, &other, Kind::OtherPage, None)?;
+            return Err(StoreError::ProjectChanged.into());
+        }
+        let last_copy = *known
+            .copied
+            .entry(id.to_owned())
+            .or_insert_with(Instant::now);
+        project.workspace = workspace;
+        project.revision = project.revision.saturating_add(1);
+        project.changed = Stamp::now();
+        self.write(&mut known, &project)?;
+        if last_copy.elapsed() >= CHECKPOINT_EVERY {
+            self.copy(&mut known, &project, Kind::Time, None)?;
+        }
+        Ok(project.revision)
+    }
+
+    /// Keeps blocks from a page that may no longer change the project, as a checkpoint.
+    pub fn keep_aside(&self, id: &str, workspace: &str) -> Result<(), ZonkError> {
+        let workspace = read_workspace(workspace)?;
+        let mut known = self.known();
+        let project = self.read_to_change(&known, id)?;
+        if project.workspace.get() != workspace.get() {
+            let other = Project {
+                workspace,
+                ..project
+            };
+            self.copy(&mut known, &other, Kind::OtherPage, None)?;
+        }
+        Ok(())
+    }
+
+    /// Gives a project another name.
+    pub fn rename(&self, id: &str, name: &str) -> Result<(), ZonkError> {
+        let name = read_name(name)?;
+        let mut known = self.known();
+        let mut project = self.read_to_change(&known, id)?;
+        if name_taken(&known, &name, Some(id)) {
+            return Err(StoreError::NameTaken { name }.into());
+        }
+        project.name = name;
+        self.write(&mut known, &project)
+    }
+
+    /// Switches "Run when the Pi turns on". The last one switched on starts last.
+    pub fn set_start_with_pi(&self, id: &str, on: bool) -> Result<(), ZonkError> {
+        let mut known = self.known();
+        let mut project = self.read_to_change(&known, id)?;
+        if project.start_with_pi == on {
+            return Ok(());
+        }
+        let places = known.projects.values().map(|other| other.start_place);
+        project.start_place = places.max().unwrap_or_default().saturating_add(1);
+        project.start_with_pi = on;
+        self.write(&mut known, &project)
+    }
+
+    /// Puts the projects that run when the Pi turns on in this order. `ids` must name each of
+    /// them once, or nothing changes and it's `StartsChanged`: another page may have changed them.
+    pub fn set_start_order(&self, ids: &[String]) -> Result<(), ZonkError> {
+        let mut known = self.known();
+        let starting: BTreeSet<String> = known
+            .projects
+            .iter()
+            .filter(|(_, found)| found.start_with_pi)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let asked: BTreeSet<String> = ids.iter().cloned().collect();
+        if asked.len() != ids.len() || asked != starting {
+            return Err(StoreError::StartsChanged.into());
+        }
+        for (place, id) in (1_u64..).zip(ids) {
+            let mut project = self.read_to_change(&known, id)?;
+            if project.start_place != place {
+                project.start_place = place;
+                self.write(&mut known, &project)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The projects that run when the Pi turns on, in the order they start in.
+    #[must_use]
+    pub fn starting_with_pi(&self) -> Vec<Summary> {
+        let known = self.known();
+        let on = known.projects.values().filter(|found| found.start_with_pi);
+        let mut on: Vec<Summary> = on.cloned().collect();
+        on.sort_by_key(|project| project.start_place);
+        on
+    }
+
+    /// A project as it was when ZONK! was last pressed. `NeverRun` if it never was.
+    pub fn last_run(&self, id: &str) -> Result<Project, ZonkError> {
+        let known = self.known();
+        check_known(&known, id)?;
+        let project = self.read(id)?;
+        let number = project.last_run.ok_or(StoreError::NeverRun)?;
+        let workspace = self.checkpoints_of(id).get(number)?.workspace;
+        Ok(Project {
+            workspace,
+            ..project
+        })
+    }
+
+    /// A project's checkpoints, newest first.
+    pub fn checkpoints(&self, id: &str) -> Result<Vec<Checkpoint>, ZonkError> {
+        let known = self.known();
+        check_known(&known, id)?;
+        Ok(self.checkpoints_of(id).list()?)
+    }
+
+    /// Keeps a copy of a project's blocks. Returns its number.
+    pub fn checkpoint(&self, id: &str, kind: Kind, name: Option<&str>) -> Result<u64, ZonkError> {
+        let name = name.map(read_name).transpose()?;
+        let mut known = self.known();
+        let project = self.read_to_change(&known, id)?;
+        self.copy(&mut known, &project, kind, name)
+    }
+
+    /// Keeps a copy of the version that was just run. The Pi will start with this one.
+    pub fn mark_run(&self, ran: &Project) -> Result<u64, ZonkError> {
+        let mut known = self.known();
+        let mut project = self.read_to_change(&known, &ran.id)?;
+        let number = self.copy(&mut known, ran, Kind::Run, None)?;
+        if project.last_run != Some(number) {
+            project.last_run = Some(number);
+            self.write(&mut known, &project)?;
+        }
+        Ok(number)
+    }
+
+    /// Puts a checkpoint's blocks back. The blocks from before become a checkpoint first.
+    pub fn go_back(&self, id: &str, number: u64) -> Result<Project, ZonkError> {
+        let mut known = self.known();
+        let mut project = self.read_to_change(&known, id)?;
+        let saved = self.checkpoints_of(id).get(number)?;
+        self.copy(&mut known, &project, Kind::Before, None)?;
+        project.workspace = saved.workspace;
+        project.revision = project.revision.saturating_add(1);
+        project.changed = Stamp::now();
+        self.write(&mut known, &project)?;
+        Ok(project)
+    }
+
+    /// Moves a project to the trash, which keeps the last 20.
+    pub fn delete(&self, id: &str) -> Result<(), ZonkError> {
+        let mut known = self.known();
+        check_known(&known, id)?;
+        let trash = names_in(&self.trash())?;
+        let number = trash.iter().filter_map(|name| trash_number(name)).max();
+        let number = number.map_or(1, |last| last.saturating_add(1));
+        let (from, to) = (
+            self.folder_of(id),
+            self.trash().join(format!("{number:08}-{id}")),
+        );
+        move_folder(&from, &to)?;
+        known.projects.remove(id);
+        self.listed().remove(id);
+        known.copied.remove(id);
+        let extra = trash.len().saturating_add(1).saturating_sub(MOST_IN_TRASH);
+        for old in trash.iter().take(extra) {
+            let old = self.trash().join(old);
+            fs::remove_dir_all(&old).map_err(|error| failed(&old, error))?;
+        }
+        Ok(())
+    }
+
+    /// The projects in the trash, the last one deleted first.
+    pub fn deleted(&self) -> Result<Vec<Summary>, ZonkError> {
+        let _one_at_a_time = self.known();
+        let names = names_in(&self.trash())?;
+        let found = names.iter().rev();
+        Ok(found
+            .filter_map(|name| {
+                let read = read_project(&self.trash().join(name));
+                log_failure(read, "a deleted project was left out")
+            })
+            .map(|project| project.summary())
+            .collect())
+    }
+
+    /// Takes a project out of the trash. If its name is taken by now, it gets a number.
+    pub fn undelete(&self, id: &str) -> Result<Summary, ZonkError> {
+        let mut known = self.known();
+        if known.projects.len() >= MOST_PROJECTS {
+            return Err(StoreError::TooManyProjects {
+                most: MOST_PROJECTS,
+            }
+            .into());
+        }
+        let names = names_in(&self.trash())?;
+        let name = names
+            .iter()
+            .find(|name| name.split_once('-').is_some_and(|(_, found)| found == id))
+            .ok_or(StoreError::ProjectMissing)?;
+        let mut project = with_id(read_project(&self.trash().join(name))?, id)?;
+        // Writing it back in this format would lose what the newer Zonk added.
+        if project.format > FORMAT {
+            return Err(StoreError::TrashedProjectNewer {
+                format: project.format,
+            }
+            .into());
+        }
+        project.name = free_name(&known, &project.name)?;
+        // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
+        project.start_with_pi = false;
+        move_folder(&self.trash().join(name), &self.folder_of(id))?;
+        self.write(&mut known, &project)?;
+        Ok(project.summary())
+    }
+
+    /// The project's log. `ProjectMissing` if there is no such project.
+    pub fn log(&self, id: &str) -> Result<Log, ZonkError> {
+        check_known(&self.known(), id)?;
+        Ok(Log::in_folder(self.folder_of(id)))
+    }
+
+    /// Keeps a log line until [`Store::save_held`] saves it. It is in the log at once.
+    pub fn hold(&self, id: &str, entry: Entry) {
+        let mut unsaved = self.unsaved();
+        unsaved.held.entry(id.to_owned()).or_default().push(entry);
+        *unsaved.added.entry(id.to_owned()).or_default() += 1;
+    }
+
+    /// Saves every line that is held. Gives back the projects whose log couldn't be written.
+    /// Lines for a project that is gone, or for a tune being tried out, are dropped.
+    pub fn save_held(&self) -> Vec<(String, ZonkError)> {
+        // Pages wait while the lines go to disk, so they never see them in neither place.
+        let mut unsaved = self.unsaved();
+        let mut failed = Vec::new();
+        for (id, entries) in std::mem::take(&mut unsaved.held) {
+            let added = self.log(&id).and_then(|log| Ok(log.add(&entries)?));
+            match added {
+                Ok(()) => {}
+                Err(error) if error.downcast_ref() == Some(&StoreError::ProjectMissing) => {}
+                Err(error) => failed.push((id, error)),
+            }
+        }
+        failed
+    }
+
+    /// The newest lines of a project's log, oldest first, with the ones still held.
+    /// `ProjectMissing` if there is no such project.
+    pub fn newest_lines(&self, id: &str, most: usize) -> Result<Vec<Entry>, ZonkError> {
+        let unsaved = self.unsaved();
+        let mut lines = self.log(id)?.newest(most)?;
+        lines.extend(unsaved.held.get(id).into_iter().flatten().cloned());
+        let extra = lines.len().saturating_sub(most);
+        lines.drain(..extra);
+        Ok(lines)
+    }
+
+    /// How many lines a project's log has had since Zonk started, so a page knows to look again.
+    pub fn lines_added(&self, id: &str) -> u64 {
+        self.unsaved().added.get(id).copied().unwrap_or_default()
+    }
+
+    fn known(&self) -> MutexGuard<'_, Known> {
+        lock(&self.known)
+    }
+
+    fn listed(&self) -> MutexGuard<'_, BTreeMap<String, Summary>> {
+        lock(&self.listed)
+    }
+
+    fn unsaved(&self) -> MutexGuard<'_, Unsaved> {
+        lock(&self.unsaved)
+    }
+
+    fn projects(&self) -> PathBuf {
+        self.folder.join("projects")
+    }
+
+    fn trash(&self) -> PathBuf {
+        self.folder.join("trash")
+    }
+
+    fn folder_of(&self, id: &str) -> PathBuf {
+        self.projects().join(id)
+    }
+
+    fn checkpoints_of(&self, id: &str) -> Checkpoints {
+        Checkpoints::of(&self.folder_of(id))
+    }
+
+    fn read(&self, id: &str) -> Result<Project, ZonkError> {
+        with_id(read_project(&self.folder_of(id))?, id)
+    }
+
+    fn read_to_change(&self, known: &Known, id: &str) -> Result<Project, ZonkError> {
+        check_known(known, id)?;
+        let project = self.read(id)?;
+        if project.format > FORMAT {
+            return Err(StoreError::ProjectNewer {
+                format: project.format,
+            }
+            .into());
+        }
+        Ok(project)
+    }
+
+    /// Writes a project, making room if the card is full.
+    fn write(&self, known: &mut Known, project: &Project) -> Result<(), ZonkError> {
+        let file = self.folder_of(&project.id).join(PROJECT_FILE);
+        let text = serde_json::to_string(project).map_err(|error| failed(&file, error.into()))?;
+        loop {
+            match write_text(&file, &text) {
+                Err(StoreError::StorageFull { .. }) if self.make_room(known)? => {}
+                done => {
+                    done?;
+                    let id = project.id.clone();
+                    known.projects.insert(id.clone(), project.summary());
+                    self.listed().insert(id, project.summary());
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    /// Removes one old automatic checkpoint. Returns whether there was one.
+    fn make_room(&self, known: &Known) -> Result<bool, ZonkError> {
+        for (id, summary) in &known.projects {
+            if self.checkpoints_of(id).remove_oldest(summary.last_run)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn copy(
+        &self,
+        known: &mut Known,
+        project: &Project,
+        kind: Kind,
+        name: Option<String>,
+    ) -> Result<u64, ZonkError> {
+        let saved = Saved {
+            kind,
+            name,
+            project: project.name.clone(),
+            made: Stamp::now(),
+            workspace: project.workspace.clone(),
+        };
+        let number = self
+            .checkpoints_of(&project.id)
+            .add(saved, project.last_run)?;
+        known.copied.insert(project.id.clone(), Instant::now());
+        Ok(number)
+    }
+
+    /// Whether a project that can't be read is damaged: its file isn't a project, or is gone.
+    /// Any other failure may pass, and a rescue would cost the project its settings.
+    fn is_damaged(&self, id: &str, error: &ZonkError) -> bool {
+        let file = self.folder_of(id).join(PROJECT_FILE);
+        matches!(error, ZonkError::ProjectUnreadable { .. })
+            || matches!(file.try_exists(), Ok(false))
+    }
+
+    /// Brings a project with a damaged file back from its newest checkpoint. The checkpoint
+    /// doesn't say whether the project started with the Pi, so it doesn't, until it is switched
+    /// on again.
+    fn rescue(&self, id: &str, error: ZonkError) -> Result<Project, ZonkError> {
+        let Some((number, saved)) = self.checkpoints_of(id).newest()? else {
+            return Err(error);
+        };
+        let folder = self.folder_of(id);
+        let damaged = folder.join(PROJECT_FILE);
+        // Kept for someone to look at, so it is never written over. It may also not be there.
+        if let Err(error) = fs::rename(&damaged, folder.join("project.damaged.json"))
+            && error.kind() != ErrorKind::NotFound
+        {
+            return Err(failed(&damaged, error).into());
+        }
+        let project = Project {
+            format: FORMAT,
+            id: id.to_owned(),
+            name: saved.project,
+            revision: number,
+            start_with_pi: false,
+            start_place: 0,
+            last_run: None,
+            changed: saved.made,
+            workspace: saved.workspace,
+        };
+        self.write(&mut Known::default(), &project)?;
+        Ok(project)
+    }
+}
+
+fn read_project(folder: &Path) -> Result<Project, ZonkError> {
+    let text = read(&folder.join(PROJECT_FILE))?;
+    serde_json::from_str(&text).map_err(|error| ZonkError::ProjectUnreadable {
+        detail: format!("{}: {error}", folder.display()),
+    })
+}
+
+fn move_folder(from: &Path, to: &Path) -> Result<(), StoreError> {
+    fs::rename(from, to)
+        .and_then(|()| to.parent().map_or(Ok(()), sync_folder))
+        .and_then(|()| from.parent().map_or(Ok(()), sync_folder))
+        .map_err(|error| failed(from, error))
+}
+
+/// The project, if it is the one its folder is named for.
+fn with_id(project: Project, id: &str) -> Result<Project, ZonkError> {
+    if project.id == id {
+        Ok(project)
+    } else {
+        Err(ZonkError::ProjectUnreadable {
+            detail: format!("{id} has the ID of {}", project.id),
+        })
+    }
+}
+
+fn trash_number(name: &str) -> Option<u64> {
+    name.split_once('-')?.0.parse().ok()
+}
+
+fn check_known(known: &Known, id: &str) -> Result<(), StoreError> {
+    if known.projects.contains_key(id) {
+        Ok(())
+    } else {
+        Err(StoreError::ProjectMissing)
+    }
+}
+
+fn name_taken(known: &Known, name: &str, except: Option<&str>) -> bool {
+    let name = name.to_lowercase();
+    let mut others = known.projects.values();
+    others.any(|other| Some(other.id.as_str()) != except && other.name.to_lowercase() == name)
+}
+
+/// The name itself, or with the first number that makes it different from the others.
+fn free_name(known: &Known, name: &str) -> Result<String, StoreError> {
+    if !name_taken(known, name, None) {
+        return Ok(name.to_owned());
+    }
+    let numbered = (2..).map(|number: u32| {
+        let end = format!(" {number}");
+        let room = crate::project::LONGEST_NAME.saturating_sub(end.len());
+        let start: String = name.chars().take(room).collect();
+        format!("{}{end}", start.trim_end())
+    });
+    numbered
+        .take(MOST_PROJECTS.saturating_add(1))
+        .find(|name| !name_taken(known, name, None))
+        .ok_or_else(|| StoreError::NameTaken { name: name.into() })
+}
+
+fn new_id() -> Result<String, StoreError> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|error| StoreError::failed("a new project's ID", io::Error::other(error)))?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use zonk_util::log::logged;
+
+    use super::*;
+
+    const EMPTY: &str = "{}";
+
+    fn store() -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        (folder, store)
+    }
+
+    /// Swaps a project's file for a pipe, so that reading it waits until the test writes to it.
+    /// Returns the file's text, to write.
+    fn slow_file(store: &Store, id: &str) -> (PathBuf, String) {
+        let path = store.folder_of(id).join(PROJECT_FILE);
+        let text = fs::read_to_string(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        (path, text)
+    }
+
+    /// Opens a pipe to write to it. This waits until a read has started.
+    fn when_read_starts(pipe: &Path) -> fs::File {
+        fs::OpenOptions::new().write(true).open(pipe).unwrap()
+    }
+
+    /// What a change done on another thread gives back, or `None` if it took longer than
+    /// five seconds.
+    fn within<'scope, T: Send + 'scope>(
+        scope: &'scope std::thread::Scope<'scope, '_>,
+        change: impl FnOnce() -> T + Send + 'scope,
+    ) -> Option<T> {
+        let (done, result) = std::sync::mpsc::channel();
+        scope.spawn(move || done.send(change()).unwrap_or_default());
+        result.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
+    fn names(list: &[Summary]) -> Vec<&str> {
+        list.iter().map(|project| project.name.as_str()).collect()
+    }
+
+    fn line(text: &str) -> Entry {
+        Entry {
+            seconds: 0.5,
+            when: Stamp::default(),
+            kind: "wrote".into(),
+            text: text.into(),
+            detail: None,
+            block: None,
+        }
+    }
+
+    fn texts(lines: &[Entry]) -> Vec<&str> {
+        lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    #[test]
+    fn lines_waiting_to_be_saved_are_in_the_log_at_once() {
+        let (_folder, store) = store();
+        let made = store.create("Doorbell", EMPTY).unwrap();
+        let other = store.create("Alarm", EMPTY).unwrap();
+        assert_eq!(store.lines_added(&made.id), 0);
+        store.hold(&made.id, line("one"));
+        store.hold(&made.id, line("two"));
+        store.hold(&other.id, line("ring"));
+        assert_eq!(store.lines_added(&made.id), 2);
+        assert_eq!(
+            texts(&store.newest_lines(&made.id, 10).unwrap()),
+            ["one", "two"]
+        );
+        assert!(store.log(&made.id).unwrap().newest(10).unwrap().is_empty());
+        assert_eq!(store.save_held(), []);
+        assert_eq!(
+            texts(&store.log(&made.id).unwrap().newest(10).unwrap()),
+            ["one", "two"]
+        );
+        store.hold(&made.id, line("three"));
+        assert_eq!(
+            texts(&store.newest_lines(&made.id, 2).unwrap()),
+            ["two", "three"]
+        );
+        assert_eq!(store.lines_added(&made.id), 3);
+        assert_eq!(texts(&store.newest_lines(&other.id, 10).unwrap()), ["ring"]);
+        assert_eq!(store.lines_added(&other.id), 1);
+    }
+
+    #[test]
+    fn lines_for_a_project_that_is_gone_are_dropped() {
+        let (_folder, store) = store();
+        let made = store.create("Doorbell", EMPTY).unwrap();
+        store.hold(&made.id, line("one"));
+        store.hold("tune", line("tried out"));
+        store.delete(&made.id).unwrap();
+        assert_eq!(store.save_held(), []);
+        assert_eq!(
+            store.newest_lines(&made.id, 10),
+            Err(StoreError::ProjectMissing.into())
+        );
+        let broken = store.create("Broken", EMPTY).unwrap();
+        fs::create_dir_all(store.folder_of(&broken.id).join("log.jsonl")).unwrap();
+        store.hold(&broken.id, line("lost"));
+        let failed = store.save_held();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].0, broken.id);
+        assert!(store.newest_lines(&broken.id, 10).is_err());
+    }
+
+    #[test]
+    fn a_project_is_the_same_after_a_restart() {
+        let (folder, store) = store();
+        let made = store.create("Motion alarm", r#"{"blocks": [1]}"#).unwrap();
+        assert_eq!(store.save(&made.id, 1, r#"{"blocks": [2]}"#), Ok(2));
+        store.set_start_with_pi(&made.id, true).unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(again.list(), store.list());
+        let project = again.get(&made.id).unwrap();
+        assert_eq!(project.workspace.get(), r#"{"blocks": [2]}"#);
+        assert_eq!((project.revision, project.start_with_pi), (2, true));
+        assert!(again.problems().is_empty());
+    }
+
+    #[test]
+    fn names_are_unique_ignoring_capitals() {
+        let (_folder, store) = store();
+        let first = store.create("Alarm", EMPTY).unwrap();
+        let second = store.create("ALARM", EMPTY).unwrap();
+        assert_eq!(second.name, "ALARM 2");
+        let long = "x".repeat(40);
+        store.create(&long, EMPTY).unwrap();
+        let cut = store.create(&long, EMPTY).unwrap();
+        assert_eq!(cut.name, format!("{} 2", "x".repeat(38)));
+        let taken = store.rename(&second.id, " alarm");
+        assert_eq!(
+            taken,
+            Err(StoreError::NameTaken {
+                name: "alarm".into()
+            }
+            .into())
+        );
+        store.rename(&first.id, "alarm").unwrap();
+        assert!(names(&store.list()).contains(&"alarm"));
+        assert!(store.rename(&first.id, "  ").is_err());
+    }
+
+    #[test]
+    fn an_edit_from_an_old_copy_is_kept_as_a_checkpoint() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        assert_eq!(store.save(&id, 1, r#"{"page":1}"#), Ok(2));
+        let late = store.save(&id, 1, r#"{"page":2}"#);
+        assert_eq!(late, Err(StoreError::ProjectChanged.into()));
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"page":1}"#);
+        let checkpoints = store.checkpoints(&id).unwrap();
+        assert_eq!(checkpoints[0].kind, Kind::OtherPage);
+        let back = store.go_back(&id, checkpoints[0].number).unwrap();
+        assert_eq!((back.workspace.get(), back.revision), (r#"{"page":2}"#, 3));
+    }
+
+    #[test]
+    fn sending_the_same_blocks_again_changes_nothing() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        assert_eq!(store.save(&id, 1, r#"{"a":1}"#), Ok(2));
+        // The answer was lost, so the page sends it again.
+        assert_eq!(store.save(&id, 1, r#"{"a":1}"#), Ok(2));
+        assert!(store.checkpoints(&id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn blocks_from_a_page_that_lost_its_turn_are_kept_aside_once() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.keep_aside(&id, r#"{"v":1}"#).unwrap();
+        assert!(store.checkpoints(&id).unwrap().is_empty());
+        store.keep_aside(&id, r#"{"v":2}"#).unwrap();
+        assert_eq!(store.checkpoints(&id).unwrap()[0].kind, Kind::OtherPage);
+        assert_eq!(store.get(&id).unwrap().revision, 1);
+    }
+
+    #[test]
+    fn going_back_can_be_undone() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        let first = store
+            .checkpoint(&id, Kind::Asked, Some(" works great "))
+            .unwrap();
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        assert_eq!(
+            store.go_back(&id, first).unwrap().workspace.get(),
+            r#"{"v":1}"#
+        );
+        let all = store.checkpoints(&id).unwrap();
+        assert_eq!(all[1].name.as_deref(), Some("works great"));
+        assert_eq!(all[0].kind, Kind::Before);
+        let undone = store.go_back(&id, all[0].number).unwrap();
+        assert_eq!(undone.workspace.get(), r#"{"v":2}"#);
+        assert_eq!(
+            store.go_back(&id, 99).err(),
+            Some(StoreError::CheckpointMissing.into())
+        );
+    }
+
+    #[test]
+    fn a_checkpoint_is_made_while_working_for_a_long_time() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.save(&id, 1, r#"{"v":1}"#).unwrap();
+        assert!(store.checkpoints(&id).unwrap().is_empty());
+        let long_ago = Instant::now().checked_sub(CHECKPOINT_EVERY).unwrap();
+        store.known().copied.insert(id.clone(), long_ago);
+        store.save(&id, 2, r#"{"v":2}"#).unwrap();
+        store.save(&id, 3, r#"{"v":3}"#).unwrap();
+        let all = store.checkpoints(&id).unwrap();
+        assert_eq!((all.len(), all[0].kind), (1, Kind::Time));
+    }
+
+    #[test]
+    fn running_remembers_the_version_that_ran() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        let ran = store.mark_run(&project).unwrap();
+        assert_eq!(store.mark_run(&project), Ok(ran));
+        assert_eq!(store.checkpoints(&id).unwrap().len(), 1);
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":2}"#);
+        assert_eq!(store.get(&id).unwrap().last_run, Some(ran));
+        assert_eq!(store.summary(&id).unwrap().last_run, Some(ran));
+        assert_eq!(
+            store.go_back(&id, ran).unwrap().workspace.get(),
+            r#"{"v":1}"#
+        );
+        assert!(store.summary("x").is_none());
+    }
+
+    #[test]
+    fn projects_start_in_the_order_they_were_switched_on() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
+        assert!(store.starting_with_pi().is_empty());
+        for id in [&ids[2], &ids[0], &ids[1]] {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        // Switching on what is on already changes nothing.
+        store.set_start_with_pi(&ids[2], true).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["C", "A", "B"]);
+        store.set_start_with_pi(&ids[2], false).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B"]);
+        store.set_start_with_pi(&ids[2], true).unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
+        let missing = store.set_start_with_pi("x", true);
+        assert_eq!(missing, Err(StoreError::ProjectMissing.into()));
+    }
+
+    #[test]
+    fn the_start_order_can_be_changed() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C", "D"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids[..3] {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        let order = |names: [usize; 3]| names.map(|at| ids[at].clone());
+        store.set_start_order(&order([2, 0, 1])).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["C", "A", "B"]);
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&again.starting_with_pi()), ["C", "A", "B"]);
+        // Switched on again, a project goes to the end.
+        store.set_start_with_pi(&ids[2], false).unwrap();
+        store.set_start_with_pi(&ids[2], true).unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
+        // The blocks' revision stays, so a page that is open can still save.
+        assert_eq!(store.get(&ids[0]).unwrap().revision, 1);
+    }
+
+    #[test]
+    fn a_start_order_must_name_each_starting_project_once() {
+        let (_folder, store) = store();
+        let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids[..2] {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        let wrong = [
+            vec![ids[0].clone()],
+            vec![ids[0].clone(), ids[0].clone()],
+            vec![ids[0].clone(), ids[2].clone()],
+            vec![ids[1].clone(), ids[0].clone(), ids[2].clone()],
+            vec![ids[1].clone(), ids[0].clone(), "x".into()],
+        ];
+        for order in wrong {
+            assert_eq!(
+                store.set_start_order(&order),
+                Err(StoreError::StartsChanged.into())
+            );
+        }
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B"]);
+        assert_eq!(
+            store.set_start_order(&[]),
+            Err(StoreError::StartsChanged.into())
+        );
+    }
+
+    #[test]
+    fn the_version_to_start_is_the_one_that_last_ran() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = &project.id;
+        assert_eq!(store.last_run(id).err(), Some(StoreError::NeverRun.into()));
+        let ran = store.mark_run(&project).unwrap();
+        store.save(id, 1, r#"{"v":2}"#).unwrap();
+        assert_eq!(store.last_run(id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert_eq!(
+            store.last_run("x").err(),
+            Some(StoreError::ProjectMissing.into())
+        );
+        let copy = store
+            .folder_of(id)
+            .join(format!("checkpoints/{ran:08}.json"));
+        fs::write(copy, "{").unwrap();
+        assert_eq!(
+            store.last_run(id).err(),
+            Some(StoreError::CheckpointMissing.into())
+        );
+    }
+
+    #[test]
+    fn a_deleted_project_can_come_back() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.set_start_with_pi(&id, true).unwrap();
+        store.delete(&id).unwrap();
+        assert_eq!(
+            store.get(&id).err(),
+            Some(StoreError::ProjectMissing.into())
+        );
+        assert_eq!(store.delete(&id), Err(StoreError::ProjectMissing.into()));
+        assert!(store.log(&id).is_err());
+        store.create("Alarm", EMPTY).unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&store.deleted().unwrap()), ["Alarm"]);
+        let back = store.undelete(&id).unwrap();
+        assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert_eq!(store.undelete(&id), Err(StoreError::ProjectMissing.into()));
+    }
+
+    #[test]
+    fn the_trash_keeps_the_last_twenty() {
+        let (_folder, store) = store();
+        let ids: Vec<String> = (0..22)
+            .map(|_| store.create("Alarm", EMPTY).unwrap().id)
+            .collect();
+        for id in &ids {
+            store.delete(id).unwrap();
+        }
+        let left = store.deleted().unwrap();
+        assert_eq!(left.len(), 20);
+        assert_eq!(left[0].id, ids[21]);
+        assert_eq!(left[19].id, ids[2]);
+    }
+
+    /// Runs `look` on another thread while this one holds the lock that changes take, as a
+    /// change waiting on a slow card does. Gives back what it saw, and whether it had to wait.
+    fn while_changing<T: Send>(store: &Store, look: impl FnOnce(&Store) -> T + Send) -> (T, bool) {
+        std::thread::scope(|scope| {
+            let changing = store.known();
+            let looking = scope.spawn(|| look(store));
+            let until = Instant::now() + Duration::from_secs(2);
+            while !looking.is_finished() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let waited = !looking.is_finished();
+            drop(changing);
+            (looking.join().unwrap(), waited)
+        })
+    }
+
+    #[test]
+    fn projects_can_be_looked_at_while_a_change_is_written() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        let (summary, waited) = while_changing(&store, |store| store.summary(&id));
+        assert!(!waited, "looking waited for the change");
+        assert_eq!(summary.unwrap().name, "Alarm");
+        let (all, waited) = while_changing(&store, Store::list);
+        assert!(!waited, "listing waited for the change");
+        assert_eq!(names(&all), ["Alarm"]);
+    }
+
+    #[test]
+    fn what_can_be_looked_at_follows_every_change() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.rename(&id, "Doorbell").unwrap();
+        assert_eq!(store.summary(&id).unwrap().name, "Doorbell");
+        let other = store.create("Lamp", EMPTY).unwrap().id;
+        store.delete(&other).unwrap();
+        assert_eq!(store.summary(&other), None);
+        assert_eq!(names(&store.list()), ["Doorbell"]);
+        store.undelete(&other).unwrap();
+        let sorted = |list: Vec<Summary>| {
+            let mut all: Vec<String> = list.into_iter().map(|summary| summary.name).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(sorted(store.list()), ["Doorbell", "Lamp"]);
+        let reopened = Store::open(folder.path()).unwrap();
+        assert_eq!(sorted(reopened.list()), ["Doorbell", "Lamp"]);
+    }
+
+    /// Deletes a new project, changes its file in the trash, and tries to bring it back.
+    fn undelete_changed(
+        change: impl Fn(&str, &str) -> String,
+    ) -> (tempfile::TempDir, Store, Result<Summary, ZonkError>) {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        store.delete(&id).unwrap();
+        let file = store
+            .trash()
+            .join(format!("00000001-{id}"))
+            .join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, change(&text, &id)).unwrap();
+        let undeleted = store.undelete(&id);
+        (folder, store, undeleted)
+    }
+
+    #[test]
+    fn a_trashed_project_with_another_id_stays_in_the_trash() {
+        let (_folder, store, undeleted) =
+            undelete_changed(|text, id| text.replace(id, "someone-else"));
+        assert!(matches!(
+            undeleted,
+            Err(ZonkError::ProjectUnreadable { .. })
+        ));
+        assert_eq!(store.deleted().unwrap().len(), 1);
+        assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn a_damaged_project_in_the_trash_is_left_out_and_noted() {
+        let (_folder, store, undeleted) = undelete_changed(|_, _| "{".into());
+        assert!(matches!(
+            undeleted,
+            Err(ZonkError::ProjectUnreadable { .. })
+        ));
+        let (deleted, notes) = logged(|| store.deleted().unwrap());
+        assert!(deleted.is_empty());
+        assert!(notes.contains("a deleted project was left out"), "{notes}");
+        assert!(notes.contains("project_unreadable"), "{notes}");
+    }
+
+    #[test]
+    fn a_trashed_project_from_a_newer_zonk_stays_in_the_trash_as_it_is() {
+        let newer = |text: &str, _: &str| text.replace("\"format\":1", "\"format\":2,\"new\":true");
+        let (_folder, store, undeleted) = undelete_changed(newer);
+        assert_eq!(
+            undeleted,
+            Err(StoreError::TrashedProjectNewer { format: 2 }.into())
+        );
+        assert!(store.list().is_empty());
+        let trash = store.trash().join(
+            fs::read_dir(store.trash())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .file_name(),
+        );
+        let kept = fs::read_to_string(trash.join(PROJECT_FILE)).unwrap();
+        assert!(kept.contains("\"new\":true"));
+    }
+
+    #[test]
+    fn there_is_a_most_projects() {
+        let (_folder, store) = store();
+        let summary = store.create("Alarm", EMPTY).unwrap().summary();
+        for number in 1..MOST_PROJECTS {
+            let mut known = store.known();
+            known.projects.insert(number.to_string(), summary.clone());
+        }
+        let full = ZonkError::from(StoreError::TooManyProjects { most: 200 });
+        assert_eq!(store.create("One more", EMPTY).err(), Some(full.clone()));
+        assert_eq!(store.undelete("x"), Err(full));
+    }
+
+    #[test]
+    fn a_damaged_project_comes_back_from_its_newest_checkpoint() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        let lost = store.create("Lost", EMPTY).unwrap().id;
+        for id in [&id, &lost] {
+            fs::write(store.folder_of(id).join(PROJECT_FILE), "{\"form").unwrap();
+        }
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&store.list()), ["Alarm"]);
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        let problems = store.problems();
+        assert!(matches!(
+            problems[..],
+            [ZonkError::ProjectUnreadable { .. }]
+        ));
+    }
+
+    #[test]
+    fn a_project_whose_file_is_gone_comes_back_from_its_newest_checkpoint() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        fs::remove_file(store.folder_of(&id).join(PROJECT_FILE)).unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert!(store.problems().is_empty());
+    }
+
+    #[test]
+    fn a_project_that_cant_be_read_for_now_is_left_as_it_is() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        store.set_start_with_pi(&id, true).unwrap();
+        let file = store.folder_of(&id).join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        // A folder in its place can't be read, like a card that fails for a moment.
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        let opened = Store::open(folder.path()).unwrap();
+        assert!(opened.list().is_empty());
+        assert!(matches!(
+            opened.problems()[..],
+            [ref error] if matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. }))
+        ));
+        assert!(!store.folder_of(&id).join("project.damaged.json").exists());
+        // When the card reads again, the project is as it was, and still starts with the Pi.
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, text).unwrap();
+        let opened = Store::open(folder.path()).unwrap();
+        assert!(opened.get(&id).unwrap().start_with_pi);
+    }
+
+    #[test]
+    fn a_damaged_file_that_cant_be_put_aside_is_not_written_over() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        let file = store.folder_of(&id).join(PROJECT_FILE);
+        fs::write(&file, "{\"form").unwrap();
+        // A folder that isn't empty can't be replaced by the damaged file.
+        let aside = store.folder_of(&id).join("project.damaged.json");
+        fs::create_dir(&aside).unwrap();
+        fs::write(aside.join("x"), "").unwrap();
+        let opened = Store::open(folder.path()).unwrap();
+        assert!(opened.list().is_empty());
+        assert!(matches!(
+            opened.problems()[..],
+            [ref error] if matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. }))
+        ));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{\"form");
+    }
+
+    #[test]
+    fn a_folder_with_another_projects_file_is_not_used() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        let copy = store.folder_of("copy");
+        fs::create_dir(&copy).unwrap();
+        fs::copy(
+            store.folder_of(&id).join(PROJECT_FILE),
+            copy.join(PROJECT_FILE),
+        )
+        .unwrap();
+        assert_eq!(Store::open(folder.path()).unwrap().list().len(), 1);
+    }
+
+    #[test]
+    fn a_project_from_a_newer_zonk_can_only_be_looked_at() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        let file = store.folder_of(&id).join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replace("\"format\":1", "\"format\":2,\"new\":true"),
+        )
+        .unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert!(store.list()[0].read_only);
+        assert!(store.get(&id).is_ok());
+        let newer = Err(StoreError::ProjectNewer { format: 2 }.into());
+        assert_eq!(store.save(&id, 1, r#"{"v":2}"#), newer);
+        assert_eq!(
+            store.rename(&id, "Other"),
+            Err(StoreError::ProjectNewer { format: 2 }.into())
+        );
+    }
+
+    #[test]
+    fn room_is_made_by_removing_old_checkpoints() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        store.mark_run(&project).unwrap();
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        store.checkpoint(&id, Kind::Time, None).unwrap();
+        let known = store.known();
+        assert_eq!(store.make_room(&known), Ok(true));
+        assert_eq!(store.make_room(&known), Ok(false));
+        drop(known);
+        assert_eq!(store.checkpoints(&id).unwrap()[0].kind, Kind::Run);
+    }
+
+    #[test]
+    fn each_project_has_its_own_log() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        assert!(store.log(&id).unwrap().newest(10).unwrap().is_empty());
+        assert!(store.log("../x").is_err());
+    }
+
+    #[test]
+    fn a_change_goes_ahead_while_a_project_is_read_slowly() {
+        let (_folder, store) = store();
+        let slow = store.create("Slow", EMPTY).unwrap();
+        let other = store.create("Other", EMPTY).unwrap();
+        let (pipe, text) = slow_file(&store, &slow.id);
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(|| store.get(&slow.id));
+            let mut file = when_read_starts(&pipe);
+            let renamed = within(scope, || store.rename(&other.id, "Renamed"));
+            file.write_all(text.as_bytes()).unwrap();
+            drop(file);
+            assert_eq!(renamed, Some(Ok(())), "the change waited for the read");
+            assert_eq!(reading.join().unwrap().unwrap().name, "Slow");
+        });
+        assert_eq!(store.summary(&other.id).unwrap().name, "Renamed");
+    }
+
+    #[test]
+    fn a_project_deleted_while_it_is_read_is_missing() {
+        let (_folder, store) = store();
+        let project = store.create("Gone", EMPTY).unwrap();
+        let (pipe, _) = slow_file(&store, &project.id);
+        std::thread::scope(|scope| {
+            let reading = scope.spawn(|| store.get(&project.id));
+            let mut file = when_read_starts(&pipe);
+            let deleted = within(scope, || store.delete(&project.id));
+            file.write_all(b"half a project").unwrap();
+            drop(file);
+            assert_eq!(deleted, Some(Ok(())), "the delete waited for the read");
+            assert_eq!(
+                reading.join().unwrap().err(),
+                Some(StoreError::ProjectMissing.into())
+            );
+        });
+    }
+
+    #[test]
+    fn a_project_that_cant_be_read_says_why() {
+        let (_folder, store) = store();
+        let project = store.create("Broken", EMPTY).unwrap();
+        let path = store.folder_of(&project.id).join(PROJECT_FILE);
+        fs::write(&path, "half a project").unwrap();
+        let read = store.get(&project.id);
+        assert!(
+            matches!(read, Err(ZonkError::ProjectUnreadable { .. })),
+            "{read:?}"
+        );
+    }
+}

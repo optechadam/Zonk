@@ -1,0 +1,25 @@
+[package]
+name = "zonk-store"
+description = "Keeps projects, checkpoints and logs on disk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zonk-errors.workspace = true
+zonk-util.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+zonk-errors = { workspace = true, features = ["test-fixtures"] }
+zonk-util = { workspace = true, features = ["test-fixtures"] }

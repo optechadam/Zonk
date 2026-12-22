@@ -10,5 +10,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The checks each area's tests share, in `testing`.
+test-fixtures = []
+
 [dependencies]
 thiserror.workspace = true

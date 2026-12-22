@@ -1,0 +1,143 @@
+//! What is saved for one project.
+
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use zonk_errors::ZonkError;
+
+use crate::{StoreError, stamp::Stamp};
+
+/// The newest format this Zonk can write.
+pub(crate) const FORMAT: u32 = 1;
+const MOST_BYTES: usize = 1_000_000;
+pub(crate) const LONGEST_NAME: usize = 40;
+
+/// A project and its blocks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Project {
+    /// The format of the file.
+    pub format: u32,
+    /// The ID, which never changes.
+    pub id: String,
+    /// The name the kid chose.
+    pub name: String,
+    /// Goes up each time the blocks are saved.
+    pub revision: u64,
+    /// Whether it runs when the Pi turns on.
+    #[serde(default)]
+    pub start_with_pi: bool,
+    /// Its place in the order that projects start in. The first one switched on comes first.
+    #[serde(default)]
+    pub start_place: u64,
+    /// The checkpoint made when it was last run with ZONK!.
+    #[serde(default)]
+    pub last_run: Option<u64>,
+    /// When its blocks last changed.
+    #[serde(default)]
+    pub changed: Stamp,
+    /// Exactly what Blockly saved. It is never taken apart here, so nothing in it can be lost.
+    pub workspace: Box<RawValue>,
+}
+
+/// A project without its blocks, for lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Summary {
+    /// The ID.
+    pub id: String,
+    /// The name.
+    pub name: String,
+    /// Goes up each time the blocks are saved.
+    pub revision: u64,
+    /// Whether it runs when the Pi turns on.
+    pub start_with_pi: bool,
+    /// Its place in the order that projects start in.
+    #[serde(skip)]
+    pub start_place: u64,
+    /// The checkpoint made when it was last run with ZONK!.
+    pub last_run: Option<u64>,
+    /// When its blocks last changed.
+    pub changed: Stamp,
+    /// Whether it can only be looked at, because a newer Zonk made it.
+    pub read_only: bool,
+}
+
+impl Project {
+    /// The project without its blocks.
+    #[must_use]
+    pub fn summary(&self) -> Summary {
+        Summary {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            revision: self.revision,
+            start_with_pi: self.start_with_pi,
+            start_place: self.start_place,
+            last_run: self.last_run,
+            changed: self.changed,
+            read_only: self.format > FORMAT,
+        }
+    }
+}
+
+/// Checks that some text is one JSON object of a reasonable size, and keeps it as it is.
+pub(crate) fn read_workspace(text: &str) -> Result<Box<RawValue>, ZonkError> {
+    if text.len() > MOST_BYTES {
+        let detail = format!("{} bytes", text.len());
+        return Err(ZonkError::ProjectTooBig { detail });
+    }
+    let unreadable = |detail: String| ZonkError::ProjectUnreadable { detail };
+    let workspace: Box<RawValue> =
+        serde_json::from_str(text).map_err(|error| unreadable(error.to_string()))?;
+    if workspace.get().starts_with('{') {
+        Ok(workspace)
+    } else {
+        Err(unreadable("the workspace isn't an object".into()))
+    }
+}
+
+/// Tidies a name. `BadName` if nothing is left or it is too long.
+pub(crate) fn read_name(name: &str) -> Result<String, StoreError> {
+    let words: Vec<&str> = name
+        .split(|letter: char| letter.is_whitespace() || letter.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let name = words.join(" ");
+    if name.is_empty() || name.chars().count() > LONGEST_NAME {
+        Err(StoreError::BadName { most: LONGEST_NAME })
+    } else {
+        Ok(name)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_tidied_and_checked() {
+        assert_eq!(read_name("  Motion \n alarm ").unwrap(), "Motion alarm");
+        assert_eq!(read_name(&"é".repeat(40)).unwrap().chars().count(), 40);
+        for bad in ["", " \t ", &"x".repeat(41)] {
+            assert_eq!(read_name(bad), Err(StoreError::BadName { most: 40 }));
+        }
+    }
+
+    #[test]
+    fn a_workspace_must_be_one_object() {
+        assert_eq!(
+            read_workspace(r#" {"a": 1} "#).unwrap().get(),
+            r#"{"a": 1}"#
+        );
+        for bad in ["", "[]", "7", "{", "{} {}"] {
+            let result = read_workspace(bad);
+            assert!(matches!(result, Err(ZonkError::ProjectUnreadable { .. })));
+        }
+        let big = format!("{{\"a\":\"{}\"}}", "x".repeat(MOST_BYTES));
+        let result = read_workspace(&big);
+        assert!(matches!(result, Err(ZonkError::ProjectTooBig { .. })));
+    }
+
+    #[test]
+    fn deep_nesting_is_kept_without_taking_it_apart() {
+        let deep = format!("{}1{}", "{\"a\":".repeat(100_000), "}".repeat(100_000));
+        assert_eq!(read_workspace(&deep).unwrap().get(), deep);
+    }
+}

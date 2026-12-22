@@ -1,0 +1,491 @@
+//! What pages can ask for.
+
+use std::{collections::BTreeSet, io, net::SocketAddr, sync::Arc, time::Duration};
+
+use axum::{
+    Router,
+    extract::{ConnectInfo, Path, Query, State},
+    http::{HeaderMap, header},
+    response::IntoResponse,
+    routing::{delete, get, post},
+};
+use serde::Deserialize;
+use serde_json::{json, value::RawValue};
+use zonk_errors::ZonkError;
+use zonk_runner::{RunId, StartedBy, StoppedBy};
+use zonk_store::{Entry, Kind, StoreError};
+
+use crate::{
+    WebError,
+    answer::{Answer, Body, Failure, answer},
+    app::{App, Start, Watching},
+    class_code::Access,
+    guard::is_allowed,
+    live,
+};
+
+const MOST_LOG_LINES: usize = 1_000;
+
+type Shared = State<Arc<App>>;
+
+pub(crate) fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/api/hello", get(hello))
+        .route("/api/login", post(log_in))
+        .route("/api/blocks", get(blocks))
+        .route("/api/lessons", get(lessons))
+        .route("/api/status", get(status))
+        .route("/api/live", get(live::connect))
+        .route("/api/projects", get(list).post(create))
+        .route("/api/projects/{id}", delete(remove).put(save))
+        .route("/api/projects/{id}/open", post(open))
+        .route("/api/projects/{id}/close", post(close))
+        .route("/api/projects/{id}/name", post(rename))
+        .route("/api/projects/{id}/start-with-pi", post(start_with_pi))
+        .route("/api/starts", get(starts).post(order_starts))
+        .route("/api/projects/{id}/run", post(run))
+        .route("/api/projects/{id}/log", get(read_log))
+        .route(
+            "/api/projects/{id}/checkpoints",
+            get(checkpoints).post(checkpoint),
+        )
+        .route(
+            "/api/projects/{id}/checkpoints/{number}/go-back",
+            post(go_back),
+        )
+        .route("/api/trash", get(trash))
+        .route("/api/trash/{id}/restore", post(restore))
+        .route("/api/runs/{run}/stop", post(stop))
+        .route("/api/runs/{run}/pause", post(pause))
+        .route("/api/runs/{run}/step", post(step))
+        .route("/api/runs/{run}/step-over", post(step_over))
+        .route("/api/runs/{run}/step-out", post(step_out))
+        .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
+        .route("/api/runs/{run}/slow", post(set_slow))
+        .route("/api/runs/{run}/answer", post(give_answer))
+        .route("/api/runs/{run}/keep-going", post(keep_going))
+        .route("/api/stop-everything", post(stop_everything))
+        .route("/api/tune/play", post(play_tune))
+        .route("/api/tune/stop", post(stop_tune))
+}
+
+/// Does work that may wait for the SD card, away from the threads that serve pages.
+async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
+    app: Arc<App>,
+    work: impl FnOnce(&App) -> Result<T, F> + Send + 'static,
+) -> Result<T, Failure> {
+    let done = tokio::task::spawn_blocking(move || work(&app)).await;
+    done.map_err(|error| {
+        tracing::error!(%error, "a request broke");
+        ZonkError::from(StoreError::failed("a request", io::Error::other(error)))
+    })?
+    .map_err(Into::into)
+}
+
+async fn hello(State(app): Shared, headers: HeaderMap) -> Answer {
+    answer(&json!({
+        "name": app.name,
+        "locked": *app.class_code.access() == Access::Locked,
+        "logged_in": is_allowed(&app, &headers),
+    }))
+}
+
+#[derive(Deserialize)]
+struct Login {
+    code: String,
+}
+
+async fn log_in(
+    State(app): Shared,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    Body(login): Body<Login>,
+) -> Answer {
+    let cookie = app.class_code.log_in(from.ip(), &login.code)?;
+    Ok(([(header::SET_COOKIE, cookie)], axum::Json(json!({}))).into_response())
+}
+
+async fn blocks(State(app): Shared) -> Answer {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, app.blocks.clone()).into_response())
+}
+
+async fn lessons(State(app): Shared) -> Answer {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, app.lessons.clone()).into_response())
+}
+
+async fn status(State(app): Shared) -> Answer {
+    let problems = app.problems().into_iter();
+    let problems: Vec<_> = problems
+        .map(|(message, detail)| json!({ "message": message, "detail": detail }))
+        .collect();
+    answer(&json!({
+        "name": app.name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "source": env!("CARGO_PKG_REPOSITORY"),
+        "license": env!("CARGO_PKG_LICENSE"),
+        "on_network": app.on_network,
+        "class_code": matches!(app.class_code.access(), Access::Code(_)),
+        "problems": problems,
+    }))
+}
+
+async fn list(State(app): Shared) -> Answer {
+    answer(&app.store.list())
+}
+
+#[derive(Deserialize)]
+struct NewProject {
+    name: String,
+    workspace: Option<Box<RawValue>>,
+}
+
+async fn create(State(app): Shared, Body(new): Body<NewProject>) -> Answer {
+    let made = work(app, move |app| {
+        let workspace = new.workspace.as_ref().map_or("{}", |found| found.get());
+        app.store.create(&new.name, workspace)
+    });
+    answer(&made.await?.summary())
+}
+
+/// The page that is asking.
+#[derive(Deserialize)]
+struct Page {
+    page: String,
+    #[serde(default)]
+    take_over: bool,
+}
+
+async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let opened = work(app, move |app| app.open(&id, &page.page, page.take_over));
+    let (project, editor) = opened.await?;
+    let summary = project.summary();
+    answer(&Opened {
+        project: &summary,
+        editor,
+        workspace: &project.workspace,
+    })
+}
+
+/// Blocks can be nested too deeply to copy into another JSON value, so they go out as they are.
+#[derive(serde::Serialize)]
+struct Opened<'a> {
+    project: &'a zonk_store::Summary,
+    editor: crate::app::Editor,
+    workspace: &'a RawValue,
+}
+
+async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    app.close(&id, &page.page);
+    answer(&json!({}))
+}
+
+#[derive(Deserialize)]
+struct Save {
+    page: String,
+    revision: u64,
+    workspace: Box<RawValue>,
+}
+
+async fn save(State(app): Shared, Path(id): Path<String>, Body(save): Body<Save>) -> Answer {
+    let saved = work(app, move |app| {
+        app.save(&id, &save.page, save.revision, &save.workspace)
+    });
+    answer(&json!({ "revision": saved.await? }))
+}
+
+async fn remove(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    work(app, move |app| app.delete(&id, &page.page)).await?;
+    answer(&json!({}))
+}
+
+#[derive(Deserialize)]
+struct Name {
+    page: String,
+    name: String,
+}
+
+async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name>) -> Answer {
+    work(app, move |app| {
+        app.check_editor(&id, &new.page)?;
+        app.store.rename(&id, &new.name)
+    })
+    .await?;
+    answer(&json!({}))
+}
+
+#[derive(Deserialize)]
+struct Switch {
+    on: bool,
+}
+
+async fn start_with_pi(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Body(switch): Body<Switch>,
+) -> Answer {
+    let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
+    let (warning, clash) = warning_words(warning);
+    answer(&json!({ "warning": warning, "clash": clash }))
+}
+
+/// What may keep projects from starting with the Pi, and whether it's about sharing a socket.
+fn warning_words(warning: Option<ZonkError>) -> (Option<String>, bool) {
+    let clash = matches!(
+        warning.as_ref().and_then(ZonkError::downcast_ref),
+        Some(WebError::StartClash { .. } | WebError::StartBlocked { .. })
+    );
+    (warning.map(|warning| warning.message()), clash)
+}
+
+fn starts_json(starts: &[Start]) -> serde_json::Value {
+    let starts = starts.iter().map(|start| {
+        let problem = start.problem.as_ref().map(ZonkError::message);
+        json!({ "id": start.id, "name": start.name, "problem": problem })
+    });
+    serde_json::Value::Array(starts.collect())
+}
+
+async fn starts(State(app): Shared) -> Answer {
+    let starts = work(app, |app| Ok::<_, ZonkError>(app.starts())).await?;
+    answer(&starts_json(&starts))
+}
+
+#[derive(Deserialize)]
+struct Order {
+    ids: Vec<String>,
+}
+
+async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
+    let starts = work(app, move |app| app.set_start_order(&order.ids)).await?;
+    answer(&starts_json(&starts))
+}
+
+/// How to start a project: with ZONK!, or paused before its first block, where to pause, and in
+/// slow motion with this many seconds before each block.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct HowToRun {
+    step: bool,
+    breakpoints: BTreeSet<String>,
+    slow: Option<f64>,
+}
+
+async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
+    let by = if start.step {
+        StartedBy::Step
+    } else {
+        StartedBy::Zonk
+    };
+    let watching = Watching {
+        breakpoints: start.breakpoints,
+        slow: gap(start.slow)?,
+    };
+    let (run, warning) = work(app, move |app| app.run(&id, by, &watching)).await?;
+    let (warning, clash) = warning_words(warning);
+    answer(&json!({ "run": run, "warning": warning, "clash": clash }))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Breakpoints {
+    blocks: BTreeSet<String>,
+}
+
+async fn set_breakpoints(
+    State(app): Shared,
+    Path(run): Path<RunId>,
+    Body(breakpoints): Body<Breakpoints>,
+) -> Answer {
+    app.runner.set_breakpoints(run, breakpoints.blocks);
+    answer(&json!({}))
+}
+
+/// Slow motion: the seconds before each block, or nothing for full speed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Slow {
+    seconds: Option<f64>,
+}
+
+async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
+    app.runner.set_slow(run, gap(slow.seconds)?);
+    answer(&json!({}))
+}
+
+/// An answer typed in the console, for the oldest question a run's "ask" printed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Typed {
+    text: String,
+}
+
+async fn give_answer(
+    State(app): Shared,
+    Path(run): Path<RunId>,
+    Body(typed): Body<Typed>,
+) -> Answer {
+    app.runner.answer(run, typed.text);
+    answer(&json!({}))
+}
+
+/// The wait before each block in slow motion. A number of seconds that isn't one is refused.
+fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
+    seconds
+        .map(|seconds| {
+            Duration::try_from_secs_f64(seconds).map_err(|error| {
+                ZonkError::from(WebError::BadRequest {
+                    detail: format!("slow motion of {seconds} seconds: {error}"),
+                })
+            })
+        })
+        .transpose()
+}
+
+async fn pause(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.pause(run);
+    answer(&json!({}))
+}
+
+async fn step(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.step(run);
+    answer(&json!({}))
+}
+
+async fn step_over(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.step_over(run);
+    answer(&json!({}))
+}
+
+async fn step_out(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.step_out(run);
+    answer(&json!({}))
+}
+
+async fn keep_going(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.keep_going(run);
+    answer(&json!({}))
+}
+
+async fn stop(State(app): Shared, Path(run): Path<RunId>) -> Answer {
+    app.runner.stop(run, StoppedBy::Stop);
+    answer(&json!({}))
+}
+
+async fn stop_everything(State(app): Shared) -> Answer {
+    app.runner.stop_everything(StoppedBy::StopEverything);
+    answer(&json!({}))
+}
+
+async fn checkpoints(State(app): Shared, Path(id): Path<String>) -> Answer {
+    answer(&work(app, move |app| app.store.checkpoints(&id)).await?)
+}
+
+#[derive(Deserialize)]
+struct NewCheckpoint {
+    name: Option<String>,
+}
+
+async fn checkpoint(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Body(new): Body<NewCheckpoint>,
+) -> Answer {
+    let made = work(app, move |app| {
+        let name = new.name.filter(|name| !name.trim().is_empty());
+        // One that was asked for is kept like a named one, so it needs a name.
+        let name = name.unwrap_or_else(|| "Saved by you".into());
+        app.store.checkpoint(&id, Kind::Asked, Some(&name))
+    });
+    answer(&json!({ "number": made.await? }))
+}
+
+async fn go_back(
+    State(app): Shared,
+    Path((id, number)): Path<(String, u64)>,
+    Body(page): Body<Page>,
+) -> Answer {
+    work(app, move |app| {
+        app.check_editor(&id, &page.page)?;
+        app.store.go_back(&id, number).map(|_project| ())
+    })
+    .await?;
+    answer(&json!({}))
+}
+
+async fn trash(State(app): Shared) -> Answer {
+    answer(&work(app, |app| app.store.deleted()).await?)
+}
+
+async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
+    answer(&work(app, move |app| app.store.undelete(&id)).await?)
+}
+
+#[derive(Deserialize)]
+struct LogForm {
+    /// Asks for a file to keep instead of data for a page.
+    #[serde(default)]
+    file: bool,
+}
+
+async fn read_log(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Query(form): Query<LogForm>,
+) -> Answer {
+    let lines = work(app, move |app| app.store.newest_lines(&id, MOST_LOG_LINES)).await?;
+    if !form.file {
+        return answer(&lines);
+    }
+    let text: String = lines.iter().map(as_text).collect();
+    let headers = [
+        (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+        (
+            header::CONTENT_DISPOSITION,
+            "attachment; filename=\"zonk-log.txt\"",
+        ),
+    ];
+    Ok((headers, text).into_response())
+}
+
+/// One line of a log file, with the detail for whoever is looking for the cause.
+fn as_text(entry: &Entry) -> String {
+    let detail = entry
+        .detail
+        .as_deref()
+        .map(|detail| format!("  [{detail}]"));
+    format!(
+        "{:>10.2} s  {}{}\n",
+        entry.seconds,
+        entry.text,
+        detail.unwrap_or_default()
+    )
+}
+
+#[derive(Deserialize)]
+struct TryTune {
+    page: String,
+    /// The type of block that plays tunes on this kind of buzzer.
+    block: String,
+    socket: String,
+    notes: String,
+    tempo: f64,
+}
+
+async fn play_tune(State(app): Shared, Body(tune): Body<TryTune>) -> Answer {
+    let run = work(app, move |app| {
+        app.try_tune(
+            &tune.page,
+            &tune.block,
+            &tune.socket,
+            &tune.notes,
+            tune.tempo,
+        )
+    });
+    answer(&json!({ "run": run.await? }))
+}
+
+async fn stop_tune(State(app): Shared, Body(page): Body<Page>) -> Answer {
+    work(app, move |app| app.stop_tune(&page.page)).await?;
+    answer(&json!({}))
+}

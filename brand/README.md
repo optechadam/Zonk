@@ -36,7 +36,7 @@ The palette is Arcade: cabinet yellow, blaze orange and near-black.
 - `night` is the ink on yellow, and the dark half of a banner.
 - `blaze` is for the Run button and the dot of the !. In the block palette it also marks lights. Use it small.
 - Set text in `ink` on `surface` or `surface-tint`. Use `ink-muted` for captions only.
-- Bright fills (`yellow`, `blaze`, `cat-events`, `cat-control`, `cat-lights`, `cat-sensors`) take `on-bright` words. Deep fills (`cat-sound`, `cat-motion`, `cat-math`, `cat-variables`, `cat-hood`) take `on-deep` words. Never swap them.
+- Bright fills (`yellow`, `blaze`, `cat-events`, `cat-control`, `cat-logic`, `cat-lights`, `cat-sensors`, `cat-screen`) take `on-bright` words. Deep fills (`cat-sound`, `cat-motion`, `cat-math`, `cat-variables`, `cat-hood`) take `on-deep` words. Never swap them.
 - Every block says what it does in words. Never ask a kid to tell blocks apart by color alone.
 - Stop is never red and Run is never green. They differ by word, shape and lightness, so color-blind kids can use them.
 - No pink or purple anywhere in the brand.
@@ -44,17 +44,18 @@ The palette is Arcade: cabinet yellow, blaze orange and near-black.
 
 ## Blocks
 
-Blocks are grouped by what they do, not by which wire they use. There are nine categories.
+Blocks are grouped by what they do, not by which wire they use. There are eleven categories.
 
 | Tier | Categories |
 |---|---|
-| Logic | `cat-events`, `cat-control`, `cat-math`, `cat-variables` |
-| Devices | `cat-lights`, `cat-sound`, `cat-sensors`, `cat-motion` |
+| Coding | `cat-events`, `cat-control`, `cat-math`, `cat-logic`, `cat-variables`, `cat-functions` |
+| Devices | `cat-lights`, `cat-sound`, `cat-sensors`, `cat-motion`, `cat-screen` |
 | Under the hood | `cat-hood`: raw pins, PWM, analog, I2C and UART |
 
 - A device block shows its socket in a white badge (`socket`) with the name printed on the board: `D5`, `A0`, `I2C`, `UART`. Kids learn the buses from the badge, not from color.
 - Under the hood blocks live in their own drawer, closed until a teacher or a kid turns it on. They share one gunmetal color. Each says its bus first in words: "i2c read", "uart send", "pin write".
 - `cat-math` and `cat-hood` are close in lightness. They are never in the same drawer, so keep it that way.
+- In slow motion, every block but the ones running rests in `block-resting`, a warm gray, and keeps its own words: both `on-bright` and `on-deep` read on it. It is never a block's own color, and the running block keeps its outline, so color isn't the only sign.
 
 ## Type
 
@@ -83,7 +84,7 @@ The ZONK! burst is the Z! mark on a yellow comic starburst with a night outline.
 
 ## The mascot
 
-The running block is for welcome screens, empty pages, stickers and classroom posters. It's a `blaze` block with the notch and tab, big eyes, a yelling mouth and teal sneakers. Use one per page. It always runs to the right. Use the dark version on night, because its arms and legs are cream. Keep it away from error messages.
+The mascot is **Rev**, the running block. Rev is for welcome screens, empty pages, stickers and classroom posters, and beside the ZONK! button while a project is open. There it stands on the `yellow` bar to the right of ZONK!, a little taller than the button. While blocks run it runs on the spot in two frames, one arm up and the other down, then the other way round, each arm against its leg. It stands still with reduced motion. The welcome page has its own runner, so it isn't beside ZONK! there. It's a `blaze` block with the notch and tab, big eyes, a yelling mouth and teal sneakers. Use one per page. It always runs to the right. Use the dark version on night, because its arms and legs are cream. Keep it away from error messages.
 
 ## Layout and motion
 
@@ -94,7 +95,44 @@ The running block is for welcome screens, empty pages, stickers and classroom po
 
 ## Icons
 
-Label every control with a word. Run uses a solid triangle and Stop uses a solid square, both drawn in the button's text color. There is no wider icon set yet.
+Label every control with a word. Run uses a solid triangle and Stop uses a solid square, both drawn in the button's text color.
+
+Each block drawer has an icon, so a drawer can be told apart by more than its color. That matters for kids who see some colors alike, and it leaves room for more drawers than there are colors. The icon sits on a rounded tile in the drawer's color, beside the drawer's name, and the picked drawer's tile gets a ring.
+
+| Drawer | Icon |
+|---|---|
+| Events | Lightning bolt |
+| Control | Two arrows going round |
+| Lights | Bulb |
+| Sound | Speaker with waves |
+| Sensors | Signal waves |
+| Motion | Gear |
+| Screen | Screen with two lines |
+| Operators | + − × = |
+| Logic | Switch |
+| Variables | Box |
+| Functions | Braces |
+
+Each block for a part starts with that part's icon, then a thin line, then the words. The icon and the line take the words' color: `on-bright` on bright blocks and `on-deep` on deep ones. Blocks that share a drawer's color are told apart this way, and kids can match a block to the part in their hand. A new part gets no new color: it joins the drawer it fits and picks the icon it is most like.
+
+| Part | Icon | Name in a module file |
+|---|---|---|
+| Button | Round button seen from above | `button` |
+| LED | Dome with two legs, one shorter | `led` |
+| Buzzer | Cylinder with a hole on top | `buzzer` |
+| Distance sensor | Two round eyes on a board | `distance` |
+| Knob | Dial with a pointer | `knob` |
+| Light sensor | Sun | `light` |
+| Moisture sensor | Drop | `moisture` |
+| Motion sensor | Dome with ridges | `motion` |
+| Sound sensor | Microphone | `sound` |
+| Touch sensor | Finger tapping | `touch` |
+| Temperature and humidity sensor | Thermometer and drop | `temperature` |
+| Relay | Switch from a circuit diagram | `relay` |
+| 16 x 2 LCD | Wide screen with two rows of letter boxes | `lcd` |
+| LCD RGB Backlight | Screen with light shining from it | `color_lcd` |
+
+The icons are in `icons/drawers/` and `icons/parts/`. Draw a new one the same way: a 24 by 24 grid, round line ends and corners, lines 2.2 wide, and one color, `#14161F`. The editor uses the icon as a mask and fills it with the words' color for the tile, `on-bright` or `on-deep`, so the file's own color is never seen. Always show the drawer's name beside its icon.
 
 ## Independence
 

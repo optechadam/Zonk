@@ -1,0 +1,23 @@
+schema = 1
+id = "touch_sensor"
+name = "touch sensor"
+sockets = "digital"
+icon = "touch"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# On while a finger is on the pad.
+[signals]
+touch = { type = "digital_in", pin = 1, pull = "down" }
+
+[[blocks]]
+id = "when_touched"
+category = "events"
+text = "when touch sensor {socket} touched"
+use = "touch.turned_on"
+
+[[blocks]]
+id = "is_touched"
+category = "sensors"
+text = "touch sensor {socket} touched?"
+use = "touch.is_on"

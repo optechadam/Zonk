@@ -1,0 +1,75 @@
+#!/bin/sh
+# Checks the package without installing it: packaging/test.sh
+set -eu
+
+here=$(dirname "$0")
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+fail() {
+    echo "The package is wrong: $1" >&2
+    exit 1
+}
+
+# Any program will do, because it isn't run.
+"$here/build.sh" /bin/true 1.2.3 all "$work" > /dev/null
+package=$work/zonk_1.2.3_all.deb
+root=$work/root
+dpkg-deb --raw-extract "$package" "$root"
+
+[ "$(dpkg-deb --field "$package" Version)" = 1.2.3 ] || fail "the version isn't filled in"
+! grep -q '@[A-Z]*@' "$root/DEBIAN/control" || fail "something isn't filled in"
+[ "$(dpkg-deb --contents "$package" | grep -vc root/root)" = 0 ] || fail "not everything is root's"
+for file in usr/bin/zonk etc/zonk/zonk.toml usr/share/zonk/settings.toml \
+    usr/lib/sysusers.d/zonk.conf usr/share/doc/zonk/LICENSE usr/share/doc/zonk/copyright \
+    usr/share/doc/zonk/fonts/Rubik-OFL.txt; do
+    [ -f "$root/$file" ] || fail "$file is missing"
+done
+while read -r file; do
+    [ -f "$root/$file" ] || fail "$file should survive an update, but isn't there"
+done < "$root/DEBIAN/conffiles"
+for script in postinst prerm postrm; do
+    sh -n "$root/DEBIAN/$script"
+    [ -x "$root/DEBIAN/$script" ] || fail "$script can't be run"
+done
+
+# Settings in config.txt: each added once, kept off if turned off, and removed cleanly.
+boot=$root/usr/share/zonk/boot-config.sh
+[ -x "$boot" ] || fail "boot-config.sh can't be run"
+config=$work/config.txt
+printf 'dtparam=i2c_arm=on\n[pi5]\ndtoverlay=nospi10\n[all]\n' > "$config"
+cp "$config" "$work/before.txt"
+said=$("$boot" add "$config")
+[ "$said" = "Restart the Pi once, so a servo can use the PWM socket." ] || fail "no word about restarting: $said"
+said=$("$boot" add "$config")
+[ -z "$said" ] || fail "adding again said: $said"
+[ "$(grep -c '^gpio=5,6=pd$' "$config")" = 1 ] || fail "D5 isn't pulled down exactly once"
+[ "$(grep -c '^dtoverlay=pwm,pin=12,func=4$' "$config")" = 1 ] || fail "the PWM isn't on exactly once"
+[ "$(grep -c '^\[all\]$' "$config")" = 3 ] || fail "a setting might apply to one model only"
+[ "$(tail -n 1 "$config")" = dtoverlay=pwm,pin=12,func=4 ] || fail "the PWM isn't last"
+grep -qx 'dtoverlay=nospi10' "$config" || fail "a line was lost"
+sed -i 's/^gpio=5,6=pd$/#gpio=5,6=pd/; s/^dtoverlay=pwm,pin=12,func=4$/#&/' "$config"
+"$boot" add "$config" > /dev/null
+! grep -q '^gpio=5,6=pd$' "$config" || fail "turning D5 quiet off didn't last"
+! grep -q '^dtoverlay=pwm' "$config" || fail "turning the PWM off didn't last"
+"$boot" remove "$config"
+cmp -s "$config" "$work/before.txt" || fail "removing them changed other lines"
+"$boot" remove "$config"
+# A Pi that had only the D5 setting, from before the servo, gets the PWM too.
+printf 'dtparam=i2c_arm=on\n\n[all]\n# Zonk: keeps socket D5 quiet while the Pi starts. To stop it, put # in front of the next line.\ngpio=5,6=pd\n' > "$config"
+"$boot" add "$config" > /dev/null
+[ "$(grep -c '^gpio=5,6=pd$' "$config")" = 1 ] || fail "an update added D5 twice"
+grep -qx 'dtoverlay=pwm,pin=12,func=4' "$config" || fail "an update didn't add the PWM"
+"$boot" add "$work/missing.txt"
+[ ! -e "$work/missing.txt" ] || fail "a missing config.txt was made"
+! "$boot" sideways "$config" 2>/dev/null || fail "a wrong action was accepted"
+
+# systemd ignores settings it doesn't know, so a spelling mistake has to be caught here.
+for unit in "$root"/usr/lib/systemd/system/*.service; do
+    sed 's|/usr/bin/zonk|/bin/true|' "$unit" > "$work/$(basename "$unit")"
+done
+said=$(systemd-analyze verify --man=no "$work/zonk.service" "$work/zonk-name.service" 2>&1 |
+    grep -F "$work" || true)
+[ -z "$said" ] || fail "$said"
+
+echo "The package is fine."

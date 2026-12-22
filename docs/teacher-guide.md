@@ -1,0 +1,167 @@
+# Zonk teacher guide
+
+> **Draft.** Zonk is still being built and isn't ready for a classroom. This guide describes the first version as planned, and details may change.
+
+Zonk is block coding for real buttons, buzzers, lights and sensors, for students aged 10 to 12. Students build programs in a web browser, and the programs run on a Raspberry Pi. You don't need to know how to code to teach with it.
+
+Students have their own [user guide](user-guide.md), written for them to read by themselves. It's in Zonk too: **Lessons**, at the right edge of the editor, shows it one section at a time, and works without the internet.
+
+## What you need
+
+For each student:
+
+- A Raspberry Pi 4 with its power supply and an SD card
+- A Seeed Grove Base HAT, the board with the sockets that sits on top of the Pi
+- A Grove LED button, buzzer and ultrasonic distance sensor, with cables
+- Optional: a Grove LED, touch sensor, mini PIR motion sensor, relay and temperature and humidity sensor (DHT11), a light sensor, moisture sensor, sound sensor and rotary angle sensor for the analog sockets, a Grove servo for the PWM socket, and a Grove 16 x 2 LCD or LCD RGB Backlight for an I2C socket. Zonk has blocks for each. Only the light sensor, moisture sensor, relay and temperature and humidity sensor have been tried on a Pi so far
+
+Only let students switch low-voltage things with the relay, such as a fan or pump on its own battery pack. Never mains power.
+
+The servo only works in the PWM socket, and only after the Pi has restarted once since Zonk was installed: installing turns on the Pi's PWM, which starts with the Pi. Until then its block says to restart. The Pi's headphone jack shares that PWM, so it may go quiet; Zonk's sounds come from the buzzer, not the jack. The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V with less strength. `zonk test servo PWM` turns it to five places so you can check it.
+- A computer with a web browser, on the same network as the Pi
+
+Zonk doesn't need the internet once it's installed. Students don't need accounts.
+
+**Check the voltage before buying or plugging in other modules.** The Base HAT gives 3.3 V. Modules that need 5 V don't work in it, and a module that puts a higher voltage on its signal wires can damage the Pi. Some modules come in both kinds. For example, the Grove LCD RGB Backlight works from version 5.0, but version 4.0 and earlier need 5 V. The version is printed on the board.
+
+Put the Base HAT on only when the Pi is turned off and unplugged.
+
+## Before the first lesson
+
+1. **Install Zonk.** This is done in a terminal for now. The Pi needs the 64-bit Raspberry Pi OS based on Debian 13. Download the package from [Releases](https://github.com/optechadam/Zonk/releases), copy it to the Pi, and in the same folder run:
+
+   ```sh
+   sudo dpkg -i zonk_0.3.0_arm64.deb
+   ```
+
+   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
+2. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Turn the Pi off, put its SD card in any computer, and open `zonk/settings.toml`. Take away the `#` in front of the name and change it:
+
+   ```toml
+   name = "zonk-07"
+   ```
+
+   Once the Pi is on again, students open `http://zonk-07.local`.
+3. **Let students' computers in.** At first, only the Pi itself can open the editor, with no password. To open it from other computers, take away the `#` in front of this line in `/etc/zonk/zonk.toml` on the Pi:
+
+   ```toml
+   address = "0.0.0.0"
+   ```
+
+   Then run `sudo systemctl restart zonk`.
+4. **Decide on a class code.** Without one, anyone on your network can open, change and delete the projects on that Pi. To ask for a code, use this line in `zonk/settings.toml` on the SD card:
+
+   ```toml
+   class_code = "rocket"
+   ```
+
+   It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password. To stop asking, take the line out.
+5. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
+6. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
+
+The Pi's name and class code are in a file on the SD card, `zonk/settings.toml`. If you forget a code, put the card in any computer and change it there. Whoever looks after the Pis can change other settings, such as the port, in `/etc/zonk/zonk.toml`.
+
+## If your students know Scratch
+
+Zonk works like Scratch wherever it can. There are no sprites or stage; the parts plugged into the Pi take their place. These things are different:
+
+| In Zonk | In Scratch |
+|---|---|
+| Variables go back to 0, an empty string or false each time a project starts | Variables keep their last value |
+| Dividing by zero stops that stack with a message | The answer is "Infinity" |
+| Only stacks with an event block on top can run | Clicking any block runs it |
+| A project keeps running after the page is closed | Closing the page stops it |
+| Changing what the blocks of a running project do stops it. ZONK! runs the new ones | Changes take effect while it runs |
+| ZONK! turns into Stop while the project runs | The green flag and the stop sign are both always there |
+| "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
+| Every value has a type: number, string or boolean | Values change type without a word |
+| Strings are compared exactly, so capitals count | Comparing ignores capitals |
+| "print" shows text in the console under the blocks, and "log" keeps it on the Pi with the time | "say" shows a speech bubble |
+
+### Why Zonk has types
+
+In Scratch, `"hello" + 1` gives 1, because text that isn't a number quietly counts as 0. A mistake gives a wrong answer instead of a message, and students never see why.
+
+In Zonk every value has a type that never changes, and each type has its own block shape: round for numbers, square for strings and pointed for booleans. A block only fits a space of its own shape, so most of these mistakes can't be built. Dropping a block where it doesn't fit says why. Turning one type into another always takes a block, such as "as a string" or "as a number", so students see it happen.
+
+These are the real names and the real idea. Python, JavaScript, Java and nearly every other language have numbers, strings and booleans, and students who learn with types find untyped languages easy later.
+
+A good order to teach it in:
+
+1. Shapes first, without the word type: "Round blocks are numbers. They only fit in round holes."
+2. Then the names: number, string and boolean, and what each holds.
+3. Then turning one into another. The user guide has a doorbell that writes "Pressed 3 times" by joining a string and a number.
+4. Then a "find the mistake" activity: blocks that don't fit, and the message that says why.
+
+Two things may surprise students. `"Yes" = "yes"` is false; "in lowercase" fixes it. And `0.1 + 0.2` written as a string is `"0.30000000000000004"`, because computers store most decimals as a number very close to them. That's a real lesson, and "format" rounds it. [types.md](types.md) has the full design.
+
+Projects made before Zonk had types still open. A block that no longer fits is moved beside its old place with a note, and the project runs again once the empty spaces are filled.
+
+## Lesson ideas
+
+Each one builds on the last. Times are up to you and your group.
+
+| Project | What students make | What they learn |
+|---|---|---|
+| Doorbell | Press the button, hear two notes | Events, order of steps |
+| Flashing light | A light that blinks in a pattern | Loops, waiting |
+| Too close | A beep when something is near | Sensors, if and else, comparing |
+| Parking helper | Beeps that get faster as something gets closer | Math with sensor readings |
+| Secret message | A word flashed in Morse code | Codes, patterns, careful work |
+| Our song | A song made from an intro, verse and chorus | Breaking a problem into parts |
+| Siren with a function | A siren made into a "siren" function, used by two buttons | Functions, inputs, not repeating yourself |
+| Reaction game | Press the button as soon as the light turns on | The timer, random numbers, variables |
+| Guess my number | Zonk picks a number, and students type guesses in the console until they get it, with "too high" or "too low" each time | Asking for input, repeat until, comparing |
+| Room alarm | An alarm that starts with the Pi | Planning, testing, running without a computer |
+
+**Predict, run, explain.** Before students press ZONK!, ask what they think will happen. Afterward, ask what really happened and why.
+
+**Breakpoints and stepping** are what programmers use in real tools such as Visual Studio Code. Students can try them from the first loop: put a breakpoint inside the loop and watch a counter go up with each round.
+
+**Teach functions by finding copies.** Start from a project where students built the same blocks twice, such as a siren under two buttons. Ask what they'd have to do to make both sirens faster. Then make a "siren" function, move one copy of the blocks under it, and replace both copies with the siren block. Change the siren once and both buttons change. Next, give it a number input called `times`, and show that the input is a copy: changing `times` inside the function doesn't change the variable that was put in. A function that gives back a value, such as `average`, fits in a space like any number block. Step into a function with the debugger to see its inputs in the call stack, and use Step over to run it all at once.
+
+**Measure in cm or inches.** The distance blocks do both, so use whichever fits your math lessons. Comparing the sensor with a ruler makes a good activity on measuring and error.
+
+## Helping a student who is stuck
+
+1. Ask them to read Zonk's message aloud. It says what happened and what to try.
+2. Compare the socket name on the block with the one the part is plugged into. This is a good first thing to check.
+3. Look at the log together. It shows when the project started and stopped, and any problems. **Keep a copy** saves it as a file.
+4. Ask them to test one small piece by itself.
+5. Open the **Debugger** and add a breakpoint where things seem to go wrong. Press **Step** and ask them to say what each block will do before it runs. Seeing a variable change, or not change, often shows the mistake.
+
+The **Status** button opens a page that shows every project running on that Pi and the sockets each one uses. You can stop them there. It also lists anything you need to fix, such as a mistake in a settings file.
+
+Some things that can surprise students:
+
+- **One stack stopped but the others are still going.** That's on purpose. The block with the problem is marked.
+- **A sensor's stack started again by itself.** When a sensor that was unplugged answers again, its stack restarts from the top.
+- **A light stayed on after the blocks finished.** It stays on until they press Stop.
+- **The project is still running after they closed the page.** Opening the page again shows it, with ZONK! turned into Stop.
+- **A project won't start because another one has the sensor.** Two projects can't share a part. Zonk names the one that has it.
+
+## Saved work
+
+Zonk saves as students work and keeps earlier copies, so closing the page or losing the network shouldn't cost them their project. Deleted projects can be brought back: Zonk keeps the last 20. Projects are stored on the Pi's SD card, so a lost or broken card loses them.
+
+Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. **Start order**, at the bottom of the editor, lists them in the order they start, says which ones won't start and why, and lets you take them off. Check it before passing a Pi to another student.
+
+If Zonk ends by surprise twice within a minute, it starts without those projects, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
+
+Removing Zonk with `sudo apt remove zonk` leaves the projects on the card, in `/var/lib/zonk`.
+
+## Privacy
+
+- Projects and logs stay on the Pi. Zonk doesn't send them anywhere.
+- Students don't enter a name, email address or password. Ask them not to put personal details in project names or the log.
+- Traffic between the browser and the Pi isn't encrypted, so someone with the right tools on the same network could read it.
+
+## Planned for later
+
+- Inputs that share a variable with the stack that used them, and variables that belong to one function only
+- Messages from one Pi to another
+- A double-click installer
+
+---
+
+This guide is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). You can copy, change and share it if you credit Zonk and share your version the same way.

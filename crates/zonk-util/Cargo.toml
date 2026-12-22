@@ -1,0 +1,23 @@
+[package]
+name = "zonk-util"
+description = "Small helpers every part of Zonk shares: whole-file writes, locks that survive a crash, and notes in the log"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `logged`, which catches what a test logs.
+test-fixtures = ["dep:tracing-subscriber"]
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tracing-subscriber.workspace = true

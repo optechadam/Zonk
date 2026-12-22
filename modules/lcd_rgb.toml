@@ -1,0 +1,30 @@
+schema = 1
+id = "lcd_rgb"
+name = "LCD RGB Backlight"
+sockets = "i2c"
+icon = "color_lcd"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# The Grove LCD RGB Backlight: two lines of 16 letters, with a light that mixes red, green and
+# blue. Version 5.0 works at 3.3 V; version 4.0 and earlier need 5 V and don't work in the HAT.
+[signals]
+text = { type = "text_screen", backlight = true }
+
+[[blocks]]
+id = "show"
+category = "screen"
+text = "show {text} on color screen {socket} line {line}"
+use = "text.show"
+
+[[blocks]]
+id = "color"
+category = "screen"
+text = "set color screen {socket} light to red {red} green {green} blue {blue}"
+use = "text.color"
+
+[[blocks]]
+id = "clear"
+category = "screen"
+text = "clear color screen {socket}"
+use = "text.clear"

@@ -1,0 +1,658 @@
+//! What blocks pass to each other: a number, a string or a boolean. Each value has a type that
+//! never changes, and nothing is turned into another type without a block that says so.
+
+use std::{cmp::Ordering, fmt};
+
+use crate::BlockError;
+
+/// The most letters a string can have, so a script can't fill the Pi's memory.
+pub const LONGEST_STRING: usize = 10_000;
+/// The most decimal places "format" writes.
+const MOST_PLACES: u8 = 10;
+/// How much of a string a message shows.
+const SHOWN_LETTERS: usize = 20;
+
+/// The type of a value. Each one has its own block shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    /// Any number, whole or with decimals.
+    Number,
+    /// Text: letters, digits, spaces and symbols in a row.
+    String,
+    /// True or false.
+    Boolean,
+}
+
+/// The name students see.
+impl fmt::Display for Type {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+impl Type {
+    /// The name students see.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Number => "number",
+            Self::String => "string",
+            Self::Boolean => "boolean",
+        }
+    }
+
+    /// The type of a variable, from the name Blockly saves. Variables saved before types have
+    /// no name, and are numbers.
+    #[must_use]
+    pub fn of_variable(name: &str) -> Option<Self> {
+        match name {
+            "" | "Number" => Some(Self::Number),
+            "String" => Some(Self::String),
+            "Boolean" => Some(Self::Boolean),
+            _ => None,
+        }
+    }
+}
+
+/// A value. Numbers are never infinite or "not a number", and strings are never longer than
+/// [`LONGEST_STRING`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    /// A number.
+    Number(f64),
+    /// A string.
+    String(String),
+    /// True or false.
+    Boolean(bool),
+}
+
+impl Value {
+    /// A number, with one too big to hold moved to the biggest there is.
+    #[must_use]
+    pub fn number(number: f64) -> Self {
+        Self::Number(if number.is_nan() {
+            0.0
+        } else {
+            number.clamp(f64::MIN, f64::MAX)
+        })
+    }
+
+    /// A string. `StringTooLong` if it has more than [`LONGEST_STRING`] letters.
+    pub fn string(text: String) -> Result<Self, BlockError> {
+        if text.chars().count() > LONGEST_STRING {
+            return Err(too_long());
+        }
+        Ok(Self::String(text))
+    }
+
+    /// What a variable of this type holds before anything is put in it.
+    #[must_use]
+    pub const fn starting(kind: Type) -> Self {
+        match kind {
+            Type::Number => Self::Number(0.0),
+            Type::String => Self::String(String::new()),
+            Type::Boolean => Self::Boolean(false),
+        }
+    }
+
+    /// This value's type.
+    #[must_use]
+    pub const fn kind(&self) -> Type {
+        match self {
+            Self::Number(_) => Type::Number,
+            Self::String(_) => Type::String,
+            Self::Boolean(_) => Type::Boolean,
+        }
+    }
+
+    /// The number. Checking types before a project runs means this is always a number; anything
+    /// else counts as 0.
+    #[must_use]
+    pub const fn as_number(&self) -> f64 {
+        match self {
+            Self::Number(number) => *number,
+            Self::String(_) | Self::Boolean(_) => 0.0,
+        }
+    }
+
+    /// The boolean. Anything else counts as false, as with [`Value::as_number`].
+    #[must_use]
+    pub const fn as_boolean(&self) -> bool {
+        match self {
+            Self::Boolean(boolean) => *boolean,
+            Self::Number(_) | Self::String(_) => false,
+        }
+    }
+
+    /// The string. Anything else counts as empty, as with [`Value::as_number`].
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::String(text) => text,
+            Self::Number(_) | Self::Boolean(_) => "",
+        }
+    }
+
+    /// Adds two numbers.
+    #[must_use]
+    pub fn plus(&self, other: &Self) -> Self {
+        Self::number(self.as_number() + other.as_number())
+    }
+
+    /// Takes the other number away from this one.
+    #[must_use]
+    pub fn minus(&self, other: &Self) -> Self {
+        Self::number(self.as_number() - other.as_number())
+    }
+
+    /// Multiplies two numbers.
+    #[must_use]
+    pub fn times(&self, other: &Self) -> Self {
+        Self::number(self.as_number() * other.as_number())
+    }
+
+    /// Divides this number by the other. `DividedByZero` if the other is 0.
+    pub fn divided_by(&self, other: &Self) -> Result<Self, BlockError> {
+        Ok(Self::number(self.as_number() / divisor(other)?))
+    }
+
+    /// What is left after dividing, with the sign of the divisor. `DividedByZero` if that is 0.
+    pub fn remainder_of(&self, other: &Self) -> Result<Self, BlockError> {
+        let divisor = divisor(other)?;
+        let left = self.as_number() % divisor;
+        let wrong_sign = left != 0.0 && (left < 0.0) != (divisor < 0.0);
+        Ok(Self::number(if wrong_sign { left + divisor } else { left }))
+    }
+
+    /// The nearest whole number. Halves go up.
+    #[must_use]
+    pub fn rounded(&self) -> Self {
+        let number = self.as_number();
+        let below = number.floor();
+        Self::number(if number - below >= 0.5 {
+            below + 1.0
+        } else {
+            below
+        })
+    }
+
+    /// Two strings joined, this one first. `StringTooLong` if the answer would be too long.
+    pub fn joined(&self, other: &Self) -> Result<Self, BlockError> {
+        Self::string(format!("{}{}", self.as_str(), other.as_str()))
+    }
+
+    /// This string, a number of times in a row. A fraction is rounded down, and 0 or less gives
+    /// an empty string. `StringTooLong` if the answer would be too long.
+    pub fn repeated(&self, times: &Self) -> Result<Self, BlockError> {
+        let text = self.as_str();
+        let mut left = times.as_number().floor();
+        if text.is_empty() || left < 1.0 {
+            return Ok(Self::String(String::new()));
+        }
+        if left * count(text) > count_of(LONGEST_STRING) {
+            return Err(too_long());
+        }
+        let mut repeated = String::new();
+        while left >= 1.0 {
+            repeated.push_str(text);
+            left -= 1.0;
+        }
+        Ok(Self::String(repeated))
+    }
+
+    /// Whether the other string is somewhere in this one. Capitals count.
+    #[must_use]
+    pub fn contains(&self, other: &Self) -> Self {
+        Self::Boolean(self.as_str().contains(other.as_str()))
+    }
+
+    /// How many letters the string has.
+    #[must_use]
+    pub fn length(&self) -> Self {
+        Self::Number(count(self.as_str()))
+    }
+
+    /// The string with every capital made small. `StringTooLong` in the rare case that this
+    /// makes it too long.
+    pub fn lowercase(&self) -> Result<Self, BlockError> {
+        Self::string(self.as_str().to_lowercase())
+    }
+
+    /// The number written in the string. `NotANumber` if it isn't one.
+    pub fn to_number(&self) -> Result<Self, BlockError> {
+        let text = self.as_str();
+        read_number(text)
+            .map(Self::Number)
+            .ok_or_else(|| BlockError::NotANumber {
+                text: start_of(text),
+            })
+    }
+
+    /// Whether the string is a number that [`Value::to_number`] can read.
+    #[must_use]
+    pub fn is_number(&self) -> Self {
+        Self::Boolean(read_number(self.as_str()).is_some())
+    }
+
+    /// This value written as a string, as "write in the log" writes it.
+    #[must_use]
+    pub fn written(&self) -> Self {
+        match self {
+            Self::String(_) => self.clone(),
+            Self::Number(_) | Self::Boolean(_) => Self::String(self.to_string()),
+        }
+    }
+
+    /// This number written with a set number of decimal places, rounded the way students learn
+    /// in school: the number as it is written, with halves going away from zero. Places are
+    /// rounded to a whole number from 0 to 10.
+    #[must_use]
+    pub fn formatted(&self, places: &Self) -> Self {
+        let wanted = places.rounded().as_number();
+        let places = (0..MOST_PLACES)
+            .find(|&places| f64::from(places) >= wanted)
+            .unwrap_or(MOST_PLACES);
+        Self::String(with_places(self.as_number(), usize::from(places)))
+    }
+
+    /// How two values of the same type compare. Numbers by size, strings in dictionary order
+    /// with capitals counting, and false before true. `None` for two different types.
+    #[must_use]
+    pub fn compare(&self, other: &Self) -> Option<Ordering> {
+        match (self, other) {
+            (Self::Number(left), Self::Number(right)) => left.partial_cmp(right),
+            (Self::String(left), Self::String(right)) => Some(left.cmp(right)),
+            (Self::Boolean(left), Self::Boolean(right)) => Some(left.cmp(right)),
+            _ => None,
+        }
+    }
+}
+
+/// Numbers are written the shortest way that reads back as the same number, as Python writes
+/// them, except that whole numbers have no `.0`.
+impl fmt::Display for Value {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Number(number) => formatter.write_str(&written_number(*number)),
+            Self::String(text) => formatter.write_str(text),
+            Self::Boolean(boolean) => write!(formatter, "{boolean}"),
+        }
+    }
+}
+
+fn written_number(number: f64) -> String {
+    // Adding 0 turns "-0" into "0".
+    let number = number + 0.0;
+    let science = format!("{number:e}");
+    let Some((digits, power)) = science.split_once('e') else {
+        return number.to_string();
+    };
+    let power: i32 = power.parse().unwrap_or_default();
+    if (-4..16).contains(&power) {
+        number.to_string()
+    } else {
+        let sign = if power < 0 { '-' } else { '+' };
+        format!("{digits}e{sign}{:02}", power.unsigned_abs())
+    }
+}
+
+/// Rounds the number as written, not as stored: 2.675 is stored as 2.67499999..., but a student
+/// typed 2.675 and expects 2.68.
+fn with_places(number: f64, places: usize) -> String {
+    let written = number.abs().to_string();
+    let (whole, fraction) = written.split_once('.').unwrap_or((&written, ""));
+    let mut digits: Vec<u8> = whole.bytes().chain(fraction.bytes()).collect();
+    let point = whole.len();
+    let keep = point.saturating_add(places);
+    let round_up = digits.get(keep).is_some_and(|&next| next >= b'5');
+    digits.resize(keep, b'0');
+    if round_up && !carry_one(&mut digits) {
+        digits.insert(0, b'1');
+    }
+    let point = digits.len().saturating_sub(places);
+    let mut answer = String::new();
+    if number < 0.0 && digits.iter().any(|&digit| digit != b'0') {
+        answer.push('-');
+    }
+    for (place, digit) in digits.iter().enumerate() {
+        if place == point {
+            answer.push('.');
+        }
+        answer.push(char::from(*digit));
+    }
+    answer
+}
+
+/// Adds one to the last digit. False if every digit was 9, so a 1 is needed in front.
+fn carry_one(digits: &mut [u8]) -> bool {
+    for digit in digits.iter_mut().rev() {
+        if *digit == b'9' {
+            *digit = b'0';
+        } else {
+            *digit += 1;
+            return true;
+        }
+    }
+    false
+}
+
+/// A number as students type it: `42`, `-2.5`, `.5` or `1e3`, with spaces around it allowed.
+/// The start of a string, to show in a message, with … if there is more.
+pub(crate) fn start_of(text: &str) -> String {
+    let mut shown: String = text.chars().take(SHOWN_LETTERS).collect();
+    if shown.len() < text.len() {
+        shown.push('…');
+    }
+    shown
+}
+
+fn read_number(text: &str) -> Option<f64> {
+    let text = text.trim();
+    let looks_like_a_number = text
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || b"+-.eE".contains(&byte));
+    looks_like_a_number
+        .then(|| text.parse().ok())
+        .flatten()
+        .filter(|number: &f64| number.is_finite())
+}
+
+fn count(text: &str) -> f64 {
+    count_of(text.chars().count())
+}
+
+fn count_of(letters: usize) -> f64 {
+    u32::try_from(letters).map_or(f64::MAX, f64::from)
+}
+
+fn too_long() -> BlockError {
+    BlockError::StringTooLong {
+        most: LONGEST_STRING,
+    }
+}
+
+fn divisor(value: &Value) -> Result<f64, BlockError> {
+    let number = value.as_number();
+    if number == 0.0 {
+        Err(BlockError::DividedByZero)
+    } else {
+        Ok(number)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn number(number: f64) -> Value {
+        Value::Number(number)
+    }
+
+    fn string(text: &str) -> Value {
+        Value::String(text.into())
+    }
+
+    #[test]
+    fn each_type_has_a_name_and_a_starting_value() {
+        for (kind, name, starting) in [
+            (Type::Number, "number", number(0.0)),
+            (Type::String, "string", string("")),
+            (Type::Boolean, "boolean", Value::Boolean(false)),
+        ] {
+            assert_eq!(kind.name(), name);
+            assert_eq!(Value::starting(kind), starting);
+            assert_eq!(starting.kind(), kind);
+        }
+    }
+
+    #[test]
+    fn variables_saved_before_types_are_numbers() {
+        assert_eq!(Type::of_variable(""), Some(Type::Number));
+        assert_eq!(Type::of_variable("Number"), Some(Type::Number));
+        assert_eq!(Type::of_variable("String"), Some(Type::String));
+        assert_eq!(Type::of_variable("Boolean"), Some(Type::Boolean));
+        assert_eq!(Type::of_variable("number"), None);
+        assert_eq!(Type::of_variable("Colour"), None);
+    }
+
+    #[test]
+    fn a_value_of_another_type_is_never_turned_into_this_one() {
+        for value in [string("12"), string("true"), Value::Boolean(true)] {
+            assert_eq!(number(value.as_number()), number(0.0), "{value:?}");
+        }
+        for value in [number(1.0), string("true")] {
+            assert!(!value.as_boolean(), "{value:?}");
+        }
+        assert_eq!(number(5.0).as_str(), "");
+        assert!(Value::Boolean(true).as_boolean());
+    }
+
+    #[test]
+    fn arithmetic_uses_numbers() {
+        assert_eq!(number(2.0).plus(&number(3.0)), number(5.0));
+        assert_eq!(number(2.0).minus(&number(0.5)), number(1.5));
+        assert_eq!(number(4.0).times(&number(2.5)), number(10.0));
+        assert_eq!(number(1.0).divided_by(&number(4.0)), Ok(number(0.25)));
+    }
+
+    #[test]
+    fn dividing_by_zero_is_an_error() {
+        for zero in [number(0.0), number(-0.0)] {
+            assert_eq!(
+                number(1.0).divided_by(&zero),
+                Err(BlockError::DividedByZero)
+            );
+            assert_eq!(
+                number(1.0).remainder_of(&zero),
+                Err(BlockError::DividedByZero)
+            );
+        }
+    }
+
+    #[test]
+    fn a_remainder_has_the_sign_of_the_divisor() {
+        for (left, right, expected) in [
+            (7.0, 3.0, 1.0),
+            (-7.0, 3.0, 2.0),
+            (7.0, -3.0, -2.0),
+            (-7.0, -3.0, -1.0),
+            (6.0, -3.0, 0.0),
+        ] {
+            assert_eq!(
+                number(left).remainder_of(&number(right)),
+                Ok(number(expected))
+            );
+        }
+    }
+
+    #[test]
+    fn halves_round_up() {
+        for (before, after) in [(2.5, 3.0), (-2.5, -2.0), (2.4, 2.0), (-2.6, -3.0)] {
+            assert_eq!(number(before).rounded(), number(after));
+        }
+        assert_eq!(number(0.499_999_999_999_999_94).rounded(), number(0.0));
+    }
+
+    #[test]
+    fn huge_answers_stay_numbers() {
+        assert_eq!(number(f64::MAX).times(&number(10.0)), number(f64::MAX));
+        assert_eq!(number(f64::MIN).plus(&number(f64::MIN)), number(f64::MIN));
+        assert_eq!(
+            number(1.0).divided_by(&number(1e-320)),
+            Ok(number(f64::MAX))
+        );
+        assert_eq!(Value::number(f64::NAN), number(0.0));
+    }
+
+    #[test]
+    fn strings_join_and_repeat_as_in_python() {
+        assert_eq!(
+            string("ice").joined(&string("cream")),
+            Ok(string("icecream"))
+        );
+        assert_eq!(string("").joined(&string("")), Ok(string("")));
+        for (times, expected) in [
+            (3.0, "hahaha"),
+            (2.9, "haha"),
+            (1.0, "ha"),
+            (0.5, ""),
+            (0.0, ""),
+            (-2.0, ""),
+        ] {
+            assert_eq!(string("ha").repeated(&number(times)), Ok(string(expected)));
+        }
+        assert_eq!(string("").repeated(&number(1e12)), Ok(string("")));
+    }
+
+    #[test]
+    fn a_string_can_be_as_long_as_the_limit_but_no_longer() {
+        let most = || BlockError::StringTooLong { most: 10_000 };
+        let longest = "é".repeat(LONGEST_STRING);
+        assert!(Value::string(longest.clone()).is_ok());
+        assert_eq!(Value::string(format!("{longest}e")), Err(most()));
+        assert_eq!(string(&longest).joined(&string("")), Ok(string(&longest)));
+        assert_eq!(string(&longest).joined(&string("!")), Err(most()));
+        let half = string(&"ab".repeat(2_500));
+        assert_eq!(half.repeated(&number(2.0)), Ok(string(&"ab".repeat(5_000))));
+        assert_eq!(half.repeated(&number(3.0)), Err(most()));
+        assert_eq!(string("ha").repeated(&number(1e9)), Err(most()));
+        assert_eq!(string("ha").repeated(&number(f64::MAX)), Err(most()));
+    }
+
+    #[test]
+    fn contains_length_and_lowercase_look_at_letters() {
+        let butterfly = string("Butterfly");
+        assert_eq!(butterfly.contains(&string("fly")), Value::Boolean(true));
+        assert_eq!(butterfly.contains(&string("butter")), Value::Boolean(false));
+        assert_eq!(butterfly.contains(&string("")), Value::Boolean(true));
+        assert_eq!(butterfly.length(), number(9.0));
+        assert_eq!(string("héllo").length(), number(5.0));
+        assert_eq!(string("").length(), number(0.0));
+        assert_eq!(
+            string("HeLLo ÉCOLE 42").lowercase(),
+            Ok(string("hello école 42"))
+        );
+        let grows = string(&"İ".repeat(LONGEST_STRING));
+        assert!(matches!(
+            grows.lowercase(),
+            Err(BlockError::StringTooLong { .. })
+        ));
+    }
+
+    #[test]
+    fn a_string_turns_into_a_number_only_if_it_is_one() {
+        for (text, expected) in [
+            ("42", 42.0),
+            ("-2.5", -2.5),
+            (".5", 0.5),
+            ("1e3", 1_000.0),
+            ("  7  ", 7.0),
+            ("+3", 3.0),
+        ] {
+            assert_eq!(string(text).to_number(), Ok(number(expected)), "{text}");
+            assert_eq!(string(text).is_number(), Value::Boolean(true), "{text}");
+        }
+        for text in [
+            "", " ", "4x", "1,000", "inf", "NaN", "infinity", "1e999", ".", "0x10",
+        ] {
+            assert_eq!(
+                string(text).to_number(),
+                Err(BlockError::NotANumber { text: text.into() }),
+                "{text}"
+            );
+            assert_eq!(string(text).is_number(), Value::Boolean(false), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_string_that_isnt_a_number_is_cut_short_in_the_message() {
+        let long = string(&"x".repeat(50));
+        let shown = format!("{}…", "x".repeat(20));
+        assert_eq!(
+            long.to_number(),
+            Err(BlockError::NotANumber { text: shown })
+        );
+        let exactly = string(&"é".repeat(20));
+        let shown = "é".repeat(20);
+        assert_eq!(
+            exactly.to_number(),
+            Err(BlockError::NotANumber { text: shown })
+        );
+    }
+
+    #[test]
+    fn numbers_are_written_as_python_writes_them_without_a_point_zero() {
+        for (value, expected) in [
+            (3.0, "3"),
+            (0.25, "0.25"),
+            (-0.0, "0"),
+            (-7.5, "-7.5"),
+            (1.0 / 3.0, "0.3333333333333333"),
+            (0.1 + 0.2, "0.30000000000000004"),
+            (0.0001, "0.0001"),
+            (0.000_015, "1.5e-05"),
+            (1e15, "1000000000000000"),
+            (1e16, "1e+16"),
+            (123_456_789_012_345_680.0, "1.2345678901234568e+17"),
+            (-1e300, "-1e+300"),
+            (f64::MAX, "1.7976931348623157e+308"),
+        ] {
+            assert_eq!(number(value).to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn values_written_as_strings() {
+        assert_eq!(number(2.5).written(), string("2.5"));
+        assert_eq!(Value::Boolean(true).written(), string("true"));
+        assert_eq!(Value::Boolean(false).written(), string("false"));
+        assert_eq!(string("hi").written(), string("hi"));
+        assert_eq!(string("Hi").to_string(), "Hi");
+    }
+
+    #[test]
+    fn format_rounds_the_number_as_it_is_written() {
+        for (value, places, expected) in [
+            (3.149_59, 2.0, "3.15"),
+            (2.675, 2.0, "2.68"),
+            (2.5, 0.0, "3"),
+            (-2.5, 0.0, "-3"),
+            (9.995, 2.0, "10.00"),
+            (99.96, 1.0, "100.0"),
+            (0.1 + 0.2, 2.0, "0.30"),
+            (7.0, 3.0, "7.000"),
+            (0.000_015, 5.0, "0.00002"),
+            (-0.001, 2.0, "0.00"),
+            (-0.006, 2.0, "-0.01"),
+            (0.0, 0.0, "0"),
+            (1.25, 1.4, "1.3"),
+            (1.25, -3.0, "1"),
+            (1.0 / 3.0, 50.0, "0.3333333333"),
+            (1e20, 1.0, "100000000000000000000.0"),
+        ] {
+            assert_eq!(
+                number(value).formatted(&number(places)),
+                string(expected),
+                "{value} to {places}"
+            );
+        }
+    }
+
+    #[test]
+    fn values_of_the_same_type_compare() {
+        assert_eq!(number(10.0).compare(&number(9.0)), Some(Ordering::Greater));
+        assert_eq!(
+            string("apple").compare(&string("banana")),
+            Some(Ordering::Less)
+        );
+        assert_eq!(string("10").compare(&string("9")), Some(Ordering::Less));
+        assert_eq!(string("Yes").compare(&string("yes")), Some(Ordering::Less));
+        assert_eq!(string("yes").compare(&string("yes")), Some(Ordering::Equal));
+        assert_eq!(
+            Value::Boolean(false).compare(&Value::Boolean(true)),
+            Some(Ordering::Less)
+        );
+        assert_eq!(number(5.0).compare(&string("5")), None);
+        assert_eq!(string("true").compare(&Value::Boolean(true)), None);
+    }
+}

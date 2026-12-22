@@ -1,4 +1,4 @@
-// Zonk Blockly theme — generated from tokens.json by build-tokens.mjs. Do not edit by hand.
+// Zonk Blockly theme — generated from tokens.json by zonk-brand. Do not edit by hand.
 // Written for Blockly's Theme API (Blockly 13). Category names in the toolbox use
 // categorystyle="<name>_category"; custom blocks use style "<name>_blocks".
 import * as Blockly from "blockly/core";
@@ -26,45 +26,10 @@ const blockStyles = {
     "colourSecondary": "#ffb66d",
     "colourTertiary": "#b36416"
   },
-  "logic_blocks": {
-    "colourPrimary": "#ff8f1f",
-    "colourSecondary": "#ffb66d",
-    "colourTertiary": "#b36416"
-  },
   "procedure_blocks": {
     "colourPrimary": "#ff8f1f",
     "colourSecondary": "#ffb66d",
     "colourTertiary": "#b36416"
-  },
-  "math_blocks": {
-    "colourPrimary": "#1f4d14",
-    "colourSecondary": "#6d8b66",
-    "colourTertiary": "#16360e"
-  },
-  "text_blocks": {
-    "colourPrimary": "#1f4d14",
-    "colourSecondary": "#6d8b66",
-    "colourTertiary": "#16360e"
-  },
-  "variables_blocks": {
-    "colourPrimary": "#b54a1a",
-    "colourSecondary": "#cf896a",
-    "colourTertiary": "#7f3412"
-  },
-  "variable_blocks": {
-    "colourPrimary": "#b54a1a",
-    "colourSecondary": "#cf896a",
-    "colourTertiary": "#7f3412"
-  },
-  "variable_dynamic_blocks": {
-    "colourPrimary": "#b54a1a",
-    "colourSecondary": "#cf896a",
-    "colourTertiary": "#7f3412"
-  },
-  "list_blocks": {
-    "colourPrimary": "#b54a1a",
-    "colourSecondary": "#cf896a",
-    "colourTertiary": "#7f3412"
   },
   "lights_blocks": {
     "colourPrimary": "#ff4d1a",
@@ -86,6 +51,52 @@ const blockStyles = {
     "colourSecondary": "#63a6a1",
     "colourTertiary": "#0b534d"
   },
+  "screen_blocks": {
+    "colourPrimary": "#9bcb3c",
+    "colourSecondary": "#bedd80",
+    "colourTertiary": "#6d8e2a"
+  },
+  "math_blocks": {
+    "colourPrimary": "#1f4d14",
+    "colourSecondary": "#6d8b66",
+    "colourTertiary": "#16360e"
+  },
+  "text_blocks": {
+    "colourPrimary": "#1f4d14",
+    "colourSecondary": "#6d8b66",
+    "colourTertiary": "#16360e"
+  },
+  "logic_blocks": {
+    "colourPrimary": "#6cc0f5",
+    "colourSecondary": "#9fd6f9",
+    "colourTertiary": "#4c86ac"
+  },
+  "variables_blocks": {
+    "colourPrimary": "#b54a1a",
+    "colourSecondary": "#cf896a",
+    "colourTertiary": "#7f3412"
+  },
+  "variable_blocks": {
+    "colourPrimary": "#b54a1a",
+    "colourSecondary": "#cf896a",
+    "colourTertiary": "#7f3412"
+  },
+  "variable_dynamic_blocks": {
+    "colourPrimary": "#b54a1a",
+    "colourSecondary": "#cf896a",
+    "colourTertiary": "#7f3412"
+  },
+  "list_blocks": {
+    "colourPrimary": "#b54a1a",
+    "colourSecondary": "#cf896a",
+    "colourTertiary": "#7f3412"
+  },
+  "functions_blocks": {
+    "colourPrimary": "#7a5200",
+    "colourSecondary": "#a98f59",
+    "colourTertiary": "#553900",
+    "hat": "cap"
+  },
   "hood_blocks": {
     "colourPrimary": "#3d4451",
     "colourSecondary": "#81858e",
@@ -100,12 +111,6 @@ const categoryStyles = {
   "control_category": {
     "colour": "#ff8f1f"
   },
-  "math_category": {
-    "colour": "#1f4d14"
-  },
-  "variables_category": {
-    "colour": "#b54a1a"
-  },
   "lights_category": {
     "colour": "#ff4d1a"
   },
@@ -117,6 +122,21 @@ const categoryStyles = {
   },
   "motion_category": {
     "colour": "#0f766e"
+  },
+  "screen_category": {
+    "colour": "#9bcb3c"
+  },
+  "math_category": {
+    "colour": "#1f4d14"
+  },
+  "logic_category": {
+    "colour": "#6cc0f5"
+  },
+  "variables_category": {
+    "colour": "#b54a1a"
+  },
+  "functions_category": {
+    "colour": "#7a5200"
   },
   "hood_category": {
     "colour": "#3d4451"
@@ -178,10 +198,11 @@ export const zonkBlockTextCss = `.blocklySvg .events_blocks > g > text.blocklyTe
 .blocklySvg .hat_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .control_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .loop_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .procedure_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .lights_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
+.blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText,
+.blocklySvg .screen_blocks > g > text.blocklyText.blocklyFieldText,
+.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
 
 export function injectZonkBlockText(doc = document) {
   if (doc.getElementById("zonk-block-text")) return;

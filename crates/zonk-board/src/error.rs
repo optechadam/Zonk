@@ -1,0 +1,263 @@
+//! What can go wrong with the board, its sockets and the parts plugged into them.
+
+use thiserror::Error;
+use zonk_errors::{Kind, Problem};
+
+/// Why the board or a part on it failed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum HardwareError {
+    /// The computer's pins can't be opened.
+    #[error("gpio_unavailable detail={detail:?}")]
+    GpioUnavailable {
+        /// What the system reported.
+        detail: String,
+    },
+    /// No socket has this name.
+    #[error("unknown_socket name={name:?}")]
+    UnknownSocket {
+        /// The name that was asked for.
+        name: String,
+    },
+    /// A module doesn't fit this socket.
+    #[error("wrong_socket module={module:?} socket={socket}")]
+    WrongSocket {
+        /// The module's name.
+        module: String,
+        /// The socket that was picked.
+        socket: String,
+    },
+    /// Another program is using the socket.
+    #[error("socket_busy socket={socket}")]
+    SocketBusy {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// Reading or changing a socket's pin failed.
+    #[error("pin_failed socket={socket} detail={detail:?}")]
+    PinFailed {
+        /// The name printed on the board.
+        socket: String,
+        /// What the system reported.
+        detail: String,
+    },
+    /// An output didn't confirm that it is off.
+    #[error("output_not_safe socket={socket}")]
+    OutputNotSafe {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// A distance sensor didn't answer several times in a row.
+    #[error("sensor_no_echo socket={socket} misses={misses}")]
+    SensorNoEcho {
+        /// The name printed on the board.
+        socket: String,
+        /// Failed readings in a row.
+        misses: u32,
+    },
+    /// The Pi was too busy to time a distance sensor's echoes.
+    #[error("sensor_too_late socket={socket}")]
+    SensorTooLate {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// A temperature and humidity sensor gave no good reading several times in a row.
+    #[error("climate_no_answer socket={socket} misses={misses}")]
+    ClimateNoAnswer {
+        /// The name printed on the board.
+        socket: String,
+        /// Failed readings in a row.
+        misses: u32,
+    },
+    /// A screen on the I2C bus doesn't answer.
+    #[error("screen_missing socket={socket}")]
+    ScreenMissing {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// A block sets a backlight color, but the screen has no color backlight.
+    #[error("no_backlight socket={socket}")]
+    NoBacklight {
+        /// The name printed on the board.
+        socket: String,
+    },
+    /// The analog and I2C sockets can't be reached.
+    #[error("bus_unavailable detail={detail:?}")]
+    BusUnavailable {
+        /// What the system reported.
+        detail: String,
+    },
+    /// The Pi's PWM, which a servo needs, isn't turned on. It is, once the Pi restarts after
+    /// Zonk is installed.
+    #[error("pwm_off socket={socket} detail={detail:?}")]
+    PwmOff {
+        /// The name printed on the board.
+        socket: String,
+        /// What the system reported.
+        detail: String,
+    },
+}
+
+impl Problem for HardwareError {
+    fn code(&self) -> &'static str {
+        match self {
+            Self::GpioUnavailable { .. } => "gpio_unavailable",
+            Self::UnknownSocket { .. } => "unknown_socket",
+            Self::WrongSocket { .. } => "wrong_socket",
+            Self::SocketBusy { .. } => "socket_busy",
+            Self::PinFailed { .. } => "pin_failed",
+            Self::OutputNotSafe { .. } => "output_not_safe",
+            Self::SensorNoEcho { .. } => "sensor_no_echo",
+            Self::SensorTooLate { .. } => "sensor_too_late",
+            Self::ClimateNoAnswer { .. } => "climate_no_answer",
+            Self::ScreenMissing { .. } => "screen_missing",
+            Self::NoBacklight { .. } => "no_backlight",
+            Self::BusUnavailable { .. } => "bus_unavailable",
+            Self::PwmOff { .. } => "pwm_off",
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::GpioUnavailable { .. } => {
+                "I can't reach the sockets. Is the green board pushed all the way onto the Pi?"
+                    .into()
+            }
+            Self::UnknownSocket { name } => {
+                format!("I don't have a socket called {name}. Check the name printed on the board.")
+            }
+            Self::WrongSocket { module, socket } => {
+                format!("The {module} can't use {socket}. Pick another socket on this block.")
+            }
+            Self::SocketBusy { socket } => {
+                format!("Something else is using {socket}. Stop it first, then try again.")
+            }
+            Self::PinFailed { socket, .. } => {
+                format!("I lost touch with {socket}. Unplug it, plug it back in and try again.")
+            }
+            Self::OutputNotSafe { socket } => {
+                format!("I couldn't turn off {socket}. Unplug it, then turn the Pi off and on.")
+            }
+            Self::SensorNoEcho { socket, .. } => {
+                format!("I can't hear the distance sensor on {socket}. Is it plugged in?")
+            }
+            Self::SensorTooLate { socket } => format!(
+                "The Pi is too busy to measure distance on {socket}. Try stopping another project."
+            ),
+            Self::ClimateNoAnswer { socket, .. } => format!(
+                "I can't hear the temperature sensor on {socket}. Check its cable is pushed in."
+            ),
+            Self::ScreenMissing { socket } => format!(
+                "I can't find the screen on {socket}. Check its cable is pushed in, then try again."
+            ),
+            Self::NoBacklight { socket } => format!(
+                "The screen on {socket} has no color light. Take out the color block, or use the \
+                 LCD RGB Backlight screen."
+            ),
+            Self::BusUnavailable { .. } => {
+                "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
+                    .into()
+            }
+            Self::PwmOff { socket, .. } => format!(
+                "The {socket} socket isn't ready for a servo yet. Restart the Pi once, then try \
+                 again."
+            ),
+        }
+    }
+
+    fn kind(&self) -> Kind {
+        match self {
+            Self::SocketBusy { .. } => Kind::Clash,
+            // The parts or the Pi failed. Nothing a page sends can cause these.
+            Self::GpioUnavailable { .. }
+            | Self::PinFailed { .. }
+            | Self::OutputNotSafe { .. }
+            | Self::SensorNoEcho { .. }
+            | Self::SensorTooLate { .. }
+            | Self::ClimateNoAnswer { .. }
+            | Self::ScreenMissing { .. }
+            | Self::BusUnavailable { .. }
+            | Self::PwmOff { .. } => Kind::PiFailed,
+            // The blocks name a socket or ask for something the part can't do.
+            Self::UnknownSocket { .. } | Self::WrongSocket { .. } | Self::NoBacklight { .. } => {
+                Kind::Mistake
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_errors::{ZonkError, every, testing::check_every};
+
+    use super::*;
+
+    fn every_error() -> Vec<HardwareError> {
+        let (socket, detail) = (|| "D5".to_owned(), || "ERRNO 5".to_owned());
+        every![HardwareError:
+            GpioUnavailable { detail: detail() },
+            UnknownSocket { name: "D7".into() },
+            WrongSocket {
+                module: "distance sensor".into(),
+                socket: socket(),
+            },
+            SocketBusy { socket: socket() },
+            PinFailed {
+                socket: socket(),
+                detail: detail(),
+            },
+            OutputNotSafe { socket: socket() },
+            SensorNoEcho {
+                socket: socket(),
+                misses: 3,
+            },
+            SensorTooLate { socket: socket() },
+            ClimateNoAnswer {
+                socket: socket(),
+                misses: 5,
+            },
+            ScreenMissing {
+                socket: "I2C".into(),
+            },
+            NoBacklight {
+                socket: "I2C".into(),
+            },
+            BusUnavailable { detail: detail() },
+            PwmOff {
+                socket: "PWM".into(),
+                detail: detail(),
+            },
+        ]
+    }
+
+    #[test]
+    fn every_error_has_its_own_code_and_a_short_plain_message() {
+        let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
+        check_every(&errors, &[]);
+    }
+
+    #[test]
+    fn each_error_has_a_kind() {
+        let kinds: Vec<(&str, Kind)> = every_error()
+            .iter()
+            .map(|error| (error.code(), error.kind()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("gpio_unavailable", Kind::PiFailed),
+                ("unknown_socket", Kind::Mistake),
+                ("wrong_socket", Kind::Mistake),
+                ("socket_busy", Kind::Clash),
+                ("pin_failed", Kind::PiFailed),
+                ("output_not_safe", Kind::PiFailed),
+                ("sensor_no_echo", Kind::PiFailed),
+                ("sensor_too_late", Kind::PiFailed),
+                ("climate_no_answer", Kind::PiFailed),
+                ("screen_missing", Kind::PiFailed),
+                ("no_backlight", Kind::Mistake),
+                ("bus_unavailable", Kind::PiFailed),
+                ("pwm_off", Kind::PiFailed),
+            ]
+        );
+    }
+}

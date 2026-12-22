@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+fi
+if [ "$1" = remove ] || [ "$1" = purge ]; then
+    /usr/share/zonk/boot-config.sh remove /boot/firmware/config.txt 2>/dev/null || true
+fi
+# Kids' work is never removed along with the program.
+if [ "$1" = purge ] && [ -d /var/lib/zonk ]; then
+    echo "Projects are still in /var/lib/zonk. If nobody needs them, delete that folder."
+fi

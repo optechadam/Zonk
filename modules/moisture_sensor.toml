@@ -1,0 +1,23 @@
+schema = 1
+id = "moisture_sensor"
+name = "moisture sensor"
+sockets = "analog"
+icon = "moisture"
+works_at = ["3.3V", "5V"]
+tested = true
+
+# 0 in dry air, higher the wetter the soil. Only the prongs go in the soil.
+[signals]
+moisture = { type = "analog", pin = 1 }
+
+[[blocks]]
+id = "when_level"
+category = "events"
+text = "when moisture level {socket} {compare} {limit}"
+use = "moisture.passes"
+
+[[blocks]]
+id = "level"
+category = "sensors"
+text = "moisture level {socket}"
+use = "moisture.level"

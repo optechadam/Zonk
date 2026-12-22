@@ -1,0 +1,549 @@
+//! Drives a real Firefox through geckodriver, with a real server and an in-memory board.
+
+use std::{
+    env, fs,
+    net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener},
+    path::Path,
+    process::{Child, Command, Stdio},
+    sync::{Arc, mpsc::channel},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value as Json, json};
+use tokio::sync::oneshot;
+use zonk_board::MemoryBoard;
+use zonk_store::Store;
+use zonk_web::{Access, App, serve, testing::app_on};
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A server, and a browser that has its page open.
+pub struct Browser {
+    pub board: MemoryBoard,
+    pub store: Arc<Store>,
+    server: Server,
+    access: Access,
+    driver: Child,
+    session: String,
+    pub folder: tempfile::TempDir,
+}
+
+impl Browser {
+    /// Opens the editor and types the class code.
+    pub fn logged_in() -> Self {
+        Self::logged_in_with(false)
+    }
+
+    /// The same, for someone who uses dark mode.
+    pub fn logged_in_with(dark: bool) -> Self {
+        Self::logged_in_as(Self::open(Access::Code("rocket".into()), dark))
+    }
+
+    /// The same, for someone whose computer is set to reduce motion.
+    pub fn logged_in_calm() -> Self {
+        Self::logged_in_as(Self::open_with(Access::Code("rocket".into()), false, true))
+    }
+
+    fn logged_in_as(browser: Self) -> Self {
+        browser.wait_for("return !!document.querySelector('#code')");
+        browser.type_in("#code", "rocket\u{e007}");
+        browser.wait_for("return document.querySelector('#projects')?.disabled === false");
+        browser
+    }
+
+    pub fn open(access: Access, dark: bool) -> Self {
+        Self::open_with(access, dark, false)
+    }
+
+    fn open_with(access: Access, dark: bool, calm: bool) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let board = MemoryBoard::new();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        let server = Server::start(&board, &store, folder.path(), access.clone(), 0);
+        let port = free_port();
+        let program = env::var("GECKODRIVER").unwrap_or_else(|_| "geckodriver".into());
+        let driver = Command::new(program)
+            .args(["--port", &port.to_string()])
+            .stdout(console())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("geckodriver is needed for these tests");
+        let mut browser = Self {
+            board,
+            store,
+            server,
+            access,
+            driver,
+            session: format!("http://127.0.0.1:{port}/session"),
+            folder,
+        };
+        let wanted = json!({ "capabilities": { "alwaysMatch": {
+            "moz:firefoxOptions": { "args": ["-headless", "--width=1280", "--height=800"],
+                "prefs": {
+                    "devtools.console.stdout.content": true,
+                    "layout.css.prefers-color-scheme.content-override": i32::from(!dark),
+                    "ui.prefersReducedMotion": i32::from(calm),
+                } },
+            "timeouts": { "script": 20_000, "pageLoad": 20_000 },
+        } } });
+        let began = Instant::now();
+        let made = loop {
+            match browser.try_post("", &wanted) {
+                Ok(made) => break made,
+                Err(error) if began.elapsed() > PATIENCE => panic!("no browser: {error}"),
+                Err(_not_ready) => thread::sleep(Duration::from_millis(100)),
+            }
+        };
+        let id = made["value"]["sessionId"].as_str().unwrap().to_owned();
+        browser.session = format!("{}/{id}", browser.session);
+        browser.go("/");
+        browser
+    }
+
+    fn try_post(&self, path: &str, body: &Json) -> Result<Json, String> {
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build();
+        let reply = ureq::Agent::new_with_config(agent)
+            .post(format!("{}{path}", self.session))
+            .send_json(body)
+            .map_err(|error| error.to_string())?;
+        let ok = reply.status().is_success();
+        let body: Json = reply
+            .into_body()
+            .read_json()
+            .map_err(|error| error.to_string())?;
+        if ok { Ok(body) } else { Err(body.to_string()) }
+    }
+
+    fn post(&self, path: &str, body: &Json) -> Json {
+        self.try_post(path, body)
+            .unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    pub fn go(&self, path: &str) {
+        let url = format!("http://{}{path}", self.server.address);
+        self.post("/url", &json!({ "url": url }));
+    }
+
+    /// Runs a script in the page. `return` gives its answer, and it may wait for promises.
+    pub fn run(&self, script: &str) -> Json {
+        let script = format!(
+            "const done = arguments[arguments.length - 1];
+             (async () => {{ {script} }})().then(
+                (value) => done({{ value: value ?? null }}),
+                (error) => done({{ error: String(error) + error.stack }}));"
+        );
+        let answer = self.post("/execute/async", &json!({ "script": script, "args": [] }));
+        let answer = &answer["value"];
+        assert!(answer["error"].is_null(), "{}", answer["error"]);
+        answer["value"].clone()
+    }
+
+    /// Runs a script again and again until its answer is true, or anything else that counts.
+    pub fn wait_for(&self, script: &str) -> Json {
+        let began = Instant::now();
+        loop {
+            let answer = self.run(script);
+            if !matches!(answer, Json::Null | Json::Bool(false)) {
+                return answer;
+            }
+            if began.elapsed() > PATIENCE {
+                self.take_picture("failed");
+                let text = self.run("return document.body.innerText");
+                panic!("never happened: {script}\nThe page says: {text}");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn element(&self, selector: &str) -> String {
+        self.wait_for(&format!(
+            "return !!document.querySelector({})",
+            json!(selector)
+        ));
+        let found = self.post(
+            "/element",
+            &json!({ "using": "css selector", "value": selector }),
+        );
+        let found = found["value"].as_object().unwrap().values().next().unwrap();
+        found.as_str().unwrap().to_owned()
+    }
+
+    pub fn click(&self, selector: &str) {
+        self.act_on(selector, "click", &json!({}), |_| {});
+    }
+
+    /// Finds an element and acts on it, such as `click`. The page may draw the element again in
+    /// between, as the live view does ten times a second, which leaves the one found stale. Then
+    /// it is found again. `between` runs after each finding, so a test can draw it again.
+    fn act_on(&self, selector: &str, action: &str, body: &Json, mut between: impl FnMut(&Self)) {
+        let began = Instant::now();
+        loop {
+            let element = self.element(selector);
+            between(self);
+            match self.try_post(&format!("/element/{element}/{action}"), body) {
+                Ok(_) => return,
+                Err(error) if error.contains("stale element") && began.elapsed() < PATIENCE => {}
+                Err(error) => panic!("{action} on {selector}: {error}"),
+            }
+        }
+    }
+
+    /// Clicks the newest button with these words on it. A menu item's words leave out its
+    /// shortcut key.
+    pub fn press(&self, words: &str) {
+        let mark = format!(
+            "const words = (button) =>
+                 (button.querySelector('.blocklyShortcutContainer > span:first-child') ?? button)
+                     .textContent.trim();
+             const found = [...document.querySelectorAll('button, .blocklyMenuItem')]
+                .filter((button) => words(button) === {} && !button.disabled).at(-1);
+             document.querySelector('[data-press]')?.removeAttribute('data-press');
+             found?.setAttribute('data-press', '');
+             return !!found;",
+            json!(words)
+        );
+        self.wait_for(&mark);
+        self.click("[data-press]");
+    }
+
+    pub fn type_in(&self, selector: &str, text: &str) {
+        self.act_on(selector, "value", &json!({ "text": text }), |_| {});
+    }
+
+    /// Presses keys where the page's focus is. `\u{e009}` is Ctrl, held until the end.
+    pub fn keys(&self, keys: &str) {
+        let down = keys
+            .chars()
+            .map(|key| json!({ "type": "keyDown", "value": key.to_string() }));
+        let up = keys
+            .chars()
+            .rev()
+            .map(|key| json!({ "type": "keyUp", "value": key.to_string() }));
+        let actions: Vec<Json> = down.chain(up).collect();
+        let actions = json!({ "actions": [{ "type": "key", "id": "keys", "actions": actions }] });
+        self.post("/actions", &actions);
+    }
+
+    /// Presses the mouse at one place in the window, and lets go at another.
+    pub fn drag(&self, from: (i64, i64), to: (i64, i64)) {
+        let at = |(x, y): (i64, i64), wait: u32| json!({ "type": "pointerMove", "x": x, "y": y, "duration": wait });
+        let middle = ((from.0 + to.0) / 2, (from.1 + to.1) / 2);
+        let steps = json!([
+            at(from, 0),
+            { "type": "pointerDown", "button": 0 },
+            at(middle, 100),
+            at(to, 100),
+            { "type": "pointerUp", "button": 0 },
+        ]);
+        let mouse = json!({ "type": "pointer", "id": "mouse", "actions": steps });
+        self.post("/actions", &json!({ "actions": [mouse] }));
+    }
+
+    /// Turns the mouse wheel at a place in the window, holding a key such as `CTRL` or `SHIFT`,
+    /// or none. A positive `down` turns it toward the person, as scrolling down a page does.
+    pub fn wheel(&self, (x, y): (i64, i64), down: i64, holding: Option<char>) {
+        let hold = |kind: &str| match holding {
+            Some(key) => json!({ "type": kind, "value": key.to_string() }),
+            None => json!({ "type": "pause", "duration": 0 }),
+        };
+        let keys = json!({ "type": "key", "id": "keys", "actions": [
+            hold("keyDown"),
+            { "type": "pause", "duration": 0 },
+            hold("keyUp"),
+        ] });
+        let wheel = json!({ "type": "wheel", "id": "wheel", "actions": [
+            { "type": "pause", "duration": 0 },
+            { "type": "scroll", "x": x, "y": y, "deltaX": 0, "deltaY": down, "duration": 0 },
+            { "type": "pause", "duration": 0 },
+        ] });
+        self.post("/actions", &json!({ "actions": [keys, wheel] }));
+    }
+
+    /// Clicks the left mouse button at a place in the window.
+    pub fn click_at(&self, (x, y): (i64, i64)) {
+        self.drag((x, y), (x, y));
+    }
+
+    /// Clicks the right mouse button at a place in the window.
+    pub fn right_click_at(&self, (x, y): (i64, i64)) {
+        let steps = json!([
+            { "type": "pointerMove", "x": x, "y": y, "duration": 0 },
+            { "type": "pointerDown", "button": 2 },
+            { "type": "pointerUp", "button": 2 },
+        ]);
+        let mouse = json!({ "type": "pointer", "id": "mouse", "actions": steps });
+        self.post("/actions", &json!({ "actions": [mouse] }));
+    }
+
+    /// Where a block is in the window: a spot on its own shape, left of its words.
+    pub fn spot(&self, block: &str) -> (i64, i64) {
+        let spot = self.run(&format!(
+            "const block = Blockly.getMainWorkspace().getBlockById({});
+             const box = block.pathObject.svgPath.getBoundingClientRect();
+             return [Math.round(box.left + 5), Math.round(box.bottom - 25)];",
+            json!(block)
+        ));
+        (spot[0].as_i64().unwrap(), spot[1].as_i64().unwrap())
+    }
+
+    /// Clicks a block, which selects it.
+    pub fn choose(&self, block: &str) {
+        let spot = self.spot(block);
+        self.drag(spot, spot);
+        self.wait_for(&format!(
+            "return Blockly.common.getSelected()?.id === {}",
+            json!(block)
+        ));
+    }
+
+    /// Opens a drawer, and waits for its blocks.
+    pub fn open_drawer(&self, name: &str) {
+        self.run(&format!(
+            "document.querySelector('[data-drawer]')?.removeAttribute('data-drawer');
+             [...document.querySelectorAll('.blocklyToolboxCategory')]
+                .find((drawer) => drawer.textContent.trim() === {})
+                .setAttribute('data-drawer', '');",
+            json!(name)
+        ));
+        self.click("[data-drawer]");
+        self.wait_for("return Blockly.getMainWorkspace().getFlyout().isVisible()");
+    }
+
+    /// Drags the first block of a kind out of the open drawer.
+    pub fn drag_out(&self, kind: &str, to: (i64, i64)) {
+        let from = self.run(&format!(
+            "const block = Blockly.getMainWorkspace().getFlyout().getWorkspace()
+                .getTopBlocks().find((block) => block.type === {});
+             const box = block.pathObject.svgPath.getBoundingClientRect();
+             return [Math.round(box.left + 5), Math.round(box.bottom - 25)];",
+            json!(kind)
+        ));
+        self.drag((from[0].as_i64().unwrap(), from[1].as_i64().unwrap()), to);
+    }
+
+    /// Opens another page in the same browser, and uses it from now on. Gives the old one's name.
+    pub fn another_page(&self) -> String {
+        let old = ureq::get(format!("{}/window", self.session))
+            .call()
+            .unwrap()
+            .into_body()
+            .read_json::<Json>()
+            .unwrap();
+        let new = self.post("/window/new", &json!({ "type": "window" }));
+        self.use_page(new["value"]["handle"].as_str().unwrap());
+        old["value"].as_str().unwrap().to_owned()
+    }
+
+    /// The names of the pages open in this browser.
+    pub fn pages(&self) -> Vec<String> {
+        let pages = ureq::get(format!("{}/window/handles", self.session))
+            .call()
+            .unwrap()
+            .into_body()
+            .read_json::<Json>()
+            .unwrap();
+        let names = pages["value"].as_array().unwrap().iter();
+        names
+            .map(|name| name.as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    pub fn use_page(&self, name: &str) {
+        self.post("/window", &json!({ "handle": name }));
+    }
+
+    /// Ends Zonk and starts it again, as if the Pi had been turned off and on.
+    pub fn restart_zonk(&mut self) {
+        self.stop_zonk();
+        self.start_zonk();
+    }
+
+    /// Stops the Zonk server, as if the Pi were turned off. `start_zonk` starts it again.
+    pub fn stop_zonk(&mut self) {
+        self.server.stop();
+    }
+
+    pub fn start_zonk(&mut self) {
+        let port = self.server.address.port();
+        let (folder, access) = (self.folder.path(), self.access.clone());
+        self.server = Server::start(&self.board, &self.store, folder, access, port);
+    }
+
+    /// Makes the page think that the Pi can't be reached, until it is loaded again.
+    pub fn cut_off(&self) {
+        self.run("window.fetch = () => Promise.reject(new Error('cut off'));");
+    }
+
+    /// What the messages over the blocks say.
+    pub fn wait_for_words(&self, words: &str) {
+        self.wait_for(&format!(
+            "return document.body?.innerText.includes({})",
+            json!(words)
+        ));
+    }
+
+    /// Makes a project on the Pi and opens it in the page.
+    pub fn open_project(&self, name: &str, workspace: &Json) -> String {
+        let project = self.store.create(name, &workspace.to_string()).unwrap();
+        self.reopen(&project.id);
+        project.id
+    }
+
+    /// Loads the page again with a project open.
+    pub fn reopen(&self, id: &str) {
+        self.go("/status");
+        self.go(&format!("/#{id}"));
+        self.wait_for("return document.querySelector('#run')?.disabled === false");
+    }
+
+    /// What is saved on the Pi, as text, because long stacks are nested too deep to read.
+    pub fn saved_text(&self, id: &str) -> String {
+        self.store.get(id).unwrap().workspace.get().to_owned()
+    }
+
+    /// What is saved on the Pi.
+    pub fn saved(&self, id: &str) -> Json {
+        let project = self.store.get(id).unwrap();
+        serde_json::from_str(project.workspace.get()).unwrap()
+    }
+
+    /// Saves a picture of the page as text in base64, if `ZONK_PICTURES` names a folder.
+    pub fn take_picture(&self, name: &str) {
+        let Ok(folder) = env::var("ZONK_PICTURES") else {
+            return;
+        };
+        let reply = ureq::get(format!("{}/screenshot", self.session))
+            .call()
+            .unwrap();
+        let picture: Json = reply
+            .into_body()
+            .with_config()
+            .limit(50_000_000)
+            .read_json()
+            .unwrap();
+        let picture = picture["value"].as_str().unwrap();
+        fs::write(format!("{folder}/{name}.b64"), picture).unwrap();
+    }
+
+    /// Waits until something is true on the Pi's side.
+    pub fn until(&self, what: &str, ready: impl Fn() -> bool) {
+        let began = Instant::now();
+        while !ready() {
+            assert!(began.elapsed() < PATIENCE, "never happened: {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        drop(ureq::delete(&self.session).call());
+        drop(self.driver.kill());
+        drop(self.driver.wait());
+        self.server.stop();
+    }
+}
+
+/// Where the page's console goes: a file beside the pictures, if there are any.
+fn console() -> Stdio {
+    env::var("ZONK_PICTURES").map_or_else(
+        |_no_folder| Stdio::null(),
+        |folder| {
+            fs::File::create(format!("{folder}/console.txt"))
+                .unwrap()
+                .into()
+        },
+    )
+}
+
+/// A port that nothing is using. It is free again when this returns.
+fn free_port() -> u16 {
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    port.local_addr().unwrap().port()
+}
+
+/// A running Zonk, without its pins.
+struct Server {
+    address: SocketAddr,
+    app: Arc<App>,
+    stop: Option<oneshot::Sender<()>>,
+    ended: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    fn start(
+        board: &MemoryBoard,
+        store: &Arc<Store>,
+        folder: &Path,
+        access: Access,
+        port: u16,
+    ) -> Self {
+        // The recorder keeps writing logs on its own thread.
+        let (app, _recorder) = app_on(board, store, folder, access, &[]).unwrap();
+        let (ready, address) = channel();
+        let (stop, stopped) = oneshot::channel();
+        let served = Arc::clone(&app);
+        let app_to_start = Arc::clone(&app);
+        let ended = thread::spawn(move || {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let done = runtime.block_on(serve(
+                served,
+                IpAddr::V4(Ipv4Addr::LOCALHOST),
+                port,
+                |address| {
+                    app_to_start.start_projects();
+                    ready.send(address).unwrap();
+                },
+                async { stopped.await.unwrap_or_default() },
+            ));
+            done.unwrap();
+        });
+        Self {
+            address: address.recv().unwrap(),
+            app,
+            stop: Some(stop),
+            ended: Some(ended),
+        }
+    }
+
+    fn stop(&mut self) {
+        if let (Some(stop), Some(ended)) = (self.stop.take(), self.ended.take()) {
+            stop.send(()).unwrap_or_default();
+            ended.join().unwrap();
+            self.app.shut_down().unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_button_drawn_again_between_finding_and_clicking_is_found_again() {
+    let browser = Browser::open(Access::Code("rocket".into()), false);
+    // A blank page, so nothing of the editor's, such as the list of projects, covers the button.
+    browser.post("/url", &json!({ "url": "about:blank" }));
+    browser.run(
+        "const button = document.createElement('button');
+         button.id = 'again';
+         button.textContent = 'Again';
+         button.style = 'position: fixed; top: 0; left: 0; width: 60px; height: 60px; z-index: 9999';
+         button.onclick = () => { document.body.dataset.clicked = 'yes'; };
+         document.body.append(button);",
+    );
+    let mut draws = 0;
+    browser.act_on("#again", "click", &json!({}), |browser| {
+        if draws == 0 {
+            browser.run(
+                "const old = document.querySelector('#again');
+                 const fresh = old.cloneNode(true);
+                 fresh.onclick = old.onclick;
+                 old.replaceWith(fresh);",
+            );
+        }
+        draws += 1;
+    });
+    assert_eq!(draws, 2, "found once, drawn again, then found again");
+    browser.wait_for("return document.body.dataset.clicked === 'yes'");
+}

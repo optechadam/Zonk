@@ -1,0 +1,345 @@
+//! `zonk serve`: puts the editor on the network and runs projects until it is told to stop.
+
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::Path,
+    process,
+    sync::{Arc, mpsc},
+};
+
+use tokio::sync::oneshot;
+use zonk_board::{Board, Sockets};
+use zonk_errors::ZonkError;
+use zonk_hat::Hat;
+use zonk_modules::Modules;
+use zonk_runner::Runner;
+use zonk_store::Store;
+use zonk_web::{Access, App, Recorder, Setup, WebError, record};
+
+use crate::{
+    error::ProgramError,
+    options::{Options, ask_password},
+    say,
+    settings::{Machine, Teacher, module_files},
+    starts::{Moment, Start},
+    systemd::Systemd,
+};
+
+/// Serves the editor. Ctrl+C or systemd stops it.
+pub fn run(options: Options) -> Result<(), ZonkError> {
+    tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .init();
+    let mut machine = Machine::read(options.config.as_deref())?;
+    machine.address = options.address.unwrap_or(machine.address);
+    machine.port = options.port.unwrap_or(machine.port);
+    let password = options
+        .password
+        .then(|| ask_password(|question| rpassword::prompt_password(question)))
+        .transpose()?;
+    let (stop, stopped) = oneshot::channel();
+    let mut stop = Some(stop);
+    ctrlc::set_handler(move || {
+        if let Some(stop) = stop.take() {
+            // Nobody waiting means it is stopping already.
+            stop.send(()).unwrap_or_default();
+        }
+    })
+    .map_err(|error| {
+        ZonkError::from(ProgramError::CtrlCUnavailable {
+            detail: error.to_string(),
+        })
+    })?;
+    // Without its board the editor still opens, so it can say what is wrong.
+    let board = Hat::open()
+        .map(|hat| Arc::new(hat) as Arc<dyn Board>)
+        .map_err(ZonkError::from);
+    let sockets = Hat::all_sockets();
+    let systemd = Systemd::find();
+    serve(
+        &machine,
+        password,
+        board,
+        sockets,
+        &systemd,
+        stopped,
+        |address| {
+            // The system's log has it too, so it doesn't matter if this can't be shown.
+            tracing::info!(%address, "the editor is ready");
+            drop(say(&format!(
+                "The editor is ready on port {}. Press Ctrl+C to stop.\n{}",
+                address.port(),
+                who_can_reach(address.ip()),
+            )));
+        },
+    )
+}
+
+/// Says who can open the editor, because by default other computers can't.
+const fn who_can_reach(address: IpAddr) -> &'static str {
+    if address.is_loopback() {
+        "Only this computer can open it. To let others in, add --listen 0.0.0.0, or set address in \
+         zonk.toml."
+    } else {
+        "Other computers on the network can open it."
+    }
+}
+
+/// Serves the editor for one board until `stopped`, and starts the projects that start with the
+/// Pi. A password takes the place of the class code in the teacher's settings.
+fn serve(
+    machine: &Machine,
+    password: Option<String>,
+    board: Result<Arc<dyn Board>, ZonkError>,
+    sockets: Sockets,
+    systemd: &Systemd,
+    stopped: oneshot::Receiver<()>,
+    ready: impl FnOnce(SocketAddr),
+) -> Result<(), ZonkError> {
+    let store = Arc::new(Store::open(&machine.data_folder)?);
+    let (app, recorder) = app(machine, password, board, sockets, store)?;
+    let start = Start::begin(&machine.data_folder, &Moment::now());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| WebError::WebUnavailable {
+            port: machine.port,
+            detail: error.to_string(),
+        })?;
+    let served = runtime.block_on(zonk_web::serve(
+        Arc::clone(&app),
+        machine.address,
+        machine.port,
+        |address| {
+            ready(address);
+            // Not sooner, because without the editor nobody could stop them.
+            if start.may_start_projects() {
+                app.start_projects();
+            } else {
+                app.skip_projects();
+            }
+            systemd.ready();
+        },
+        async {
+            tokio::select! {
+                told = stopped => told.unwrap_or_default(),
+                () = systemd.keep_telling(|| app.is_well() && recorder.is_well()) => {}
+            }
+        },
+    ));
+    let safe = app.shut_down();
+    if safe.is_ok() {
+        start.ended_well();
+    }
+    // The log writer ends once nothing is left that could tell it something.
+    drop(runtime);
+    drop(app);
+    recorder.finish();
+    served.and(safe)
+}
+
+fn app(
+    machine: &Machine,
+    password: Option<String>,
+    board: Result<Arc<dyn Board>, ZonkError>,
+    sockets: Sockets,
+    store: Arc<Store>,
+) -> Result<(Arc<App>, Recorder), ZonkError> {
+    let (teacher, access, settings_problem) = Teacher::read(machine);
+    let access = password.map_or(access, Access::Code);
+    let (files, unreadable) = module_files(machine);
+    let mut problems: Vec<ZonkError> = unreadable.into_iter().map(ZonkError::from).collect();
+    problems.extend(settings_problem);
+    let on_network = !machine.address.is_loopback();
+    if on_network && access == Access::Open {
+        tracing::warn!("anyone on the network can use the editor, because there is no class code");
+    }
+    for problem in &problems {
+        tracing::warn!(%problem, "found while starting");
+    }
+    let (events, happened) = mpsc::channel();
+    let recorder = record(happened, Arc::clone(&store), || {
+        tracing::error!("an output may still be on, so Zonk is ending to turn it off");
+        process::exit(1);
+    })?;
+    let setup = Setup {
+        name: teacher.name(),
+        access,
+        on_network,
+        runner: Runner::new(board, Modules::read(&files, &sockets), &sockets, events),
+        sockets,
+        store,
+        problems,
+    };
+    let folder: &Path = &machine.data_folder;
+    Ok((Arc::new(App::new(setup, folder)?), recorder))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::net::UnixDatagram, thread, time::Duration};
+
+    use zonk_board::{HardwareError, MemoryBoard};
+    use zonk_store::StoreError;
+
+    use super::*;
+
+    /// Opens the editor with a class code in the settings, and tries two codes.
+    fn try_codes(password: Option<&str>, right: &str, wrong: &str) {
+        let folder = tempfile::tempdir().unwrap();
+        let card = folder.path().join("card");
+        fs::create_dir(&card).unwrap();
+        fs::write(card.join("settings.toml"), "class_code = \"rocket\"").unwrap();
+        let machine = Machine {
+            port: 0,
+            address: IpAddr::from([127, 0, 0, 1]),
+            data_folder: folder.path().join("data"),
+            teacher_folder: card,
+        };
+        let board = MemoryBoard::new();
+        let sockets = board.sockets();
+        let (stop, stopped) = oneshot::channel();
+        let (ready, address) = mpsc::channel();
+        let password = password.map(String::from);
+        let server = thread::spawn(move || {
+            let board = Ok(Arc::new(board) as Arc<dyn Board>);
+            let systemd = Systemd::default();
+            serve(
+                &machine,
+                password,
+                board,
+                sockets,
+                &systemd,
+                stopped,
+                |address| {
+                    ready.send(address).unwrap();
+                },
+            )
+        });
+        let address = address.recv().unwrap();
+        let hello = ureq::get(format!("http://{address}/api/hello"))
+            .call()
+            .unwrap();
+        let hello = hello.into_body().read_to_string().unwrap();
+        assert!(hello.contains("\"logged_in\":false"), "{hello}");
+        let log_in = |code: &str| {
+            ureq::post(format!("http://{address}/api/login"))
+                .header("origin", format!("http://{address}"))
+                .send(format!("{{\"code\":\"{code}\"}}"))
+                .is_ok()
+        };
+        assert!(!log_in(wrong) && log_in(right));
+        stop.send(()).unwrap();
+        assert_eq!(server.join().unwrap(), Ok(()));
+        assert!(folder.path().join("data/projects").is_dir());
+    }
+
+    #[test]
+    fn the_editor_opens_and_stops_when_told() {
+        try_codes(None, "rocket", "comet");
+    }
+
+    #[test]
+    fn a_typed_password_takes_the_place_of_the_class_code() {
+        try_codes(Some("comet"), "comet", "rocket");
+    }
+
+    /// Starts Zonk with one project that starts with the Pi, gives what it ran, and ends it.
+    fn serve_once(machine: &Machine) -> Vec<String> {
+        let board = MemoryBoard::new();
+        let (sockets, told) = (board.sockets(), board.clone());
+        let (stop, stopped) = oneshot::channel();
+        let mut stop = Some(stop);
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("notify");
+        let systemd = UnixDatagram::bind(&path).unwrap();
+        systemd
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        thread::scope(|scope| {
+            let server = scope.spawn(|| {
+                let board = Ok(Arc::new(board) as Arc<dyn Board>);
+                let to = Systemd::at(Some(path.into()), Some("1000000".into()));
+                serve(machine, None, board, sockets, &to, stopped, |_| {})
+            });
+            // By the time systemd hears that Zonk is ready, every project has started.
+            let mut words = [0; 64];
+            let heard = [(); 2].map(|()| {
+                let length = systemd.recv(&mut words).unwrap();
+                String::from_utf8_lossy(&words[..length]).into_owned()
+            });
+            assert!(heard.contains(&"READY=1".to_owned()), "{heard:?}");
+            assert!(heard.contains(&"WATCHDOG=1".to_owned()), "{heard:?}");
+            stop.take().unwrap().send(()).unwrap();
+            assert_eq!(server.join().unwrap(), Ok(()));
+        });
+        told.told()
+    }
+
+    #[test]
+    fn projects_start_with_zonk_unless_it_keeps_ending_badly() {
+        let folder = tempfile::tempdir().unwrap();
+        let machine = Machine {
+            port: 0,
+            data_folder: folder.path().join("data"),
+            teacher_folder: folder.path().join("card"),
+            ..Machine::default()
+        };
+        let store = Store::open(&machine.data_folder).unwrap();
+        let light = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top","next":{"block":
+            {"type":"mod:led_button:set_light","id":"light",
+             "fields":{"SOCKET":"D16","STATE":"on"}}}}]}}"#;
+        let project = store.create("Night light", light).unwrap();
+        store.mark_run(&project).unwrap();
+        store.set_start_with_pi(&project.id, true).unwrap();
+        for _good_end in 0..3 {
+            assert!(!serve_once(&machine).is_empty());
+        }
+        // As if it was killed twice.
+        for _bad_end in 0..3 {
+            Start::begin(&machine.data_folder, &Moment::now());
+        }
+        assert!(serve_once(&machine).is_empty());
+        let log = store.log(&project.id).unwrap().newest(1).unwrap();
+        assert!(log[0].text.contains("Night light"), "{log:?}");
+    }
+
+    #[test]
+    fn it_says_who_can_open_the_editor() {
+        let only_here = who_can_reach(IpAddr::from([127, 0, 0, 1]));
+        assert!(only_here.starts_with("Only this computer"));
+        let network = who_can_reach(IpAddr::from([0, 0, 0, 0]));
+        assert!(network.starts_with("Other computers"));
+    }
+
+    #[test]
+    fn a_data_folder_that_cannot_be_used_is_explained() {
+        let machine = Machine {
+            data_folder: "/proc/zonk".into(),
+            ..Machine::default()
+        };
+        let (_stop, stopped) = oneshot::channel();
+        let missing = ZonkError::from(HardwareError::GpioUnavailable {
+            detail: "none".into(),
+        });
+        let systemd = Systemd::default();
+        let served = serve(
+            &machine,
+            None,
+            Err(missing),
+            Sockets::default(),
+            &systemd,
+            stopped,
+            |_| {},
+        );
+        assert!(
+            matches!(
+                served.as_ref().map_err(ZonkError::downcast_ref),
+                Err(Some(StoreError::StorageFailed { .. }))
+            ),
+            "{served:?}"
+        );
+    }
+}

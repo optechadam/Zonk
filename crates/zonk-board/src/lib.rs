@@ -1,0 +1,209 @@
+//! What a board with sockets can do, whichever board it is.
+
+mod error;
+#[cfg(any(test, feature = "memory"))]
+mod memory;
+
+pub use error::HardwareError;
+#[cfg(any(test, feature = "memory"))]
+pub use memory::MemoryBoard;
+use zonk_errors::ZonkError;
+
+/// One of the two signal wires in a socket.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Wire {
+    /// The first, or yellow, wire.
+    First,
+    /// The second, or white, wire.
+    Second,
+}
+
+/// Where something is plugged in.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Place {
+    /// The name printed on the board.
+    pub socket: String,
+    /// The wire in that socket.
+    pub wire: Wire,
+}
+
+impl Place {
+    /// The wire in the socket with this name.
+    pub fn new(socket: impl Into<String>, wire: Wire) -> Self {
+        Self {
+            socket: socket.into(),
+            wire,
+        }
+    }
+}
+
+/// What an input reads when nothing drives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pull {
+    /// High.
+    Up,
+    /// Low.
+    Down,
+    /// Whatever the module's own parts make it.
+    None,
+}
+
+/// The names of a board's sockets, by the kind of module that fits each.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sockets {
+    /// For modules that turn a pin on and off or read one, such as a button.
+    pub digital: Vec<String>,
+    /// For modules that give a level, such as a light sensor.
+    pub analog: Vec<String>,
+    /// For modules on the I2C bus, such as a screen.
+    pub i2c: Vec<String>,
+    /// For modules that need a steady pulse, such as a servo.
+    pub pwm: Vec<String>,
+}
+
+/// A board with sockets. Taking a wire that is in use is a `SocketBusy` error. Dropping what a
+/// method returns turns it off and gives the wire back. Every project's thread uses the same one.
+pub trait Board: Send + Sync {
+    /// The names of its sockets.
+    fn sockets(&self) -> Sockets;
+    /// Something to turn on and off. Starts off.
+    fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError>;
+    /// Something that is on or off. `invert` is for modules that are low when on.
+    fn input(
+        &self,
+        place: &Place,
+        pull: Pull,
+        invert: bool,
+    ) -> Result<Box<dyn Input>, HardwareError>;
+    /// A buzzer. Starts silent.
+    fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError>;
+    /// An ultrasonic distance sensor.
+    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError>;
+    /// Something that gives a level, in an analog socket.
+    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError>;
+    /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
+    /// change color.
+    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError>;
+    /// A temperature and humidity sensor, read in the background.
+    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError>;
+    /// A servo. Starts limp, until it is told an angle.
+    fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError>;
+}
+
+/// A light or relay.
+pub trait Output: Send {
+    /// Turns it on or off. It has happened when this returns.
+    fn set(&mut self, on: bool) -> Result<(), HardwareError>;
+    /// Whether its pin is on now, read back from the pin. A relay that is on but has nothing
+    /// plugged in reads on too: only the pin can be read.
+    fn is_on(&mut self) -> Result<bool, HardwareError>;
+}
+
+/// A button or other switch.
+pub trait Input: Send {
+    /// Whether it is on now.
+    fn is_on(&mut self) -> Result<bool, HardwareError>;
+}
+
+/// A buzzer.
+pub trait Tone: Send {
+    /// Starts a tone, replacing the last one. Doesn't wait.
+    fn start(&mut self, hz: f64) -> Result<(), HardwareError>;
+    /// Asks for silence. Doesn't wait.
+    fn quiet(&mut self) -> Result<(), HardwareError>;
+    /// Stops, and waits until it is certainly silent.
+    fn stop(&mut self) -> Result<(), HardwareError>;
+}
+
+/// A servo, which turns its arm to an angle and holds it there.
+pub trait Servo: Send {
+    /// Turns to an angle from 0 to 180 degrees, and holds it. Doesn't wait for the arm to get
+    /// there.
+    fn turn(&mut self, degrees: f64) -> Result<(), HardwareError>;
+    /// Stops holding, so the arm can be turned by hand. It has happened when this returns.
+    fn relax(&mut self) -> Result<(), HardwareError>;
+}
+
+/// The furthest a distance sensor measures, in centimeters. It reads this when nothing is in
+/// range.
+pub const FURTHEST_CM: u16 = 350;
+
+/// Levels, such as light or moisture, run from 0 to this.
+pub const HIGHEST_LEVEL: u16 = 100;
+
+/// A distance sensor that measures by itself in the background.
+pub trait Distance: Send {
+    /// The newest distance in centimeters, up to [`FURTHEST_CM`]. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
+}
+
+/// A sensor that gives a level, such as light or moisture, read in the background.
+pub trait Analog: Send {
+    /// The newest level, from 0 to [`HIGHEST_LEVEL`]. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
+}
+
+/// What a temperature and humidity sensor measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Air {
+    /// The temperature in degrees Celsius.
+    pub celsius: f64,
+    /// The relative humidity, from 0 to 100 percent.
+    pub humidity: f64,
+}
+
+/// A temperature and humidity sensor that measures by itself in the background.
+pub trait Climate: Send {
+    /// The newest measurement. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<Air>, HardwareError>;
+}
+
+/// How many lines of text every screen Zonk drives has.
+pub const SCREEN_LINES: usize = 2;
+
+/// Which row a line, counted from 1, is on a screen, counted from 0. `Internal` for a line the
+/// screen doesn't have: blocks only offer the lines there are, so it is a mistake inside Zonk.
+pub fn screen_row(line: u8) -> Result<usize, ZonkError> {
+    usize::from(line)
+        .checked_sub(1)
+        .filter(|row| *row < SCREEN_LINES)
+        .ok_or_else(|| ZonkError::Internal {
+            detail: format!("line {line} on a screen with {SCREEN_LINES} lines"),
+        })
+}
+
+/// A screen that shows lines of text.
+pub trait Screen: Send {
+    /// Shows text on a line, counted from 1, in place of what was there. Doesn't wait.
+    /// `Internal` for a line the screen doesn't have.
+    fn show(&mut self, line: u8, text: &str) -> Result<(), ZonkError>;
+    /// Sets the backlight's color, each from 0 to 255. Doesn't wait.
+    fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError>;
+    /// Clears the text and turns a color backlight off, and waits until that is certain.
+    fn clear(&mut self) -> Result<(), HardwareError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_is_a_socket_and_a_wire() {
+        let place = Place::new("D16", Wire::Second);
+        assert_eq!(place.socket, "D16");
+        assert_eq!(place.wire, Wire::Second);
+        assert_eq!(Place::new(String::from("D16"), Wire::Second), place);
+    }
+
+    #[test]
+    fn a_screen_line_counted_from_1_is_a_row_counted_from_0() {
+        assert_eq!(screen_row(1), Ok(0));
+        assert_eq!(screen_row(2), Ok(1));
+        for line in [0, 3, u8::MAX] {
+            assert!(
+                matches!(screen_row(line), Err(ZonkError::Internal { .. })),
+                "line {line}"
+            );
+        }
+    }
+}

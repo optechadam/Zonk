@@ -1,0 +1,26 @@
+[package]
+name = "zonk-runner"
+description = "Runs several projects at once, and keeps them from using the same sockets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zonk-board.workspace = true
+zonk-engine.workspace = true
+zonk-errors.workspace = true
+zonk-modules.workspace = true
+zonk-util.workspace = true
+
+[dev-dependencies]
+zonk-errors = { workspace = true, features = ["test-fixtures"] }
+zonk-board = { workspace = true, features = ["memory"] }
+zonk-engine = { workspace = true, features = ["test-fixtures"] }

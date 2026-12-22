@@ -1,0 +1,23 @@
+schema = 1
+id = "sound_sensor"
+name = "sound sensor"
+sockets = "analog"
+icon = "sound"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# How loud it is right now, from 0 in silence. A clap jumps up for a moment.
+[signals]
+sound = { type = "analog", pin = 1 }
+
+[[blocks]]
+id = "when_level"
+category = "events"
+text = "when sound level {socket} {compare} {limit}"
+use = "sound.passes"
+
+[[blocks]]
+id = "level"
+category = "sensors"
+text = "sound level {socket}"
+use = "sound.level"

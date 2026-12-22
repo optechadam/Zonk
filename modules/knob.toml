@@ -1,0 +1,23 @@
+schema = 1
+id = "knob"
+name = "knob"
+sockets = "analog"
+icon = "knob"
+works_at = ["3.3V", "5V"]
+tested = false
+
+# The Grove rotary angle sensor: 0 turned all the way one way, 100 all the way the other.
+[signals]
+turn = { type = "analog", pin = 1 }
+
+[[blocks]]
+id = "when_level"
+category = "events"
+text = "when knob {socket} {compare} {limit}"
+use = "turn.passes"
+
+[[blocks]]
+id = "position"
+category = "sensors"
+text = "knob {socket} position"
+use = "turn.level"

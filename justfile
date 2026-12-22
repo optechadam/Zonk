@@ -5,21 +5,42 @@ fmt:
 # The second clippy pass checks the shipped build, which catches production dead code
 lint:
     cargo shear --deny-warnings
-    cargo clippy --workspace --all-targets --all-features -- -D warnings
-    cargo clippy --workspace -- -D warnings
+    cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+    cargo clippy --locked --workspace -- -D warnings
 
+# Every recipe that builds uses --locked, so an out-of-date Cargo.lock fails instead of changing
 test:
-    cargo nextest run --workspace --no-tests=pass
+    cargo nextest run --locked --workspace --no-tests=pass
+
+# Tries the editor in a real browser. Needs Firefox and geckodriver
+test-editor:
+    cargo nextest run --locked -p zonk-web --test editor --run-ignored only --no-fail-fast
 
 test-doc:
-    cargo test --workspace --doc
+    cargo test --locked --workspace --doc
 
 # Build the program for the Raspberry Pi
 build-pi:
     cargo build --release --locked --target aarch64-unknown-linux-gnu -p zonk
 
+# Make the package that installs Zonk on a Pi, in target/package
+package: build-pi
+    packaging/build.sh target/aarch64-unknown-linux-gnu/release/zonk "$(cargo pkgid -p zonk | sed 's/.*[#@]//')" arm64 target/package
+
+# Checks the package and the service without installing them, and the check for release tags.
+# Needs Debian or Ubuntu
+test-package:
+    packaging/test.sh
+    packaging/test-release.sh
+
 deny:
     cargo deny --locked check
 
+# Rebuilds brand/tokens.css and brand/blockly-theme.js from brand/tokens.json.
+tokens:
+    cargo run -q -p zonk-brand
+
+# Fails under 90% of lines. Leaves out the code that only works with a real Pi: the pin and I2C
+# calls, and `zonk test`
 coverage:
-    cargo llvm-cov nextest --profile ci --workspace --no-tests=pass
+    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk/src/hardware_test\.rs'

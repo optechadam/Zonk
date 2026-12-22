@@ -3,19 +3,47 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/optechadam/Zonk"
 publish = false
 
 [workspace.dependencies]
+zonk-board = { path = "crates/zonk-board" }
+zonk-engine = { path = "crates/zonk-engine" }
 zonk-errors = { path = "crates/zonk-errors" }
 zonk-hat = { path = "crates/zonk-hat" }
+zonk-modules = { path = "crates/zonk-modules" }
+zonk-runner = { path = "crates/zonk-runner" }
+zonk-store = { path = "crates/zonk-store" }
+zonk-util = { path = "crates/zonk-util" }
+zonk-web = { path = "crates/zonk-web" }
 
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
+ctrlc = { version = "3", features = ["termination"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+getrandom = "0.4"
 gpiocdev = "0.8"
+# Only for the error number inside gpiocdev's errors. Keep it at the version gpiocdev uses.
+gpiocdev-uapi = "0.7"
+hmac = "0.13"
 i2cdev = "0.6"
+libc = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+rpassword = "7"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value", "unbounded_depth"] }
+sha2 = "0.11"
+tempfile = "3"
 thiserror = "2"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt"] }
+ureq = { version = "3", default-features = false, features = ["json"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

@@ -1,0 +1,223 @@
+//! "ask" and "ask for a number": a stack waits for an answer typed in the console.
+
+use std::collections::BTreeSet;
+
+use zonk_errors::Problem as _;
+
+use crate::{
+    BlockError,
+    program::Program,
+    run::{Doing, Next, Question},
+    testing::{
+        Bench, block, block_error, catalog, number, project, slot, when_started_as, with_next,
+    },
+};
+
+fn text(words: &str) -> String {
+    block("zonk_text", "t", &format!(r#""TEXT":{words:?}"#), "")
+}
+
+fn ask(id: &str, question: &str) -> String {
+    block("zonk_ask", id, "", &slot("QUESTION", &text(question)))
+}
+
+fn ask_number(id: &str, question: &str) -> String {
+    block(
+        "zonk_ask_number",
+        id,
+        "",
+        &slot("QUESTION", &text(question)),
+    )
+}
+
+fn log(value: &str) -> String {
+    block("zonk_log", "log", "", &slot("TEXT", value))
+}
+
+fn wait(seconds: f64) -> String {
+    block("zonk_wait", "wait", "", &number("SECONDS", seconds))
+}
+
+fn join(left: &str, right: &str) -> String {
+    let inputs = format!("{},{}", slot("A", left), slot("B", right));
+    block("zonk_join", "join", "", &inputs)
+}
+
+fn plus_one(value: &str) -> String {
+    let inputs = format!("{},{}", slot("A", value), number("B", 1.0));
+    block("zonk_math", "plus", r#""OP":"plus""#, &inputs)
+}
+
+fn question(words: &str, number: bool) -> Option<Question> {
+    Some(Question {
+        text: words.into(),
+        number,
+    })
+}
+
+#[test]
+fn ask_prints_the_question_waits_and_gives_the_answer_as_a_string() {
+    let stack = when_started_as(
+        "top",
+        &[log(&join(&text("Hi "), &ask("a", "What's your name?")))],
+    );
+    let mut bench = Bench::new(&[stack]);
+    assert_eq!(bench.until(5_000), Next::Asking);
+    assert_eq!(bench.console(), ["What's your name?"]);
+    let inside = bench.run.inside();
+    assert_eq!(inside.asking, question("What's your name?", false));
+    assert_eq!(inside.stacks[0].doing, Doing::Asking);
+    assert_eq!(inside.stacks[0].block.as_deref(), Some("a"));
+    assert!(bench.run.busy_blocks().contains("a"));
+
+    bench.answer_at(5_000, "Sam");
+    assert_eq!(bench.until(10_000), Next::Finished);
+    // The answer shows in the console under the question, as it would in a terminal.
+    assert_eq!(bench.console(), ["What's your name?", "Sam"]);
+    assert_eq!(bench.lines(), ["Hi Sam"]);
+    assert_eq!(bench.run.inside().asking, None);
+    assert_eq!(bench.problems(), Vec::<String>::new());
+}
+
+#[test]
+fn ask_for_a_number_asks_again_until_it_gets_one() {
+    let stack = when_started_as(
+        "top",
+        &[log(&plus_one(&ask_number("a", "How old are you?")))],
+    );
+    let mut bench = Bench::new(&[stack]);
+    assert_eq!(bench.until(100), Next::Asking);
+    assert_eq!(
+        bench.run.inside().asking,
+        question("How old are you?", true)
+    );
+
+    bench.answer_at(100, "ten");
+    assert_eq!(bench.until(200), Next::Asking);
+    let nudge = BlockError::AnswerNotANumber { text: "ten".into() }.message();
+    assert_eq!(bench.console(), ["How old are you?", "ten", nudge.as_str()]);
+    assert_eq!(
+        bench.run.inside().asking,
+        question("How old are you?", true)
+    );
+
+    // Spaces around it are fine, as for "as a number".
+    bench.answer_at(200, " 10 ");
+    assert_eq!(bench.until(300), Next::Finished);
+    assert_eq!(bench.lines(), ["11"]);
+}
+
+#[test]
+fn the_other_stacks_keep_going_while_one_waits() {
+    let asks = when_started_as("top", &[log(&ask("a", "Ready?"))]);
+    let ticks = when_started_as("other", &[wait(1.0), log(&text("tick"))]);
+    let mut bench = Bench::new(&[asks, ticks]);
+    assert_eq!(bench.until(5_000), Next::Asking);
+    assert_eq!(bench.lines(), ["tick"]);
+}
+
+#[test]
+fn questions_are_answered_in_the_order_they_were_asked() {
+    let first = when_started_as("one", &[log(&ask("a", "First?"))]);
+    let second = when_started_as("two", &[wait(0.5), log(&ask("b", "Second?"))]);
+    let mut bench = Bench::new(&[second, first]);
+    assert_eq!(bench.until(1_000), Next::Asking);
+    assert_eq!(bench.console(), ["First?", "Second?"]);
+    assert_eq!(bench.run.inside().asking, question("First?", false));
+    bench.answer_at(1_000, "1");
+    assert_eq!(bench.until(1_100), Next::Asking);
+    assert_eq!(bench.run.inside().asking, question("Second?", false));
+    bench.answer_at(1_100, "2");
+    assert_eq!(bench.until(1_200), Next::Finished);
+    assert_eq!(bench.lines(), ["1", "2"]);
+}
+
+#[test]
+fn an_answer_when_nothing_asks_is_left_out_and_stop_ends_the_wait() {
+    let mut bench = Bench::new(&[when_started_as("top", &[wait(1.0), log(&ask("a", "Now?"))])]);
+    bench.answer_at(0, "too soon");
+    assert_eq!(bench.until(2_000), Next::Asking);
+    assert_eq!(bench.console(), ["Now?"]);
+    bench.stop();
+    assert_eq!(bench.run.inside().asking, None);
+    bench.answer_at(2_000, "too late");
+    assert_eq!(bench.console(), ["Now?"]);
+}
+
+#[test]
+fn a_long_question_or_answer_is_cut_to_one_console_line() {
+    let long = "a".repeat(250);
+    let mut bench = Bench::new(&[when_started_as("top", &[log(&ask("a", &long))])]);
+    assert_eq!(bench.until(100), Next::Asking);
+    bench.answer_at(100, &"b".repeat(250));
+    assert_eq!(bench.until(200), Next::Finished);
+    let lengths: Vec<usize> = bench.console().iter().map(|line| line.len()).collect();
+    assert_eq!(lengths, [200, 200]);
+    assert_eq!(bench.lines()[0].len(), 200);
+}
+
+#[test]
+fn a_stack_started_again_asks_again() {
+    let asks = with_next(
+        &block("zonk_when_received", "got", r#""MESSAGE":{"id":"go"}"#, ""),
+        &[log(&ask("a", "Again?"))],
+    );
+    let send = block("zonk_broadcast", "send", r#""MESSAGE":{"id":"go"}"#, "");
+    let starts = when_started_as("top", &[send.clone(), wait(1.0), send]);
+    let mut bench = Bench::new(&[starts, asks]);
+    assert_eq!(bench.until(2_000), Next::Asking);
+    assert_eq!(bench.console(), ["Again?", "Again?"]);
+    bench.answer_at(2_000, "yes");
+    assert_eq!(bench.until(2_100), Next::Finished);
+    assert_eq!(bench.lines(), ["yes"]);
+}
+
+#[test]
+fn an_answer_goes_in_while_the_debugger_has_paused() {
+    let asks = when_started_as("top", &[log(&ask("a", "Name?"))]);
+    let other = when_started_as("other", &[wait(1.0), log(&text("after"))]);
+    let mut bench = Bench::new(&[asks, other]);
+    bench
+        .run
+        .set_breakpoints(BTreeSet::from(["wait".to_owned()]));
+    // One stack asks and the other pauses at its breakpoint, so nothing can happen by itself.
+    assert_eq!(bench.until(100), Next::Paused);
+    assert_eq!(bench.run.inside().asking, question("Name?", false));
+    bench.answer_at(100, "Sam");
+    // The stack that asked finishes the block it was in, and the other is still paused.
+    assert_eq!(bench.until(200), Next::Paused);
+    assert_eq!(bench.lines(), ["Sam"]);
+    assert_eq!(bench.run.next_block().as_deref(), Some("wait"));
+    bench.run.keep_going();
+    bench.wake_at(200);
+    assert_eq!(bench.until(5_000), Next::Finished);
+    assert_eq!(bench.lines(), ["Sam", "after"]);
+}
+
+#[test]
+fn the_question_must_be_a_string_and_the_answer_has_its_type() {
+    let problem = |blocks: &[String]| {
+        let error = Program::read(&project(&[when_started_as("top", blocks)]), &catalog());
+        error
+            .map(|_| ())
+            .map_err(|problem| block_error(&problem.error))
+    };
+    let asked = block("zonk_ask", "a", "", &number("QUESTION", 7.0));
+    assert!(matches!(
+        problem(&[log(&asked)]),
+        Err(BlockError::WrongType { .. })
+    ));
+    // A string answer doesn't fit a number slot, and a number answer doesn't fit a string's.
+    assert!(matches!(
+        problem(&[log(&plus_one(&ask("a", "?")))]),
+        Err(BlockError::WrongType { .. })
+    ));
+    assert!(matches!(
+        problem(&[log(&join(&text("x"), &ask_number("a", "?")))]),
+        Err(BlockError::WrongType { .. })
+    ));
+    assert_eq!(
+        problem(&[log(&block("zonk_ask", "a", "", ""))]),
+        Err(BlockError::EmptySlot)
+    );
+}
