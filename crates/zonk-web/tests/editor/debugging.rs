@@ -562,3 +562,48 @@ fn with_reduced_motion_a_changed_value_flashes_without_growing() {
         &["zonk-changed", "zonk-changed-words"],
     );
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn choices_kept_under_the_old_names_are_still_used() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Old", &with_count(1.0, &[light("first", "on")]));
+    // As a page from before kept them.
+    browser.run(&format!(
+        "localStorage.clear();
+         for (const [key, value] of Object.entries({{
+             'zonk-side': 'debugger', 'zonk-debugger-size': '420',
+             'zonk-console-open': 'true', 'zonk-console-size': '300',
+             'zonk-slow-on': 'true', 'zonk-slow-seconds': '1.5',
+             'zonk-breakpoints:{id}': '[\"first\"]',
+         }})) localStorage.setItem(key, value);"
+    ));
+    browser.reopen(&id);
+    browser.wait_for("return !document.querySelector('#debugger-panel').hidden;");
+    browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 1;");
+    let shown = browser.run(
+        "const size = (selector) => Math.round(document.querySelector(selector).getBoundingClientRect()[
+             selector === '#console-panel' ? 'height' : 'width']);
+         return [size('#debugger-panel'), size('#console-panel'),
+                 document.querySelector('#debugger-panel .slow-motion .switch').getAttribute('aria-checked'),
+                 document.querySelector('#slow-speed').value];",
+    );
+    assert_eq!(shown, json!([420, 300, "true", "1.5"]));
+    // They are kept under the new names now, and the old ones are gone.
+    let names = browser
+        .run("return Object.keys(localStorage).filter((key) => key.startsWith('zonk')).sort();");
+    assert_eq!(
+        names,
+        json!([
+            format!("zonk:breakpoints:{id}"),
+            "zonk:console-open",
+            "zonk:console-size",
+            "zonk:debugger-size",
+            "zonk:keep-open",
+            "zonk:last",
+            "zonk:side",
+            "zonk:slow-on",
+            "zonk:slow-seconds",
+        ])
+    );
+}

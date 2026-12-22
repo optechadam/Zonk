@@ -4,12 +4,13 @@
 // type it in shows under the printed lines.
 
 import { post } from "./api.js";
+import { kept } from "./kept.js";
 import { make } from "./page.js";
 import { Resizer } from "./resize.js";
 import { sign } from "./side.js";
 
-const SIZE = "zonk-console-size";
-const OPEN = "zonk-console-open";
+const SIZE = "console-size";
+const OPEN = "console-open";
 const SMALLEST = 150;
 const STARTING = 240;
 /** On a short screen it starts smaller: this share of the room. */
@@ -109,7 +110,7 @@ export class ConsolePanel {
     this.#clear();
     this.#ask(null);
     this.#panel.hidden = !id;
-    if (id && localStorage.getItem(OPEN) === "true") this.#open();
+    if (id && kept.get(OPEN) === "true") this.#open();
     else this.#close();
   }
 
@@ -118,7 +119,7 @@ export class ConsolePanel {
    * opens by itself the first time a project prints.
    */
   show(open) {
-    localStorage.setItem(OPEN, String(open));
+    kept.set(OPEN, open);
     if (open) this.#open();
     else this.#close();
   }
@@ -136,7 +137,7 @@ export class ConsolePanel {
     const fresh = Math.min(live.printed - this.#printed, live.console.length);
     this.#printed = live.printed;
     if (fresh <= 0) return;
-    if (!this.isOpen && localStorage.getItem(OPEN) === null) this.#open();
+    if (!this.isOpen && kept.get(OPEN) === null) this.#open();
     const list = this.#list;
     const following = list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_END;
     if (list.querySelector(".is-empty")) list.replaceChildren();

@@ -4,6 +4,7 @@ import { ask, get, page, post, project } from "./api.js";
 import { Live } from "./live.js";
 import { ConsolePanel } from "./console.js";
 import { DebuggerPanel } from "./debugger.js";
+import { kept } from "./kept.js";
 import { LessonsPanel, lessonsAddress } from "./lessons.js";
 import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
@@ -14,7 +15,7 @@ import { Side } from "./side.js";
 import { editTune, useNotes } from "./tunes.js";
 
 const at = (id) => document.getElementById(id);
-const LAST = "zonk:last";
+const LAST = "last";
 const SAVED_WORDS = {
   saved: "Saved",
   saving: "Saving",
@@ -152,7 +153,7 @@ async function openProject(id, takeOver = false) {
   open = { id, name: about.name, revision, canChange, elsewhere: !mine };
   seen = null;
   blocks.setReadOnly(!canChange);
-  localStorage.setItem(LAST, id);
+  kept.set(LAST, id);
   history.replaceState(null, "", `#${id}`);
   showName(about.name);
   document.title = `${about.name} - Zonk`;
@@ -224,7 +225,7 @@ function leave(words) {
   saver?.close();
   saver = null;
   open = null;
-  localStorage.removeItem(LAST);
+  kept.remove(LAST);
   hideAll();
   if (words) notice("left", words);
   showName("My projects");
@@ -576,14 +577,14 @@ async function start() {
   addEventListener("pagehide", () => {
     if (open) navigator.sendBeacon(project(open.id, "/close"), JSON.stringify({ page }));
   });
-  const last = location.hash.slice(1) || localStorage.getItem(LAST);
+  const last = location.hash.slice(1) || kept.get(LAST);
   if (last) {
     try {
       await openProject(last);
       return;
     } catch (error) {
       if (error.code !== "project_missing") showFailure("problem", error);
-      localStorage.removeItem(LAST);
+      kept.remove(LAST);
     }
   }
   welcome();

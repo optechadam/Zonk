@@ -65,7 +65,7 @@ fn an_answer_typed_under_the_console_goes_to_the_question() {
         browser.click("#console");
         browser.click("#console");
         assert_eq!(
-            browser.run("return localStorage.getItem('zonk-console-open')"),
+            browser.run("return localStorage.getItem('zonk:console-open')"),
             "false"
         );
         browser.click("#debugger");

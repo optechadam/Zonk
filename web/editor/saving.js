@@ -1,21 +1,19 @@
 // Autosave. Every change is kept in the browser at once, and sent to the Pi a little later.
 
+import { kept } from "./kept.js";
+
 const SEND_AFTER = 2000;
 const TRY_AGAIN_AFTER = 3000;
-const key = (id) => `zonk:unsent:${id}`;
+const key = (id) => `unsent:${id}`;
 
 /** Changes that a page couldn't send before it closed. `null` if there are none. */
-export function unsent(id, storage = localStorage) {
-  try {
-    const found = JSON.parse(storage.getItem(key(id)));
-    return found && typeof found.revision === "number" && found.workspace ? found : null;
-  } catch {
-    return null;
-  }
+export function unsent(id, storage = kept) {
+  const found = storage.json(key(id));
+  return found && typeof found.revision === "number" && found.workspace ? found : null;
 }
 
 /** Forgets changes that the Pi has by now. */
-export const forget = (id, storage = localStorage) => storage.removeItem(key(id));
+export const forget = (id, storage = kept) => storage.remove(key(id));
 
 /** Saves one project's blocks. */
 export class Saver {
@@ -34,7 +32,7 @@ export class Saver {
    * `send(revision, workspace)` gives the new revision. `show` gets "saved", "saving" or
    * "offline". `lost(error)` is called when this page may no longer save.
    */
-  constructor({ id, revision, send, show, lost, storage = localStorage }) {
+  constructor({ id, revision, send, show, lost, storage = kept }) {
     this.#id = id;
     this.#revision = revision;
     this.#send = send;
@@ -120,7 +118,7 @@ export class Saver {
 
   #keep(workspace) {
     try {
-      this.#storage.setItem(key(this.#id), JSON.stringify({ revision: this.#revision, workspace }));
+      this.#storage.setJson(key(this.#id), { revision: this.#revision, workspace });
     } catch {
       // The browser has no room. The Pi still gets the blocks in two seconds.
     }
