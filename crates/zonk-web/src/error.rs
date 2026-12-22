@@ -152,6 +152,7 @@ impl Problem for WebError {
 #[cfg(test)]
 mod tests {
     use zonk_errors::{every, testing::check_every};
+    use zonk_store::StoreError;
 
     use super::*;
 
@@ -172,7 +173,7 @@ mod tests {
             OpenElsewhere,
             NotStarted {
                 project: "Motion alarm".into(),
-                reason: ZonkError::NeverRun,
+                reason: StoreError::NeverRun.into(),
             },
             StartsSkipped {
                 projects: "Motion alarm and Doorbell".into(),
@@ -236,7 +237,7 @@ mod tests {
                 }),
                 Kind::Clash,
             ),
-            (not_started(ZonkError::NeverRun), Kind::Mistake),
+            (not_started(StoreError::NeverRun.into()), Kind::Mistake),
         ] {
             assert_eq!(error.kind(), kind, "{error}");
         }
@@ -246,7 +247,7 @@ mod tests {
     fn a_project_that_didnt_start_says_why_and_keeps_the_cause() {
         let error = ZonkError::from(WebError::NotStarted {
             project: "Doorbell".into(),
-            reason: ZonkError::NeverRun,
+            reason: StoreError::NeverRun.into(),
         });
         assert_eq!(
             error.message(),

@@ -1,6 +1,6 @@
 //! What pages can ask for.
 
-use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, io, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{json, value::RawValue};
 use zonk_errors::ZonkError;
 use zonk_runner::{RunId, StartedBy, StoppedBy};
-use zonk_store::{Entry, Kind};
+use zonk_store::{Entry, Kind, StoreError};
 
 use crate::{
     WebError,
@@ -77,9 +77,7 @@ async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
     let done = tokio::task::spawn_blocking(move || work(&app)).await;
     done.map_err(|error| {
         tracing::error!(%error, "a request broke");
-        ZonkError::StorageFailed {
-            detail: error.to_string(),
-        }
+        ZonkError::from(StoreError::failed("a request", io::Error::other(error)))
     })?
     .map_err(Into::into)
 }

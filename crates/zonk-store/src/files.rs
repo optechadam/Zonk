@@ -6,40 +6,37 @@ use std::{
     path::Path,
 };
 
-use zonk_errors::ZonkError;
 use zonk_util::files::{Readers, write_whole};
 
+use crate::StoreError;
+
 /// [`write_whole`] for the store's own files, with a full card told apart.
-pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), ZonkError> {
-    write_whole(path, text.as_bytes(), Readers::Everyone).map_err(|error| failed(path, &error))
+pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), StoreError> {
+    write_whole(path, text.as_bytes(), Readers::Everyone).map_err(|error| failed(path, error))
 }
 
-pub(crate) fn read(path: &Path) -> Result<String, ZonkError> {
-    fs::read_to_string(path).map_err(|error| failed(path, &error))
+pub(crate) fn read(path: &Path) -> Result<String, StoreError> {
+    fs::read_to_string(path).map_err(|error| failed(path, error))
 }
 
 /// The names in a folder, in order. A folder that isn't there has none.
-pub(crate) fn names_in(folder: &Path) -> Result<Vec<String>, ZonkError> {
+pub(crate) fn names_in(folder: &Path) -> Result<Vec<String>, StoreError> {
     let found = match fs::read_dir(folder) {
         Ok(found) => found,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(failed(folder, &error)),
+        Err(error) => return Err(failed(folder, error)),
     };
     let mut names = Vec::new();
     for item in found {
-        let item = item.map_err(|error| failed(folder, &error))?;
+        let item = item.map_err(|error| failed(folder, error))?;
         names.extend(item.file_name().into_string().ok());
     }
     names.sort_unstable();
     Ok(names)
 }
 
-pub(crate) fn failed(path: &Path, error: &io::Error) -> ZonkError {
-    let detail = format!("{}: {error}", path.display());
-    match error.kind() {
-        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => ZonkError::StorageFull { detail },
-        _ => ZonkError::StorageFailed { detail },
-    }
+pub(crate) fn failed(path: &Path, error: io::Error) -> StoreError {
+    StoreError::failed(path.display(), error)
 }
 
 #[cfg(test)]
@@ -67,15 +64,22 @@ mod tests {
         write_text(&path, "old").unwrap();
         // A folder is in the way of the new file.
         fs::create_dir(folder.path().join("project.json.new")).unwrap();
-        let result = write_text(&path, "new");
-        assert!(matches!(result, Err(ZonkError::StorageFailed { .. })));
+        let error = write_text(&path, "new").unwrap_err();
+        assert!(matches!(error, StoreError::StorageFailed { .. }));
         assert_eq!(read(&path).unwrap(), "old");
-    }
-
-    #[test]
-    fn a_full_card_has_its_own_message() {
-        let full = failed(Path::new("x"), &ErrorKind::StorageFull.into());
-        assert!(matches!(full, ZonkError::StorageFull { .. }));
+        // The log says which file and what the system said, and the cause is kept.
+        let text = error.to_string();
+        let what = format!(
+            "storage_failed what={:?} cause=[",
+            path.display().to_string()
+        );
+        assert!(text.starts_with(&what), "{text}");
+        assert!(text.contains("(os error"), "{text}");
+        let cause = std::error::Error::source(&error);
+        assert!(
+            cause.is_some_and(|cause| cause.is::<io::Error>()),
+            "{cause:?}"
+        );
     }
 
     #[test]

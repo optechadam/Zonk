@@ -12,7 +12,7 @@ use std::{
 
 use zonk_errors::ZonkError;
 use zonk_runner::{Event, EventKind};
-use zonk_store::{Entry, Stamp, Store};
+use zonk_store::{Entry, Stamp, Store, StoreError};
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);
@@ -47,9 +47,7 @@ pub fn record(
         .spawn(move || write_all(&events, &store, &not_safe));
     thread
         .map(Recorder)
-        .map_err(|error| ZonkError::StorageFailed {
-            detail: error.to_string(),
-        })
+        .map_err(|error| StoreError::failed("the thread that writes logs", error).into())
 }
 
 fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {

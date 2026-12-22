@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -13,6 +13,7 @@ use zonk_errors::ZonkError;
 use zonk_util::{files::sync_folder, log::log_failure, sync::lock};
 
 use crate::{
+    StoreError,
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
     files::{failed, names_in, read, write_text},
     log::{Entry, Log},
@@ -65,7 +66,7 @@ impl Store {
             unsaved: Mutex::default(),
         };
         for part in [store.projects(), store.trash()] {
-            fs::create_dir_all(&part).map_err(|error| failed(&part, &error))?;
+            fs::create_dir_all(&part).map_err(|error| failed(&part, error))?;
         }
         let mut known = Known::default();
         for id in names_in(&store.projects())? {
@@ -112,10 +113,10 @@ impl Store {
     pub fn get(&self, id: &str) -> Result<Project, ZonkError> {
         // Read without holding up changes while the card is slow. Each change replaces the
         // whole file, so the read finds the project as it was before a change or after it.
-        self.summary(id).ok_or(ZonkError::ProjectMissing)?;
+        self.summary(id).ok_or(StoreError::ProjectMissing)?;
         self.read(id).map_err(|error| match self.summary(id) {
             Some(_) => error,
-            None => ZonkError::ProjectMissing,
+            None => StoreError::ProjectMissing.into(),
         })
     }
 
@@ -125,9 +126,10 @@ impl Store {
         let workspace = read_workspace(workspace)?;
         let mut known = self.known();
         if known.projects.len() >= MOST_PROJECTS {
-            return Err(ZonkError::TooManyProjects {
+            return Err(StoreError::TooManyProjects {
                 most: MOST_PROJECTS,
-            });
+            }
+            .into());
         }
         let project = Project {
             format: FORMAT,
@@ -141,7 +143,7 @@ impl Store {
             workspace,
         };
         let folder = self.folder_of(&project.id);
-        fs::create_dir(&folder).map_err(|error| failed(&folder, &error))?;
+        fs::create_dir(&folder).map_err(|error| failed(&folder, error))?;
         if let Err(error) = self.write(&mut known, &project) {
             // Without its file, the folder is nothing. Left behind, it only takes up room.
             log_failure(
@@ -168,7 +170,7 @@ impl Store {
                 ..project
             };
             self.copy(&mut known, &other, Kind::OtherPage, None)?;
-            return Err(ZonkError::ProjectChanged);
+            return Err(StoreError::ProjectChanged.into());
         }
         let last_copy = *known
             .copied
@@ -205,7 +207,7 @@ impl Store {
         let mut known = self.known();
         let mut project = self.read_to_change(&known, id)?;
         if name_taken(&known, &name, Some(id)) {
-            return Err(ZonkError::NameTaken { name });
+            return Err(StoreError::NameTaken { name }.into());
         }
         project.name = name;
         self.write(&mut known, &project)
@@ -236,7 +238,7 @@ impl Store {
             .collect();
         let asked: BTreeSet<String> = ids.iter().cloned().collect();
         if asked.len() != ids.len() || asked != starting {
-            return Err(ZonkError::StartsChanged);
+            return Err(StoreError::StartsChanged.into());
         }
         for (place, id) in (1_u64..).zip(ids) {
             let mut project = self.read_to_change(&known, id)?;
@@ -263,7 +265,7 @@ impl Store {
         let known = self.known();
         check_known(&known, id)?;
         let project = self.read(id)?;
-        let number = project.last_run.ok_or(ZonkError::NeverRun)?;
+        let number = project.last_run.ok_or(StoreError::NeverRun)?;
         let workspace = self.checkpoints_of(id).get(number)?.workspace;
         Ok(Project {
             workspace,
@@ -275,7 +277,7 @@ impl Store {
     pub fn checkpoints(&self, id: &str) -> Result<Vec<Checkpoint>, ZonkError> {
         let known = self.known();
         check_known(&known, id)?;
-        self.checkpoints_of(id).list()
+        Ok(self.checkpoints_of(id).list()?)
     }
 
     /// Keeps a copy of a project's blocks. Returns its number.
@@ -329,7 +331,7 @@ impl Store {
         let extra = trash.len().saturating_add(1).saturating_sub(MOST_IN_TRASH);
         for old in trash.iter().take(extra) {
             let old = self.trash().join(old);
-            fs::remove_dir_all(&old).map_err(|error| failed(&old, &error))?;
+            fs::remove_dir_all(&old).map_err(|error| failed(&old, error))?;
         }
         Ok(())
     }
@@ -352,21 +354,23 @@ impl Store {
     pub fn undelete(&self, id: &str) -> Result<Summary, ZonkError> {
         let mut known = self.known();
         if known.projects.len() >= MOST_PROJECTS {
-            return Err(ZonkError::TooManyProjects {
+            return Err(StoreError::TooManyProjects {
                 most: MOST_PROJECTS,
-            });
+            }
+            .into());
         }
         let names = names_in(&self.trash())?;
         let name = names
             .iter()
             .find(|name| name.split_once('-').is_some_and(|(_, found)| found == id))
-            .ok_or(ZonkError::ProjectMissing)?;
+            .ok_or(StoreError::ProjectMissing)?;
         let mut project = with_id(read_project(&self.trash().join(name))?, id)?;
         // Writing it back in this format would lose what the newer Zonk added.
         if project.format > FORMAT {
-            return Err(ZonkError::TrashedProjectNewer {
+            return Err(StoreError::TrashedProjectNewer {
                 format: project.format,
-            });
+            }
+            .into());
         }
         project.name = free_name(&known, &project.name)?;
         // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
@@ -396,8 +400,10 @@ impl Store {
         let mut unsaved = self.unsaved();
         let mut failed = Vec::new();
         for (id, entries) in std::mem::take(&mut unsaved.held) {
-            match self.log(&id).and_then(|log| log.add(&entries)) {
-                Ok(()) | Err(ZonkError::ProjectMissing) => {}
+            let added = self.log(&id).and_then(|log| Ok(log.add(&entries)?));
+            match added {
+                Ok(()) => {}
+                Err(error) if error.downcast_ref() == Some(&StoreError::ProjectMissing) => {}
                 Err(error) => failed.push((id, error)),
             }
         }
@@ -456,22 +462,21 @@ impl Store {
         check_known(known, id)?;
         let project = self.read(id)?;
         if project.format > FORMAT {
-            return Err(ZonkError::ProjectNewer {
+            return Err(StoreError::ProjectNewer {
                 format: project.format,
-            });
+            }
+            .into());
         }
         Ok(project)
     }
 
     /// Writes a project, making room if the card is full.
     fn write(&self, known: &mut Known, project: &Project) -> Result<(), ZonkError> {
-        let text = serde_json::to_string(project).map_err(|error| ZonkError::StorageFailed {
-            detail: error.to_string(),
-        })?;
         let file = self.folder_of(&project.id).join(PROJECT_FILE);
+        let text = serde_json::to_string(project).map_err(|error| failed(&file, error.into()))?;
         loop {
             match write_text(&file, &text) {
-                Err(ZonkError::StorageFull { .. }) if self.make_room(known)? => {}
+                Err(StoreError::StorageFull { .. }) if self.make_room(known)? => {}
                 done => {
                     done?;
                     let id = project.id.clone();
@@ -535,7 +540,7 @@ impl Store {
         if let Err(error) = fs::rename(&damaged, folder.join("project.damaged.json"))
             && error.kind() != ErrorKind::NotFound
         {
-            return Err(failed(&damaged, &error));
+            return Err(failed(&damaged, error).into());
         }
         let project = Project {
             format: FORMAT,
@@ -560,11 +565,11 @@ fn read_project(folder: &Path) -> Result<Project, ZonkError> {
     })
 }
 
-fn move_folder(from: &Path, to: &Path) -> Result<(), ZonkError> {
+fn move_folder(from: &Path, to: &Path) -> Result<(), StoreError> {
     fs::rename(from, to)
         .and_then(|()| to.parent().map_or(Ok(()), sync_folder))
         .and_then(|()| from.parent().map_or(Ok(()), sync_folder))
-        .map_err(|error| failed(from, &error))
+        .map_err(|error| failed(from, error))
 }
 
 /// The project, if it is the one its folder is named for.
@@ -582,11 +587,11 @@ fn trash_number(name: &str) -> Option<u64> {
     name.split_once('-')?.0.parse().ok()
 }
 
-fn check_known(known: &Known, id: &str) -> Result<(), ZonkError> {
+fn check_known(known: &Known, id: &str) -> Result<(), StoreError> {
     if known.projects.contains_key(id) {
         Ok(())
     } else {
-        Err(ZonkError::ProjectMissing)
+        Err(StoreError::ProjectMissing)
     }
 }
 
@@ -597,7 +602,7 @@ fn name_taken(known: &Known, name: &str, except: Option<&str>) -> bool {
 }
 
 /// The name itself, or with the first number that makes it different from the others.
-fn free_name(known: &Known, name: &str) -> Result<String, ZonkError> {
+fn free_name(known: &Known, name: &str) -> Result<String, StoreError> {
     if !name_taken(known, name, None) {
         return Ok(name.to_owned());
     }
@@ -610,14 +615,13 @@ fn free_name(known: &Known, name: &str) -> Result<String, ZonkError> {
     numbered
         .take(MOST_PROJECTS.saturating_add(1))
         .find(|name| !name_taken(known, name, None))
-        .ok_or_else(|| ZonkError::NameTaken { name: name.into() })
+        .ok_or_else(|| StoreError::NameTaken { name: name.into() })
 }
 
-fn new_id() -> Result<String, ZonkError> {
+fn new_id() -> Result<String, StoreError> {
     let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes).map_err(|error| ZonkError::StorageFailed {
-        detail: error.to_string(),
-    })?;
+    getrandom::fill(&mut bytes)
+        .map_err(|error| StoreError::failed("a new project's ID", io::Error::other(error)))?;
     Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
@@ -723,7 +727,7 @@ mod tests {
         assert_eq!(store.save_held(), []);
         assert_eq!(
             store.newest_lines(&made.id, 10),
-            Err(ZonkError::ProjectMissing)
+            Err(StoreError::ProjectMissing.into())
         );
         let broken = store.create("Broken", EMPTY).unwrap();
         fs::create_dir_all(store.folder_of(&broken.id).join("log.jsonl")).unwrap();
@@ -761,9 +765,10 @@ mod tests {
         let taken = store.rename(&second.id, " alarm");
         assert_eq!(
             taken,
-            Err(ZonkError::NameTaken {
+            Err(StoreError::NameTaken {
                 name: "alarm".into()
-            })
+            }
+            .into())
         );
         store.rename(&first.id, "alarm").unwrap();
         assert!(names(&store.list()).contains(&"alarm"));
@@ -776,7 +781,7 @@ mod tests {
         let id = store.create("Alarm", EMPTY).unwrap().id;
         assert_eq!(store.save(&id, 1, r#"{"page":1}"#), Ok(2));
         let late = store.save(&id, 1, r#"{"page":2}"#);
-        assert_eq!(late, Err(ZonkError::ProjectChanged));
+        assert_eq!(late, Err(StoreError::ProjectChanged.into()));
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"page":1}"#);
         let checkpoints = store.checkpoints(&id).unwrap();
         assert_eq!(checkpoints[0].kind, Kind::OtherPage);
@@ -824,7 +829,7 @@ mod tests {
         assert_eq!(undone.workspace.get(), r#"{"v":2}"#);
         assert_eq!(
             store.go_back(&id, 99).err(),
-            Some(ZonkError::CheckpointMissing)
+            Some(StoreError::CheckpointMissing.into())
         );
     }
 
@@ -878,7 +883,7 @@ mod tests {
         let store = Store::open(folder.path()).unwrap();
         assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
         let missing = store.set_start_with_pi("x", true);
-        assert_eq!(missing, Err(ZonkError::ProjectMissing));
+        assert_eq!(missing, Err(StoreError::ProjectMissing.into()));
     }
 
     #[test]
@@ -916,10 +921,16 @@ mod tests {
             vec![ids[1].clone(), ids[0].clone(), "x".into()],
         ];
         for order in wrong {
-            assert_eq!(store.set_start_order(&order), Err(ZonkError::StartsChanged));
+            assert_eq!(
+                store.set_start_order(&order),
+                Err(StoreError::StartsChanged.into())
+            );
         }
         assert_eq!(names(&store.starting_with_pi()), ["A", "B"]);
-        assert_eq!(store.set_start_order(&[]), Err(ZonkError::StartsChanged));
+        assert_eq!(
+            store.set_start_order(&[]),
+            Err(StoreError::StartsChanged.into())
+        );
     }
 
     #[test]
@@ -927,16 +938,22 @@ mod tests {
         let (_folder, store) = store();
         let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
         let id = &project.id;
-        assert_eq!(store.last_run(id).err(), Some(ZonkError::NeverRun));
+        assert_eq!(store.last_run(id).err(), Some(StoreError::NeverRun.into()));
         let ran = store.mark_run(&project).unwrap();
         store.save(id, 1, r#"{"v":2}"#).unwrap();
         assert_eq!(store.last_run(id).unwrap().workspace.get(), r#"{"v":1}"#);
-        assert_eq!(store.last_run("x").err(), Some(ZonkError::ProjectMissing));
+        assert_eq!(
+            store.last_run("x").err(),
+            Some(StoreError::ProjectMissing.into())
+        );
         let copy = store
             .folder_of(id)
             .join(format!("checkpoints/{ran:08}.json"));
         fs::write(copy, "{").unwrap();
-        assert_eq!(store.last_run(id).err(), Some(ZonkError::CheckpointMissing));
+        assert_eq!(
+            store.last_run(id).err(),
+            Some(StoreError::CheckpointMissing.into())
+        );
     }
 
     #[test]
@@ -945,8 +962,11 @@ mod tests {
         let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
         store.set_start_with_pi(&id, true).unwrap();
         store.delete(&id).unwrap();
-        assert_eq!(store.get(&id).err(), Some(ZonkError::ProjectMissing));
-        assert_eq!(store.delete(&id), Err(ZonkError::ProjectMissing));
+        assert_eq!(
+            store.get(&id).err(),
+            Some(StoreError::ProjectMissing.into())
+        );
+        assert_eq!(store.delete(&id), Err(StoreError::ProjectMissing.into()));
         assert!(store.log(&id).is_err());
         store.create("Alarm", EMPTY).unwrap();
         let store = Store::open(folder.path()).unwrap();
@@ -954,7 +974,7 @@ mod tests {
         let back = store.undelete(&id).unwrap();
         assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
-        assert_eq!(store.undelete(&id), Err(ZonkError::ProjectMissing));
+        assert_eq!(store.undelete(&id), Err(StoreError::ProjectMissing.into()));
     }
 
     #[test]
@@ -1067,7 +1087,10 @@ mod tests {
     fn a_trashed_project_from_a_newer_zonk_stays_in_the_trash_as_it_is() {
         let newer = |text: &str, _: &str| text.replace("\"format\":1", "\"format\":2,\"new\":true");
         let (_folder, store, undeleted) = undelete_changed(newer);
-        assert_eq!(undeleted, Err(ZonkError::TrashedProjectNewer { format: 2 }));
+        assert_eq!(
+            undeleted,
+            Err(StoreError::TrashedProjectNewer { format: 2 }.into())
+        );
         assert!(store.list().is_empty());
         let trash = store.trash().join(
             fs::read_dir(store.trash())
@@ -1089,7 +1112,7 @@ mod tests {
             let mut known = store.known();
             known.projects.insert(number.to_string(), summary.clone());
         }
-        let full = ZonkError::TooManyProjects { most: 200 };
+        let full = ZonkError::from(StoreError::TooManyProjects { most: 200 });
         assert_eq!(store.create("One more", EMPTY).err(), Some(full.clone()));
         assert_eq!(store.undelete("x"), Err(full));
     }
@@ -1139,7 +1162,7 @@ mod tests {
         assert!(opened.list().is_empty());
         assert!(matches!(
             opened.problems()[..],
-            [ZonkError::StorageFailed { .. }]
+            [ref error] if matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. }))
         ));
         assert!(!store.folder_of(&id).join("project.damaged.json").exists());
         // When the card reads again, the project is as it was, and still starts with the Pi.
@@ -1164,7 +1187,7 @@ mod tests {
         assert!(opened.list().is_empty());
         assert!(matches!(
             opened.problems()[..],
-            [ZonkError::StorageFailed { .. }]
+            [ref error] if matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. }))
         ));
         assert_eq!(fs::read_to_string(&file).unwrap(), "{\"form");
     }
@@ -1197,11 +1220,11 @@ mod tests {
         let store = Store::open(folder.path()).unwrap();
         assert!(store.list()[0].read_only);
         assert!(store.get(&id).is_ok());
-        let newer = Err(ZonkError::ProjectNewer { format: 2 });
+        let newer = Err(StoreError::ProjectNewer { format: 2 }.into());
         assert_eq!(store.save(&id, 1, r#"{"v":2}"#), newer);
         assert_eq!(
             store.rename(&id, "Other"),
-            Err(ZonkError::ProjectNewer { format: 2 })
+            Err(StoreError::ProjectNewer { format: 2 }.into())
         );
     }
 
@@ -1260,7 +1283,7 @@ mod tests {
             assert_eq!(deleted, Some(Ok(())), "the delete waited for the read");
             assert_eq!(
                 reading.join().unwrap().err(),
-                Some(ZonkError::ProjectMissing)
+                Some(StoreError::ProjectMissing.into())
             );
         });
     }
