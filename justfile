@@ -27,9 +27,11 @@ build-pi:
 package: build-pi
     packaging/build.sh target/aarch64-unknown-linux-gnu/release/zonk "$(cargo pkgid -p zonk | sed 's/.*[#@]//')" arm64 target/package
 
-# Checks the package and the service without installing them. Needs Debian or Ubuntu
+# Checks the package and the service without installing them, and the check for release tags.
+# Needs Debian or Ubuntu
 test-package:
     packaging/test.sh
+    packaging/test-release.sh
 
 deny:
     cargo deny --locked check
