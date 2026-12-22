@@ -50,6 +50,7 @@ ureq = { version = "3", default-features = false, features = ["json"] }
 unsafe_code = "deny"
 unused_macro_rules = "warn"
 unused_lifetimes = "warn"
+missing_docs = "warn"
 
 # `just lint` turns every warning into an error.
 [workspace.lints.clippy]
