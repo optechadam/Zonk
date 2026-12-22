@@ -8,9 +8,7 @@ use zonk_engine::fixtures::started;
 use zonk_errors::Problem;
 
 use super::*;
-use zonk_wire::{
-    CallNow, DoingNow, LiveProblem, Measured, Phase, ReadingNow, ValueNow, VariableNow,
-};
+use zonk_wire::{CallNow, DoingNow, LiveProblem, Phase, ReadingNow, Shown, ValueNow, VariableNow};
 
 const FOREVER: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
     {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
@@ -324,7 +322,7 @@ fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
         [ReadingNow {
             socket: "A0".into(),
             module: "light sensor".into(),
-            value: Some(Measured::Level(37.4)),
+            shown: vec![Shown::new("37".into(), "").labeled("level")],
         }]
     );
     assert_eq!(bench.board.taken(), ["A0"]);
@@ -333,26 +331,52 @@ fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
 }
 
 #[test]
-fn a_temperature_sensor_shows_temperature_and_humidity() {
+fn a_temperature_sensor_shows_temperature_in_both_scales_and_humidity() {
     let bench = bench();
     let air = zonk_board::Air {
         celsius: 22.5,
         humidity: 41.0,
     };
     bench.board.set_air("D5", Ok(Some(air)));
-    let humidity = r#"{"type":"mod:temp_humidity:humidity","id":"h","fields":{"SOCKET":"D5"}}"#;
-    let both = started(&log(humidity).replacen(
+    let fahrenheit = r#"{"type":"mod:temp_humidity:temperature","id":"t",
+        "fields":{"SOCKET":"D5","SCALE":"F"}}"#;
+    let both = started(&log(fahrenheit).replacen(
         r#""id":"log","#,
         &format!(r#""id":"log","next":{{"block":{FOREVER}}},"#),
         1,
     ));
     bench.start("a", &both).unwrap();
     let live = bench.wait_for("a", |live| live.blocks.contains("wait"));
-    let measured = Measured::Air {
-        celsius: 22.5,
-        humidity: 41.0,
-    };
-    assert_eq!(live.readings[0].value, Some(measured));
+    assert_eq!(
+        live.readings[0].shown,
+        [
+            Shown::new("22.5".into(), "°C"),
+            Shown::new("72.5".into(), "°F"),
+            Shown::new("41".into(), "%").labeled("humidity"),
+        ]
+    );
+}
+
+#[test]
+fn a_distance_is_shown_in_centimeters_and_inches() {
+    let bench = bench();
+    bench.board.set_distance("D22", Ok(Some(25.4)));
+    // Read in inches by the blocks, and shown in both units, as every distance is.
+    let inches = DISTANCE.replace(r#""UNIT":"cm""#, r#""UNIT":"in""#);
+    let both = started(&log(&inches).replacen(
+        r#""id":"log","#,
+        &format!(r#""id":"log","next":{{"block":{FOREVER}}},"#),
+        1,
+    ));
+    bench.start("a", &both).unwrap();
+    let live = bench.wait_for("a", |live| live.blocks.contains("wait"));
+    assert_eq!(
+        live.readings[0].shown,
+        [
+            Shown::new("25.4".into(), "cm"),
+            Shown::new("10.0".into(), "inches")
+        ]
+    );
 }
 
 #[test]
@@ -371,7 +395,10 @@ fn pages_see_busy_blocks_readings_and_problems() {
         [ReadingNow {
             socket: "D22".into(),
             module: "distance sensor".into(),
-            value: Some(Measured::Centimeters(42.0)),
+            shown: vec![
+                Shown::new("42.0".into(), "cm"),
+                Shown::new("16.5".into(), "inches")
+            ],
         }]
     );
     let lost = HardwareError::SensorNoEcho {
@@ -379,7 +406,7 @@ fn pages_see_busy_blocks_readings_and_problems() {
         misses: 3,
     };
     bench.board.set_distance("D22", Err(lost.clone()));
-    bench.wait_for("a", |live| live.readings[0].value.is_none());
+    bench.wait_for("a", |live| live.readings[0].shown.is_empty());
     bench.start("a", &both).unwrap();
     let live = bench.wait_for("a", |live| !live.problems.is_empty());
     assert_eq!(

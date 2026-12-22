@@ -243,6 +243,7 @@ The page is a remote control. Opening it again, on the same computer or another,
 
 - Every page shows the running projects, what each one is using, and a Stop button for each.
 - Opening a running project brings back its highlighting, live readings and any errors since it started.
+- Live readings come ready to show: each part's label, value and unit, worked out on the Pi. Distances are in centimeters and inches, and temperatures in °C and °F. The page shows what it is sent, so a new sensor needs no JavaScript.
 - The Pi only ever runs what the blocks say. After each save of a running project, it reads the saved blocks and compares the program they make with the one that runs. If they differ, or the blocks can't run, it stops the run, and the page says "Stopped, because the blocks changed." Blocks that were only moved make the same program, so the run goes on. While a project runs, the page sends each change at once instead of a moment later, so it stops right after the change.
 - A project that started with the Pi runs the version last run with ZONK!. If the saved blocks are newer, the editor says "The Pi is running an earlier version. Press ZONK! to update it." Highlighting shows only on blocks that still exist.
 - A page that loses its connection says so and reconnects by itself. The page and Pi exchange a ping every 3 seconds, because a lost Wi-Fi connection gives no signal.

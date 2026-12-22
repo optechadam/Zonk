@@ -460,7 +460,13 @@ fn a_clash_names_the_other_project_and_offers_to_stop_it() {
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn temperature_and_humidity_are_shown_in_both_scales() {
-    let browser = Browser::logged_in();
+    for dark in [false, true] {
+        temperature_and_humidity_shown(dark);
+    }
+}
+
+fn temperature_and_humidity_shown(dark: bool) {
+    let browser = Browser::logged_in_with(dark);
     let air = zonk_board::Air {
         celsius: 22.5,
         humidity: 41.4,
@@ -478,7 +484,11 @@ fn temperature_and_humidity_are_shown_in_both_scales() {
     browser.open_project("Weather", &started(&[weather]));
     browser.click("#run");
     browser.wait_for_words("22.5°C, 72.5°F, humidity 41%");
-    browser.take_picture("air-readings");
+    browser.take_picture(if dark {
+        "air-readings-dark"
+    } else {
+        "air-readings"
+    });
 }
 
 #[test]

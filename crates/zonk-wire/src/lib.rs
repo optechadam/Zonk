@@ -85,33 +85,49 @@ pub struct LiveProblem {
 }
 
 /// What a sensor says now.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReadingNow {
     /// The name printed on the board.
     pub socket: String,
     /// The module's name.
     pub module: String,
-    /// What it measured. `None` if it doesn't answer, or hasn't yet.
-    pub value: Option<Measured>,
+    /// What it measured, ready to show, in every unit it is shown in. Empty if it doesn't answer,
+    /// or hasn't yet.
+    pub shown: Vec<Shown>,
 }
 
-/// One measurement.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Measured {
-    /// On or pressed.
-    On(bool),
-    /// A distance in centimeters.
-    Centimeters(f64),
-    /// A level from 0 to 100.
-    Level(f64),
-    /// A temperature in degrees Celsius, and the humidity from 0 to 100 percent.
-    Air {
-        /// Degrees Celsius.
-        celsius: f64,
-        /// Relative humidity.
-        humidity: f64,
-    },
+/// One thing a sensor measured, ready to show: a label if it needs one, the value and its unit,
+/// such as "humidity", "40" and "%". A page shows them in that order, with a space between
+/// them, except before a unit that is a symbol such as °C or %.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shown {
+    /// What it is, if the unit doesn't say. Empty if it needs nothing.
+    pub label: String,
+    /// The value, rounded the way it is shown.
+    pub value: String,
+    /// The unit. Empty if it has none.
+    pub unit: String,
+}
+
+impl Shown {
+    /// A value with a unit.
+    #[must_use]
+    pub fn new(value: String, unit: &str) -> Self {
+        Self {
+            label: String::new(),
+            value,
+            unit: unit.into(),
+        }
+    }
+
+    /// The same, with a label before it.
+    #[must_use]
+    pub fn labeled(self, label: &str) -> Self {
+        Self {
+            label: label.into(),
+            ..self
+        }
+    }
 }
 
 /// What a project holds and what each stack is doing, for the debugger.
@@ -364,15 +380,16 @@ mod tests {
             ReadingNow {
                 socket: "D22".into(),
                 module: "distance".into(),
-                value: Some(Measured::Centimeters(12.5)),
+                shown: vec![Shown::new("12.5".into(), "cm")],
             },
             ReadingNow {
                 socket: "D18".into(),
                 module: "temp_humidity".into(),
-                value: Some(Measured::Air {
-                    celsius: 21.0,
-                    humidity: 40.0,
-                }),
+                shown: vec![
+                    Shown::new("21.0".into(), "°C"),
+                    Shown::new("69.8".into(), "°F"),
+                    Shown::new("40".into(), "%").labeled("humidity"),
+                ],
             },
         ];
         live.add_problem(LiveProblem {
@@ -447,11 +464,19 @@ mod tests {
             },
             "blocks": ["beep"],
             "readings": [
-                {"socket": "D22", "module": "distance", "value": {"centimeters": 12.5}},
+                {
+                    "socket": "D22",
+                    "module": "distance",
+                    "shown": [{"label": "", "value": "12.5", "unit": "cm"}],
+                },
                 {
                     "socket": "D18",
                     "module": "temp_humidity",
-                    "value": {"air": {"celsius": 21.0, "humidity": 40.0}},
+                    "shown": [
+                        {"label": "", "value": "21.0", "unit": "°C"},
+                        {"label": "", "value": "69.8", "unit": "°F"},
+                        {"label": "humidity", "value": "40", "unit": "%"},
+                    ],
                 },
             ],
             "problems": [{"block": "beep", "message": "I can't hear the buzzer."}],
@@ -488,8 +513,9 @@ mod tests {
         let live = busy();
         let text = serde_json::to_string(&live).unwrap();
         assert_eq!(serde_json::from_str::<Live>(&text).unwrap(), live);
-        let on = r#"{"socket":"D16","module":"button","value":{"on":true}}"#;
+        let on =
+            r#"{"socket":"D16","module":"button","shown":[{"label":"","value":"on","unit":""}]}"#;
         let reading: ReadingNow = serde_json::from_str(on).unwrap();
-        assert_eq!(reading.value, Some(Measured::On(true)));
+        assert_eq!(reading.shown, [Shown::new("on".into(), "")]);
     }
 }

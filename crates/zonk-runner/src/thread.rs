@@ -15,7 +15,7 @@ use zonk_wire::{Live, LiveProblem, Phase, ReadingNow};
 use crate::{
     error::{Broke, RunError, panic_words},
     event::{Ask, Event, StoppedBy},
-    live::{inside_now, measured},
+    live::{inside_now, shown},
 };
 
 /// How often pages can see something new.
@@ -213,7 +213,7 @@ impl<D: Devices> Job<D> {
             .map(|(device, socket, module)| ReadingNow {
                 socket,
                 module,
-                value: self.devices.read(device).ok().and_then(measured),
+                shown: self.devices.read(device).map(shown).unwrap_or_default(),
             })
             .collect()
     }
