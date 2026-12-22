@@ -1,0 +1,116 @@
+//! The live view a page keeps open.
+
+use std::{
+    net::{IpAddr, Ipv4Addr},
+    sync::Arc,
+    time::Duration,
+};
+
+use serde_json::{Value as Json, json};
+use zonk_web::{serve, testing::looks};
+
+use crate::bench::{bench, light};
+
+#[tokio::test]
+async fn a_live_page_sees_the_project_run() {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::{
+        connect_async,
+        tungstenite::{Message, client::IntoClientRequest},
+    };
+
+    let bench = bench().await;
+    let id = bench.project("Alarm", &light()).await;
+    bench
+        .post(&format!("/api/projects/{id}/open"), json!({ "page": "a" }))
+        .await;
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let (ready, address) = tokio::sync::oneshot::channel();
+    let app = Arc::clone(&bench.app);
+    let server = tokio::spawn(serve(
+        app,
+        IpAddr::V4(Ipv4Addr::LOCALHOST),
+        0,
+        |address| ready.send(address).unwrap(),
+        async { drop(stopped.await) },
+    ));
+    let address = address.await.unwrap();
+    let connect = async |origin: String| {
+        let url = format!("ws://{address}/api/live?page=a");
+        let mut request = url.into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("origin", origin.parse().unwrap());
+        request
+            .headers_mut()
+            .insert("cookie", bench.cookie.parse().unwrap());
+        connect_async(request).await
+    };
+    assert!(connect("http://evil.example".into()).await.is_err());
+    let (mut page, _) = connect(format!("http://{address}")).await.unwrap();
+    type Page = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+    let wait_for = async |page: &mut Page, open: Option<&str>, wanted: &dyn Fn(&Json) -> bool| {
+        let says = json!({ "project": open }).to_string();
+        page.send(Message::Text(says.into())).await.unwrap();
+        loop {
+            let next = tokio::time::timeout(Duration::from_secs(5), page.next()).await;
+            let text = next.unwrap().unwrap().unwrap().into_text().unwrap();
+            let seen: Json = serde_json::from_str(&text).unwrap();
+            if wanted(&seen) {
+                return seen;
+            }
+        }
+    };
+    let first = wait_for(&mut page, None, &|_| true).await;
+    assert_eq!(
+        first,
+        json!({ "running": [], "asked": null, "project": null })
+    );
+    let gone = wait_for(&mut page, Some("gone"), &|seen| seen["asked"] == "gone").await;
+    assert_eq!(gone["project"], Json::Null);
+    let before = wait_for(&mut page, Some(&id), &|seen| !seen["project"].is_null()).await;
+    assert_eq!(before["asked"], json!(id));
+    assert_eq!(before["project"]["editor"], "you");
+    assert!(before["project"]["live"].is_null());
+    // While nothing changes, nothing is looked at, and the page hears nothing until it is time
+    // to say the Pi is there.
+    let looks = || looks(&bench.app);
+    let looked = looks();
+    let quiet = tokio::time::timeout(Duration::from_millis(1_500), page.next()).await;
+    assert!(quiet.is_err(), "an idle page got {quiet:?}");
+    assert_eq!(looks(), looked, "an idle page was looked at");
+    // A change made elsewhere reaches it without it asking.
+    bench
+        .post(
+            &format!("/api/projects/{id}/name"),
+            json!({ "page": "a", "name": "Bell" }),
+        )
+        .await;
+    let next = tokio::time::timeout(Duration::from_secs(1), page.next()).await;
+    let text = next.unwrap().unwrap().unwrap().into_text().unwrap();
+    let renamed: Json = serde_json::from_str(&text).unwrap();
+    assert_eq!(renamed["project"]["name"], "Bell");
+    bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    let keeping = wait_for(&mut page, Some(&id), &|seen| {
+        seen["project"]["live"]["phase"] == "keeping_on"
+    });
+    let keeping = keeping.await;
+    assert_eq!(keeping["project"]["ran_revision"], 1);
+    assert_eq!(keeping["running"][0]["name"], "Bell");
+    assert_eq!(keeping["running"][0]["uses"][0]["socket"], "D16");
+    bench.app.shut_down().unwrap();
+    let after = wait_for(&mut page, Some(&id), &|seen| seen["running"] == json!([])).await;
+    assert_eq!(after["project"]["live"]["phase"], "stopped");
+    // Nonsense ends the connection.
+    page.send(Message::Text("what?".into())).await.unwrap();
+    let end = async { while let Some(Ok(_)) = page.next().await {} };
+    tokio::time::timeout(Duration::from_secs(5), end)
+        .await
+        .unwrap();
+    drop(stop);
+    assert_eq!(server.await.unwrap(), Ok(()));
+}

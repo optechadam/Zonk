@@ -23,6 +23,3 @@ pub use error::WebError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
 pub use server::{router, serve};
-
-#[cfg(test)]
-mod tests;
