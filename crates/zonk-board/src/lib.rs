@@ -151,9 +151,9 @@ pub const FURTHEST_CM: u16 = 350;
 /// Levels, such as light or moisture, run from 0 to this.
 pub const HIGHEST_LEVEL: u16 = 100;
 
-/// The lowest and highest tones a buzzer plays, in hertz. Lower ones are clicks, and higher ones
-/// are too quiet and too shrill.
+/// The lowest tone a buzzer plays, in hertz. Lower ones are clicks.
 pub const LOWEST_HZ: f64 = 20.0;
+/// The highest tone a buzzer plays, in hertz. Higher ones are too quiet and too shrill.
 pub const HIGHEST_HZ: f64 = 5_000.0;
 
 /// A servo turns from 0 to this many degrees.
