@@ -72,7 +72,10 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
                         | EntryKind::Stopped
                         | EntryKind::Finished
                 );
-                store.hold(&event.project, event.entry);
+                // What is printed is for whoever watches, never for the log.
+                if event.entry.kind != EntryKind::Printed {
+                    store.hold(&event.project, event.entry);
+                }
                 (now, stuck)
             }
             Err(RecvTimeoutError::Timeout) => (true, false),
@@ -130,6 +133,8 @@ mod tests {
         let (stuck, was_stuck) = channel();
         let recorder = record(events, Arc::clone(&store), move || stuck.send(()).unwrap());
         sender.send(event(&id, EntryKind::Started)).unwrap();
+        // Printed lines are only for whoever watches, so they never reach the log.
+        sender.send(event(&id, EntryKind::Printed)).unwrap();
         sender.send(event("deleted", EntryKind::Wrote)).unwrap();
         sender.send(event(&id, EntryKind::NotSafe)).unwrap();
         was_stuck.recv_timeout(Duration::from_secs(5)).unwrap();
