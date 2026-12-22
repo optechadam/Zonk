@@ -933,7 +933,7 @@ fn attach(built: &mut Built, next: Option<Built>) {
 #[cfg(test)]
 mod tests {
     use zonk_board::{Board, MemoryBoard};
-    use zonk_engine::{Program, testing::Bench};
+    use zonk_engine::{Program, Reading, testing::Bench};
     use zonk_modules::Modules;
 
     use super::*;
@@ -991,13 +991,18 @@ mod tests {
 
     /// A sample that needs no parts, ready to run.
     fn bench(text: &str) -> Bench {
+        let bench = bench_with_parts(text);
+        assert_eq!(bench.devices.sockets, Vec::<String>::new(), "{text}");
+        bench
+    }
+
+    /// A sample ready to run, with pretend parts in the sockets it uses.
+    fn bench_with_parts(text: &str) -> Bench {
         let (modules, samples) = everything();
         let catalog = modules.catalog(&MemoryBoard::new().sockets());
         let project = samples.read(text).unwrap();
         let program = Program::read(&project.to_string(), &catalog).unwrap();
-        let bench = Bench::from_program(program);
-        assert_eq!(bench.devices.sockets, Vec::<String>::new(), "{text}");
-        bench
+        Bench::from_program(program)
     }
 
     /// Runs a sample that needs no parts for ten seconds, and gives what it printed.
@@ -1057,6 +1062,62 @@ mod tests {
             printed(&fixed.replace("repeat [10]", "repeat [100]")),
             ["5050"]
         );
+    }
+
+    #[test]
+    fn a_digital_pin_reads_true_or_false_whichever_block_reads_it() {
+        for line in ["print [read digital [D24]]", "touched?"] {
+            let mut bench = bench_with_parts(&sample_with(line));
+            assert_eq!(bench.devices.sockets, ["D24"]);
+            bench.set("D24", Ok(Reading::On(false)));
+            bench.until(400);
+            bench.set("D24", Ok(Reading::On(true)));
+            bench.until(900);
+            bench.set("D24", Ok(Reading::On(false)));
+            bench.until(1400);
+            assert_eq!(bench.printed(), ["false", "true", "false"], "{line}");
+        }
+    }
+
+    #[test]
+    fn the_led_turns_on_for_a_second_then_blinks_in_a_loop() {
+        let mut once = bench_with_parts(&sample_with("  turn LED [D18] [on]\n  wait [1]"));
+        once.until(5_000);
+        assert_eq!(once.devices.told[..2], ["0 D18 on", "1000 D18 off"]);
+        let mut blink = bench_with_parts(&sample_with("    turn LED [D18] [on]\n    wait [0.5]"));
+        blink.until(1_900);
+        assert_eq!(
+            blink.devices.told,
+            ["0 D18 on", "500 D18 off", "1000 D18 on", "1500 D18 off"]
+        );
+    }
+
+    #[test]
+    fn the_doorbell_plays_two_notes_and_a_press_while_it_plays_is_ignored() {
+        let mut bell = bench_with_parts(&sample_with("when button [D16] pressed"));
+        let press = |bell: &mut Bench, at: u64| {
+            bell.set("D16", Ok(Reading::On(true)));
+            bell.until(at);
+            bell.set("D16", Ok(Reading::On(false)));
+            bell.until(at + 50);
+        };
+        bell.set("D16", Ok(Reading::On(false)));
+        bell.until(50);
+        press(&mut bell, 100);
+        // Pressed again while the notes play.
+        press(&mut bell, 400);
+        bell.until(2_000);
+        let tones = |bell: &Bench| -> Vec<String> {
+            bell.devices
+                .told
+                .iter()
+                .filter_map(|told| told.split_once(" D5 ").map(|(_, what)| what.to_owned()))
+                .collect()
+        };
+        assert_eq!(tones(&bell), ["659", "quiet", "523", "quiet"]);
+        press(&mut bell, 2_100);
+        bell.until(4_000);
+        assert_eq!(tones(&bell)[4..], ["659", "quiet", "523", "quiet"]);
     }
 
     #[test]
