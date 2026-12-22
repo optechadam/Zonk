@@ -236,7 +236,7 @@ mod tests {
     /// up in.
     const LESSONS: [&str; 18] = [
         "Hello Zonk",
-        "How a project starts",
+        "Do things in order",
         "Loops",
         "Find bugs with the debugger",
         "Make a doorbell",

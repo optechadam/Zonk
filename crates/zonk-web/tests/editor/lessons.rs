@@ -96,6 +96,20 @@ fn the_strip_opens_the_debugger_or_the_lessons_never_both() {
             "lesson-hello-{}",
             if dark { "dark" } else { "light" }
         ));
+        // The next one has two stacks side by side in one sample.
+        browser.press("Next: Do things in order");
+        lesson_says(&browser, "Lesson 2 of");
+        browser.wait_for(
+            "const all = [...document.querySelectorAll('.lesson-blocks')];
+             return all.length === 3 && all.every((figure) => figure.classList.contains('is-drawn'));",
+        );
+        browser.run(
+            "document.querySelectorAll('.lesson-blocks')[2].scrollIntoView({ block: 'center' });",
+        );
+        browser.take_picture(&format!(
+            "lesson-order-{}",
+            if dark { "dark" } else { "light" }
+        ));
         // Opening the debugger closes the lessons, and the other way round.
         browser.click("#debugger");
         assert_eq!(
@@ -142,9 +156,9 @@ fn a_lesson_turns_to_the_next_and_back_and_its_place_is_kept() {
         browser.run(
             "return [...document.querySelectorAll('.lesson-turn button')].map((go) => go.textContent);"
         ),
-        json!(["Next: How a project starts"])
+        json!(["Next: Do things in order"])
     );
-    browser.press("Next: How a project starts");
+    browser.press("Next: Do things in order");
     lesson_says(&browser, &format!("Lesson 2 of {count}"));
     browser.press("Back: Hello Zonk");
     lesson_says(&browser, &format!("Lesson 1 of {count}"));
