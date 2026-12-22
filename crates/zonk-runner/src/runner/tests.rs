@@ -90,9 +90,11 @@ impl Bench {
         }
     }
 
-    fn kinds(&self) -> Vec<(String, EventKind)> {
+    fn kinds(&self) -> Vec<(String, EntryKind)> {
         let events = self.events.try_iter();
-        events.map(|event| (event.project, event.kind)).collect()
+        events
+            .map(|event| (event.project, event.entry.kind))
+            .collect()
     }
 }
 
@@ -104,7 +106,10 @@ fn a_project_runs_to_its_end_and_frees_everything() {
     assert_eq!((live.run, live.lines.len()), (run, 1));
     assert!(bench.runner.running().is_empty());
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let words: Vec<&str> = events.iter().map(|event| event.text.as_str()).collect();
+    let words: Vec<&str> = events
+        .iter()
+        .map(|event| event.entry.text.as_str())
+        .collect();
     assert_eq!(words, ["Started with ZONK!", "hi", "Finished."]);
 }
 
@@ -164,10 +169,10 @@ fn zonk_again_replaces_the_run_and_keeps_its_sockets() {
     let second = bench.start("a", &started(&light("D16"))).unwrap();
     assert_ne!(first, second);
     assert_eq!(bench.runner.running().len(), 1);
-    let kinds: Vec<EventKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
+    let kinds: Vec<EntryKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(
         kinds,
-        [EventKind::Started, EventKind::Stopped, EventKind::Started]
+        [EntryKind::Started, EntryKind::Stopped, EntryKind::Started]
     );
 }
 
@@ -209,7 +214,11 @@ fn changing_what_a_running_project_does_stops_it() {
         live.ended.as_deref(),
         Some("Stopped, because the blocks changed.")
     );
-    let words: Vec<String> = bench.events.try_iter().map(|event| event.text).collect();
+    let words: Vec<String> = bench
+        .events
+        .try_iter()
+        .map(|event| event.entry.text)
+        .collect();
     assert_eq!(
         words,
         ["Started with ZONK!", "Stopped, because the blocks changed."]
@@ -333,13 +342,15 @@ fn pages_see_busy_blocks_readings_and_problems() {
     bench.board.set_distance("D22", Ok(Some(10.0)));
     bench.wait_for("a", |live| live.lines.contains(&"10".to_owned()));
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let problem = events.iter().find(|event| event.kind == EventKind::Problem);
-    assert_eq!(problem.unwrap().detail, Some(lost.to_string()));
+    let problem = events
+        .iter()
+        .find(|event| event.entry.kind == EntryKind::Problem);
+    assert_eq!(problem.unwrap().entry.detail, Some(lost.to_string()));
     let back = events
         .iter()
-        .find(|event| event.kind == EventKind::SensorBack);
+        .find(|event| event.entry.kind == EntryKind::SensorBack);
     assert_eq!(
-        back.unwrap().text,
+        back.unwrap().entry.text,
         "The distance sensor on D22 answers again."
     );
 }
@@ -354,7 +365,7 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.problems.len(), 1);
     let kinds = bench.kinds();
-    assert_eq!(kinds.last().unwrap().1, EventKind::NotSafe);
+    assert_eq!(kinds.last().unwrap().1, EntryKind::NotSafe);
 }
 
 #[test]
@@ -500,7 +511,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
     bench.runner.pause(run);
     bench.runner.set_breakpoints(run, BTreeSet::new());
     let first = bench.events.try_iter().next().unwrap();
-    assert_eq!(first.text, "Started, one step at a time.");
+    assert_eq!(first.entry.text, "Started, one step at a time.");
 }
 
 #[test]

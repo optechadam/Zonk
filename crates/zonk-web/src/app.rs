@@ -12,10 +12,8 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
-use zonk_runner::{
-    Broke, Edited, EventKind, Refused, Request, RunError, Runner, StartedBy, StoppedBy,
-};
-use zonk_store::{Entry, Kind, Project, Stamp, Store, Summary};
+use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
+use zonk_store::{Entry, EntryKind, Kind, Project, Stamp, Store, Summary};
 use zonk_util::sync::lock;
 use zonk_wire::{Lease, Live, RunId, Running};
 
@@ -199,7 +197,7 @@ impl App {
         let entry = Entry {
             seconds: 0.0,
             when: Stamp::now(),
-            kind: EventKind::Problem.name().into(),
+            kind: EntryKind::Problem,
             text: error.message(),
             detail: Some(error.to_string()),
             block: None,

@@ -634,6 +634,8 @@ mod tests {
 
     use zonk_util::log::logged;
 
+    use crate::EntryKind;
+
     use super::*;
 
     const EMPTY: &str = "{}";
@@ -679,7 +681,7 @@ mod tests {
         Entry {
             seconds: 0.5,
             when: Stamp::default(),
-            kind: "wrote".into(),
+            kind: EntryKind::Wrote,
             text: text.into(),
             detail: None,
             block: None,

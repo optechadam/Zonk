@@ -1672,7 +1672,6 @@ dependencies = [
 name = "zonk-runner"
 version = "0.3.0"
 dependencies = [
- "serde",
  "tempfile",
  "thiserror",
  "tracing",

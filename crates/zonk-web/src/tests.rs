@@ -16,7 +16,7 @@ use serde_json::{Value as Json, json};
 use tower::ServiceExt;
 use zonk_board::MemoryBoard;
 use zonk_runner::Recorder;
-use zonk_store::Store;
+use zonk_store::{EntryKind, Store};
 
 use crate::{Access, App, router, serve, testing::app_on};
 
@@ -174,7 +174,7 @@ impl Bench {
         reply.json()["warning"].clone()
     }
 
-    async fn wait_for_log(&self, id: &str, kind: &str) {
+    async fn wait_for_log(&self, id: &str, kind: EntryKind) {
         let log = self.app.store.log(id).unwrap();
         let has_it = async || {
             log.newest(100)
@@ -182,7 +182,7 @@ impl Bench {
                 .iter()
                 .any(|line| line.kind == kind)
         };
-        wait_until(&format!("a {kind} line in the log"), has_it).await;
+        wait_until(&format!("a {} line in the log", kind.name()), has_it).await;
     }
 
     /// What page `a` sees of a project.
@@ -592,7 +592,7 @@ async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
     );
     assert_eq!(project["ran_revision"], 2, "the version that ran");
     assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
-    bench.wait_for_log(&id, "stopped").await;
+    bench.wait_for_log(&id, EntryKind::Stopped).await;
     // Saving again with nothing running changes nothing that runs.
     assert_eq!(bench.save(&id, "a", 3, &light()).await.code(), "ok");
     assert_eq!(seen()["ran_revision"], 2);
@@ -1164,7 +1164,7 @@ async fn the_log_tells_what_happened_and_can_be_kept_as_a_file() {
     bench
         .post(&format!("/api/projects/{id}/run"), json!({}))
         .await;
-    bench.wait_for_log(&id, "finished").await;
+    bench.wait_for_log(&id, EntryKind::Finished).await;
     let log = bench.get(&format!("/api/projects/{id}/log")).await.json();
     assert_eq!(
         (&log[0]["kind"], &log[1]["kind"]),
