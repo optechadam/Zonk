@@ -7,7 +7,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     program::{DeviceId, Event, Problem, Program, Stop},
-    script::{ScriptRun, TurnEnd, Waiting},
+    script::{Ready, ScriptRun, TurnEnd},
     view::{Doing, Inside, Question, Stack},
     world::{Devices, Reading, Report, World, wrong_reading},
 };
@@ -20,9 +20,6 @@ const KEPT_FOR_OTHERS: u32 = 1_000;
 const REARM_CM: f64 = 2.0;
 /// A level must go back this far past its line before its event can happen again.
 const REARM_LEVEL: f64 = 2.0;
-/// The shortest and longest wait before each block in slow motion.
-const SLOW_LEAST: Duration = Duration::from_millis(100);
-const SLOW_MOST: Duration = Duration::from_secs(2);
 
 /// When a project needs to run next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,11 +111,11 @@ impl Run {
             self.began = true;
             self.ask_to_start(
                 |event| event == Event::Started,
-                Some(self.world.now),
+                Some(self.world.now()),
                 devices,
             );
             self.look_at_sensors(devices);
-        } else if (new_tick || self.world.stepping) && !self.ended {
+        } else if (new_tick || self.world.is_stepping()) && !self.ended {
             self.look_at_sensors(devices);
         }
         let all_had_turns = self.give_turns(devices);
@@ -128,8 +125,8 @@ impl Run {
     /// Does one block, then pauses again. In a project that isn't going step by step yet, this
     /// pauses each script before its next block.
     pub fn step(&mut self) {
-        if !self.world.stepping {
-            self.world.stepping = true;
+        if !self.world.is_stepping() {
+            self.world.set_stepping(true);
             return;
         }
         self.world.renew_limits();
@@ -154,8 +151,8 @@ impl Run {
     }
 
     fn go_over(&mut self, out: bool) {
-        if !self.world.stepping {
-            self.world.stepping = true;
+        if !self.world.is_stepping() {
+            self.world.set_stepping(true);
             return;
         }
         self.world.renew_limits();
@@ -169,7 +166,7 @@ impl Run {
 
     /// Pauses every stack before its next block. Does nothing if it is paused already.
     pub fn pause(&mut self) {
-        self.world.stepping = true;
+        self.world.set_stepping(true);
         for script in &mut self.scripts {
             script.stop_going_over();
         }
@@ -177,32 +174,27 @@ impl Run {
 
     /// Stops going step by step. It pauses again at the next breakpoint.
     pub fn keep_going(&mut self) {
-        self.world.stepping = false;
+        self.world.set_stepping(false);
         for script in &mut self.scripts {
             script.stop_going_over();
-            if script.waiting == Waiting::Step {
-                // Not the breakpoint it is paused at, but the next one.
-                script.go_on();
-            }
+            script.leave_pause();
         }
     }
 
     /// The blocks to pause before. An event block pauses its stack before the first block under
     /// it, and a value block pauses before it is worked out.
     pub fn set_breakpoints(&mut self, blocks: BTreeSet<String>) {
-        self.world.breakpoints = blocks;
+        self.world.set_breakpoints(blocks);
     }
 
     /// Runs in slow motion, waiting this long before each block in a stack, or at full speed.
     /// The wait is kept between a tenth of a second and two seconds. Waits and notes keep their
     /// own length. Turned off, a stack waiting before a block goes on at once.
     pub fn set_slow(&mut self, gap: Option<Duration>) {
-        self.world.slow = gap.map(|gap| gap.clamp(SLOW_LEAST, SLOW_MOST));
-        if self.world.slow.is_none() {
+        self.world.set_slow(gap);
+        if self.world.slow().is_none() {
             for script in &mut self.scripts {
-                if matches!(script.waiting, Waiting::Slow(_)) {
-                    script.waiting = Waiting::No;
-                }
+                script.end_slow_wait();
             }
         }
     }
@@ -212,31 +204,18 @@ impl Run {
     pub fn inside(&self) -> Inside {
         let variables = self.program.variable_names.iter().cloned();
         let variables = variables
-            .zip(self.world.variables.iter().cloned())
+            .zip(self.world.variables().iter().cloned())
             .collect();
         let stacks = self.program.scripts.iter().zip(&self.scripts);
         let stacks = stacks
             .map(|(script, run)| {
-                let doing = if !run.running {
-                    Doing::NotRunning
-                } else {
-                    match run.waiting {
-                        Waiting::No | Waiting::Tick(_) | Waiting::Slow(_) => Doing::Running,
-                        Waiting::Step => Doing::Paused,
-                        Waiting::Until(due) => Doing::Waiting(due.saturating_sub(self.world.now)),
-                        Waiting::Sound { due, .. } => {
-                            Doing::Sound(due.saturating_sub(self.world.now))
-                        }
-                        Waiting::Scripts(_) => Doing::WaitingForStacks,
-                        Waiting::Answer { .. } => Doing::Asking,
-                    }
-                };
+                let doing = run.doing(self.world.now());
                 let block = if doing == Doing::Paused {
                     run.pause_at(&self.program).cloned()
                 } else {
-                    run.running.then(|| run.block(&self.program)).flatten()
+                    run.is_running().then(|| run.block(&self.program)).flatten()
                 };
-                let calls = if run.running {
+                let calls = if run.is_running() {
                     run.calls(&self.program)
                 } else {
                     Vec::new()
@@ -249,14 +228,14 @@ impl Run {
                 }
             })
             .collect();
-        let timer = self.world.now.saturating_sub(self.world.timer_start);
+        let timer = self.world.timer();
         Inside {
-            paused: self.world.stepping,
+            paused: self.world.is_stepping(),
             next_block: self.next_block(),
             variables,
             stacks,
             timer,
-            slow: self.world.slow,
+            slow: self.world.slow(),
             can_step_out: self.can_step_out(),
             asking: self.asker().map(|(_, question)| question),
         }
@@ -276,33 +255,19 @@ impl Run {
     /// The stack that asked the oldest question still waiting, and the question.
     fn asker(&self) -> Option<(usize, Question)> {
         let scripts = self.scripts.iter().enumerate();
-        let asking = scripts.filter_map(|(place, script)| match &script.waiting {
-            Waiting::Answer {
-                order,
-                question,
-                number,
-            } if script.running => Some((*order, place, question, *number)),
-            Waiting::Answer { .. }
-            | Waiting::No
-            | Waiting::Tick(_)
-            | Waiting::Until(_)
-            | Waiting::Sound { .. }
-            | Waiting::Scripts(_)
-            | Waiting::Step
-            | Waiting::Slow(_) => None,
+        let asking = scripts.filter_map(|(place, script)| {
+            script
+                .question()
+                .map(|(order, question)| (order, place, question))
         });
-        let (_, place, text, number) = asking.min_by_key(|(order, ..)| *order)?;
-        let question = Question {
-            text: text.clone(),
-            number,
-        };
+        let (_, place, question) = asking.min_by_key(|(order, ..)| *order)?;
         Some((place, question))
     }
 
     /// Whether it goes step by step.
     #[must_use]
     pub const fn is_stepping(&self) -> bool {
-        self.world.stepping
+        self.world.is_stepping()
     }
 
     /// The block that the next [`Run::step`] does. `None` if no script is paused.
@@ -325,7 +290,7 @@ impl Run {
     fn next_to_step(&self) -> Option<usize> {
         let paused = self.scripts.iter().enumerate();
         let mut paused = paused
-            .filter(|(_, script)| script.running && script.waiting == Waiting::Step)
+            .filter(|(_, script)| script.is_paused())
             .map(|(place, _)| place);
         let first = paused.clone().next();
         paused.find(|place| *place >= self.step_turn).or(first)
@@ -333,15 +298,8 @@ impl Run {
 
     /// Whether nothing can happen until the next block is done.
     fn is_paused(&self) -> bool {
-        let mut running = self.scripts.iter().filter(|script| script.running);
-        self.next_to_step().is_some()
-            && running.all(|script| {
-                !script.start_asked
-                    && matches!(
-                        script.waiting,
-                        Waiting::Step | Waiting::Scripts(_) | Waiting::Answer { .. }
-                    )
-            })
+        let mut running = self.scripts.iter().filter(|script| script.is_running());
+        self.next_to_step().is_some() && running.all(ScriptRun::is_held)
     }
 
     /// Stops every script and turns every output off. `OutputNotSafe` if one may still be on.
@@ -356,18 +314,18 @@ impl Run {
 
     /// What happened since the last call, oldest first.
     pub fn reports(&mut self) -> Vec<Report> {
-        std::mem::take(&mut self.world.reports)
+        self.world.take_reports()
     }
 
     /// The blocks that ran since the last call, and those that scripts are waiting on now.
     pub fn busy_blocks(&mut self) -> BTreeSet<String> {
         let scripts = self.scripts.iter();
-        let waiting = scripts.filter(|script| script.running && script.waiting != Waiting::Step);
+        let waiting = scripts.filter(|script| script.is_running() && !script.is_paused());
         let mut busy: BTreeSet<String> = waiting
             .filter_map(|script| script.block(&self.program))
             .collect();
         // A block that used a function is busy until the function ends.
-        for script in self.scripts.iter().filter(|script| script.running) {
+        for script in self.scripts.iter().filter(|script| script.is_running()) {
             busy.extend(
                 script
                     .calls(&self.program)
@@ -375,8 +333,9 @@ impl Run {
                     .map(|call| call.block),
             );
         }
-        for (step, taken) in self.program.steps.iter().zip(&mut self.world.taken) {
-            if std::mem::take(taken) && !busy.contains(&step.block) {
+        let taken = self.world.steps_taken();
+        for (step, taken) in self.program.steps.iter().zip(taken) {
+            if taken && !busy.contains(&step.block) {
                 busy.insert(step.block.clone());
             }
         }
@@ -385,23 +344,16 @@ impl Run {
 
     /// Gives scripts turns until none can go on. Returns false if the tick's steps ran out first.
     fn give_turns(&mut self, devices: &mut dyn Devices) -> bool {
-        let now = self.world.now;
+        let now = self.world.now();
         let due: Vec<usize> = self
             .scripts
             .iter()
             .enumerate()
-            .filter(|(_, script)| match script.waiting {
-                Waiting::Until(due) | Waiting::Slow(due) | Waiting::Sound { due, .. } => due <= now,
-                Waiting::No
-                | Waiting::Tick(_)
-                | Waiting::Scripts(_)
-                | Waiting::Step
-                | Waiting::Answer { .. } => false,
-            })
+            .filter(|(_, script)| script.is_due(now))
             .map(|(place, _)| place)
             .collect();
         for place in due {
-            if self.world.steps_left <= KEPT_FOR_OTHERS {
+            if self.world.steps_left() <= KEPT_FOR_OTHERS {
                 break;
             }
             self.give_turn(place, devices);
@@ -412,7 +364,7 @@ impl Run {
                 if self.ended {
                     return true;
                 }
-                if self.world.steps_left == 0 {
+                if self.world.steps_left() == 0 {
                     return false;
                 }
                 let place = self.turn;
@@ -435,7 +387,7 @@ impl Run {
         if self.ended {
             return false;
         }
-        let running = |run: &Self| run.scripts.get(place).is_some_and(|script| script.running);
+        let running = |run: &Self| run.scripts.get(place).is_some_and(ScriptRun::is_running);
         let was_running = running(self);
         if !self.is_ready(place, &program, devices) {
             // A script that had to be stopped counts, because others may be waiting for it.
@@ -445,7 +397,7 @@ impl Run {
             return false;
         };
         let end = script.turn(&program, &mut self.world, devices);
-        if place == self.step_turn && script.waiting != Waiting::Step {
+        if place == self.step_turn && !script.is_paused() {
             self.step_turn = place.saturating_add(1);
         }
         match end {
@@ -468,8 +420,7 @@ impl Run {
             }
             TurnEnd::SensorLost(device, error) => {
                 let block = script.block(&program);
-                script.halt();
-                script.lost = Some(device);
+                script.lose_sensor(device);
                 self.report(error, block);
             }
         }
@@ -478,35 +429,30 @@ impl Run {
 
     /// Whether a script can have a turn. Starts it, or ends its note, if it is time for that.
     fn is_ready(&mut self, place: usize, program: &Program, devices: &mut dyn Devices) -> bool {
-        let (now, tick) = (self.world.now, self.world.tick);
+        let (now, tick) = (self.world.now(), self.world.tick());
         let Some(script) = self.scripts.get(place) else {
             return false;
         };
-        if !script.running {
-            return false;
-        }
-        let mut ended = None;
-        let mut others_due = None;
-        if !script.start_asked {
-            match &script.waiting {
-                Waiting::No => return true,
-                Waiting::Tick(before) if tick > *before => {}
-                Waiting::Until(due) | Waiting::Slow(due) if *due <= now => {}
-                Waiting::Sound { used, quiet, .. } if *quiet <= now => ended = *used,
-                Waiting::Scripts(runs) => match self.runs_finished(runs) {
-                    Some(due) => others_due = Some(due),
-                    None => return false,
-                },
-                Waiting::Tick(_)
-                | Waiting::Until(_)
-                | Waiting::Slow(_)
-                | Waiting::Sound { .. }
-                | Waiting::Step
-                | Waiting::Answer { .. } => return false,
+        let (ended, others_due) = match script.ready(now, tick) {
+            Ready::No => return false,
+            Ready::Now => return true,
+            Ready::Begin => {
+                let first_step = program
+                    .scripts
+                    .get(place)
+                    .map_or(0, |found| found.first_step);
+                if let Some(script) = self.scripts.get_mut(place) {
+                    script.begin(first_step, tick);
+                }
+                self.world.spend(START_COST);
+                return true;
             }
-        } else if script.started_tick == Some(tick) {
-            return false;
-        }
+            Ready::WaitOver(used) => (used, None),
+            Ready::Others(runs) => match self.runs_finished(runs) {
+                Some(due) => (None, Some(due)),
+                None => return false,
+            },
+        };
         if let Some(used) = ended
             && let Err(error) = self.world.end(devices, used)
         {
@@ -517,56 +463,30 @@ impl Run {
             self.report(error, block);
             return false;
         }
-        let Some(script) = self.scripts.get_mut(place) else {
-            return false;
-        };
-        if script.start_asked {
-            let first_step = program
-                .scripts
-                .get(place)
-                .map_or(0, |found| found.first_step);
-            script.begin(first_step, tick);
-            self.world.spend(START_COST);
-            return true;
-        }
-        if let Waiting::Sound { used, due, .. } = &mut script.waiting {
-            *used = None;
-            if *due > now {
-                return false;
-            }
-        }
-        if let Some(due) = others_due {
-            script.due = due.or(script.due);
-        }
-        script.waiting = Waiting::No;
-        true
+        self.scripts
+            .get_mut(place)
+            .is_some_and(|script| script.end_wait(now, others_due))
     }
 
     /// If these runs have all ended, when the last of them was due. `None` if one is still going.
     fn runs_finished(&self, runs: &[(usize, u64)]) -> Option<Option<Duration>> {
         let mut due = None;
         for (place, number) in runs {
-            if let Some(script) = self.scripts.get(*place)
-                && script.run_number == *number
-            {
-                if script.running {
-                    return None;
-                }
-                due = due.max(script.due);
+            if let Some(script) = self.scripts.get(*place) {
+                due = due.max(script.has_ended(*number)?);
             }
         }
         Some(due)
     }
 
     fn broadcast(&mut self, from: usize, message: usize, wait: bool, devices: &mut dyn Devices) {
-        let due = self.scripts.get(from).and_then(|script| script.due);
-        let due = due.or(Some(self.world.now));
+        let due = self.scripts.get(from).and_then(ScriptRun::due);
+        let due = due.or(Some(self.world.now()));
         let started = self.ask_to_start(|event| event == Event::Message(message), due, devices);
         if let Some(script) = self.scripts.get_mut(from)
             && wait
-            && !script.start_asked
         {
-            script.waiting = Waiting::Scripts(started);
+            script.wait_for(started);
         }
     }
 
@@ -594,9 +514,9 @@ impl Run {
     }
 
     fn start(&mut self, place: usize) {
-        let now = self.world.now;
+        let now = self.world.now();
         if let Some(script) = self.scripts.get_mut(place)
-            && !script.running
+            && !script.is_running()
         {
             script.ask_start(Some(now));
         }
@@ -620,7 +540,7 @@ impl Run {
     fn look_at_sensors(&mut self, devices: &mut dyn Devices) {
         let mut starting = Vec::new();
         for (place, script) in self.scripts.iter().enumerate() {
-            if let Some(device) = script.lost
+            if let Some(device) = script.lost_sensor()
                 && matches!(devices.read(device), Ok(reading) if reading != Reading::NotReady)
             {
                 self.world.sensor_back(device);
@@ -667,25 +587,22 @@ impl Run {
             return Next::Paused;
         }
         let watching = !self.sensors.is_empty()
-            || self.scripts.iter().any(|script| script.lost.is_some())
+            || self
+                .scripts
+                .iter()
+                .any(|script| script.lost_sensor().is_some())
             || !all_had_turns;
-        let mut next = watching.then(|| self.world.next_tick());
-        for script in self.scripts.iter().filter(|script| script.running) {
-            let at = match script.waiting {
-                _ if script.start_asked => self.world.next_tick(),
-                Waiting::No | Waiting::Tick(_) => self.world.next_tick(),
-                Waiting::Until(due)
-                | Waiting::Slow(due)
-                | Waiting::Sound {
-                    used: None, due, ..
-                } => due,
-                Waiting::Sound { quiet, .. } => quiet,
-                Waiting::Scripts(_) | Waiting::Step | Waiting::Answer { .. } => continue,
-            };
+        let next_tick = self.world.next_tick();
+        let mut next = watching.then_some(next_tick);
+        for at in self
+            .scripts
+            .iter()
+            .filter_map(|script| script.wakes_at(next_tick))
+        {
             next = Some(next.map_or(at, |next| next.min(at)));
         }
         match next {
-            Some(at) if self.world.steps_left == 0 => Next::At(at.max(self.world.next_tick())),
+            Some(at) if self.world.steps_left() == 0 => Next::At(at.max(self.world.next_tick())),
             Some(at) => Next::At(at),
             None if self.asker().is_some() => Next::Asking,
             None if self.world.anything_on() => Next::KeepingOn,

@@ -22,6 +22,9 @@ pub(crate) const LONGEST_LINE: usize = 200;
 const LINES_PER_SECOND: u32 = 10;
 /// Printing isn't saved on the SD card, so it may be faster than the log.
 const PRINTS_PER_SECOND: u32 = 50;
+/// The shortest and longest wait before each block in slow motion.
+const SLOW_LEAST: Duration = Duration::from_millis(100);
+const SLOW_MOST: Duration = Duration::from_secs(2);
 
 /// What an output should do.
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +85,14 @@ pub(crate) fn wrong_reading(
     .into()
 }
 
+/// The program has no variable in this place. It was made with its variables, so this is a bug.
+fn no_variable(place: usize) -> ZonkError {
+    Internal {
+        detail: format!("no variable {place}"),
+    }
+    .into()
+}
+
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).
 pub trait Devices {
     /// Changes an output. Must not wait.
@@ -128,31 +139,38 @@ pub(crate) struct Use {
     number: u64,
 }
 
+#[cfg(test)]
+impl Use {
+    pub(crate) const fn new(device: DeviceId, number: u64) -> Self {
+        Self { device, number }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct World {
-    pub(crate) now: Duration,
-    pub(crate) tick: u128,
-    pub(crate) steps_left: u32,
-    pub(crate) variables: Vec<Value>,
-    pub(crate) timer_start: Duration,
-    pub(crate) beats_per_minute: f64,
-    pub(crate) morse_dot: f64,
-    pub(crate) random: Random,
-    pub(crate) reports: Vec<Report>,
+    now: Duration,
+    tick: u128,
+    steps_left: u32,
+    variables: Vec<Value>,
+    timer_start: Duration,
+    beats_per_minute: f64,
+    morse_dot: f64,
+    random: Random,
+    reports: Vec<Report>,
     /// Which steps were taken since someone last asked.
-    pub(crate) taken: Vec<bool>,
+    taken: Vec<bool>,
     /// Whether scripts wait before each block until they are told to do it.
-    pub(crate) stepping: bool,
+    stepping: bool,
     /// The blocks to pause before, even when not going step by step.
-    pub(crate) breakpoints: BTreeSet<String>,
+    breakpoints: BTreeSet<String>,
     /// In slow motion, how long each stack waits before each block in it.
-    pub(crate) slow: Option<Duration>,
+    slow: Option<Duration>,
     /// The angle each servo was last told in this run. A servo can't say where its arm is.
-    pub(crate) angles: BTreeMap<DeviceId, f64>,
+    angles: BTreeMap<DeviceId, f64>,
     /// The "turn servo" steps that have said, in this run, that their angle was past an end.
-    pub(crate) servo_ends_said: BTreeSet<usize>,
+    servo_ends_said: BTreeSet<usize>,
     /// How many questions have been asked, so they are answered in order.
-    pub(crate) asked: u64,
+    asked: u64,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -188,6 +206,150 @@ impl World {
             problems_second: 0,
             problems: BTreeSet::new(),
         }
+    }
+
+    /// The time since the run began.
+    pub(crate) const fn now(&self) -> Duration {
+        self.now
+    }
+
+    /// Which tick it is: the time since the run began, counted in ticks.
+    pub(crate) const fn tick(&self) -> u128 {
+        self.tick
+    }
+
+    /// How many steps are left in this tick.
+    pub(crate) const fn steps_left(&self) -> u32 {
+        self.steps_left
+    }
+
+    /// Whether scripts wait before each block until they are told to do it.
+    pub(crate) const fn is_stepping(&self) -> bool {
+        self.stepping
+    }
+
+    pub(crate) const fn set_stepping(&mut self, stepping: bool) {
+        self.stepping = stepping;
+    }
+
+    pub(crate) fn set_breakpoints(&mut self, blocks: BTreeSet<String>) {
+        self.breakpoints = blocks;
+    }
+
+    pub(crate) fn is_breakpoint(&self, block: &str) -> bool {
+        self.breakpoints.contains(block)
+    }
+
+    /// In slow motion, how long each stack waits before each block in it.
+    pub(crate) const fn slow(&self) -> Option<Duration> {
+        self.slow
+    }
+
+    /// Runs in slow motion, or at full speed. The wait is kept between a tenth of a second and
+    /// two seconds.
+    pub(crate) fn set_slow(&mut self, gap: Option<Duration>) {
+        self.slow = gap.map(|gap| gap.clamp(SLOW_LEAST, SLOW_MOST));
+    }
+
+    /// Notes that a step was taken, for the blocks that light up.
+    pub(crate) fn take_step(&mut self, step: usize) {
+        if let Some(taken) = self.taken.get_mut(step) {
+            *taken = true;
+        }
+    }
+
+    /// Which steps were taken since the last call.
+    pub(crate) fn steps_taken(&mut self) -> Vec<bool> {
+        let none = vec![false; self.taken.len()];
+        std::mem::replace(&mut self.taken, none)
+    }
+
+    /// Every variable's value, in the order the program lists them.
+    pub(crate) fn variables(&self) -> &[Value] {
+        &self.variables
+    }
+
+    pub(crate) fn variable(&self, place: usize) -> Result<Value, ZonkError> {
+        let value = self.variables.get(place).cloned();
+        value.ok_or_else(|| no_variable(place))
+    }
+
+    pub(crate) fn set_variable(&mut self, place: usize, value: Value) -> Result<(), ZonkError> {
+        let variable = self.variables.get_mut(place);
+        *variable.ok_or_else(|| no_variable(place))? = value;
+        Ok(())
+    }
+
+    /// Adds to a variable, the way the "change by" block does.
+    pub(crate) fn change_variable(&mut self, place: usize, by: &Value) -> Result<(), ZonkError> {
+        let variable = self.variables.get_mut(place);
+        let variable = variable.ok_or_else(|| no_variable(place))?;
+        *variable = variable.plus(by);
+        Ok(())
+    }
+
+    /// The time since the timer was last reset, or since the run began.
+    pub(crate) const fn timer(&self) -> Duration {
+        self.now.saturating_sub(self.timer_start)
+    }
+
+    pub(crate) const fn reset_timer(&mut self) {
+        self.timer_start = self.now;
+    }
+
+    /// Where random numbers come from. It is seeded, so a test can know them.
+    pub(crate) const fn random(&mut self) -> &mut Random {
+        &mut self.random
+    }
+
+    /// Asks a question. Gives its place in line, so questions are answered in order.
+    pub(crate) const fn ask(&mut self) -> u64 {
+        self.asked = self.asked.saturating_add(1);
+        self.asked
+    }
+
+    /// Shows an answer typed in the console under its question.
+    pub(crate) fn answered(&mut self, text: String) {
+        self.reports.push(Report::Answered(text));
+    }
+
+    /// What happened since the last call, oldest first.
+    pub(crate) fn take_reports(&mut self) -> Vec<Report> {
+        std::mem::take(&mut self.reports)
+    }
+
+    pub(crate) const fn set_tempo(&mut self, beats_per_minute: f64) {
+        self.beats_per_minute = beats_per_minute;
+    }
+
+    /// How long this many beats last at the tempo.
+    pub(crate) fn beats_last(&self, beats: f64) -> f64 {
+        beats * 60.0 / self.beats_per_minute
+    }
+
+    pub(crate) const fn set_morse_dot(&mut self, seconds: f64) {
+        self.morse_dot = seconds;
+    }
+
+    /// How long this many Morse code units last, a dot being one.
+    pub(crate) fn units_last(&self, units: u8) -> f64 {
+        f64::from(units) * self.morse_dot
+    }
+
+    /// Notes the angle a servo was told. A servo can't say where its arm is.
+    pub(crate) fn servo_turned(&mut self, device: DeviceId, degrees: f64) {
+        self.angles.insert(device, degrees);
+    }
+
+    /// The angle a servo was last told in this run.
+    pub(crate) fn servo_angle(&self, device: DeviceId) -> Option<f64> {
+        self.angles.get(&device).copied()
+    }
+
+    /// Whether this "turn servo" step has yet to say, in this run, that its angle was past an
+    /// end. Asking marks it as said.
+    pub(crate) fn first_past_end(&mut self, step: usize) -> bool {
+        self.servo_ends_said.insert(step)
     }
 
     /// Moves the clock. Returns whether a new tick began.
@@ -356,5 +518,94 @@ impl Allowance {
         } else {
             Allowed::No
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        World::new(vec![Value::number(1.0)], 3, 1)
+    }
+
+    #[test]
+    fn slow_motion_is_kept_between_a_tenth_of_a_second_and_two_seconds() {
+        let mut world = world();
+        world.set_slow(Some(Duration::from_millis(5)));
+        assert_eq!(world.slow(), Some(SLOW_LEAST));
+        world.set_slow(Some(Duration::from_secs(9)));
+        assert_eq!(world.slow(), Some(SLOW_MOST));
+        world.set_slow(Some(Duration::from_millis(500)));
+        assert_eq!(world.slow(), Some(Duration::from_millis(500)));
+        world.set_slow(None);
+        assert_eq!(world.slow(), None);
+    }
+
+    #[test]
+    fn steps_taken_are_given_once() {
+        let mut world = world();
+        world.take_step(1);
+        world.take_step(7);
+        assert_eq!(world.steps_taken(), [false, true, false]);
+        assert_eq!(world.steps_taken(), [false, false, false]);
+    }
+
+    #[test]
+    fn a_variable_the_program_does_not_have_is_a_bug() {
+        let mut world = world();
+        world.change_variable(0, &Value::number(2.0)).unwrap();
+        assert_eq!(world.variable(0).unwrap(), Value::number(3.0));
+        world.set_variable(0, Value::number(5.0)).unwrap();
+        assert_eq!(world.variables(), [Value::number(5.0)]);
+        for error in [
+            world.variable(1).unwrap_err(),
+            world.set_variable(1, Value::number(1.0)).unwrap_err(),
+            world.change_variable(1, &Value::number(1.0)).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("no variable 1"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_timer_counts_from_its_last_reset() {
+        let mut world = world();
+        world.set_time(Duration::from_millis(300));
+        assert_eq!(world.timer(), Duration::from_millis(300));
+        world.reset_timer();
+        world.set_time(Duration::from_millis(450));
+        assert_eq!(world.timer(), Duration::from_millis(150));
+    }
+
+    #[test]
+    fn beats_and_morse_units_last_as_long_as_the_settings_say() {
+        let mut world = world();
+        assert!((world.beats_last(2.0) - 1.0).abs() < f64::EPSILON);
+        world.set_tempo(60.0);
+        assert!((world.beats_last(2.0) - 2.0).abs() < f64::EPSILON);
+        world.set_morse_dot(0.2);
+        assert!((world.units_last(3) - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_servo_remembers_its_angle_and_says_past_an_end_once() {
+        let mut world = world();
+        let servo = DeviceId::new(2);
+        assert_eq!(world.servo_angle(servo), None);
+        world.servo_turned(servo, 45.0);
+        assert_eq!(world.servo_angle(servo), Some(45.0));
+        assert!(world.first_past_end(4));
+        assert!(!world.first_past_end(4));
+        assert!(world.first_past_end(5));
+    }
+
+    #[test]
+    fn questions_are_numbered_in_the_order_they_are_asked() {
+        let mut world = world();
+        assert_eq!(world.ask(), 1);
+        assert_eq!(world.ask(), 2);
+        world.answered("Sam".into());
+        assert_eq!(world.take_reports(), [Report::Answered("Sam".into())]);
+        assert!(world.take_reports().is_empty());
     }
 }
