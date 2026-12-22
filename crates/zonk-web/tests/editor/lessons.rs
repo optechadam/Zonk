@@ -40,7 +40,7 @@ fn the_strip_opens_the_debugger_or_the_lessons_never_both() {
         assert_eq!(before, json!([true, false]));
         // The lessons open beside the welcome, which takes the rest of the room.
         browser.click("#lessons");
-        lesson_says(&browser, "Get started");
+        lesson_says(&browser, "Hello Zonk");
         let beside = browser.run(
             "const welcome = document.querySelector('#notices').getBoundingClientRect();
              const panel = document.querySelector('#lessons-panel').getBoundingClientRect();
@@ -80,12 +80,22 @@ fn the_strip_opens_the_debugger_or_the_lessons_never_both() {
             if dark { "dark" } else { "light" }
         ));
         browser.click("#lessons");
-        lesson_says(&browser, "Get started");
+        lesson_says(&browser, "Hello Zonk");
         assert_eq!(
             open_panels(&browser),
             json!([[false, "false"], [true, "true"]])
         );
         browser.take_picture(&format!("lessons-{}", if dark { "dark" } else { "light" }));
+        // The first lesson, with its steps and its blocks.
+        browser.press("Hello Zonk");
+        lesson_says(&browser, "Lesson 1 of");
+        browser.wait_for("return !!document.querySelector('.lesson-blocks.is-drawn');");
+        browser
+            .run("document.querySelector('.lesson-blocks').scrollIntoView({ block: 'center' });");
+        browser.take_picture(&format!(
+            "lesson-hello-{}",
+            if dark { "dark" } else { "light" }
+        ));
         // Opening the debugger closes the lessons, and the other way round.
         browser.click("#debugger");
         assert_eq!(
@@ -118,25 +128,25 @@ fn a_lesson_turns_to_the_next_and_back_and_its_place_is_kept() {
          return picks.length > 0 && picks.map((pick) => pick.textContent);",
     );
     assert_eq!(list.as_array().unwrap().len(), count);
-    assert_eq!(list[0], "Get started");
+    assert_eq!(list[0], "Hello Zonk");
     lesson_says(&browser, "snapping blocks together");
     lesson_says(&browser, "CC BY-SA 4.0");
-    browser.press("Get started");
+    browser.press("Hello Zonk");
     lesson_says(&browser, &format!("Lesson 1 of {count}"));
     assert_eq!(
         browser.run("return document.activeElement.textContent;"),
-        json!("Get started")
+        json!("Hello Zonk")
     );
     // There is nothing before the first lesson.
     assert_eq!(
         browser.run(
             "return [...document.querySelectorAll('.lesson-turn button')].map((go) => go.textContent);"
         ),
-        json!(["Next: Make your first project"])
+        json!(["Next: Make a doorbell"])
     );
-    browser.press("Next: Make your first project");
+    browser.press("Next: Make a doorbell");
     lesson_says(&browser, &format!("Lesson 2 of {count}"));
-    browser.press("Back: Get started");
+    browser.press("Back: Hello Zonk");
     lesson_says(&browser, &format!("Lesson 1 of {count}"));
     browser.press("All lessons");
     browser.wait_for("return !!document.querySelector('.lesson-list');");
@@ -604,7 +614,7 @@ fn a_breakpoint_opens_the_debugger_in_place_of_the_lessons() {
     right_click(&browser, "first");
     browser.press("Add breakpoint");
     browser.click("#lessons");
-    lesson_says(&browser, "Get started");
+    lesson_says(&browser, "Hello Zonk");
     // Opening the project again keeps the lessons open.
     browser.reopen(&id);
     browser.wait_for("return !document.querySelector('#lessons-panel').hidden;");
@@ -617,5 +627,5 @@ fn a_breakpoint_opens_the_debugger_in_place_of_the_lessons() {
     browser.press("Continue");
     // The lessons are where they were.
     browser.click("#lessons");
-    lesson_says(&browser, "Get started");
+    lesson_says(&browser, "Hello Zonk");
 }

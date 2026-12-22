@@ -34,12 +34,12 @@ async fn the_lessons_are_the_user_guide() {
     assert_eq!(reply.code(), "ok");
     assert_eq!(reply.headers["content-type"], "application/json");
     let lessons = reply.json();
-    assert_eq!(lessons["lessons"][0]["title"], "Get started");
+    assert_eq!(lessons["lessons"][0]["title"], "Hello Zonk");
     assert!(
-        lessons["lessons"][1]["html"]
+        lessons["lessons"][0]["html"]
             .as_str()
             .unwrap()
-            .contains("doorbell")
+            .contains("hello Zonk")
     );
 }
 

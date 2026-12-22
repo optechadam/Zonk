@@ -4,28 +4,48 @@
 
 With Zonk you build a program by snapping blocks together, and real things happen: lights turn on, buzzers play and sensors tell you what's going on around them.
 
-Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You build them on a web page.
+Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You build them on a web page that the Pi shows. Zonk starts by itself when the Pi turns on, so there's no program to open.
 
-## Get started
+To open Zonk on the Pi itself, open its web browser and go to `http://localhost`. To open it from another computer, go to your Pi's name, such as `http://zonk-07.local`. That only works if your Pi has been set up to let other computers in.
 
-1. **Plug in your parts.** Each socket has a name printed next to it, such as `D5`. Start with these three:
+Each lesson below builds on the one before it. The lessons open at the right of the blocks too, so you can read and build at the same time.
 
-   | Part | Socket |
-   |---|---|
-   | Button with a light | `D16` |
-   | Buzzer | `D5` |
-   | Distance sensor | `D22` |
+## Hello Zonk
 
-2. **Turn on the Pi.**
-3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
-4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
-5. Press **Pick a project**, then **New project**, and give it a name.
+The first program in any language says hello. Yours will too, and it needs no parts plugged in.
+
+1. Press **Pick a project**, then **New project**, and give it a name, such as "Hello".
+2. Open the **Events** drawer and drag **when started** into the empty space.
+3. Open the **Variables** drawer. **print** is at the top. Drag it under **when started** until it snaps on.
+4. Click the word `hello` in **print** and change it to `hello Zonk`.
+5. Press **ZONK!**.
+
+```text
+when started
+  print ["hello Zonk"]
+```
+
+Your words show in the **console**, the panel under your blocks. The console shows what your project prints while it runs. Its title opens and closes it, and you can drag its top edge to make it taller.
+
+ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
+
+This project is done as soon as it has printed, so ZONK! comes back by itself. A project that keeps going, such as the doorbell in the next lesson, runs until you press **Stop**.
+
+**Try this:** add a second **print** under the first, with your own name in it. Each one prints a new line.
+
+## Make a doorbell
+
+Now let's make something happen in the real world. Plug in your parts first. Each socket has a name printed next to it, such as `D5`. Start with these three:
+
+| Part | Socket |
+|---|---|
+| Button with a light | `D16` |
+| Buzzer | `D5` |
+| Distance sensor | `D22` |
 
 You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
 
-## Make your first project
-
-Let's make a doorbell. Snap these blocks together:
+Make a new project and snap these blocks together:
 
 ```text
 when button [D16] pressed
@@ -35,9 +55,7 @@ when button [D16] pressed
 
 Press **ZONK!**, then press the button on `D16`. You should hear two notes.
 
-ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
-
-Press **Stop** when you're done. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
+This project keeps going, waiting for the next press, until you press **Stop**. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
 
 **Try this:** change the notes, or add a third one.
 
@@ -345,7 +363,7 @@ If you change your mind:
 
 You can also save a checkpoint yourself and give it a name, such as "works great".
 
-If the page can't reach the Pi, keep building. Your blocks are safe on your computer, and Zonk sends them when the Pi is back.
+If the page can't reach the Pi, keep building. Your blocks are safe in your web browser, and Zonk sends them when the Pi is back.
 
 ## Copy, rename and delete
 
