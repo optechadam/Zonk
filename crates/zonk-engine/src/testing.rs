@@ -1,4 +1,6 @@
-//! Short ways to write projects in tests.
+//! Short ways to write projects in tests, and a bench that runs them on pretend devices with a
+//! pretend clock. Built for tests, and for other crates' tests and this crate's own `tests/` with
+//! the `test-fixtures` feature.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -14,9 +16,8 @@ use crate::{
     world::{Act, Devices, Reading, Report},
 };
 
-/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
-/// sensor, a screen on I2C and a servo.
 /// The block error inside a [`ZonkError`]. Fails the test if it is another kind of error.
+#[expect(clippy::panic, reason = "a test that gets another kind of error fails")]
 pub fn block_error(error: &ZonkError) -> BlockError {
     error
         .downcast_ref::<BlockError>()
@@ -24,6 +25,8 @@ pub fn block_error(error: &ZonkError) -> BlockError {
         .unwrap_or_else(|| panic!("not a block error: {error}"))
 }
 
+/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
+/// sensor, a screen on I2C and a servo.
 pub fn catalog() -> Catalog {
     let blocks = [
         (
@@ -149,15 +152,23 @@ pub fn catalog() -> Catalog {
 /// Pretend devices that remember what they were told, and when.
 #[derive(Default)]
 pub struct Pretend {
+    /// Each device's socket, in the program's order.
     pub sockets: Vec<String>,
+    /// The pretend clock.
     pub now: Duration,
     /// Such as `500 D5 440`: at 500 ms, the buzzer on D5 got a 440 Hz tone.
     pub told: Vec<String>,
+    /// What the sensor in each socket reads. A socket that isn't here has no sensor.
     pub readings: BTreeMap<String, Result<Reading, ZonkError>>,
+    /// Every device fails when it is told to do something.
     pub broken: bool,
 }
 
 impl Pretend {
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "every device a program has is in the list"
+    )]
     fn socket(&self, device: DeviceId) -> &str {
         &self.sockets[device.index()]
     }
@@ -203,23 +214,33 @@ impl Devices for Pretend {
 
 /// A running project with pretend devices and a pretend clock.
 pub struct Bench {
+    /// The project running.
     pub run: Run,
+    /// What it runs on.
     pub devices: Pretend,
     /// What was reported, such as `500 Wrote("hi")`.
     pub reports: Vec<(u128, Report)>,
+    /// How many times the run was given a turn.
     pub turns: u32,
     next: Duration,
 }
 
 impl Bench {
+    /// A project made of these stacks, read with [`catalog`].
     pub fn new(stacks: &[String]) -> Self {
         Self::from_text(&project(stacks))
     }
 
+    /// A project saved as this text, read with [`catalog`]. Fails the test if it can't be read.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test whose project can't be read fails"
+    )]
     pub fn from_text(text: &str) -> Self {
         Self::from_program(Program::read(text, &catalog()).unwrap())
     }
 
+    /// A project read already, on pretend devices in its sockets.
     pub fn from_program(program: Program) -> Self {
         let sockets = program.devices.iter().map(|device| device.socket.clone());
         Self {
@@ -268,7 +289,11 @@ impl Bench {
         self.wake_at(millis);
     }
 
-    /// Presses Stop.
+    /// Presses Stop. Fails the test if the devices can't be made safe.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test whose devices fail to stop fails"
+    )]
     pub fn stop(&mut self) {
         self.run.stop(&mut self.devices).unwrap();
     }
@@ -285,6 +310,7 @@ impl Bench {
         self.next = self.next.min(Duration::from_millis(millis));
     }
 
+    /// Makes the sensor in `socket` read this from now on.
     pub fn set(&mut self, socket: &str, reading: Result<Reading, ZonkError>) {
         self.devices.readings.insert(socket.into(), reading);
     }
