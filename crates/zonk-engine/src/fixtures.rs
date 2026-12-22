@@ -48,6 +48,47 @@ pub fn started(below: &str) -> String {
     project(&[when_started(&[below.to_owned()])])
 }
 
+/// A text block holding these words.
+pub fn text(id: &str, words: &str) -> String {
+    block("zonk_text", id, &format!(r#""TEXT":"{words}""#), "")
+}
+
+/// A block that writes these words in the log.
+pub fn log(words: &str) -> String {
+    log_value(&text("t", words))
+}
+
+/// A block that writes what another block gives in the log.
+pub fn log_value(value: &str) -> String {
+    block("zonk_log", "log", "", &slot("TEXT", value))
+}
+
+/// A block that gives what the variable with this ID holds.
+pub fn variable(id: &str) -> String {
+    block(
+        "variables_get",
+        "get",
+        &format!(r#""VAR":{{"id":"{id}"}}"#),
+        "",
+    )
+}
+
+/// A block that adds `by` to the variable with this ID.
+pub fn change(id: &str, by: f64) -> String {
+    let fields = format!(r#""VAR":{{"id":"{id}"}}"#);
+    block("math_change", "change", &fields, &number("DELTA", by))
+}
+
+/// A "repeat" block that does these blocks this many times.
+pub fn repeat(times: f64, blocks: &[String]) -> String {
+    let count = number("TIMES", times);
+    let inputs = match blocks.split_first() {
+        Some((first, rest)) => format!("{count},{}", slot("DO", &with_next(first, rest))),
+        None => count,
+    };
+    block("zonk_repeat", "repeat", "", &inputs)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value as Json, json};
@@ -92,5 +133,31 @@ mod tests {
             started["blocks"]["blocks"][0]["next"]["block"]["type"],
             "zonk_light"
         );
+    }
+
+    #[test]
+    fn the_common_blocks_are_written_as_blockly_saves_them() {
+        let logged = parsed(&log("hi"));
+        assert_eq!(logged["type"], "zonk_log");
+        assert_eq!(
+            logged["inputs"]["TEXT"]["block"],
+            json!({ "type": "zonk_text", "id": "t", "fields": { "TEXT": "hi" }, "inputs": {} })
+        );
+        let read = parsed(&log_value(&variable("n")));
+        assert_eq!(read["inputs"]["TEXT"]["block"]["fields"]["VAR"]["id"], "n");
+        let changed = parsed(&change("n", 2.0));
+        assert_eq!(changed["type"], "math_change");
+        assert_eq!(changed["fields"]["VAR"]["id"], "n");
+        assert_eq!(changed["inputs"]["DELTA"]["shadow"]["fields"]["NUM"], 2.0);
+        let twice = parsed(&repeat(2.0, &[log("a"), log("b")]));
+        assert_eq!(twice["inputs"]["TIMES"]["shadow"]["fields"]["NUM"], 2.0);
+        let inside = &twice["inputs"]["DO"]["block"];
+        assert_eq!(inside["inputs"]["TEXT"]["block"]["fields"]["TEXT"], "a");
+        assert_eq!(
+            inside["next"]["block"]["inputs"]["TEXT"]["block"]["fields"]["TEXT"],
+            "b"
+        );
+        let empty = parsed(&repeat(3.0, &[]));
+        assert_eq!(empty["inputs"].as_object().unwrap().len(), 1);
     }
 }

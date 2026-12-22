@@ -2,24 +2,20 @@
 //!
 //! [`Program::read`] turns a project into steps. [`Run`] runs them on some [`Devices`].
 
-#[cfg(test)]
-mod ask_tests;
 mod built_in;
 mod catalog;
 mod compile;
 mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
-#[cfg(test)]
-mod function_tests;
 mod music;
 mod program;
 mod project;
 mod random;
 mod run;
 mod script;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod testing;
 mod value;
 mod view;
 mod world;

@@ -1633,6 +1633,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zonk-board",
+ "zonk-engine",
  "zonk-errors",
 ]
 
