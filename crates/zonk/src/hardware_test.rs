@@ -22,6 +22,24 @@ const SWEEP: [(f64, &str); 5] = [
     (45.0, "a quarter of the way round"),
     (90.0, "the middle again"),
 ];
+/// How many times `zonk test light` blinks, and how long each half of a blink lasts: slow
+/// enough to count by eye.
+const BLINKS: u32 = 5;
+const BLINK_HALF: Duration = Duration::from_millis(400);
+/// How long `zonk test button` listens, time for a few presses, and how often it looks: much
+/// more often than a finger can press.
+const LISTEN_FOR: Duration = Duration::from_secs(20);
+const LOOK_EVERY: Duration = Duration::from_millis(5);
+/// How long the servo holds each place, to see where the arm went.
+const HOLD_EACH: Duration = Duration::from_secs(2);
+/// How long `zonk test tone` sounds before it is stopped and timed.
+const TONE_FOR: Duration = Duration::from_secs(1);
+/// `zonk test analog` reads this many times, this far apart: ten seconds in all.
+const LEVEL_READS: u32 = 40;
+const BETWEEN_READS: Duration = Duration::from_millis(250);
+/// How long the screen shows its text, and then each color, before the next.
+const TEXT_FOR: Duration = Duration::from_secs(4);
+const COLOR_FOR: Duration = Duration::from_secs(2);
 const BETWEEN_PINGS: Duration = Duration::from_millis(60);
 const NOTE_GAP: Duration = Duration::from_millis(25);
 const PINGS: u32 = 100;
@@ -74,8 +92,8 @@ fn number(text: &str) -> Result<f64, ZonkError> {
 
 fn light(socket: &str) -> Result<(), ZonkError> {
     let mut light = Hat::open()?.output(&Place::new(socket.parse()?, Wire::First))?;
-    say(&format!("The light on {socket} blinks 5 times."))?;
-    for _ in 0..5 {
+    say(&format!("The light on {socket} blinks {BLINKS} times."))?;
+    for _ in 0..BLINKS {
         blink(light.as_mut())?;
     }
     say("Done. The light should be off.")
@@ -84,7 +102,7 @@ fn light(socket: &str) -> Result<(), ZonkError> {
 fn blink(light: &mut dyn Output) -> Result<(), ZonkError> {
     for on in [true, false] {
         light.set(on)?;
-        thread::sleep(Duration::from_millis(400));
+        thread::sleep(BLINK_HALF);
     }
     Ok(())
 }
@@ -98,12 +116,13 @@ fn button(socket: &str) -> Result<(), ZonkError> {
     let mut button = Hat::open()?.input(&place, settings)?;
     let mut pressed = button.is_on()?;
     say(&format!(
-        "Pressed now: {pressed}. Press the button on {socket}; you have 20 seconds."
+        "Pressed now: {pressed}. Press the button on {socket}; you have {} seconds.",
+        LISTEN_FOR.as_secs()
     ))?;
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + LISTEN_FOR;
     let mut presses = 0_u32;
     while Instant::now() < end {
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(LOOK_EVERY);
         let now = button.is_on()?;
         if now != pressed {
             pressed = now;
@@ -117,12 +136,14 @@ fn button(socket: &str) -> Result<(), ZonkError> {
 fn servo(socket: &str) -> Result<(), ZonkError> {
     let mut servo = Hat::open()?.servo(&Place::new(socket.parse()?, Wire::First))?;
     say(&format!(
-        "The servo on {socket} turns to 5 places, 2 seconds each."
+        "The servo on {socket} turns to {} places, {} seconds each.",
+        SWEEP.len(),
+        HOLD_EACH.as_secs()
     ))?;
     for (degrees, where_to) in SWEEP {
         say(&format!("  {degrees:.0} degrees: {where_to}"))?;
         servo.turn(degrees)?;
-        thread::sleep(Duration::from_secs(2));
+        thread::sleep(HOLD_EACH);
     }
     servo.relax()?;
     say("Done. The arm should turn by hand now.")
@@ -135,7 +156,7 @@ fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {
 fn tone(socket: &str, hz: f64) -> Result<(), ZonkError> {
     let mut buzzer = buzzer(socket)?;
     buzzer.start(hz)?;
-    thread::sleep(Duration::from_secs(1));
+    thread::sleep(TONE_FOR);
     let asked = Instant::now();
     buzzer.stop()?;
     say(&format!(
@@ -188,8 +209,8 @@ fn analog(socket: &str) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
     let mut sensor = hat.analog(&Place::new(socket.parse()?, Wire::First))?;
     say("Cover the sensor, turn the knob or clap, and watch the level change.")?;
-    for _ in 0..40 {
-        thread::sleep(Duration::from_millis(250));
+    for _ in 0..LEVEL_READS {
+        thread::sleep(BETWEEN_READS);
         match sensor.latest()? {
             Some(level) => say(&format!("  {level:.1}"))?,
             None => say("  no reading yet")?,
@@ -237,7 +258,7 @@ fn screen(colors: bool) -> Result<(), ZonkError> {
     screen.show(1, "Hello from Zonk")?;
     screen.show(2, "Line 2: 21°C")?;
     say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;
-    thread::sleep(Duration::from_secs(4));
+    thread::sleep(TEXT_FOR);
     if colors {
         for (name, red, green, blue) in [
             ("red", 255, 0, 0),
@@ -247,7 +268,7 @@ fn screen(colors: bool) -> Result<(), ZonkError> {
         ] {
             screen.color(red, green, blue)?;
             say(&format!("The light should be {name}."))?;
-            thread::sleep(Duration::from_secs(2));
+            thread::sleep(COLOR_FOR);
         }
     }
     screen.clear()?;
