@@ -427,21 +427,15 @@ function noticeOthers({ editor, revision }) {
   }
 }
 
-const inches = (centimeters) => (centimeters / 2.54).toFixed(1);
-
+/** Shows each sensor's reading as the Pi sends it: a label, a value and a unit for each part. */
 function showReadings(readings) {
-  at("readings").replaceChildren(...readings.map(({ module, socket, value }) => {
-    let words = "no answer";
-    if (value?.on !== undefined) words = value.on ? "on" : "off";
-    if (value?.level !== undefined) words = `level ${Math.round(value.level)}`;
-    if (value?.centimeters !== undefined) {
-      words = `${value.centimeters.toFixed(1)} cm, ${inches(value.centimeters)} inches`;
-    }
-    if (value?.air !== undefined) {
-      const { celsius, humidity } = value.air;
-      const fahrenheit = (celsius * 1.8 + 32).toFixed(1);
-      words = `${celsius.toFixed(1)}°C, ${fahrenheit}°F, humidity ${Math.round(humidity)}%`;
-    }
+  at("readings").replaceChildren(...readings.map(({ module, socket, shown }) => {
+    // A unit that is a word gets a space before it, and a symbol such as °C or % doesn't.
+    const parts = shown.map(({ label, value, unit }) => {
+      const gap = /^\p{L}/u.test(unit) ? " " : "";
+      return [label, `${value}${gap}${unit}`].filter(Boolean).join(" ");
+    });
+    const words = parts.join(", ") || "no answer";
     return make("span", { class: "reading" }, `${module} `, make("span", { class: "z-socket" }, socket), ` ${words}`);
   }));
 }

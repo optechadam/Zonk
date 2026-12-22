@@ -4,19 +4,31 @@ use std::time::Duration;
 
 use zonk_engine::{Call, Doing, Inside, Reading, Value};
 use zonk_wire::{
-    CallNow, DoingNow, InsideNow, Measured, QuestionNow, StackNow, ValueNow, VariableNow,
+    CallNow, DoingNow, InsideNow, QuestionNow, Shown, StackNow, ValueNow, VariableNow,
 };
 
-/// What a sensor's reading measured. `None` if it hasn't one yet.
-pub(crate) const fn measured(reading: Reading) -> Option<Measured> {
+/// A sensor's reading, ready to show: distances in centimeters and inches, temperatures in
+/// degrees Celsius and Fahrenheit. Empty if it hasn't one yet.
+pub(crate) fn shown(reading: Reading) -> Vec<Shown> {
+    let tenths = |number: f64| format!("{number:.1}");
+    let whole = |number: f64| format!("{:.0}", number.round());
     match reading {
-        Reading::NotReady => None,
-        Reading::On(on) => Some(Measured::On(on)),
-        Reading::Distance(centimeters) => Some(Measured::Centimeters(centimeters)),
-        Reading::Level(level) => Some(Measured::Level(level)),
-        Reading::Air { celsius, humidity } => Some(Measured::Air { celsius, humidity }),
+        Reading::NotReady => Vec::new(),
+        Reading::On(on) => vec![Shown::new(if on { "on" } else { "off" }.into(), "")],
+        Reading::Level(level) => vec![Shown::new(whole(level), "").labeled("level")],
+        Reading::Distance(centimeters) => vec![
+            Shown::new(tenths(centimeters), "cm"),
+            Shown::new(tenths(centimeters / CENTIMETERS_IN_AN_INCH), "inches"),
+        ],
+        Reading::Air { celsius, humidity } => vec![
+            Shown::new(tenths(celsius), "°C"),
+            Shown::new(tenths(celsius.mul_add(1.8, 32.0)), "°F"),
+            Shown::new(whole(humidity), "%").labeled("humidity"),
+        ],
     }
 }
+
+const CENTIMETERS_IN_AN_INCH: f64 = 2.54;
 
 fn value_now(value: Value) -> ValueNow {
     match value {
@@ -79,5 +91,49 @@ pub(crate) fn inside_now(inside: Inside) -> InsideNow {
             text: question.text,
             number: question.number,
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The words a page shows: a space before a unit that is a word, none before a symbol.
+    fn words(reading: Reading) -> Vec<String> {
+        let shown = shown(reading).into_iter();
+        shown
+            .map(|part| {
+                let gap = if part.unit.starts_with(char::is_alphabetic) {
+                    " "
+                } else {
+                    ""
+                };
+                let value = format!("{}{gap}{}", part.value, part.unit);
+                [part.label, value]
+                    .into_iter()
+                    .filter(|word| !word.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_reading_is_shown_in_words_with_its_units_worked_out() {
+        assert!(words(Reading::NotReady).is_empty());
+        assert_eq!(words(Reading::On(true)), ["on"]);
+        assert_eq!(words(Reading::On(false)), ["off"]);
+        assert_eq!(words(Reading::Level(62.5)), ["level 63"]);
+        assert_eq!(words(Reading::Distance(25.4)), ["25.4 cm", "10.0 inches"]);
+        let air = Reading::Air {
+            celsius: 22.5,
+            humidity: 41.4,
+        };
+        assert_eq!(words(air), ["22.5°C", "72.5°F", "humidity 41%"]);
+        let cold = Reading::Air {
+            celsius: -40.0,
+            humidity: 0.0,
+        };
+        assert_eq!(words(cold), ["-40.0°C", "-40.0°F", "humidity 0%"]);
     }
 }
