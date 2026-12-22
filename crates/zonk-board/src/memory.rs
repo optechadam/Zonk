@@ -118,13 +118,7 @@ impl MemoryBoard {
 impl Board for MemoryBoard {
     fn sockets(&self) -> Sockets {
         // The same as the Base HAT's, so module files can name any of them.
-        let names = |names: &[&str]| names.iter().map(|&name| name.to_owned()).collect();
-        Sockets {
-            digital: names(&["D5", "D16", "D18", "D22", "D24", "D26"]),
-            analog: names(&["A0", "A2", "A4", "A6"]),
-            i2c: names(&["I2C"]),
-            pwm: names(&["PWM"]),
-        }
+        Sockets::base_hat()
     }
 
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError> {
@@ -436,11 +430,8 @@ mod tests {
     #[test]
     fn it_has_the_base_hats_sockets() {
         let sockets = MemoryBoard::new().sockets();
-        assert_eq!(sockets.digital.len(), 6);
-        assert_eq!(sockets.analog, ["A0", "A2", "A4", "A6"]);
-        assert_eq!(sockets.i2c, ["I2C"]);
+        assert_eq!(sockets, Sockets::base_hat());
         // The PWM socket is the servo's: its first pin belongs to the Pi's PWM.
-        assert_eq!(sockets.pwm, ["PWM"]);
         assert!(!sockets.digital.contains(&"PWM".to_owned()));
     }
 

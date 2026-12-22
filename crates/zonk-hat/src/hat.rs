@@ -162,13 +162,7 @@ mod tests {
             chip.bus(),
             Servos::new(pwms.clone()),
         );
-        assert_eq!(
-            hat.sockets().digital,
-            ["D5", "D16", "D18", "D22", "D24", "D26"]
-        );
-        assert_eq!(hat.sockets().analog, ["A0", "A2", "A4", "A6"]);
-        assert_eq!(hat.sockets().i2c, ["I2C"]);
-        assert_eq!(hat.sockets().pwm, ["PWM"]);
+        assert_eq!(hat.sockets(), Sockets::base_hat());
         let first = |socket| Place::new(socket, Wire::First);
         for _ in 0..2 {
             let mut light = hat.output(&first("D16")).unwrap();
