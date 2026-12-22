@@ -3,7 +3,7 @@
 
 use std::{
     sync::mpsc::{Receiver, RecvTimeoutError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zonk_errors::ZonkError;
@@ -45,8 +45,8 @@ pub struct Watched {
     pub not_safe: bool,
 }
 
-/// Shows each event of one project as a line, until its run ends. `look` is called while
-/// nothing happens, at least every tenth of a second, so the caller can stop the run. A run that
+/// Shows each event of one project as a line, until its run ends. `look` is called at least every
+/// tenth of a second, even while lines keep coming, so the caller can stop the run. A run that
 /// can't be heard any more counts as stopped.
 pub fn watch(
     events: &Receiver<Event>,
@@ -55,13 +55,15 @@ pub fn watch(
     look: &mut dyn FnMut(),
 ) -> Result<Watched, ZonkError> {
     let mut not_safe = false;
+    let mut looked = Instant::now();
     loop {
+        if looked.elapsed() >= LOOK_EVERY {
+            look();
+            looked = Instant::now();
+        }
         let event = match events.recv_timeout(LOOK_EVERY) {
             Ok(event) => event,
-            Err(RecvTimeoutError::Timeout) => {
-                look();
-                continue;
-            }
+            Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => {
                 return Ok(Watched {
                     finished: false,
@@ -241,6 +243,66 @@ mod tests {
         );
         assert!(looked >= 1);
         assert_eq!(lines, ["Stopped."]);
+    }
+
+    /// Watches a project, stopping it the first time it looks around.
+    fn stopped_at_once(runner: &Runner, events: &Receiver<Event>) -> (Watched, Vec<String>) {
+        let mut lines = Vec::new();
+        let watched = watch(
+            events,
+            "mine",
+            &mut |line| {
+                lines.push(line.to_owned());
+                Ok(())
+            },
+            &mut || runner.stop_project("mine", StoppedBy::Stop).unwrap(),
+        );
+        (watched.unwrap(), lines)
+    }
+
+    #[test]
+    fn a_run_that_prints_without_a_pause_can_still_be_stopped() {
+        let board = MemoryBoard::new();
+        let (runner, events) = runner(&board);
+        let chatty = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
+            {"type":"zonk_print","id":"print","inputs":{"TEXT":{"shadow":
+            {"type":"zonk_text","id":"t","fields":{"TEXT":"again"}}}}}}}}"#;
+        start(&runner, "mine", &started(chatty));
+        let (watched, lines) = stopped_at_once(&runner, &events);
+        assert!(!watched.finished);
+        assert_eq!(lines.first().map(String::as_str), Some("again"));
+        assert_eq!(lines.last().map(String::as_str), Some("Stopped."));
+    }
+
+    #[test]
+    fn a_light_that_wont_turn_off_is_said_before_the_run_ends() {
+        let board = MemoryBoard::new();
+        let (runner, events) = runner(&board);
+        let light = r#"{"type":"mod:led_button:set_light","id":"light",
+            "fields":{"SOCKET":"D16","STATE":"on"},"next":{"block":
+            {"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
+            {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
+            {"type":"zonk_number","id":"n","fields":{"NUM":1}}}}}}}}}}"#;
+        start(&runner, "mine", &started(light));
+        while board.told().is_empty() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        board.break_socket("D16");
+        let (watched, lines) = stopped_at_once(&runner, &events);
+        assert_eq!(
+            watched,
+            Watched {
+                finished: false,
+                not_safe: true
+            }
+        );
+        assert_eq!(lines.len(), 2, "{lines:?}");
+        assert!(
+            lines[0].starts_with("I couldn't turn off D16."),
+            "{lines:?}"
+        );
+        assert!(lines[0].contains("block=none output_not_safe"), "{lines:?}");
+        assert_eq!(lines[1], "Stopped.");
     }
 
     #[test]

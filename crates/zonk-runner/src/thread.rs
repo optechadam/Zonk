@@ -99,10 +99,11 @@ impl<D: Devices> Job<D> {
             let why = Broke::Panicked(panic_words(&*panic));
             Err(RunError::RunBroke { why }.into())
         });
-        audience.tell(self.event(began, kind, words.into()));
+        // The line that says how it ended comes last, so whoever watches knows it is over.
         if let Err(error) = safe {
             self.problem(began, audience, EntryKind::NotSafe, &error, None);
         }
+        audience.tell(self.event(began, kind, words.into()));
         audience.show(&mut |live| {
             live.phase = phase;
             live.ended = Some(words.to_owned());
