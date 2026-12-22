@@ -147,7 +147,8 @@ fn app(
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
     let (teacher, access, settings_problem) = Teacher::read(machine);
     let access = password.map_or(access, Access::Code);
-    let (files, mut problems) = module_files(machine);
+    let (files, unreadable) = module_files(machine);
+    let mut problems: Vec<ZonkError> = unreadable.into_iter().map(ZonkError::from).collect();
     problems.extend(settings_problem);
     let on_network = !machine.address.is_loopback();
     if on_network && access == Access::Open {

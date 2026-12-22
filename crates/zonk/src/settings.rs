@@ -10,6 +10,7 @@ use std::{
 
 use serde::Deserialize;
 use zonk_errors::ZonkError;
+use zonk_modules::{Fault, ModuleError};
 
 use crate::error::ProgramError;
 use zonk_util::files::{Readers, write_whole};
@@ -164,12 +165,12 @@ impl Teacher {
 }
 
 /// The teacher's module files, as name and contents, and the ones that can't be read.
-pub fn module_files(machine: &Machine) -> (Vec<(String, String)>, Vec<ZonkError>) {
+pub fn module_files(machine: &Machine) -> (Vec<(String, String)>, Vec<ModuleError>) {
     let folder = machine.teacher_folder.join("modules");
     let (mut files, mut problems) = (Vec::new(), Vec::new());
-    let unreadable = |error: &std::io::Error| ZonkError::BadModule {
+    let unreadable = |error: &std::io::Error| ModuleError {
         file: "modules".into(),
-        detail: format!("{}: {error}", folder.display()),
+        fault: Fault::Unreadable(format!("{}: {error}", folder.display())),
     };
     let mut paths: Vec<PathBuf> = match fs::read_dir(&folder) {
         Ok(found) => found
@@ -194,9 +195,9 @@ pub fn module_files(machine: &Machine) -> (Vec<(String, String)>, Vec<ZonkError>
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         match fs::read_to_string(&path) {
             Ok(text) => files.push((name.into_owned(), text)),
-            Err(error) => problems.push(ZonkError::BadModule {
+            Err(error) => problems.push(ModuleError {
                 file: name.into_owned(),
-                detail: error.to_string(),
+                fault: Fault::Unreadable(error.to_string()),
             }),
         }
     }
@@ -393,7 +394,10 @@ mod tests {
         let (files, problems) = module_files(&machine);
         let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["a.toml", "b.toml"]);
-        assert!(matches!(&problems[..], [ZonkError::BadModule { file, .. }] if file == "c.toml"));
+        assert!(
+            matches!(&problems[..], [ModuleError { file, fault: Fault::Unreadable(_) }] if file == "c.toml"),
+            "{problems:?}"
+        );
         let none = Machine {
             teacher_folder: "/nowhere".into(),
             ..Machine::default()
@@ -409,7 +413,13 @@ mod tests {
         fs::write(&folder, "not a folder").unwrap();
         let (files, problems) = module_files(&machine);
         assert!(files.is_empty());
-        let [ZonkError::BadModule { file, detail }] = &problems[..] else {
+        let [
+            ModuleError {
+                file,
+                fault: Fault::Unreadable(detail),
+            },
+        ] = &problems[..]
+        else {
             panic!("{problems:?}");
         };
         assert_eq!(file, "modules");

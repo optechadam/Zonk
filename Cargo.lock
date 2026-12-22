@@ -1659,6 +1659,7 @@ name = "zonk-modules"
 version = "0.2.0"
 dependencies = [
  "serde",
+ "thiserror",
  "toml",
  "tracing",
  "zonk-board",
