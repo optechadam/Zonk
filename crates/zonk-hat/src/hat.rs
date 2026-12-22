@@ -9,7 +9,7 @@ use zonk_board::{
 };
 
 use crate::{
-    bus::{AnalogSocket, Bus},
+    bus::Bus,
     buzzer::Buzzer,
     dht::{Dht, Measuring, Pace},
     gpio::{Button, Gpio, Light, Setup},
@@ -19,7 +19,6 @@ use crate::{
     ranger::Ranger,
     rangers::Rangers,
     servo::Servos,
-    socket::Socket,
 };
 
 /// A Seeed Grove Base HAT on this Pi.
@@ -56,18 +55,7 @@ impl Hat {
     /// The HAT's sockets, whether or not it can be opened.
     #[must_use]
     pub fn all_sockets() -> Sockets {
-        Sockets {
-            // The PWM socket's first pin belongs to the Pi's PWM, which Zonk turns on for servos.
-            digital: Socket::ALL
-                .iter()
-                .filter(|&&socket| socket != Socket::Pwm)
-                .map(ToString::to_string)
-                .collect(),
-            analog: AnalogSocket::ALL.iter().map(ToString::to_string).collect(),
-            // The three I2C sockets are one bus, so modules on it are told apart by address.
-            i2c: vec!["I2C".into()],
-            pwm: vec![Socket::Pwm.to_string()],
-        }
+        Sockets::base_hat()
     }
 
     /// Turns off every pin that was left as an output. Tries them all, then returns the first error.

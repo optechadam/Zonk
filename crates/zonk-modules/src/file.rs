@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use zonk_board::{Pull, Sockets, Wire};
+use zonk_board::{Pull, SocketKind, Sockets, Wire};
 use zonk_engine::{Action, Catalog, Drawer, ModuleBlock, Slot};
 
 use crate::error::{BlockFault, Fault, ModuleError};
@@ -186,42 +186,6 @@ struct ModuleFile {
     tested: bool,
     signals: BTreeMap<String, SignalFile>,
     blocks: Vec<BlockFile>,
-}
-
-/// The kind of socket a module plugs into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SocketKind {
-    /// A digital socket, such as D5.
-    Digital,
-    /// An analog socket, such as A0.
-    Analog,
-    /// The I2C bus, for a module with its own address.
-    I2c,
-    /// A socket with a steady pulse, for a servo.
-    Pwm,
-}
-
-impl SocketKind {
-    /// This kind's sockets on a board.
-    #[must_use]
-    pub fn names(self, sockets: &Sockets) -> &[String] {
-        match self {
-            Self::Digital => &sockets.digital,
-            Self::Analog => &sockets.analog,
-            Self::I2c => &sockets.i2c,
-            Self::Pwm => &sockets.pwm,
-        }
-    }
-
-    pub(crate) const fn word(self) -> &'static str {
-        match self {
-            Self::Digital => "digital",
-            Self::Analog => "analog",
-            Self::I2c => "i2c",
-            Self::Pwm => "pwm",
-        }
-    }
 }
 
 #[derive(Deserialize)]

@@ -3,12 +3,14 @@
 mod error;
 #[cfg(any(test, feature = "memory"))]
 mod memory;
+mod socket;
 
 pub use error::HardwareError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
 #[cfg(any(test, feature = "memory"))]
 pub use memory::MemoryBoard;
+pub use socket::{SocketId, SocketKind};
 use zonk_errors::{Internal, ZonkError};
 
 /// One of the two signal wires in a socket.
