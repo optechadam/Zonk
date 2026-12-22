@@ -378,11 +378,64 @@ The motion sensor needs about a minute to settle after the Pi turns on, and it s
 
 Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
 
-## More parts
+## Analog pins
 
-The temperature and humidity sensor plugs into a digital socket too, but it sends numbers, not just on or off. "temperature in °C or °F" tells you how warm the air is, and "humidity" how much water is in it, from 0 to 100 percent.
+A digital pin is on or off. An **analog** pin gives a number, so it can tell you how much: how bright, how wet, how loud, or how far a knob is turned. The sockets whose names start with **A** are analog: `A0`, `A2`, `A4` and `A6`. Zonk gives each reading as a number from 0 to 100.
 
-These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
+Plug a light sensor into `A0`, and keep the LED on `D18`.
+
+### Read a level
+
+**read analog** is in the **Sensors** drawer. It reads any analog socket, whatever is plugged in:
+
+```text
+when started
+  forever
+    print [read analog [A0]]
+    wait [0.5] seconds
+```
+
+Press ZONK!, then cover the sensor with your hand. Watch the number go down. Shine a light on it and watch it go up. Write down the number you see in the dark, and the one you see in the light.
+
+Now put **light level [A0]** in place of **read analog**. It's the same number from the same pin, with a name that says what it means:
+
+```text
+when started
+  forever
+    print [light level [A0]]
+    wait [0.5] seconds
+```
+
+### Project: a night light
+
+Pick a number between your dark one and your light one. Here it's 30. **when light level** starts its stack when the level crosses your number: pick `<` for when it goes below, and `>` for when it goes above. Two stacks make a night light:
+
+```text
+when light level [A0] [<] [30]
+  turn LED [D18] [on]
+when light level [A0] [>] [30]
+  turn LED [D18] [off]
+```
+
+Press ZONK!, then cover the sensor. The LED turns on, and when you take your hand away it turns off. A level has to move a little way back past your number before its stack can start again, so a flicker around 30 doesn't switch it on and off.
+
+These stacks start only when the level crosses 30. If it's already dark when you press ZONK!, nothing happens until it gets light and then dark again. To follow the level from the start, check it again and again in a forever loop:
+
+```text
+when started
+  forever
+    if light level [A0] < [30] then
+      turn LED [D18] [on]
+    else
+      turn LED [D18] [off]
+    wait [0.1] seconds
+```
+
+**Try this:** plug a knob into `A2`, and make it pick how fast the LED blinks. "wait" takes a number of seconds, so try "knob position" divided by 100.
+
+### Analog parts
+
+These plug into an analog socket. Each gives a number from 0 to 100.
 
 | Part | Blocks | What the number means |
 |---|---|---|
@@ -391,9 +444,15 @@ These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number 
 | Sound sensor | sound level, when sound level > or < a number | 0 when it's quiet. A clap jumps up for a moment |
 | Knob (rotary angle sensor) | knob position, when knob > or < a number | 0 turned all the way one way, 100 all the way the other |
 
-Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "when" block, and pick `>` to start when the level goes above it, or `<` to start when it goes below.
+For any of them, print the level in a forever loop first to see the numbers your sensor gives. Then pick the number for your "when" block.
 
-"read analog [A0]", in the Sensors drawer, reads any analog socket, whatever is plugged in, and gives a number from 0 to 100. Try it in place of a part's own block, such as "read analog" in place of "light level": the number is what the sensor really sends, and the named block puts words on it. A socket holds one part, so a reader can't share a socket with another block in your project.
+"read analog [A0]" gives what the sensor really sends, and a part's own block puts words on it. A socket holds one part, so a reader can't share a socket with another block in your project.
+
+Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
+
+## More parts
+
+The temperature and humidity sensor plugs into a digital socket too, but it sends numbers, not just on or off. "temperature in °C or °F" tells you how warm the air is, and "humidity" how much water is in it, from 0 to 100 percent.
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
 
@@ -418,8 +477,6 @@ when started
 The color screen mixes its light from red, green and blue, each from 0 to 255. Red 255, green 0, blue 0 is red. All three at 255 is white. Try others and see what you get.
 
 What you show stays on the screen while your project runs. Stop clears it.
-
-Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
 
 The temperature and humidity sensor measures once every two seconds, so give it a moment to catch up. Breathe on it and watch the humidity go up. To switch on a fan when it gets warm, use `forever` and `if`:
 
