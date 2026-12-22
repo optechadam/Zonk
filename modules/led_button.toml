@@ -3,7 +3,6 @@ id = "led_button"
 name = "LED button"
 sockets = "digital"
 icon = "button"
-works_at = ["3.3V", "5V"]
 tested = true
 
 [signals]

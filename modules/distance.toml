@@ -3,7 +3,6 @@ id = "distance"
 name = "distance sensor"
 sockets = "digital"
 icon = "distance"
-works_at = ["3.3V", "5V"]
 tested = true
 
 [signals]
