@@ -2,13 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use zonk_errors::ZonkError;
-
 use crate::{
+    BlockError,
     program::Program,
     run::{Call, Doing, Next},
-    testing::{Bench, block, catalog, number, project, slot, when_started, with_next},
-    value::Value,
+    testing::{Bench, block, block_error, catalog, number, project, slot, when_started, with_next},
+    value::{Type, Value},
 };
 
 /// A function for the project's list: its ID and name, its inputs as `(id, type)`, and what it
@@ -41,9 +40,9 @@ fn bench(functions: &[String], stacks: &[String]) -> Bench {
     Bench::from_text(&text(functions, stacks))
 }
 
-fn problem(functions: &[String], stacks: &[String]) -> (ZonkError, Option<String>) {
+fn problem(functions: &[String], stacks: &[String]) -> (BlockError, Option<String>) {
     let problem = Program::read(&text(functions, stacks), &catalog()).unwrap_err();
-    (problem.error, problem.block)
+    (block_error(&problem.error), problem.block)
 }
 
 /// The function block for a function, with its blocks under it.
@@ -341,7 +340,7 @@ fn going_too_deep_stops_only_that_stack() {
     assert_eq!(bench.problems(), ["0 again too_deep"]);
     assert_eq!(bench.lines(), ["still here"]);
     assert_eq!(
-        ZonkError::TooDeep { most: 100 }.to_string(),
+        BlockError::TooDeep { most: 100 }.to_string(),
         "too_deep most=100"
     );
 }
@@ -462,22 +461,22 @@ fn only_the_sockets_of_functions_something_uses_are_leased() {
 fn mistakes_with_functions_are_found_before_anything_runs() {
     let say = || function("say", &[("what", "String")], None);
     let average = || function("average", &[("a", "Number")], Some("Number"));
-    let error = |error: ZonkError, block: &str| (error, Some(block.to_owned()));
+    let error = |error: BlockError, block: &str| (error, Some(block.to_owned()));
 
     // A function the project doesn't list.
     assert_eq!(
         problem(&[], &[when_started(&[run("c", "blink", &[])])]),
-        error(ZonkError::UnknownFunction, "c")
+        error(BlockError::UnknownFunction, "c")
     );
     // A function with no function block, or two.
-    let no_blocks = ZonkError::FunctionHasNoBlocks {
+    let no_blocks = BlockError::FunctionHasNoBlocks {
         function: "blink".into(),
     };
     assert_eq!(
         problem(&[blink()], &[when_started(&[run("c", "blink", &[])])]),
         error(no_blocks, "c")
     );
-    let twice = ZonkError::FunctionTwice {
+    let twice = BlockError::FunctionTwice {
         function: "blink".into(),
     };
     let second = block("zonk_function", "second", r#""FUNCTION":"blink""#, "");
@@ -493,7 +492,7 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
         error(twice, "second")
     );
     // An input outside its function, or in another function.
-    let outside = ZonkError::InputOutside {
+    let outside = BlockError::InputOutside {
         input: "what".into(),
         function: "say".into(),
     };
@@ -515,7 +514,7 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
     assert_eq!(
         problem(&[say()], &[when_started(&[log("l", &input("i", "gone"))])]),
         error(
-            ZonkError::UnknownChoice {
+            BlockError::UnknownChoice {
                 choice: "gone".into()
             },
             "i"
@@ -524,9 +523,9 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
     // Return outside a function, or of the wrong kind.
     assert_eq!(
         problem(&[], &[when_started(&[give_back_nothing("r")])]),
-        error(ZonkError::ReturnOutside, "r")
+        error(BlockError::ReturnOutside, "r")
     );
-    let has_value = ZonkError::ReturnHasValue {
+    let has_value = BlockError::ReturnHasValue {
         function: "blink".into(),
     };
     assert_eq!(
@@ -539,9 +538,9 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
         ),
         error(has_value, "r")
     );
-    let needs_value = ZonkError::ReturnNeedsValue {
+    let needs_value = BlockError::ReturnNeedsValue {
         function: "average".into(),
-        kind: "number".into(),
+        kind: Type::Number,
     };
     let use_average = || when_started(&[log("l", &value("c", "average", &[("a", num(1.0))]))]);
     assert_eq!(
@@ -552,10 +551,7 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
         error(needs_value, "r")
     );
     // The wrong type to give back, or to put in.
-    let wrong = |needs: &str, found: &str| ZonkError::WrongType {
-        needs: needs.into(),
-        found: found.into(),
-    };
+    let wrong = |needs: Type, found: Type| BlockError::WrongType { needs, found };
     assert_eq!(
         problem(
             &[average()],
@@ -564,18 +560,18 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
                 define("average", &[give_back("r", &words("x"))])
             ]
         ),
-        error(wrong("number", "string"), "words")
+        error(wrong(Type::Number, Type::String), "words")
     );
     assert_eq!(
         problem(
             &[say()],
             &[when_started(&[run("c", "say", &[("what", num(1.0))])])]
         ),
-        error(wrong("string", "number"), "num")
+        error(wrong(Type::String, Type::Number), "num")
     );
     assert_eq!(
         problem(&[say()], &[when_started(&[run("c", "say", &[])])]),
-        error(ZonkError::EmptySlot, "c")
+        error(BlockError::EmptySlot, "c")
     );
     // A function that gives nothing back, in a space.
     assert_eq!(
@@ -584,16 +580,16 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
             &[when_started(&[log("l", &value("c", "blink", &[]))])]
         ),
         error(
-            ZonkError::GivesNothing {
+            BlockError::GivesNothing {
                 function: "blink".into()
             },
             "c"
         )
     );
     // Changing a string input by an amount.
-    let change = ZonkError::ChangeNotNumber {
+    let change = BlockError::ChangeNotNumber {
         variable: "what".into(),
-        kind: "string".into(),
+        kind: Type::String,
     };
     assert_eq!(
         problem(
@@ -610,9 +606,9 @@ fn mistakes_with_functions_are_found_before_anything_runs() {
 #[test]
 fn a_function_that_gives_something_back_must_always_return() {
     let average = || function("average", &[], Some("Number"));
-    let missing = || ZonkError::MissingReturn {
+    let missing = || BlockError::MissingReturn {
         function: "average".into(),
-        kind: "number".into(),
+        kind: Type::Number,
     };
     let check = |blocks: &[String]| {
         Program::read(
@@ -626,7 +622,7 @@ fn a_function_that_gives_something_back_must_always_return() {
             &catalog(),
         )
         .map(|_| ())
-        .map_err(|problem| (problem.error, problem.block))
+        .map_err(|problem| (block_error(&problem.error), problem.block))
     };
     let yes = block("zonk_boolean", "yes", r#""BOOL":"true""#, "");
     let at_define = Err((missing(), Some("def_average".into())));
@@ -696,7 +692,7 @@ fn stop_this_loop_doesnt_reach_out_of_a_function() {
                 define("blink", &[stop("loop")]),
             ]
         ),
-        (ZonkError::StopLoopOutside, Some("stop".to_owned()))
+        (BlockError::StopLoopOutside, Some("stop".to_owned()))
     );
     // A loop inside the function is fine, and it goes on to the function's next block.
     let lines = logged(

@@ -2,12 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use zonk_errors::ZonkError;
+use zonk_errors::Problem as _;
 
 use crate::{
+    BlockError,
     program::Program,
     run::{Doing, Next, Question},
-    testing::{Bench, block, catalog, number, project, slot, when_started_as, with_next},
+    testing::{
+        Bench, block, block_error, catalog, number, project, slot, when_started_as, with_next,
+    },
 };
 
 fn text(words: &str) -> String {
@@ -91,7 +94,7 @@ fn ask_for_a_number_asks_again_until_it_gets_one() {
 
     bench.answer_at(100, "ten");
     assert_eq!(bench.until(200), Next::Asking);
-    let nudge = ZonkError::AnswerNotANumber { text: "ten".into() }.message();
+    let nudge = BlockError::AnswerNotANumber { text: "ten".into() }.message();
     assert_eq!(bench.console(), ["How old are you?", "ten", nudge.as_str()]);
     assert_eq!(
         bench.run.inside().asking,
@@ -195,24 +198,26 @@ fn an_answer_goes_in_while_the_debugger_has_paused() {
 fn the_question_must_be_a_string_and_the_answer_has_its_type() {
     let problem = |blocks: &[String]| {
         let error = Program::read(&project(&[when_started_as("top", blocks)]), &catalog());
-        error.map(|_| ()).map_err(|problem| problem.error)
+        error
+            .map(|_| ())
+            .map_err(|problem| block_error(&problem.error))
     };
     let asked = block("zonk_ask", "a", "", &number("QUESTION", 7.0));
     assert!(matches!(
         problem(&[log(&asked)]),
-        Err(ZonkError::WrongType { .. })
+        Err(BlockError::WrongType { .. })
     ));
     // A string answer doesn't fit a number slot, and a number answer doesn't fit a string's.
     assert!(matches!(
         problem(&[log(&plus_one(&ask("a", "?")))]),
-        Err(ZonkError::WrongType { .. })
+        Err(BlockError::WrongType { .. })
     ));
     assert!(matches!(
         problem(&[log(&join(&text("x"), &ask_number("a", "?")))]),
-        Err(ZonkError::WrongType { .. })
+        Err(BlockError::WrongType { .. })
     ));
     assert_eq!(
         problem(&[log(&block("zonk_ask", "a", "", ""))]),
-        Err(ZonkError::EmptySlot)
+        Err(BlockError::EmptySlot)
     );
 }

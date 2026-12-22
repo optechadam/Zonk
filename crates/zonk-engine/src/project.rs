@@ -6,7 +6,7 @@ use serde::{Deserialize, de::Error as _};
 use serde_json::{Deserializer, Map, Value as Json};
 use zonk_errors::ZonkError;
 
-use crate::value::Type;
+use crate::{BlockError, value::Type};
 
 const MOST_BYTES: usize = 1_000_000;
 const MOST_LEVELS: usize = 2_000;
@@ -312,9 +312,10 @@ fn add(
     place_in_stack: usize,
 ) -> Result<Option<usize>, ZonkError> {
     if place_in_stack > LONGEST_STACK {
-        return Err(ZonkError::StackTooLong {
+        return Err(BlockError::StackTooLong {
             most: LONGEST_STACK,
-        });
+        }
+        .into());
     }
     *real_blocks = real_blocks.saturating_add(usize::from(!shadow));
     if *real_blocks > MOST_BLOCKS {
@@ -579,7 +580,7 @@ mod tests {
         assert_eq!(project.blocks.len(), LONGEST_STACK);
         assert_eq!(
             read_stacks(&stack(LONGEST_STACK + 1)),
-            Err(ZonkError::StackTooLong { most: 500 })
+            Err(BlockError::StackTooLong { most: 500 }.into())
         );
     }
 

@@ -1,6 +1,6 @@
 //! Notes, tunes and Morse code, as lists of steps to play.
 
-use zonk_errors::ZonkError;
+use crate::BlockError;
 
 const LOWEST_NOTE: i32 = 48; // C3
 const HIGHEST_NOTE: i32 = 96; // C7
@@ -57,8 +57,8 @@ pub fn note_hz(name: &str) -> Option<f64> {
 }
 
 /// Reads a tune such as `E4:1 R:0.5 C4:1.5`.
-pub fn read_tune(name: &str, text: &str) -> Result<Vec<TuneNote>, ZonkError> {
-    let bad = |part: &str| ZonkError::BadTune {
+pub fn read_tune(name: &str, text: &str) -> Result<Vec<TuneNote>, BlockError> {
+    let bad = |part: &str| BlockError::BadTune {
         name: name.to_owned(),
         detail: part.to_owned(),
     };
@@ -86,7 +86,7 @@ pub fn read_tune(name: &str, text: &str) -> Result<Vec<TuneNote>, ZonkError> {
 }
 
 /// Reads dots, dashes, spaces and slashes. Ends with the gap between words, so it can repeat.
-pub fn read_morse(text: &str) -> Result<Vec<MorseStep>, ZonkError> {
+pub fn read_morse(text: &str) -> Result<Vec<MorseStep>, BlockError> {
     let mut steps = Vec::new();
     let mut gap = 0;
     for letter in text.chars().take(LONGEST_MORSE) {
@@ -104,7 +104,7 @@ pub fn read_morse(text: &str) -> Result<Vec<MorseStep>, ZonkError> {
                 continue;
             }
             other => {
-                return Err(ZonkError::BadMorse {
+                return Err(BlockError::BadMorse {
                     found: other.to_string(),
                 });
             }
@@ -195,7 +195,7 @@ mod tests {
         ] {
             assert_eq!(
                 read_tune("verse", &format!("C4:1 {part}")),
-                Err(ZonkError::BadTune {
+                Err(BlockError::BadTune {
                     name: "verse".into(),
                     detail: part.into()
                 })
@@ -229,7 +229,7 @@ mod tests {
     fn letters_are_not_morse_code() {
         assert_eq!(
             read_morse(".. S"),
-            Err(ZonkError::BadMorse { found: "S".into() })
+            Err(BlockError::BadMorse { found: "S".into() })
         );
     }
 

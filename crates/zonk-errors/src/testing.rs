@@ -82,6 +82,37 @@ pub fn check_every(errors: &[ZonkError], chosen_names: &[&str]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Kind, Problem};
+
+    /// An error with any code and message, to try the checks on.
+    #[derive(Debug)]
+    struct Said(&'static str, String);
+
+    impl std::fmt::Display for Said {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Said {}
+
+    impl Problem for Said {
+        fn code(&self) -> &'static str {
+            self.0
+        }
+
+        fn message(&self) -> String {
+            self.1.clone()
+        }
+
+        fn kind(&self) -> Kind {
+            Kind::Mistake
+        }
+    }
+
+    fn said(code: &'static str, message: &str) -> ZonkError {
+        Said(code, message.into()).into()
+    }
 
     #[test]
     fn a_message_is_measured_in_letters_not_bytes() {
@@ -95,11 +126,12 @@ mod tests {
     fn plain_errors_pass() {
         check_every(
             &[
-                ZonkError::EmptySlot,
-                ZonkError::DividedByZero,
-                ZonkError::FunctionHasNoBlocks {
-                    function: "blink".into(),
-                },
+                said("empty_slot", "This block has an empty space."),
+                said(
+                    "divided_by_zero",
+                    "I can't divide by zero. Press ZONK! again.",
+                ),
+                said("no_blocks", "blink has no blocks under it."),
             ],
             &["blink"],
         );
@@ -108,39 +140,31 @@ mod tests {
     #[test]
     #[should_panic(expected = "two errors share empty_slot")]
     fn a_code_used_twice_is_refused() {
-        check_every(&[ZonkError::EmptySlot, ZonkError::EmptySlot], &[]);
+        let empty = || said("empty_slot", "This block has an empty space.");
+        check_every(&[empty(), empty()], &[]);
     }
 
     #[test]
     #[should_panic(expected = "error in:")]
     fn a_technical_word_is_refused() {
-        check_every(
-            &[ZonkError::FunctionTwice {
-                function: "error".into(),
-            }],
-            &[],
-        );
+        check_every(&[said("twice", "There are two of error.")], &[]);
     }
 
     #[test]
     #[should_panic(expected = "starts in lowercase")]
     fn a_message_in_lowercase_is_refused_unless_it_starts_with_a_chosen_name() {
-        check_every(
-            &[ZonkError::FunctionHasNoBlocks {
-                function: "blink".into(),
-            }],
-            &[],
-        );
+        check_every(&[said("no_blocks", "blink has no blocks under it.")], &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "an exclamation mark")]
+    fn an_exclamation_mark_is_refused_outside_zonk() {
+        check_every(&[said("shout", "Stop that!")], &[]);
     }
 
     #[test]
     #[should_panic(expected = "too long")]
     fn a_long_message_is_refused() {
-        check_every(
-            &[ZonkError::FunctionTwice {
-                function: "a".repeat(LONGEST_MESSAGE),
-            }],
-            &[],
-        );
+        check_every(&[said("long", &"a".repeat(LONGEST_MESSAGE + 1))], &[]);
     }
 }

@@ -1630,6 +1630,7 @@ version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
+ "thiserror",
  "zonk-board",
  "zonk-errors",
 ]

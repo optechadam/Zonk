@@ -7,6 +7,7 @@ mod ask_tests;
 mod built_in;
 mod catalog;
 mod compile;
+mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
 #[cfg(test)]
@@ -24,6 +25,7 @@ mod world;
 
 pub use built_in::{About, BuiltIn, Takes};
 pub use catalog::{Action, Catalog, Drawer, ModuleBlock, Shape, Slot};
+pub use error::BlockError;
 pub use program::{Device, DeviceId, Problem, Program};
 pub use project::{Block, Field, Function, Input, Project, Tune, Variable};
 pub use run::{Call, Doing, Inside, Next, Question, Run, Stack};
