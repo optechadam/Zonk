@@ -989,14 +989,20 @@ mod tests {
             .unwrap_or_else(|| panic!("no sample has {line}"))
     }
 
-    /// Runs a sample that needs no parts for ten seconds, and gives what it printed.
-    fn printed(text: &str) -> Vec<String> {
+    /// A sample that needs no parts, ready to run.
+    fn bench(text: &str) -> Bench {
         let (modules, samples) = everything();
         let catalog = modules.catalog(&MemoryBoard::new().sockets());
         let project = samples.read(text).unwrap();
         let program = Program::read(&project.to_string(), &catalog).unwrap();
-        let mut bench = Bench::from_program(program);
+        let bench = Bench::from_program(program);
         assert_eq!(bench.devices.sockets, Vec::<String>::new(), "{text}");
+        bench
+    }
+
+    /// Runs a sample that needs no parts for ten seconds, and gives what it printed.
+    fn printed(text: &str) -> Vec<String> {
+        let mut bench = bench(text);
         bench.until(10_000);
         bench.printed().into_iter().map(String::from).collect()
     }
@@ -1016,6 +1022,54 @@ mod tests {
         // Without waiting, the first stack goes straight on.
         let plain = knock.replace("broadcast [who] and wait", "broadcast [who]");
         assert_eq!(printed(&plain), ["Knock knock", "Zonk", "Who's there?"]);
+    }
+
+    #[test]
+    fn the_samples_for_loops_and_choices_print_what_the_lesson_says() {
+        assert_eq!(
+            printed(&sample_with("Hip hip hooray")),
+            ["Hip hip hooray"; 3]
+        );
+        assert_eq!(
+            printed(&sample_with("repeat [while] count < [6]")),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            printed(&sample_with(r#"print ["Done"]"#)),
+            ["1", "2", "3", "Done"]
+        );
+        assert_eq!(
+            printed(&sample_with(r#"print ["three"]"#)),
+            ["1", "2", "three", "4", "5"]
+        );
+        assert_eq!(printed(&sample_with("and (count")), ["3", "4"]);
+    }
+
+    #[test]
+    fn the_guessing_game_is_won_in_seven_guesses_or_fewer() {
+        let mut game = bench(&sample_with("Guess my number"));
+        let (mut lowest, mut highest) = (1, 100);
+        let mut now = 0;
+        for guesses in 1..=7 {
+            assert_eq!(game.until(now), zonk_engine::Next::Asking);
+            let guess = u32::midpoint(lowest, highest);
+            let seen = game.printed().len();
+            now += 100;
+            game.answer_at(now, &guess.to_string());
+            game.until(now);
+            let said = game.printed()[seen..].to_vec();
+            match said.first().copied() {
+                Some("Higher") => lowest = guess + 1,
+                Some("Lower") => highest = guess - 1,
+                Some("You got it") => {
+                    assert!(guesses <= 7);
+                    assert_eq!(game.until(now + 100), zonk_engine::Next::Finished);
+                    return;
+                }
+                other => panic!("after {guess} it said {other:?}: {said:?}"),
+            }
+        }
+        panic!("not found in 7 guesses, between {lowest} and {highest}");
     }
 
     fn read(text: &str) -> Result<Json, Unreadable> {

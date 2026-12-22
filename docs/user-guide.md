@@ -99,9 +99,13 @@ The console shows "Knock knock", then "Who's there?", then "Zonk". Change **broa
 
 **Try this:** make a countdown that prints 3, 2 and 1, a second apart, and then ZONK!.
 
-## Loops
+## Loops and choices
 
-A loop runs the blocks inside it again and again. Zonk has three:
+Loops let your project do things again and again, and choices let it decide what to do. Nothing needs plugging in for this lesson: everything shows in the console.
+
+### Loops
+
+A loop runs the blocks inside it again and again. Zonk has three, in the **Control** drawer:
 
 | Loop | Runs the blocks inside |
 |---|---|
@@ -109,29 +113,108 @@ A loop runs the blocks inside it again and again. Zonk has three:
 | repeat [while] < > | Again and again, as long as the space is true. Pick **until** to go on until it's true instead |
 | forever | Again and again, until the project stops |
 
-"repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
+```text
+when started
+  repeat [3]
+    print ["Hip hip hooray"]
+```
 
-This waits until something comes close, then beeps:
+### Count with a variable
+
+A **variable** is a name for something you want Zonk to remember, such as a count or a score. Press **New variable** in the **Variables** drawer, pick **number**, and call it `count`. Then **set** gives it a value, and **change by** adds to it:
 
 ```text
 when started
-  repeat [while] distance [D22] in [cm] > [20]
-    wait [0.1] seconds
-  play note [A5] for [0.5] seconds on [D5]
+  set [count] to [1]
+  repeat [while] count < [6]
+    print [count]
+    change [count] by [1]
 ```
+
+This prints 1, 2, 3, 4 and 5. "repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
+
+A number variable starts at 0 each time you press ZONK!. Every variable holds one type of thing: a number, a string of letters, or true or false. [Remember things](#remember-things) tells you more.
+
+### Leave a loop early
 
 To leave a loop in the middle, use **stop [this loop]**. Programmers call this **break**. It leaves the closest loop around it, and the project goes on with the blocks under that loop. Inside a loop that is inside another loop, it leaves only the inner one. So a forever can end too:
 
 ```text
 when started
   forever
-    if distance [D22] in [cm] < [20] then
+    change [count] by [1]
+    if count > [3] then
       stop [this loop]
-    wait [0.1] seconds
-  play note [A5] for [0.5] seconds on [D5]
+    print [count]
+  print ["Done"]
 ```
 
-"Stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+This prints 1, 2 and 3, then "Done". "Stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+
+### Make choices
+
+**if** runs the blocks inside it only when its space is true. **if else** has a second set of blocks for when it's false. Both are in the **Control** drawer. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
+
+```text
+when started
+  repeat [5]
+    change [count] by [1]
+    if count = [3] then
+      print ["three"]
+    else
+      print [count]
+```
+
+This prints 1, 2, "three", 4 and 5. To check more than one thing at once, put them together with the other blocks in the **Logic** drawer:
+
+| Block | Gives true when |
+|---|---|
+| < > and < > | Both are true |
+| < > or < > | At least one is true |
+| not < > | It's false |
+
+```text
+when started
+  repeat [6]
+    change [count] by [1]
+    if (count > [2]) and (count < [5]) then
+      print [count]
+```
+
+This prints only 3 and 4.
+
+### Ask a question
+
+Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
+
+```text
+when started
+  set [name] to [ask ["What's your name?"]]
+  print ["Hi " + name]
+  print [(ask for a number ["How old are you?"]) + 1]
+```
+
+The console opens by itself when a question is asked, and the line to type in flashes so you see it's waiting for you. Only the stack that asked waits: the others keep going. If two stacks ask at once, the first question is answered first. Stop ends the wait. A project that runs when the Pi turns on waits until someone opens it in Zonk and answers. Python's `input()` works the same way.
+
+### Project: a guessing game
+
+Now put it all together. Zonk picks a secret number from 1 to 100, and you guess until you get it. After each guess it tells you to go higher or lower. Make two number variables first, `secret` and `guess`. **random number from** is in the **Operators** drawer.
+
+```text
+when started
+  set [secret] to [random number from [1] to [100]]
+  repeat [until] guess = secret
+    set [guess] to [ask for a number ["Guess my number"]]
+    if guess < secret then
+      print ["Higher"]
+    if guess > secret then
+      print ["Lower"]
+  print ["You got it"]
+```
+
+`guess` starts at 0, and the secret is never 0, so the loop always runs at least once. Here's a trick: guess 50 first, then halfway between the numbers that are still possible each time. That way you never need more than 7 guesses. Programmers call it a **binary search**.
+
+**Try this:** count your guesses with a third variable, and print how many it took at the end.
 
 ## Find bugs with the debugger
 
@@ -274,6 +357,26 @@ when started
 
 It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
+To wait until something comes close, use a while loop. This beeps once when something comes closer than 20 cm:
+
+```text
+when started
+  repeat [while] distance [D22] in [cm] > [20]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
+Or leave a forever loop when it happens, with **stop [this loop]**:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      stop [this loop]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
 ## Make music
 
 There are two ways to play music.
@@ -317,13 +420,7 @@ The block shows what your code spells. This one says SOS. Tap the code to get bu
 
 ## Remember things
 
-A **variable** is a name for something you want Zonk to remember, such as a score.
-
-```text
-when button [D16] pressed
-  change [score] by [1]
-  print [score]
-```
+You met a number variable in [Loops and choices](#loops-and-choices). A **variable** is a name for something you want Zonk to remember, such as a score. Every variable holds one type of thing, and this lesson is about those types.
 
 ### Shapes and types
 
@@ -391,19 +488,6 @@ Print what someone using your project should see, such as a score. Log what you'
 The console is a bar under your blocks. It opens the first time your project prints, and stays open while you work. Press its title, **Console**, to open or close it, and drag its top edge to make it bigger or smaller.
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
-
-## Ask a question
-
-Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
-
-```text
-when started
-  set [name] to [ask ["What's your name?"]]
-  print ["Hi " + name]
-  print [(ask for a number ["How old are you?"]) + 1]
-```
-
-The console opens by itself when a question is asked, and the line to type in flashes so you see it's waiting for you. Only the stack that asked waits: the others keep going. If two stacks ask at once, the first question is answered first. Stop ends the wait. A project that runs when the Pi turns on waits until someone opens it in Zonk and answers. Python's `input()` works the same way.
 
 ## Make your own blocks with functions
 
