@@ -1145,9 +1145,7 @@ mod tests {
             store.last_run(&nobody()).err(),
             Some(StoreError::ProjectMissing.into())
         );
-        let copy = store
-            .folder_of(id)
-            .join(format!("checkpoints/{ran:08}.json"));
+        let copy = store.checkpoints_of(id).path(ran).unwrap();
         fs::write(copy, "{").unwrap();
         assert_eq!(
             store.last_run(id).err(),
