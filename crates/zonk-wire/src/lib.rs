@@ -11,8 +11,38 @@ const MOST_LINES: usize = 50;
 /// What a page can show of the console without asking for more. Older lines it already has.
 const MOST_PRINTED: usize = 100;
 
-/// Names one run, so an old page can't stop a newer one.
-pub type RunId = u64;
+/// Names one run, so an old page can't stop a newer one. In JSON it is a number.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Serialize, Deserialize,
+)]
+#[serde(transparent)]
+pub struct RunId(u64);
+
+impl RunId {
+    /// The run with this number.
+    #[must_use]
+    pub const fn new(number: u64) -> Self {
+        Self(number)
+    }
+
+    /// Its number.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// The run after this one.
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+impl std::fmt::Display for RunId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
 
 /// A socket that a project has to itself, and what is plugged in there.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,8 +304,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_run_is_a_number_that_counts_up() {
+        let first = RunId::default().next();
+        assert_eq!(first, RunId::new(1));
+        assert_eq!(first.next().get(), 2);
+        assert_eq!(first.to_string(), "1");
+        assert_eq!(serde_json::to_string(&first).unwrap(), "1");
+        assert_eq!(serde_json::from_str::<RunId>("7").unwrap(), RunId::new(7));
+        assert_eq!(RunId::new(u64::MAX).next(), RunId::new(u64::MAX));
+    }
+
+    #[test]
     fn only_the_newest_problems_and_lines_are_kept() {
-        let mut live = Live::new(1);
+        let mut live = Live::new(RunId::new(1));
         let problem = |number: usize| LiveProblem {
             block: None,
             message: number.to_string(),
@@ -293,7 +334,7 @@ mod tests {
 
     #[test]
     fn the_console_keeps_the_newest_lines_and_counts_them_all() {
-        let mut live = Live::new(1);
+        let mut live = Live::new(RunId::new(1));
         for number in 0..150 {
             live.add_printed(number.to_string());
         }
@@ -316,7 +357,7 @@ mod tests {
 
     /// A run with one of everything, as a page gets it.
     fn busy() -> Live {
-        let mut live = Live::new(7);
+        let mut live = Live::new(RunId::new(7));
         live.phase = Phase::KeepingOn;
         live.blocks.insert("beep".into());
         live.readings = vec![
@@ -421,7 +462,7 @@ mod tests {
         });
         assert_eq!(json, wanted);
         let running = Running {
-            run: 7,
+            run: RunId::new(7),
             project: "a1".into(),
             name: "Doorbell".into(),
             phase: Phase::Running,

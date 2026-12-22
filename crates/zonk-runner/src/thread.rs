@@ -299,7 +299,7 @@ mod tests {
     use zonk_engine::{Act, Catalog, Program, Reading};
 
     use super::*;
-    use zonk_wire::{DoingNow, QuestionNow};
+    use zonk_wire::{DoingNow, QuestionNow, RunId};
 
     /// Breaks in a way that only a bug could.
     struct Buggy;
@@ -375,7 +375,11 @@ mod tests {
 
     #[test]
     fn a_bug_ends_only_that_project_and_is_reported() {
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
+        let listener = Listener(Mutex::new((
+            Live::new(RunId::new(1)),
+            Vec::new(),
+            Vec::new(),
+        )));
         assert_eq!(job(true).work(&listener), Phase::Stopped);
         let heard = listener.0.into_inner().unwrap();
         assert_eq!(heard.1, [EntryKind::Problem, EntryKind::Stopped]);
@@ -404,7 +408,11 @@ mod tests {
                     {"type":"zonk_text","id":"u","fields":{"TEXT":"more"}}}}}}}}}}}}]}}"#;
         let mut job = job(false);
         job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
+        let listener = Listener(Mutex::new((
+            Live::new(RunId::new(1)),
+            Vec::new(),
+            Vec::new(),
+        )));
         let (keep, stop) = channel();
         job.asked = stop;
         assert_eq!(job.work(&listener), Phase::Finished);
@@ -430,7 +438,11 @@ mod tests {
                     {"type":"zonk_text","id":"t","fields":{"TEXT":"How many?"}}}}}}}}}}]}}"#;
         let mut job = job(false);
         job.run = Run::new(Program::read(text, &Catalog::new()).unwrap(), 1);
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
+        let listener = Listener(Mutex::new((
+            Live::new(RunId::new(1)),
+            Vec::new(),
+            Vec::new(),
+        )));
         let (answer, asked) = channel();
         job.asked = asked;
         let phase = std::thread::scope(|scope| {
@@ -461,7 +473,11 @@ mod tests {
 
     #[test]
     fn with_nobody_left_to_stop_it_a_project_stops() {
-        let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
+        let listener = Listener(Mutex::new((
+            Live::new(RunId::new(1)),
+            Vec::new(),
+            Vec::new(),
+        )));
         assert_eq!(job(false).work(&listener), Phase::Stopped);
         assert_eq!(listener.0.into_inner().unwrap().1, [EntryKind::Stopped]);
     }

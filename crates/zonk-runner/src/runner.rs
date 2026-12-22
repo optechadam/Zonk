@@ -161,7 +161,7 @@ impl Runner {
         let (ask, asked) = channel();
         let id = {
             let mut state = self.shared.state();
-            state.newest = state.newest.saturating_add(1);
+            state.newest = state.newest.next();
             let id = state.newest;
             state.last.remove(request.project);
             state.runs.insert(
