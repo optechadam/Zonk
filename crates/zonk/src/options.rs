@@ -3,6 +3,7 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
+    path::PathBuf,
 };
 
 use zonk_errors::ZonkError;
@@ -17,7 +18,7 @@ const MOST_TRIES: usize = 3;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
     /// A settings file to use in place of the usual one.
-    pub config: Option<String>,
+    pub config: Option<PathBuf>,
     /// The network address to listen on.
     pub address: Option<IpAddr>,
     /// The port to listen on.
@@ -41,7 +42,7 @@ impl Options {
                 value.ok_or_else(|| wrong(format!("Type something after {name}.")))
             };
             match name {
-                "-c" | "--config" => options.config = Some(value()?.to_owned()),
+                "-c" | "--config" => options.config = Some(value()?.into()),
                 "-l" | "--listen" => options.listen(value()?)?,
                 "-p" | "--password" if joined.is_none() => options.password = true,
                 // Not repeated, because this may be the password.
@@ -146,7 +147,10 @@ mod tests {
         ] {
             let options = read(words);
             assert!(options.password);
-            assert_eq!(options.config.as_deref(), Some("zonk.toml"));
+            assert_eq!(
+                options.config.as_deref(),
+                Some(std::path::Path::new("zonk.toml"))
+            );
         }
         assert_eq!(read(&[]), Options::default());
     }
