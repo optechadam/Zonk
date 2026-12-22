@@ -11,13 +11,11 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::Tone;
+use zonk_board::{HIGHEST_HZ, LOWEST_HZ, Tone};
 use zonk_util::sync::lock;
 
 use crate::socket::Socket;
 
-const LOWEST_HZ: f64 = 20.0;
-const HIGHEST_HZ: f64 = 5_000.0;
 /// Sleeping can overshoot by about this much, so the last part of each wait is spent spinning.
 const SPIN: Duration = Duration::from_micros(80);
 const STOP_LIMIT: Duration = Duration::from_millis(100);
