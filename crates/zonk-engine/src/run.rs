@@ -660,11 +660,7 @@ impl Run {
         {
             self.halt(place, devices);
             if let Some(script) = self.scripts.get_mut(place) {
-                script.running = true;
-                script.start_asked = true;
-                script.run_number = script.run_number.saturating_add(1);
-                script.due = due;
-                started.push((place, script.run_number));
+                started.push((place, script.ask_start(due)));
             }
         }
         started
@@ -675,11 +671,7 @@ impl Run {
         if let Some(script) = self.scripts.get_mut(place)
             && !script.running
         {
-            script.running = true;
-            script.start_asked = true;
-            script.lost = None;
-            script.run_number = script.run_number.saturating_add(1);
-            script.due = Some(now);
+            script.ask_start(Some(now));
         }
     }
 

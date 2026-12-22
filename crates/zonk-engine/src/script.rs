@@ -133,6 +133,17 @@ impl ScriptRun {
         };
     }
 
+    /// Asks to start from the top when the run next looks at it, as a new run due then. Gives
+    /// the new run's number.
+    pub(crate) fn ask_start(&mut self, due: Option<Duration>) -> u64 {
+        self.running = true;
+        self.start_asked = true;
+        self.lost = None;
+        self.run_number = self.run_number.saturating_add(1);
+        self.due = due;
+        self.run_number
+    }
+
     /// Stops, and gives back the sound or light it had on for a while.
     pub(crate) fn halt(&mut self) -> Option<Use> {
         self.running = false;
@@ -801,6 +812,22 @@ fn time_of(seconds: f64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn asking_to_start_makes_a_new_run_that_waits_to_begin() {
+        let mut script = ScriptRun {
+            lost: Some(DeviceId::new(0)),
+            ..ScriptRun::default()
+        };
+        let soon = Some(Duration::from_millis(30));
+        assert_eq!(script.ask_start(soon), 1);
+        assert!(script.running && script.start_asked);
+        assert_eq!((script.lost, script.due), (None, soon));
+        script.halt();
+        assert!(!script.running && !script.start_asked);
+        assert_eq!(script.ask_start(None), 2);
+        assert_eq!(script.due, None);
+    }
 
     #[test]
     fn any_number_of_seconds_is_a_time() {
