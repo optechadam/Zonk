@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::{Board, Output, Place, Pull, Tone, Wire};
+use zonk_board::{Board, InputSettings, Output, Place, Pull, Tone, Wire};
 use zonk_errors::{Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
@@ -91,7 +91,11 @@ fn blink(light: &mut dyn Output) -> Result<(), ZonkError> {
 
 fn button(socket: &str) -> Result<(), ZonkError> {
     let place = Place::new(socket, Wire::Second);
-    let mut button = Hat::open()?.input(&place, Pull::Up, true)?;
+    let settings = InputSettings {
+        pull: Pull::Up,
+        invert: true,
+    };
+    let mut button = Hat::open()?.input(&place, settings)?;
     let mut pressed = button.is_on()?;
     say(&format!(
         "Pressed now: {pressed}. Press the button on {socket}; you have 20 seconds."

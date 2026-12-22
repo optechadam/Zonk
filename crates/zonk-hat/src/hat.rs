@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use zonk_board::HardwareError;
 use zonk_board::{
-    Air, Board, Input, Output, Place, Pull, Screen, Sensor, Servo, Sockets, Tone, Wire,
+    Air, Board, Input, InputSettings, Output, Place, Screen, Sensor, Servo, Sockets, Tone, Wire,
 };
 
 use crate::{
@@ -105,9 +105,9 @@ impl Board for Hat {
     fn input(
         &self,
         place: &Place,
-        pull: Pull,
-        invert: bool,
+        settings: InputSettings,
     ) -> Result<Box<dyn Input>, HardwareError> {
+        let InputSettings { pull, invert } = settings;
         let setup = Setup::Switch { pull, invert };
         Ok(Box::new(Button(self.gpio.open(place, setup)?)))
     }
@@ -144,6 +144,12 @@ impl Board for Hat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Grove button: pulled up, and low when pressed.
+    const BUTTON: InputSettings = InputSettings {
+        pull: zonk_board::Pull::Up,
+        invert: true,
+    };
     use crate::{
         bus::testing::FakeBus,
         testing::{FakePins, FakePwms},
@@ -169,9 +175,7 @@ mod tests {
         let first = |socket| Place::new(socket, Wire::First);
         for _ in 0..2 {
             let mut light = hat.output(&first("D16")).unwrap();
-            let button = hat
-                .input(&Place::new("D16", Wire::Second), Pull::Up, true)
-                .unwrap();
+            let button = hat.input(&Place::new("D16", Wire::Second), BUTTON).unwrap();
             let mut buzzer = hat.tone(&first("D5")).unwrap();
             let mut servo = hat.servo(&first("PWM")).unwrap();
             assert!(hat.servo(&first("PWM")).is_err());

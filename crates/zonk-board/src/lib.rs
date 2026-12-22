@@ -50,6 +50,15 @@ pub enum Pull {
     None,
 }
 
+/// How an input module is wired, given to its driver when it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputSettings {
+    /// What it reads when nothing drives it.
+    pub pull: Pull,
+    /// Whether low means on, for modules that are low when on.
+    pub invert: bool,
+}
+
 /// The names of a board's sockets, by the kind of module that fits each.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sockets {
@@ -70,12 +79,11 @@ pub trait Board: Send + Sync {
     fn sockets(&self) -> Sockets;
     /// Something to turn on and off. Starts off.
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError>;
-    /// Something that is on or off. `invert` is for modules that are low when on.
+    /// Something that is on or off, such as a button.
     fn input(
         &self,
         place: &Place,
-        pull: Pull,
-        invert: bool,
+        settings: InputSettings,
     ) -> Result<Box<dyn Input>, HardwareError>;
     /// A buzzer. Starts silent.
     fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError>;
