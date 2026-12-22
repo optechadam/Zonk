@@ -9,7 +9,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Place, Servo, Wire};
+use zonk_board::{MOST_DEGREES, Place, Servo, Wire};
 use zonk_util::sync::lock;
 
 use crate::socket::Socket;
@@ -20,7 +20,6 @@ const PERIOD: Duration = Duration::from_millis(20);
 const NO_TURN_MICROS: f64 = 600.0;
 /// How much longer the pulse gets for each degree.
 const MICROS_PER_DEGREE: f64 = 10.0;
-const MOST_DEGREES: f64 = 180.0;
 
 /// What the system said when the PWM couldn't be used.
 #[derive(Debug, Clone, PartialEq, Eq)]

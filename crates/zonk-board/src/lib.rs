@@ -151,6 +151,14 @@ pub const FURTHEST_CM: u16 = 350;
 /// Levels, such as light or moisture, run from 0 to this.
 pub const HIGHEST_LEVEL: u16 = 100;
 
+/// The lowest and highest tones a buzzer plays, in hertz. Lower ones are clicks, and higher ones
+/// are too quiet and too shrill.
+pub const LOWEST_HZ: f64 = 20.0;
+pub const HIGHEST_HZ: f64 = 5_000.0;
+
+/// A servo turns from 0 to this many degrees.
+pub const MOST_DEGREES: f64 = 180.0;
+
 /// A sensor that measures by itself in the background, such as a distance sensor, a light
 /// sensor or a temperature sensor. `T` is what it measures; the [`Board`] method that gives it
 /// says in what unit.

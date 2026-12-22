@@ -2,6 +2,7 @@
 
 use std::{cmp::Ordering, time::Duration};
 
+use zonk_board::{HIGHEST_HZ, LOWEST_HZ, MOST_DEGREES};
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
@@ -20,6 +21,16 @@ const NOTE_GAP: f64 = 0.025;
 const LONGEST_NOTE: f64 = 60.0;
 const LONGEST_WAIT: f64 = 86_400.0;
 const MORSE_HZ: f64 = 600.0;
+/// The slowest and fastest tempo, in beats a minute.
+const SLOWEST_TEMPO: f64 = 20.0;
+const FASTEST_TEMPO: f64 = 500.0;
+/// The shortest and longest Morse dot, in seconds. Shorter ones blur together; longer ones are
+/// too slow to read.
+const SHORTEST_DOT: f64 = 0.05;
+const LONGEST_DOT: f64 = 1.0;
+/// The timer gives hundredths of a second, and a servo's angle tenths of a degree.
+const HUNDREDTHS: f64 = 100.0;
+const TENTHS: f64 = 10.0;
 /// The most functions that can run inside each other in one stack.
 pub(crate) const DEEPEST: usize = 100;
 
@@ -319,7 +330,7 @@ impl ScriptRun {
             }
             Does::Timer => {
                 let time = world.now.saturating_sub(world.timer_start);
-                self.give_number(to_places(time.as_secs_f64(), 100.0));
+                self.give_number(to_places(time.as_secs_f64(), HUNDREDTHS));
             }
             Does::Math(math) => {
                 let (left, right) = self.take_two()?;
@@ -471,8 +482,10 @@ impl ScriptRun {
                 }
             }
             Does::ResetTimer => world.timer_start = world.now,
-            Does::SetTempo => world.beats_per_minute = self.take_number(20.0, 500.0)?,
-            Does::SetMorseDot => world.morse_dot = self.take_number(0.05, 1.0)?,
+            Does::SetTempo => {
+                world.beats_per_minute = self.take_number(SLOWEST_TEMPO, FASTEST_TEMPO)?
+            }
+            Does::SetMorseDot => world.morse_dot = self.take_number(SHORTEST_DOT, LONGEST_DOT)?,
 
             Does::Wait => {
                 let seconds = self.take_number(0.0, LONGEST_WAIT)?;
@@ -525,7 +538,7 @@ impl ScriptRun {
                 world.turn_off(devices, device, Act::Light(false))?;
             }
             Does::StartTone(device) => {
-                let hz = self.take_number(20.0, 5_000.0)?;
+                let hz = self.take_number(LOWEST_HZ, HIGHEST_HZ)?;
                 world.turn_on(devices, device, Act::Tone(hz))?;
             }
             Does::StopTone(device) => world.turn_off(devices, device, Act::Silence)?,
@@ -542,10 +555,10 @@ impl ScriptRun {
             }
             Does::TurnServo(device) => {
                 let asked = self.take()?.as_number();
-                let degrees = asked.clamp(0.0, 180.0);
+                let degrees = asked.clamp(0.0, MOST_DEGREES);
                 // Said once for each block in a run, so a loop doesn't fill the console.
                 let place = self.step.saturating_sub(1);
-                if (asked < 0.0 || asked > 180.0) && world.servo_ends_said.insert(place) {
+                if (asked < 0.0 || asked > MOST_DEGREES) && world.servo_ends_said.insert(place) {
                     world.print(&past_the_end(asked, degrees));
                 }
                 world.turn_on(devices, device, Act::Angle(degrees))?;
@@ -554,7 +567,7 @@ impl ScriptRun {
             Does::ServoAngle(device) => {
                 let degrees = world.angles.get(&device).copied();
                 let degrees = degrees.ok_or(BlockError::ServoAngleUnknown)?;
-                self.give_number(to_places(degrees, 10.0));
+                self.give_number(to_places(degrees, TENTHS));
             }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE)?;
