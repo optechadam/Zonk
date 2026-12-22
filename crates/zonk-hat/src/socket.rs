@@ -2,7 +2,7 @@
 
 use std::{fmt, str::FromStr};
 
-use zonk_board::HardwareError;
+use zonk_board::{HardwareError, SocketId, SocketKind};
 
 /// A digital or PWM socket on the Base HAT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -69,12 +69,16 @@ impl FromStr for Socket {
     type Err = HardwareError;
 
     fn from_str(name: &str) -> Result<Self, HardwareError> {
-        Self::ALL
-            .into_iter()
-            .find(|socket| socket.to_string().eq_ignore_ascii_case(name))
-            .ok_or_else(|| HardwareError::UnknownSocket {
-                name: name.to_owned(),
-            })
+        let id: SocketId = name.parse()?;
+        match id.kind() {
+            // The digital sockets come first in `ALL`, in the same order.
+            SocketKind::Digital => Self::ALL.get(usize::from(id.index())).copied(),
+            SocketKind::Pwm => Some(Self::Pwm),
+            SocketKind::Analog | SocketKind::I2c => None,
+        }
+        .ok_or_else(|| HardwareError::UnknownSocket {
+            name: name.to_owned(),
+        })
     }
 }
 
@@ -94,10 +98,20 @@ mod tests {
 
     #[test]
     fn unknown_names_are_refused() {
-        assert_eq!(
-            "D7".parse::<Socket>(),
-            Err(HardwareError::UnknownSocket { name: "D7".into() })
-        );
+        for name in ["D7", "A0", "I2C"] {
+            assert_eq!(
+                name.parse::<Socket>(),
+                Err(HardwareError::UnknownSocket { name: name.into() })
+            );
+        }
+    }
+
+    #[test]
+    fn each_socket_has_the_same_name_as_its_id() {
+        for socket in Socket::ALL {
+            let id: SocketId = socket.to_string().parse().unwrap();
+            assert_eq!(id.name(), socket.to_string());
+        }
     }
 
     #[test]

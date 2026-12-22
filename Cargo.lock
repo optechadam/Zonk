@@ -1609,6 +1609,7 @@ dependencies = [
 name = "zonk-board"
 version = "0.3.0"
 dependencies = [
+ "serde",
  "thiserror",
  "zonk-errors",
  "zonk-util",

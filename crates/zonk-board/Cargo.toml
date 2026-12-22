@@ -17,6 +17,7 @@ memory = ["dep:zonk-util"]
 test-fixtures = ["zonk-errors/test-fixtures"]
 
 [dependencies]
+serde.workspace = true
 thiserror.workspace = true
 zonk-errors.workspace = true
 zonk-util = { workspace = true, optional = true }

@@ -3,7 +3,7 @@
 use std::{fmt, str::FromStr};
 
 use zonk_board::HIGHEST_LEVEL;
-use zonk_board::HardwareError;
+use zonk_board::{HardwareError, SocketId, SocketKind};
 
 use crate::hardware::I2cBus;
 
@@ -51,12 +51,14 @@ impl FromStr for AnalogSocket {
     type Err = HardwareError;
 
     fn from_str(name: &str) -> Result<Self, HardwareError> {
-        Self::ALL
-            .into_iter()
-            .find(|socket| socket.to_string().eq_ignore_ascii_case(name))
-            .ok_or_else(|| HardwareError::UnknownSocket {
-                name: name.to_owned(),
-            })
+        let id: SocketId = name.parse()?;
+        match id.kind() {
+            SocketKind::Analog => Self::ALL.get(usize::from(id.index())).copied(),
+            SocketKind::Digital | SocketKind::I2c | SocketKind::Pwm => None,
+        }
+        .ok_or_else(|| HardwareError::UnknownSocket {
+            name: name.to_owned(),
+        })
     }
 }
 
@@ -259,7 +261,12 @@ mod tests {
         for socket in AnalogSocket::ALL {
             assert_eq!(socket.to_string().parse(), Ok(socket));
         }
-        assert!("A1".parse::<AnalogSocket>().is_err());
+        for name in ["A1", "D5", "I2C", "PWM"] {
+            assert_eq!(
+                name.parse::<AnalogSocket>(),
+                Err(HardwareError::UnknownSocket { name: name.into() })
+            );
+        }
     }
 
     /// A bus where only these addresses answer, with this value.
