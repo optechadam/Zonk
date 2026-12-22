@@ -13,7 +13,7 @@ use std::{
 use serde_json::{Value as Json, json};
 use tokio::sync::oneshot;
 use zonk_board::MemoryBoard;
-use zonk_store::Store;
+use zonk_store::{ProjectId, Store};
 use zonk_web::{Access, App, serve, testing::app_on};
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -386,26 +386,26 @@ impl Browser {
     }
 
     /// Makes a project on the Pi and opens it in the page.
-    pub fn open_project(&self, name: &str, workspace: &Json) -> String {
+    pub fn open_project(&self, name: &str, workspace: &Json) -> ProjectId {
         let project = self.store.create(name, &workspace.to_string()).unwrap();
         self.reopen(&project.id);
         project.id
     }
 
     /// Loads the page again with a project open.
-    pub fn reopen(&self, id: &str) {
+    pub fn reopen(&self, id: &ProjectId) {
         self.go("/status");
         self.go(&format!("/#{id}"));
         self.wait_for("return document.querySelector('#run')?.disabled === false");
     }
 
     /// What is saved on the Pi, as text, because long stacks are nested too deep to read.
-    pub fn saved_text(&self, id: &str) -> String {
+    pub fn saved_text(&self, id: &ProjectId) -> String {
         self.store.get(id).unwrap().workspace.get().to_owned()
     }
 
     /// What is saved on the Pi.
-    pub fn saved(&self, id: &str) -> Json {
+    pub fn saved(&self, id: &ProjectId) -> Json {
         let project = self.store.get(id).unwrap();
         serde_json::from_str(project.workspace.get()).unwrap()
     }

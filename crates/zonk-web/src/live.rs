@@ -54,8 +54,8 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
                 let Ok(says) = serde_json::from_str::<Says>(&text) else { return };
                 heard = Instant::now();
                 project = says.project;
-                if let Some(id) = &project {
-                    app.heard_from(id, &page);
+                if let Some(Ok(id)) = project.as_deref().map(str::parse) {
+                    app.heard_from(&id, &page);
                 }
             }
             _ = looks.tick() => {

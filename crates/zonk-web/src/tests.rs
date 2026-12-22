@@ -16,7 +16,7 @@ use serde_json::{Value as Json, json};
 use tower::ServiceExt;
 use zonk_board::MemoryBoard;
 use zonk_runner::Recorder;
-use zonk_store::{EntryKind, Store};
+use zonk_store::{EntryKind, ProjectId, Store};
 
 use crate::{Access, App, router, serve, testing::app_on};
 
@@ -175,7 +175,7 @@ impl Bench {
     }
 
     async fn wait_for_log(&self, id: &str, kind: EntryKind) {
-        let log = self.app.store.log(id).unwrap();
+        let log = self.app.store.log(&project(id)).unwrap();
         let has_it = async || {
             log.newest(100)
                 .unwrap()
@@ -466,7 +466,7 @@ async fn only_one_page_edits_until_another_takes_over() {
         .collect();
     assert_eq!(kinds, ["other_page", "before", "other_page"]);
     // A page that is gone doesn't hold on to the project.
-    bench.app.lose_page(&id);
+    bench.app.lose_page(&project(&id));
     assert_eq!(editor("a", false).await, "you");
     bench
         .post(&format!("/api/projects/{id}/close"), json!({ "page": "a" }))
@@ -628,7 +628,13 @@ async fn projects_start_with_the_pi_as_they_last_ran() {
     assert!(told.contains(&"D16 on".to_owned()), "{told:?}");
     assert!(told.contains(&"D5 on".to_owned()), "{told:?}");
     let started = || {
-        let log = bench.app.store.log(&same).unwrap().newest(100).unwrap();
+        let log = bench
+            .app
+            .store
+            .log(&project(&same))
+            .unwrap()
+            .newest(100)
+            .unwrap();
         let mut lines = log.iter();
         lines.any(|line| line.text == "Started because the Pi turned on.")
     };
@@ -662,7 +668,7 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
     let problems = bench.get("/api/status").await.json()["problems"].to_string();
     assert!(problems.contains("I couldn't start Never. Press ZONK!"));
     assert!(problems.contains("I couldn't start Second. First is using"));
-    let log = bench.app.store.log(&ids[1]).unwrap();
+    let log = bench.app.store.log(&project(&ids[1])).unwrap();
     let last = log.newest(1).unwrap();
     assert!(last[0].text.starts_with("I couldn't start Second."));
     let off = json!({ "on": false });
@@ -672,6 +678,11 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
 }
 
 /// Makes projects that each ran once, from these blocks. Gives their IDs.
+/// A project's ID, from a page's answer.
+fn project(id: &str) -> ProjectId {
+    id.parse().unwrap()
+}
+
 async fn ran_once(bench: &Bench, projects: &[(&str, &str)]) -> Vec<String> {
     let mut ids = Vec::new();
     for (name, workspace) in projects {
@@ -748,6 +759,59 @@ async fn the_start_order_says_which_projects_get_their_sockets() {
 }
 
 #[tokio::test]
+async fn every_project_route_says_an_id_that_isnt_one_is_missing() {
+    let bench = bench().await;
+    let page = json!({ "page": "a" });
+    for id in [
+        "x",
+        "..%2F..%2Fsettings",
+        "0123456789ABCDEF0123456789ABCDEF",
+    ] {
+        let project = format!("/api/projects/{id}");
+        let replies = [
+            bench.post(&format!("{project}/open"), page.clone()).await,
+            bench.post(&format!("{project}/close"), page.clone()).await,
+            bench
+                .ask(
+                    Method::PUT,
+                    &project,
+                    json!({ "page": "a", "revision": 1, "workspace": {} }).to_string(),
+                )
+                .await,
+            bench.ask(Method::DELETE, &project, page.to_string()).await,
+            bench
+                .post(
+                    &format!("{project}/name"),
+                    json!({ "page": "a", "name": "B" }),
+                )
+                .await,
+            bench
+                .post(&format!("{project}/start-with-pi"), json!({ "on": true }))
+                .await,
+            bench.post(&format!("{project}/run"), json!({})).await,
+            bench.get(&format!("{project}/log")).await,
+            bench.get(&format!("{project}/checkpoints")).await,
+            bench
+                .post(&format!("{project}/checkpoints"), json!({}))
+                .await,
+            bench
+                .post(&format!("{project}/checkpoints/1/go-back"), page.clone())
+                .await,
+            bench
+                .post(&format!("/api/trash/{id}/restore"), json!({}))
+                .await,
+        ];
+        for reply in replies {
+            assert_eq!(
+                (reply.code().as_str(), reply.status),
+                ("project_missing", StatusCode::NOT_FOUND),
+                "{id}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a_start_order_from_an_old_list_changes_nothing() {
     let bench = bench().await;
     let ids = ran_once(&bench, &[("A", &light()), ("B", &light())]).await;
@@ -810,7 +874,7 @@ async fn pressing_zonk_says_if_a_start_with_the_pi_would_clash() {
     );
     bench.app.shut_down().unwrap();
     // Once the alarm uses another socket, both can start.
-    let alarm = bench.app.store.get(&ids[1]).unwrap();
+    let alarm = bench.app.store.get(&project(&ids[1])).unwrap();
     let moved = light().replace("D16", "D5");
     assert_eq!(
         bench

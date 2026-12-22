@@ -547,7 +547,7 @@ fn an_old_project_opens_with_misfits_moved_out_beside_their_place() {
             .unwrap()
             .contains("checks types")
     );
-    assert!(!fitting.is_empty());
+    assert!(!fitting.as_str().is_empty());
 }
 
 #[test]
