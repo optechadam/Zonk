@@ -23,7 +23,7 @@ const SPIN: Duration = Duration::from_micros(80);
 const STOP_LIMIT: Duration = Duration::from_millis(100);
 
 /// Something that can be switched on and off.
-pub(crate) trait Pin: Send + 'static {
+pub(crate) trait Toggle: Send + 'static {
     /// Switches the pin.
     fn set(&mut self, on: bool) -> Result<(), HardwareError>;
 }
@@ -48,7 +48,7 @@ pub(crate) struct Buzzer {
 
 impl Buzzer {
     /// A silent buzzer.
-    pub(crate) fn new(socket: Socket, pin: impl Pin) -> Result<Self, HardwareError> {
+    pub(crate) fn new(socket: Socket, pin: impl Toggle) -> Result<Self, HardwareError> {
         let (commands, inbox) = channel();
         let failed = Failed::default();
         let failures = Arc::clone(&failed);
@@ -116,7 +116,7 @@ impl Drop for Buzzer {
 }
 
 /// The buzzer's thread. It alone touches the pin, and leaves it off when it ends.
-fn play(mut pin: impl Pin, inbox: &Receiver<Command>, failed: &Failed) {
+fn play(mut pin: impl Toggle, inbox: &Receiver<Command>, failed: &Failed) {
     let mut half_wave = None;
     let mut due = Instant::now();
     let mut level = false;
@@ -201,7 +201,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct Recorder(Arc<Mutex<Vec<bool>>>);
 
-    impl Pin for Recorder {
+    impl Toggle for Recorder {
         fn set(&mut self, on: bool) -> Result<(), HardwareError> {
             self.0.lock().unwrap().push(on);
             Ok(())
@@ -211,7 +211,7 @@ mod tests {
     /// A pin that can't be changed.
     struct Stuck;
 
-    impl Pin for Stuck {
+    impl Toggle for Stuck {
         fn set(&mut self, _: bool) -> Result<(), HardwareError> {
             let (socket, detail) = ("D5".into(), "stuck".into());
             Err(HardwareError::PinFailed { socket, detail })

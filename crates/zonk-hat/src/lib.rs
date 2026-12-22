@@ -16,8 +16,8 @@ mod socket;
 #[cfg(test)]
 mod testing;
 
-pub use bus::{AnalogSocket, Bus};
+pub use bus::{AnalogSocket, Bus, I2cAddress};
 pub use dht::{Dht, Garbled, Heard};
 pub use hat::Hat;
 pub use ranger::{DistanceFilter, Echo, Ranger};
-pub use socket::Socket;
+pub use socket::{Pin, Socket};

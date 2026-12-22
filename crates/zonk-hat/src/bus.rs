@@ -7,11 +7,39 @@ use zonk_board::{HardwareError, SocketId, SocketKind};
 
 use crate::hardware::I2cBus;
 
-const ANALOG_CHIPS: [u16; 2] = [0x04, 0x08];
+const ANALOG_CHIPS: [I2cAddress; 2] = [I2cAddress::new(0x04), I2cAddress::new(0x08)];
 const FIRST_RAW_REGISTER: u8 = 0x10;
 const FULL_SCALE: f64 = 4_095.0;
 /// A healthy bus answers "nobody here" at once. This many timeouts mean it is stuck.
 const TIMEOUTS_ALLOWED: u32 = 2;
+
+/// Where a chip answers on the I2C bus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct I2cAddress(u16);
+
+impl I2cAddress {
+    /// The lowest and highest addresses a chip can have.
+    const RANGE: std::ops::RangeInclusive<u16> = 0x03..=0x77;
+
+    /// The address with this number.
+    #[must_use]
+    pub const fn new(address: u16) -> Self {
+        Self(address)
+    }
+
+    /// Its number.
+    #[must_use]
+    pub const fn get(self) -> u16 {
+        self.0
+    }
+}
+
+/// Written the usual way, such as `0x3e`.
+impl fmt::Display for I2cAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{:#04x}", self.0)
+    }
+}
 
 /// An analog socket on the Base HAT.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,10 +104,10 @@ pub(crate) enum Answer {
 
 /// A way to ask. `BusUnavailable` if the bus is off.
 pub(crate) trait I2c: fmt::Debug + Send {
-    fn read_byte(&mut self, address: u16) -> Result<Answer, HardwareError>;
-    fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError>;
+    fn read_byte(&mut self, address: I2cAddress) -> Result<Answer, HardwareError>;
+    fn read_word(&mut self, address: I2cAddress, register: u8) -> Result<Answer, HardwareError>;
     /// Sends bytes to an address. `Value(0)` if it took them.
-    fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError>;
+    fn write(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<Answer, HardwareError>;
 }
 
 /// The Pi's I2C bus.
@@ -102,11 +130,11 @@ impl Bus {
     }
 
     /// Notes a fault in the log, once until a chip answers again, and gives the answer back.
-    fn heard(&mut self, address: u16, answer: Answer) -> Answer {
+    fn heard(&mut self, address: I2cAddress, answer: Answer) -> Answer {
         match &answer {
             Answer::Fault(detail) if self.fault.as_ref() != Some(detail) => {
                 tracing::warn!(
-                    address,
+                    %address,
                     %detail,
                     "the I2C bus failed, so the chip counts as not there"
                 );
@@ -119,10 +147,10 @@ impl Bus {
     }
 
     /// Addresses that answer. `BusUnavailable` if the bus is off or stuck.
-    pub fn scan(&mut self) -> Result<Vec<u16>, HardwareError> {
+    pub fn scan(&mut self) -> Result<Vec<I2cAddress>, HardwareError> {
         let mut found = Vec::new();
         let mut timeouts = 0_u32;
-        for address in 0x03..=0x77 {
+        for address in I2cAddress::RANGE.map(I2cAddress) {
             let answer = self.i2c.read_byte(address)?;
             match self.heard(address, answer) {
                 Answer::Value(_) => {
@@ -147,7 +175,11 @@ impl Bus {
     }
 
     /// Sends bytes to a chip. `Nobody` if no chip at that address took them.
-    pub(crate) fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError> {
+    pub(crate) fn write(
+        &mut self,
+        address: I2cAddress,
+        bytes: &[u8],
+    ) -> Result<Answer, HardwareError> {
         let answer = self.i2c.write(address, bytes)?;
         Ok(self.heard(address, answer))
     }
@@ -180,15 +212,15 @@ pub(crate) mod testing {
 
     use zonk_util::sync::lock;
 
-    use super::{Answer, Bus, FIRST_RAW_REGISTER, HardwareError, I2c};
+    use super::{Answer, Bus, FIRST_RAW_REGISTER, HardwareError, I2c, I2cAddress};
 
     #[derive(Debug, Default)]
     struct Chip {
         raw: [u16; 8],
         silent: bool,
         /// Addresses that take what is written to them.
-        listening: Vec<u16>,
-        written: Vec<(u16, Vec<u8>)>,
+        listening: Vec<I2cAddress>,
+        written: Vec<(I2cAddress, Vec<u8>)>,
     }
 
     /// Copies share the same chip.
@@ -210,26 +242,30 @@ pub(crate) mod testing {
         }
 
         /// Makes a chip at this address take what is written to it.
-        pub(crate) fn listen(&self, address: u16) {
+        pub(crate) fn listen(&self, address: I2cAddress) {
             let mut chip = lock(&self.0);
             chip.listening.push(address);
         }
 
         /// What was written to each address, oldest first, and forgets it.
-        pub(crate) fn take_written(&self) -> Vec<(u16, Vec<u8>)> {
+        pub(crate) fn take_written(&self) -> Vec<(I2cAddress, Vec<u8>)> {
             let mut chip = lock(&self.0);
             std::mem::take(&mut chip.written)
         }
     }
 
     impl I2c for FakeBus {
-        fn read_byte(&mut self, _: u16) -> Result<Answer, HardwareError> {
+        fn read_byte(&mut self, _: I2cAddress) -> Result<Answer, HardwareError> {
             Ok(Answer::Nobody)
         }
 
-        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError> {
+        fn read_word(
+            &mut self,
+            address: I2cAddress,
+            register: u8,
+        ) -> Result<Answer, HardwareError> {
             let chip = lock(&self.0);
-            if address != 0x04 || chip.silent {
+            if address != I2cAddress::new(0x04) || chip.silent {
                 return Ok(Answer::Nobody);
             }
             let channel = usize::from(register.saturating_sub(FIRST_RAW_REGISTER));
@@ -239,7 +275,7 @@ pub(crate) mod testing {
                 .map_or(Answer::Nobody, |raw| Answer::Value(*raw)))
         }
 
-        fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError> {
+        fn write(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<Answer, HardwareError> {
             let mut chip = lock(&self.0);
             if chip.silent || !chip.listening.contains(&address) {
                 return Ok(Answer::Nobody);
@@ -275,13 +311,13 @@ mod tests {
     /// A bus where only these addresses answer, with this value.
     #[derive(Debug)]
     struct Fake {
-        answering: Vec<u16>,
+        answering: Vec<I2cAddress>,
         others: Answer,
         asked: u32,
     }
 
     impl I2c for Fake {
-        fn read_byte(&mut self, address: u16) -> Result<Answer, HardwareError> {
+        fn read_byte(&mut self, address: I2cAddress) -> Result<Answer, HardwareError> {
             self.asked += 1;
             assert!(self.asked < 200);
             Ok(if self.answering.contains(&address) {
@@ -291,17 +327,21 @@ mod tests {
             })
         }
 
-        fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError> {
+        fn read_word(
+            &mut self,
+            address: I2cAddress,
+            register: u8,
+        ) -> Result<Answer, HardwareError> {
             assert_eq!(register, 0x14, "channel 4");
             self.read_byte(address)
         }
 
-        fn write(&mut self, address: u16, _: &[u8]) -> Result<Answer, HardwareError> {
+        fn write(&mut self, address: I2cAddress, _: &[u8]) -> Result<Answer, HardwareError> {
             self.read_byte(address)
         }
     }
 
-    fn bus(answering: &[u16], others: Answer) -> Bus {
+    fn bus(answering: &[I2cAddress], others: Answer) -> Bus {
         let answering = answering.to_vec();
         Bus::new(Box::new(Fake {
             answering,
@@ -310,11 +350,22 @@ mod tests {
         }))
     }
 
+    const fn at(address: u16) -> I2cAddress {
+        I2cAddress::new(address)
+    }
+
+    #[test]
+    fn an_address_is_written_in_hex() {
+        assert_eq!(at(0x3E).to_string(), "0x3e");
+        assert_eq!(at(0x04).to_string(), "0x04");
+        assert_eq!(at(0x3E).get(), 62);
+    }
+
     #[test]
     fn a_scan_finds_what_answers() {
         assert_eq!(
-            bus(&[0x08, 0x3E], Answer::Nobody).scan(),
-            Ok(vec![0x08, 0x3E])
+            bus(&[at(0x08), at(0x3E)], Answer::Nobody).scan(),
+            Ok(vec![at(0x08), at(0x3E)])
         );
         assert_eq!(bus(&[], Answer::Nobody).scan(), Ok(vec![]));
     }
@@ -333,15 +384,15 @@ mod tests {
                 .unwrap();
             assert!((level - 49.99).abs() < 0.01);
         }
-        let missing = bus(&[0x3E], Answer::Nobody).level(AnalogSocket::A4);
+        let missing = bus(&[at(0x3E)], Answer::Nobody).level(AnalogSocket::A4);
         assert!(matches!(missing, Err(HardwareError::BusUnavailable { .. })));
     }
 
     #[test]
     fn a_fault_counts_as_nobody_and_is_logged_with_its_cause_once() {
         let fault = || Answer::Fault("Input/output error (os error 5)".into());
-        let (scan, notes) = logged(|| bus(&[0x08], fault()).scan());
-        assert_eq!(scan, Ok(vec![0x08]));
+        let (scan, notes) = logged(|| bus(&[at(0x08)], fault()).scan());
+        assert_eq!(scan, Ok(vec![at(0x08)]));
         assert_eq!(notes.lines().count(), 2, "{notes}");
         assert!(notes.contains("Input/output error (os error 5)"), "{notes}");
         assert!(notes.contains("the I2C bus failed"), "{notes}");
@@ -356,9 +407,9 @@ mod tests {
         let mut bus = bus(&[], Answer::Nobody);
         let (_, notes) = logged(|| {
             for detail in ["one", "one", "two", "two", "one"] {
-                bus.heard(0x04, Answer::Fault(detail.into()));
+                bus.heard(at(0x04), Answer::Fault(detail.into()));
             }
-            bus.heard(0x04, Answer::Nobody);
+            bus.heard(at(0x04), Answer::Nobody);
         });
         assert_eq!(notes.lines().count(), 3, "{notes}");
     }

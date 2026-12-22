@@ -21,13 +21,13 @@ use zonk_board::{Place, SCREEN_LINES, Screen, SocketId, screen_row};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
-use crate::bus::{Answer, Bus};
+use crate::bus::{Answer, Bus, I2cAddress};
 
 /// The text chip.
-const TEXT: u16 = 0x3E;
+const TEXT: I2cAddress = I2cAddress::new(0x3E);
 /// The light chip on version 5.0 of the RGB screen, and on version 4.0 and earlier.
-const LIGHT_V5: u16 = 0x30;
-const LIGHT_V4: u16 = 0x62;
+const LIGHT_V5: I2cAddress = I2cAddress::new(0x30);
+const LIGHT_V4: I2cAddress = I2cAddress::new(0x62);
 /// The socket name that the bus has in every module file.
 const SOCKET: SocketId = SocketId::I2C;
 pub(crate) const WIDTH: usize = 16;
@@ -337,7 +337,7 @@ impl Writer {
 struct Talk<'a>(&'a Mutex<Bus>);
 
 impl Talk<'_> {
-    fn send(&mut self, address: u16, bytes: &[u8]) -> Result<(), HardwareError> {
+    fn send(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<(), HardwareError> {
         let answer = lock(self.0).write(address, bytes)?;
         match answer {
             Answer::Value(_) => Ok(()),
@@ -354,7 +354,7 @@ impl Talk<'_> {
     }
 
     /// Whether a chip is at this address, by giving it its first setting.
-    fn answers(&mut self, address: u16, bytes: &[u8]) -> Result<bool, HardwareError> {
+    fn answers(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<bool, HardwareError> {
         let answer = lock(self.0).write(address, bytes)?;
         Ok(matches!(answer, Answer::Value(_)))
     }
@@ -404,7 +404,7 @@ mod tests {
     }
 
     /// The text written to the text chip since the last look, as words.
-    fn letters(written: &[(u16, Vec<u8>)]) -> String {
+    fn letters(written: &[(I2cAddress, Vec<u8>)]) -> String {
         written
             .iter()
             .filter(|(address, bytes)| *address == TEXT && bytes.first() == Some(&0x40))
@@ -413,7 +413,7 @@ mod tests {
             .collect()
     }
 
-    fn sent_to(written: &[(u16, Vec<u8>)], address: u16) -> Vec<Vec<u8>> {
+    fn sent_to(written: &[(I2cAddress, Vec<u8>)], address: I2cAddress) -> Vec<Vec<u8>> {
         written
             .iter()
             .filter(|(to, _)| *to == address)
@@ -631,7 +631,7 @@ mod tests {
             let light = sent_to(&fake.take_written(), address);
             assert!(
                 light.contains(&vec![red_register, 10]),
-                "{address:#x}: {light:?}"
+                "{address}: {light:?}"
             );
             assert!(light.contains(&vec![red_register, 0]), "off when cleared");
         }

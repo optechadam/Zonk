@@ -5,7 +5,10 @@ use std::{fmt, sync::Arc, time::Duration};
 use zonk_board::HardwareError;
 use zonk_board::{Input, Output, Place, Pull, Wire};
 
-use crate::{buzzer::Pin, socket::Socket};
+use crate::{
+    buzzer::Toggle,
+    socket::{Pin, Socket},
+};
 
 /// How a pin is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +60,9 @@ impl PinFault {
 /// A row of pins.
 pub(crate) trait Pins: fmt::Debug + Send + Sync {
     /// Takes a pin. Dropping the line gives it back.
-    fn open(&self, pin: u32, setup: Setup) -> Result<Box<dyn Line>, PinFault>;
+    fn open(&self, pin: Pin, setup: Setup) -> Result<Box<dyn Line>, PinFault>;
     /// Whether the pin is an output now, whoever made it one.
-    fn is_output(&self, pin: u32) -> Result<bool, PinFault>;
+    fn is_output(&self, pin: Pin) -> Result<bool, PinFault>;
 }
 
 /// One pin that was taken.
@@ -106,7 +109,7 @@ impl Gpio {
     }
 
     /// Drives an output low, then makes it an input. Inputs are left alone, as a module may drive them.
-    fn pin_off(&self, pin: u32) -> Result<(), PinFault> {
+    fn pin_off(&self, pin: Pin) -> Result<(), PinFault> {
         if self.0.is_output(pin)? {
             self.0.open(pin, Setup::Output)?.change(Setup::Released)?;
         }
@@ -145,7 +148,7 @@ impl Wired {
     }
 }
 
-impl Pin for Wired {
+impl Toggle for Wired {
     fn set(&mut self, on: bool) -> Result<(), HardwareError> {
         self.turn(on)
     }

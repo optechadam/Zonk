@@ -24,9 +24,10 @@ use zonk_board::HardwareError;
 use zonk_board::Pull;
 
 use crate::{
-    bus::{Answer, I2c},
+    bus::{Answer, I2c, I2cAddress},
     gpio::{Edge, Line, PinFault, Pins, Setup},
     servo::{PwmFault, PwmLine, Pwms},
+    socket::Pin,
 };
 
 /// Labels of the chip behind the 40-pin header, by Raspberry Pi model.
@@ -68,7 +69,8 @@ impl Header {
 }
 
 impl Pins for Header {
-    fn open(&self, pin: u32, setup: Setup) -> Result<Box<dyn Line>, PinFault> {
+    fn open(&self, pin: Pin, setup: Setup) -> Result<Box<dyn Line>, PinFault> {
+        let pin = pin.bcm();
         // 0 is the kernel's own size, 16 edges.
         let edges = if setup == Setup::Pulses {
             PULSE_EDGES
@@ -83,8 +85,8 @@ impl Pins for Header {
         Ok(Box::new(Requested { request, pin }))
     }
 
-    fn is_output(&self, pin: u32) -> Result<bool, PinFault> {
-        let info = Chip::from_path(&self.0)?.line_info(pin)?;
+    fn is_output(&self, pin: Pin) -> Result<bool, PinFault> {
+        let info = Chip::from_path(&self.0)?.line_info(pin.bcm())?;
         Ok(info.direction == Direction::Output)
     }
 }
@@ -176,21 +178,21 @@ impl From<gpiocdev::Error> for PinFault {
 pub(crate) struct I2cBus;
 
 impl I2c for I2cBus {
-    fn read_byte(&mut self, address: u16) -> Result<Answer, HardwareError> {
+    fn read_byte(&mut self, address: I2cAddress) -> Result<Answer, HardwareError> {
         Ok(answer(device(address)?.smbus_read_byte().map(u16::from)))
     }
 
-    fn read_word(&mut self, address: u16, register: u8) -> Result<Answer, HardwareError> {
+    fn read_word(&mut self, address: I2cAddress, register: u8) -> Result<Answer, HardwareError> {
         Ok(answer(device(address)?.smbus_read_word_data(register)))
     }
 
-    fn write(&mut self, address: u16, bytes: &[u8]) -> Result<Answer, HardwareError> {
+    fn write(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<Answer, HardwareError> {
         Ok(answer(device(address)?.write(bytes).map(|()| 0)))
     }
 }
 
-fn device(address: u16) -> Result<LinuxI2CDevice, HardwareError> {
-    LinuxI2CDevice::new(BUS, address).map_err(|error| HardwareError::BusUnavailable {
+fn device(address: I2cAddress) -> Result<LinuxI2CDevice, HardwareError> {
+    LinuxI2CDevice::new(BUS, address.get()).map_err(|error| HardwareError::BusUnavailable {
         detail: error.to_string(),
     })
 }
