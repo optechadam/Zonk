@@ -61,6 +61,11 @@ fn a_project_is_made_renamed_deleted_and_brought_back() {
     browser.press("Rename");
     browser.type_in("#answer", "Alarm\u{e007}");
     browser.wait_for("return document.querySelector('#name').textContent === 'Alarm'");
+    // The list is drawn again after a rename. The live view can say so first, and a button in
+    // the list that is being replaced would take no press.
+    browser.wait_for(
+        "return document.querySelector('dialog[open] .item strong')?.textContent === 'Alarm'",
+    );
     browser.press("Delete");
     browser.press("Delete it");
     browser.wait_for("return document.querySelector('#run').disabled");
