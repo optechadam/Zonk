@@ -41,7 +41,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
    name = "zonk-07"
    ```
 
-   Once the Pi is on again, students open `http://zonk-07.local`.
+   Students open the editor on the Pi itself at `http://localhost`, in its web browser. Once you let other computers in, in the next step, they can open it from there at the Pi's name, such as `http://zonk-07.local`.
 3. **Let students' computers in.** At first, only the Pi itself can open the editor, with no password. To open it from other computers, take away the `#` in front of this line in `/etc/zonk/zonk.toml` on the Pi:
 
    ```toml

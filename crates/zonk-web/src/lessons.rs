@@ -257,9 +257,12 @@ mod tests {
         let first = &lessons.lessons[0];
         assert_eq!(
             (first.slug.as_str(), first.title.as_str()),
-            ("get-started", "Get started")
+            ("hello-zonk", "Hello Zonk")
         );
-        assert!(first.html.contains("<table>"), "{}", first.html);
+        assert!(first.html.contains("<ol>"), "{}", first.html);
+        assert!(first.html.contains("hello Zonk"), "{}", first.html);
+        let doorbell = &lessons.lessons[1].html;
+        assert!(doorbell.contains("<table>"), "{doorbell}");
         assert!(
             !lessons.intro.contains("<h1>"),
             "the page has its own title"
@@ -375,7 +378,7 @@ mod tests {
         let first = lessons.lessons.first().unwrap();
         assert_eq!(
             json["lessons"][0],
-            json!({"slug": "get-started", "title": first.title, "html": first.html})
+            json!({"slug": "hello-zonk", "title": first.title, "html": first.html})
         );
     }
 
