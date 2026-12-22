@@ -17,7 +17,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Place, SCREEN_LINES, Screen, screen_row};
+use zonk_board::{Place, SCREEN_LINES, Screen, SocketId, screen_row};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
@@ -29,7 +29,7 @@ const TEXT: u16 = 0x3E;
 const LIGHT_V5: u16 = 0x30;
 const LIGHT_V4: u16 = 0x62;
 /// The socket name that the bus has in every module file.
-const SOCKET: &str = "I2C";
+const SOCKET: SocketId = SocketId::I2C;
 pub(crate) const WIDTH: usize = 16;
 /// The text chip shows this for a degree sign.
 const DEGREE: u8 = 0xDF;
@@ -89,12 +89,12 @@ impl Lcds {
     /// Starts using the screen. `backlight` is for the RGB one.
     pub(crate) fn add(&self, place: &Place, backlight: bool) -> Result<Lcd, HardwareError> {
         if place.socket != SOCKET {
-            let name = place.socket.clone();
+            let name = place.socket.to_string();
             return Err(HardwareError::UnknownSocket { name });
         }
         let mut taken = lock(&self.taken);
         if *taken {
-            let socket = place.socket.clone();
+            let socket = place.socket.to_string();
             return Err(HardwareError::SocketBusy { socket });
         }
         let wanted = Arc::new(Mutex::new(Wanted::blank()));
@@ -163,7 +163,7 @@ impl Screen for Lcd {
 
     fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError> {
         if !self.backlight {
-            let socket = SOCKET.to_owned();
+            let socket = SOCKET.to_string();
             return Err(HardwareError::NoBacklight { socket });
         }
         self.change(|wanted| {
@@ -184,7 +184,7 @@ impl Lcd {
     fn settle(&self) -> Result<(), HardwareError> {
         let (confirm, confirmed) = channel();
         let missing = || HardwareError::ScreenMissing {
-            socket: SOCKET.to_owned(),
+            socket: SOCKET.to_string(),
         };
         self.commands
             .send(Command::Settle(confirm))
@@ -308,7 +308,7 @@ impl Writer {
         if self.backlight && written.chip == Light::Missing {
             // A screen without the light chip still shows text, until a block wants a color.
             if wanted.chosen {
-                let socket = SOCKET.to_owned();
+                let socket = SOCKET.to_string();
                 return Err(HardwareError::NoBacklight { socket });
             }
         } else if self.backlight && written.light != Some(light) {
@@ -343,7 +343,7 @@ impl Talk<'_> {
             Answer::Value(_) => Ok(()),
             Answer::Nobody | Answer::TimedOut | Answer::Fault(_) => {
                 Err(HardwareError::ScreenMissing {
-                    socket: SOCKET.to_owned(),
+                    socket: SOCKET.to_string(),
                 })
             }
         }
@@ -435,7 +435,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.show(2, "Kept").unwrap();
         for line in [0, 3] {
@@ -458,7 +458,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.show(1, "Hello").unwrap();
         screen.settle().unwrap();
@@ -498,7 +498,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.settle().unwrap();
         fake.take_written();
@@ -522,7 +522,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.settle().unwrap();
         fake.take_written();
@@ -540,7 +540,9 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let lcds = screens(&fake);
-        let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
+        let mut screen = lcds
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
         assert_eq!(
             screen.color(1, 2, 3),
             Err(HardwareError::NoBacklight {
@@ -548,15 +550,18 @@ mod tests {
             })
         );
         assert!(matches!(
-            lcds.add(&Place::new("I2C", Wire::First), true),
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), true),
             Err(HardwareError::SocketBusy { .. })
         ));
         assert!(matches!(
-            lcds.add(&Place::new("D5", Wire::First), false),
+            lcds.add(&Place::new(SocketId::D5, Wire::First), false),
             Err(HardwareError::UnknownSocket { .. })
         ));
         drop(screen);
-        assert!(lcds.add(&Place::new("I2C", Wire::First), true).is_ok());
+        assert!(
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), true)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -565,21 +570,26 @@ mod tests {
         fake.listen(TEXT);
         let bus = Arc::new(Mutex::new(fake.bus()));
         let lcds = Lcds::new(Arc::clone(&bus));
-        let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
+        let mut screen = lcds
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
         // While the bus is busy, the writer waits for it with a change still to write.
         let busy = lock(&bus);
         screen.show(1, "Bye").unwrap();
         let dropping = thread::spawn(move || drop(screen));
         thread::sleep(Duration::from_millis(50));
         assert!(matches!(
-            lcds.add(&Place::new("I2C", Wire::First), false),
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), false),
             Err(HardwareError::SocketBusy { .. })
         ));
         drop(busy);
         dropping.join().unwrap();
         // The old writer finished its last change before the screen was free.
         assert_eq!(letters(&fake.take_written()).trim_end(), "Bye");
-        drop(lcds.add(&Place::new("I2C", Wire::First), false).unwrap());
+        drop(
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), false)
+                .unwrap(),
+        );
         assert_eq!(fake.take_written(), []);
     }
 
@@ -589,7 +599,7 @@ mod tests {
         fake.listen(TEXT);
         let bus = Arc::new(Mutex::new(fake.bus()));
         let screen = Lcds::new(Arc::clone(&bus))
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         // The writer has sent its first step, and waits more than 4 ms before the next.
         while fake.take_written().is_empty() {
@@ -612,7 +622,7 @@ mod tests {
             fake.listen(TEXT);
             fake.listen(address);
             let mut screen = screens(&fake)
-                .add(&Place::new("I2C", Wire::First), true)
+                .add(&Place::new(SocketId::I2C, Wire::First), true)
                 .unwrap();
             screen.color(10, 20, 30).unwrap();
             screen.show(1, "lit").unwrap();
@@ -633,7 +643,7 @@ mod tests {
         fake.listen(TEXT);
         fake.listen(LIGHT_V5);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), true)
+            .add(&Place::new(SocketId::I2C, Wire::First), true)
             .unwrap();
         screen.clear().unwrap();
         fake.take_written();
@@ -648,7 +658,7 @@ mod tests {
     fn a_missing_screen_or_light_is_said_when_it_is_next_used() {
         let fake = FakeBus::default();
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), true)
+            .add(&Place::new(SocketId::I2C, Wire::First), true)
             .unwrap();
         let missing = HardwareError::ScreenMissing {
             socket: "I2C".into(),

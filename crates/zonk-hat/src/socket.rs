@@ -1,6 +1,6 @@
 //! The digital sockets and the pins behind them.
 
-use std::{fmt, str::FromStr};
+use std::fmt;
 
 use zonk_board::{HardwareError, SocketId, SocketKind};
 
@@ -65,11 +65,11 @@ impl fmt::Display for Socket {
     }
 }
 
-impl FromStr for Socket {
-    type Err = HardwareError;
+/// `UnknownSocket` for a socket that isn't digital or PWM.
+impl TryFrom<SocketId> for Socket {
+    type Error = HardwareError;
 
-    fn from_str(name: &str) -> Result<Self, HardwareError> {
-        let id: SocketId = name.parse()?;
+    fn try_from(id: SocketId) -> Result<Self, HardwareError> {
         match id.kind() {
             // The digital sockets come first in `ALL`, in the same order.
             SocketKind::Digital => Self::ALL.get(usize::from(id.index())).copied(),
@@ -77,7 +77,7 @@ impl FromStr for Socket {
             SocketKind::Analog | SocketKind::I2c => None,
         }
         .ok_or_else(|| HardwareError::UnknownSocket {
-            name: name.to_owned(),
+            name: id.to_string(),
         })
     }
 }
@@ -89,28 +89,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_round_trip() {
-        for socket in Socket::ALL {
-            assert_eq!(socket.to_string().parse(), Ok(socket));
-        }
-        assert_eq!("d16".parse(), Ok(Socket::D16));
-    }
-
-    #[test]
-    fn unknown_names_are_refused() {
-        for name in ["D7", "A0", "I2C"] {
-            assert_eq!(
-                name.parse::<Socket>(),
-                Err(HardwareError::UnknownSocket { name: name.into() })
-            );
-        }
-    }
-
-    #[test]
-    fn each_socket_has_the_same_name_as_its_id() {
+    fn each_socket_is_the_id_with_the_same_name() {
         for socket in Socket::ALL {
             let id: SocketId = socket.to_string().parse().unwrap();
-            assert_eq!(id.name(), socket.to_string());
+            assert_eq!(Socket::try_from(id), Ok(socket));
+            assert_eq!(id.to_string(), socket.to_string());
+        }
+        assert_eq!(Socket::try_from(SocketId::PWM), Ok(Socket::Pwm));
+    }
+
+    #[test]
+    fn analog_and_i2c_sockets_have_no_pins_of_the_pis_own() {
+        for id in [SocketId::A0, SocketId::A6, SocketId::I2C] {
+            assert_eq!(
+                Socket::try_from(id),
+                Err(HardwareError::UnknownSocket {
+                    name: id.to_string()
+                })
+            );
         }
     }
 

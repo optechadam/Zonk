@@ -338,6 +338,8 @@ impl Drop for Measuring {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use zonk_board::SocketId;
+
     use zonk_board::{Place, Wire};
     use zonk_util::log::logged;
 
@@ -525,9 +527,10 @@ pub(crate) mod tests {
 
     fn dht(pins: &FakePins) -> Result<Dht, HardwareError> {
         let gpio = Gpio::new(pins.clone());
-        Ok(Dht::new(
-            gpio.open(&Place::new("D5", Wire::First), Setup::Pulses)?,
-        ))
+        Ok(Dht::new(gpio.open(
+            &Place::new(SocketId::D5, Wire::First),
+            Setup::Pulses,
+        )?))
     }
 
     #[test]

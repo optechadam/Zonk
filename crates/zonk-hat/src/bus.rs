@@ -1,6 +1,6 @@
 //! The I2C bus, and the analog sockets that are read over it.
 
-use std::{fmt, str::FromStr};
+use std::fmt;
 
 use zonk_board::HIGHEST_LEVEL;
 use zonk_board::{HardwareError, SocketId, SocketKind};
@@ -47,17 +47,17 @@ impl fmt::Display for AnalogSocket {
     }
 }
 
-impl FromStr for AnalogSocket {
-    type Err = HardwareError;
+/// `UnknownSocket` for a socket that isn't analog.
+impl TryFrom<SocketId> for AnalogSocket {
+    type Error = HardwareError;
 
-    fn from_str(name: &str) -> Result<Self, HardwareError> {
-        let id: SocketId = name.parse()?;
+    fn try_from(id: SocketId) -> Result<Self, HardwareError> {
         match id.kind() {
             SocketKind::Analog => Self::ALL.get(usize::from(id.index())).copied(),
             SocketKind::Digital | SocketKind::I2c | SocketKind::Pwm => None,
         }
         .ok_or_else(|| HardwareError::UnknownSocket {
-            name: name.to_owned(),
+            name: id.to_string(),
         })
     }
 }
@@ -257,14 +257,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn analog_names_round_trip() {
+    fn each_analog_socket_is_the_id_with_the_same_name() {
         for socket in AnalogSocket::ALL {
-            assert_eq!(socket.to_string().parse(), Ok(socket));
+            let id: SocketId = socket.to_string().parse().unwrap();
+            assert_eq!(AnalogSocket::try_from(id), Ok(socket));
         }
-        for name in ["A1", "D5", "I2C", "PWM"] {
+        for id in [SocketId::D5, SocketId::I2C, SocketId::PWM] {
             assert_eq!(
-                name.parse::<AnalogSocket>(),
-                Err(HardwareError::UnknownSocket { name: name.into() })
+                AnalogSocket::try_from(id),
+                Err(HardwareError::UnknownSocket {
+                    name: id.to_string()
+                })
             );
         }
     }

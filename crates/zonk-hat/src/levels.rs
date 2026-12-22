@@ -58,19 +58,19 @@ impl Levels {
     /// Starts reading the sensor in a place. `UnknownSocket` if it isn't an analog socket, and
     /// `SocketBusy` if something else is reading it.
     pub(crate) fn add(&self, place: &Place) -> Result<Reading, HardwareError> {
-        let socket: AnalogSocket = place.socket.parse()?;
+        let socket = AnalogSocket::try_from(place.socket)?;
         let channel = match place.wire {
             Wire::First => socket.channel(),
             Wire::Second => socket.channel().saturating_add(1),
         };
-        if !lock(&self.taken).insert(place.clone()) {
-            let socket = place.socket.clone();
+        if !lock(&self.taken).insert(*place) {
+            let socket = place.socket.to_string();
             return Err(HardwareError::SocketBusy { socket });
         }
         let sensor = Channel {
             bus: Arc::clone(&self.bus),
             channel,
-            socket: place.socket.clone(),
+            socket: place.socket.to_string(),
         };
         let polling = self.background.add(sensor).map_err(|error| {
             lock(&self.taken).remove(place);
@@ -81,7 +81,7 @@ impl Levels {
         Ok(Reading {
             polling: Some(polling),
             taken: Arc::clone(&self.taken),
-            place: place.clone(),
+            place: *place,
         })
     }
 }
@@ -111,6 +111,8 @@ impl Drop for Reading {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::SocketId;
+
     use super::*;
     use crate::{bus::testing::FakeBus, testing::wait_for};
 
@@ -120,8 +122,8 @@ mod tests {
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
         fake.set(0, 4_095);
         fake.set(5, 0);
-        let mut first = levels.add(&Place::new("A0", Wire::First)).unwrap();
-        let mut second = levels.add(&Place::new("A4", Wire::Second)).unwrap();
+        let mut first = levels.add(&Place::new(SocketId::A0, Wire::First)).unwrap();
+        let mut second = levels.add(&Place::new(SocketId::A4, Wire::Second)).unwrap();
         wait_for(|| first.latest(), |latest| *latest == Ok(Some(100.0)));
         wait_for(|| second.latest(), |latest| *latest == Ok(Some(0.0)));
         fake.set(5, 2_048);
@@ -133,23 +135,23 @@ mod tests {
     fn a_socket_is_read_by_one_sensor_until_it_is_dropped() {
         let fake = FakeBus::default();
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
-        let first = levels.add(&Place::new("A2", Wire::First)).unwrap();
-        let busy = levels.add(&Place::new("A2", Wire::First)).err();
+        let first = levels.add(&Place::new(SocketId::A2, Wire::First)).unwrap();
+        let busy = levels.add(&Place::new(SocketId::A2, Wire::First)).err();
         assert_eq!(
             busy,
             Some(HardwareError::SocketBusy {
                 socket: "A2".into()
             })
         );
-        assert!(levels.add(&Place::new("A2", Wire::Second)).is_ok());
+        assert!(levels.add(&Place::new(SocketId::A2, Wire::Second)).is_ok());
         drop(first);
-        assert!(levels.add(&Place::new("A2", Wire::First)).is_ok());
+        assert!(levels.add(&Place::new(SocketId::A2, Wire::First)).is_ok());
     }
 
     #[test]
     fn a_digital_socket_is_not_analog() {
         let levels = Levels::new(Arc::new(Mutex::new(FakeBus::default().bus())));
-        let wrong = levels.add(&Place::new("D5", Wire::First)).err();
+        let wrong = levels.add(&Place::new(SocketId::D5, Wire::First)).err();
         assert_eq!(
             wrong,
             Some(HardwareError::UnknownSocket { name: "D5".into() })
@@ -161,7 +163,7 @@ mod tests {
         let fake = FakeBus::default();
         let levels = Levels::new(Arc::new(Mutex::new(fake.bus())));
         fake.set(6, 4_095);
-        let mut sensor = levels.add(&Place::new("A6", Wire::First)).unwrap();
+        let mut sensor = levels.add(&Place::new(SocketId::A6, Wire::First)).unwrap();
         wait_for(|| sensor.latest(), |latest| *latest == Ok(Some(100.0)));
         fake.silence(true);
         let gone = HardwareError::BusUnavailable {

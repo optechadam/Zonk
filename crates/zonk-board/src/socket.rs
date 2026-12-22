@@ -68,20 +68,45 @@ pub struct SocketId {
 }
 
 impl SocketId {
+    /// Digital socket D5.
+    pub const D5: Self = Self::new(SocketKind::Digital, 0);
+    /// Digital socket D16.
+    pub const D16: Self = Self::new(SocketKind::Digital, 1);
+    /// Digital socket D18.
+    pub const D18: Self = Self::new(SocketKind::Digital, 2);
+    /// Digital socket D22.
+    pub const D22: Self = Self::new(SocketKind::Digital, 3);
+    /// Digital socket D24.
+    pub const D24: Self = Self::new(SocketKind::Digital, 4);
+    /// Digital socket D26.
+    pub const D26: Self = Self::new(SocketKind::Digital, 5);
+    /// Analog socket A0.
+    pub const A0: Self = Self::new(SocketKind::Analog, 0);
+    /// Analog socket A2.
+    pub const A2: Self = Self::new(SocketKind::Analog, 1);
+    /// Analog socket A4.
+    pub const A4: Self = Self::new(SocketKind::Analog, 2);
+    /// Analog socket A6.
+    pub const A6: Self = Self::new(SocketKind::Analog, 3);
+    /// The I2C bus.
+    pub const I2C: Self = Self::new(SocketKind::I2c, 0);
+    /// The PWM socket.
+    pub const PWM: Self = Self::new(SocketKind::Pwm, 0);
+
     /// Every socket, by kind, then in the order they are numbered.
     pub const ALL: [Self; 12] = [
-        Self::new(SocketKind::Digital, 0),
-        Self::new(SocketKind::Digital, 1),
-        Self::new(SocketKind::Digital, 2),
-        Self::new(SocketKind::Digital, 3),
-        Self::new(SocketKind::Digital, 4),
-        Self::new(SocketKind::Digital, 5),
-        Self::new(SocketKind::Analog, 0),
-        Self::new(SocketKind::Analog, 1),
-        Self::new(SocketKind::Analog, 2),
-        Self::new(SocketKind::Analog, 3),
-        Self::new(SocketKind::I2c, 0),
-        Self::new(SocketKind::Pwm, 0),
+        Self::D5,
+        Self::D16,
+        Self::D18,
+        Self::D22,
+        Self::D24,
+        Self::D26,
+        Self::A0,
+        Self::A2,
+        Self::A4,
+        Self::A6,
+        Self::I2C,
+        Self::PWM,
     ];
 
     const fn new(kind: SocketKind, index: u8) -> Self {

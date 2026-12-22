@@ -240,6 +240,8 @@ impl DistanceFilter {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::SocketId;
+
     use std::cell::Cell;
 
     use zonk_board::{Place, Wire};
@@ -254,7 +256,7 @@ mod tests {
     fn ranger(pins: &FakePins) -> Ranger {
         let gpio = Gpio::new(pins.clone());
         Ranger::new(
-            gpio.open(&Place::new("D22", Wire::First), Setup::Output)
+            gpio.open(&Place::new(SocketId::D22, Wire::First), Setup::Output)
                 .unwrap(),
         )
     }

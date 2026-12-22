@@ -14,7 +14,7 @@ pub use socket::{SocketId, SocketKind};
 use zonk_errors::{Internal, ZonkError};
 
 /// One of the two signal wires in a socket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Wire {
     /// The first, or yellow, wire.
     First,
@@ -23,21 +23,19 @@ pub enum Wire {
 }
 
 /// Where something is plugged in.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Place {
-    /// The name printed on the board.
-    pub socket: String,
+    /// The socket.
+    pub socket: SocketId,
     /// The wire in that socket.
     pub wire: Wire,
 }
 
 impl Place {
-    /// The wire in the socket with this name.
-    pub fn new(socket: impl Into<String>, wire: Wire) -> Self {
-        Self {
-            socket: socket.into(),
-            wire,
-        }
+    /// The wire in this socket.
+    #[must_use]
+    pub const fn new(socket: SocketId, wire: Wire) -> Self {
+        Self { socket, wire }
     }
 }
 
@@ -203,10 +201,10 @@ mod tests {
 
     #[test]
     fn a_place_is_a_socket_and_a_wire() {
-        let place = Place::new("D16", Wire::Second);
-        assert_eq!(place.socket, "D16");
+        let place = Place::new(SocketId::D16, Wire::Second);
+        assert_eq!(place.socket.name(), "D16");
         assert_eq!(place.wire, Wire::Second);
-        assert_eq!(Place::new(String::from("D16"), Wire::Second), place);
+        assert_ne!(Place::new(SocketId::D16, Wire::First), place);
     }
 
     #[test]

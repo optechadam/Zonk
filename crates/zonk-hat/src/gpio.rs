@@ -81,7 +81,7 @@ impl Gpio {
     }
 
     pub(crate) fn open(&self, place: &Place, setup: Setup) -> Result<Wired, HardwareError> {
-        let socket: Socket = place.socket.parse()?;
+        let socket = Socket::try_from(place.socket)?;
         let pin = match place.wire {
             Wire::First => socket.first_pin(),
             Wire::Second => socket.second_pin(),
@@ -192,6 +192,8 @@ fn pin_error(socket: Socket, fault: PinFault) -> HardwareError {
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::SocketId;
+
     use super::*;
     use crate::testing::FakePins;
 
@@ -204,16 +206,18 @@ mod tests {
             invert: true,
         };
         let light = gpio
-            .open(&Place::new("D16", Wire::First), Setup::Output)
+            .open(&Place::new(SocketId::D16, Wire::First), Setup::Output)
             .unwrap();
-        let button = gpio.open(&Place::new("d16", Wire::Second), switch).unwrap();
+        let button = gpio
+            .open(&Place::new(SocketId::D16, Wire::Second), switch)
+            .unwrap();
         assert_eq!(
             pins.log(),
             ["16 Output", "17 Switch { pull: Up, invert: true }"]
         );
         drop((light, button));
         assert!(
-            gpio.open(&Place::new("D16", Wire::First), Setup::Output)
+            gpio.open(&Place::new(SocketId::D16, Wire::First), Setup::Output)
                 .is_ok()
         );
     }
@@ -224,9 +228,9 @@ mod tests {
         let gpio = Gpio::new(pins.clone());
         let socket = || "D16".to_owned();
         let light = gpio
-            .open(&Place::new("D16", Wire::First), Setup::Output)
+            .open(&Place::new(SocketId::D16, Wire::First), Setup::Output)
             .unwrap();
-        let again = gpio.open(&Place::new("D16", Wire::First), Setup::Output);
+        let again = gpio.open(&Place::new(SocketId::D16, Wire::First), Setup::Output);
         assert_eq!(
             again.unwrap_err(),
             HardwareError::SocketBusy { socket: socket() }
@@ -240,10 +244,11 @@ mod tests {
         assert_eq!(light.reads_on(), Err(failed.clone()));
         assert_eq!(light.change(Setup::Output), Err(failed.clone()));
         assert_eq!(light.next_edge(Duration::ZERO), Err(failed));
-        let unknown = gpio.open(&Place::new("D7", Wire::First), Setup::Output);
+        // An analog socket has no pins of the Pi's own.
+        let analog = gpio.open(&Place::new(SocketId::A0, Wire::First), Setup::Output);
         assert_eq!(
-            unknown.unwrap_err(),
-            HardwareError::UnknownSocket { name: "D7".into() }
+            analog.unwrap_err(),
+            HardwareError::UnknownSocket { name: "A0".into() }
         );
     }
 
@@ -252,7 +257,7 @@ mod tests {
         let pins = FakePins::default();
         let gpio = Gpio::new(pins.clone());
         let mut light = Light(
-            gpio.open(&Place::new("D16", Wire::First), Setup::Output)
+            gpio.open(&Place::new(SocketId::D16, Wire::First), Setup::Output)
                 .unwrap(),
         );
         light.set(true).unwrap();
@@ -269,7 +274,10 @@ mod tests {
             pull: Pull::Up,
             invert: true,
         };
-        let mut button = Button(gpio.open(&Place::new("D16", Wire::Second), switch).unwrap());
+        let mut button = Button(
+            gpio.open(&Place::new(SocketId::D16, Wire::Second), switch)
+                .unwrap(),
+        );
         assert_eq!(button.is_on(), Ok(false));
         pins.set_level(17, true);
         assert_eq!(button.is_on(), Ok(true));
@@ -290,7 +298,7 @@ mod tests {
         pins.leave_as_output(5);
         pins.leave_as_output(26);
         let taken = gpio
-            .open(&Place::new("D5", Wire::First), Setup::Output)
+            .open(&Place::new(SocketId::D5, Wire::First), Setup::Output)
             .unwrap();
         assert_eq!(
             gpio.all_off(),
@@ -320,7 +328,7 @@ mod tests {
 
     #[test]
     fn a_fault_becomes_an_error_that_names_the_socket() {
-        let socket = || "D16".parse::<Socket>().unwrap();
+        let socket = || Socket::D16;
         assert_eq!(
             pin_error(socket(), PinFault::Busy),
             HardwareError::SocketBusy {

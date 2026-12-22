@@ -52,7 +52,7 @@ impl MemoryBoard {
         state
             .taken
             .iter()
-            .map(|place| place.socket.clone())
+            .map(|place| place.socket.to_string())
             .collect()
     }
 
@@ -92,14 +92,14 @@ impl MemoryBoard {
     }
 
     fn take(&self, place: &Place) -> Result<Box<Taken>, HardwareError> {
-        self.check(&place.socket)?;
-        if !self.state().taken.insert(place.clone()) {
-            let socket = place.socket.clone();
+        self.check(place.socket.name())?;
+        if !self.state().taken.insert(*place) {
+            let socket = place.socket.to_string();
             return Err(HardwareError::SocketBusy { socket });
         }
         Ok(Box::new(Taken {
             board: self.clone(),
-            place: place.clone(),
+            place: *place,
         }))
     }
 
@@ -174,7 +174,7 @@ impl Screen for MemoryScreen {
 
     fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError> {
         if !self.backlight {
-            let socket = self.taken.place.socket.clone();
+            let socket = self.taken.place.socket.to_string();
             return Err(HardwareError::NoBacklight { socket });
         }
         self.taken.tell(&format!("color {red} {green} {blue}"))
@@ -193,7 +193,7 @@ struct Taken {
 
 impl Taken {
     fn tell(&self, what: &str) -> Result<(), HardwareError> {
-        let socket = &self.place.socket;
+        let socket = self.place.socket.name();
         self.board.check(socket)?;
         let wire = match self.place.wire {
             Wire::First => "",
@@ -214,7 +214,7 @@ impl Drop for Taken {
         let mut state = self.board.state();
         state.taken.remove(&self.place);
         state.lit.remove(&self.place);
-        let panics = state.panicky.remove(&self.place.socket);
+        let panics = state.panicky.remove(self.place.socket.name());
         drop(state);
         if panics {
             panic!(
@@ -230,7 +230,7 @@ impl Output for Taken {
         self.tell(if on { "on" } else { "off" })?;
         let mut state = self.board.state();
         if on {
-            state.lit.insert(self.place.clone());
+            state.lit.insert(self.place);
         } else {
             state.lit.remove(&self.place);
         }
@@ -238,16 +238,20 @@ impl Output for Taken {
     }
 
     fn is_on(&mut self) -> Result<bool, HardwareError> {
-        self.board.check(&self.place.socket)?;
+        self.board.check(self.place.socket.name())?;
         Ok(self.board.state().lit.contains(&self.place))
     }
 }
 
 impl Input for Taken {
     fn is_on(&mut self) -> Result<bool, HardwareError> {
-        self.board.check(&self.place.socket)?;
+        self.board.check(self.place.socket.name())?;
         let state = self.board.state();
-        Ok(state.on.get(&self.place.socket).copied().unwrap_or(false))
+        Ok(state
+            .on
+            .get(self.place.socket.name())
+            .copied()
+            .unwrap_or(false))
     }
 }
 
@@ -281,9 +285,9 @@ struct MemoryDistance(Box<Taken>);
 impl Sensor<f64> for MemoryDistance {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         let Self(taken) = self;
-        taken.board.check(&taken.place.socket)?;
+        taken.board.check(taken.place.socket.name())?;
         let state = taken.board.state();
-        let reading = state.distances.get(&taken.place.socket).cloned();
+        let reading = state.distances.get(taken.place.socket.name()).cloned();
         reading.unwrap_or(Ok(None))
     }
 }
@@ -294,18 +298,18 @@ struct MemoryLevel(Box<Taken>);
 impl Sensor<f64> for MemoryLevel {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         let Self(taken) = self;
-        taken.board.check(&taken.place.socket)?;
+        taken.board.check(taken.place.socket.name())?;
         let state = taken.board.state();
-        let reading = state.levels.get(&taken.place.socket).cloned();
+        let reading = state.levels.get(taken.place.socket.name()).cloned();
         reading.unwrap_or(Ok(None))
     }
 }
 
 impl Sensor<Air> for Taken {
     fn latest(&mut self) -> Result<Option<Air>, HardwareError> {
-        self.board.check(&self.place.socket)?;
+        self.board.check(self.place.socket.name())?;
         let state = self.board.state();
-        let reading = state.air.get(&self.place.socket).cloned();
+        let reading = state.air.get(self.place.socket.name()).cloned();
         reading.unwrap_or(Ok(None))
     }
 }
@@ -313,6 +317,8 @@ impl Sensor<Air> for Taken {
 #[cfg(test)]
 mod tests {
     use zonk_errors::Internal;
+
+    use crate::SocketId;
 
     use super::*;
 
@@ -329,7 +335,7 @@ mod tests {
     #[test]
     fn a_wire_belongs_to_one_user_until_it_is_dropped() {
         let board = MemoryBoard::new();
-        let first = Place::new("D16", Wire::First);
+        let first = Place::new(SocketId::D16, Wire::First);
         let mut light = board.output(&first).unwrap();
         let busy = board.tone(&first).err();
         assert_eq!(
@@ -339,7 +345,7 @@ mod tests {
             })
         );
         let button = board
-            .input(&Place::new("D16", Wire::Second), BUTTON)
+            .input(&Place::new(SocketId::D16, Wire::Second), BUTTON)
             .unwrap();
         assert_eq!(board.taken(), ["D16", "D16"]);
         light.set(true).unwrap();
@@ -353,20 +359,26 @@ mod tests {
     fn it_gives_back_the_readings_it_was_given() {
         let board = MemoryBoard::new();
         let mut button = board
-            .input(&Place::new("D16", Wire::Second), BUTTON)
+            .input(&Place::new(SocketId::D16, Wire::Second), BUTTON)
             .unwrap();
         assert_eq!(button.is_on(), Ok(false));
         board.press("D16", true);
         assert_eq!(button.is_on(), Ok(true));
-        let mut ranger = board.distance(&Place::new("D22", Wire::First)).unwrap();
+        let mut ranger = board
+            .distance(&Place::new(SocketId::D22, Wire::First))
+            .unwrap();
         assert_eq!(ranger.latest(), Ok(None));
         board.set_distance("D22", Ok(Some(12.0)));
         assert_eq!(ranger.latest(), Ok(Some(12.0)));
-        let mut light = board.analog(&Place::new("A0", Wire::First)).unwrap();
+        let mut light = board
+            .analog(&Place::new(SocketId::A0, Wire::First))
+            .unwrap();
         assert_eq!(light.latest(), Ok(None));
         board.set_level("A0", Ok(Some(55.0)));
         assert_eq!(light.latest(), Ok(Some(55.0)));
-        let mut air = board.climate(&Place::new("D5", Wire::First)).unwrap();
+        let mut air = board
+            .climate(&Place::new(SocketId::D5, Wire::First))
+            .unwrap();
         assert_eq!(air.latest(), Ok(None));
         let warm = Air {
             celsius: 24.0,
@@ -383,11 +395,15 @@ mod tests {
     #[test]
     fn a_distance_and_a_level_are_kept_apart() {
         let board = MemoryBoard::new();
-        let mut ranger = board.distance(&Place::new("D22", Wire::First)).unwrap();
+        let mut ranger = board
+            .distance(&Place::new(SocketId::D22, Wire::First))
+            .unwrap();
         board.set_level("D22", Ok(Some(55.0)));
         assert_eq!(ranger.latest(), Ok(None));
         drop(ranger);
-        let mut level = board.analog(&Place::new("D22", Wire::First)).unwrap();
+        let mut level = board
+            .analog(&Place::new(SocketId::D22, Wire::First))
+            .unwrap();
         board.set_distance("D22", Ok(Some(12.0)));
         assert_eq!(level.latest(), Ok(Some(55.0)));
     }
@@ -395,7 +411,9 @@ mod tests {
     #[test]
     fn an_output_says_whether_it_is_on() {
         let board = MemoryBoard::new();
-        let mut relay = board.output(&Place::new("D5", Wire::First)).unwrap();
+        let mut relay = board
+            .output(&Place::new(SocketId::D5, Wire::First))
+            .unwrap();
         assert_eq!(relay.is_on(), Ok(false));
         relay.set(true).unwrap();
         assert_eq!(relay.is_on(), Ok(true));
@@ -403,7 +421,9 @@ mod tests {
         assert_eq!(relay.is_on(), Ok(false));
         relay.set(true).unwrap();
         drop(relay);
-        let mut again = board.output(&Place::new("D5", Wire::First)).unwrap();
+        let mut again = board
+            .output(&Place::new(SocketId::D5, Wire::First))
+            .unwrap();
         assert_eq!(again.is_on(), Ok(false), "a dropped output is off");
         board.break_socket("D5");
         assert!(again.is_on().is_err());
@@ -412,8 +432,14 @@ mod tests {
     #[test]
     fn a_servo_says_its_angle_and_when_it_relaxes() {
         let board = MemoryBoard::new();
-        let mut servo = board.servo(&Place::new("PWM", Wire::First)).unwrap();
-        assert!(board.servo(&Place::new("PWM", Wire::First)).is_err());
+        let mut servo = board
+            .servo(&Place::new(SocketId::PWM, Wire::First))
+            .unwrap();
+        assert!(
+            board
+                .servo(&Place::new(SocketId::PWM, Wire::First))
+                .is_err()
+        );
         servo.turn(90.0).unwrap();
         servo.turn(12.4).unwrap();
         servo.relax().unwrap();
@@ -439,11 +465,11 @@ mod tests {
     fn a_screen_says_what_it_shows_and_needs_a_backlight_for_color() {
         let board = MemoryBoard::new();
         let mut plain = board
-            .screen(&Place::new("I2C", Wire::First), PLAIN)
+            .screen(&Place::new(SocketId::I2C, Wire::First), PLAIN)
             .unwrap();
         assert!(
             board
-                .screen(&Place::new("I2C", Wire::First), COLOR)
+                .screen(&Place::new(SocketId::I2C, Wire::First), COLOR)
                 .is_err()
         );
         plain.show(1, "hello").unwrap();
@@ -468,7 +494,7 @@ mod tests {
         plain.clear().unwrap();
         drop(plain);
         let mut colored = board
-            .screen(&Place::new("I2C", Wire::First), COLOR)
+            .screen(&Place::new(SocketId::I2C, Wire::First), COLOR)
             .unwrap();
         colored.color(0, 128, 255).unwrap();
         assert_eq!(
@@ -480,12 +506,16 @@ mod tests {
     #[test]
     fn a_broken_socket_fails() {
         let board = MemoryBoard::new();
-        let mut buzzer = board.tone(&Place::new("D5", Wire::Second)).unwrap();
+        let mut buzzer = board.tone(&Place::new(SocketId::D5, Wire::Second)).unwrap();
         buzzer.start(440.4).unwrap();
         buzzer.quiet().unwrap();
         board.break_socket("D5");
         assert!(buzzer.stop().is_err());
-        assert!(board.output(&Place::new("D5", Wire::First)).is_err());
+        assert!(
+            board
+                .output(&Place::new(SocketId::D5, Wire::First))
+                .is_err()
+        );
         assert_eq!(board.told(), ["D5 second wire 440", "D5 second wire quiet"]);
     }
 
@@ -493,11 +523,17 @@ mod tests {
     fn a_part_can_panic_once_as_it_is_given_back() {
         let board = MemoryBoard::new();
         board.panic_when_freed("D16");
-        let light = board.output(&Place::new("D16", Wire::First)).unwrap();
+        let light = board
+            .output(&Place::new(SocketId::D16, Wire::First))
+            .unwrap();
         let dropped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(light)));
         assert!(dropped.is_err());
         assert!(board.taken().is_empty());
-        drop(board.output(&Place::new("D16", Wire::First)).unwrap());
+        drop(
+            board
+                .output(&Place::new(SocketId::D16, Wire::First))
+                .unwrap(),
+        );
     }
 
     #[test]
@@ -507,11 +543,17 @@ mod tests {
             socket: "D22".into(),
             detail: "broken for a test".into(),
         };
-        let mut ranger = board.distance(&Place::new("D22", Wire::First)).unwrap();
+        let mut ranger = board
+            .distance(&Place::new(SocketId::D22, Wire::First))
+            .unwrap();
         board.set_distance("D22", Ok(Some(12.0)));
         assert_eq!(ranger.latest(), Ok(Some(12.0)));
-        let mut level = board.analog(&Place::new("A0", Wire::First)).unwrap();
-        let mut air = board.climate(&Place::new("D5", Wire::First)).unwrap();
+        let mut level = board
+            .analog(&Place::new(SocketId::A0, Wire::First))
+            .unwrap();
+        let mut air = board
+            .climate(&Place::new(SocketId::D5, Wire::First))
+            .unwrap();
         board.break_socket("D22");
         board.break_socket("A0");
         board.break_socket("D5");
