@@ -33,6 +33,42 @@ const SOCKET: SocketId = SocketId::I2C;
 pub(crate) const WIDTH: usize = 16;
 /// The text chip shows this for a degree sign.
 const DEGREE: u8 = 0xDF;
+
+/// The first byte of each write to the text chip: whether a command or letters follow.
+const COMMAND_NEXT: u8 = 0x80;
+const LETTERS_NEXT: u8 = 0x40;
+/// The text chip's commands, from the HD44780's datasheet. Two lines of letters 5 dots wide and
+/// 8 high.
+const TWO_LINES: u8 = 0x28;
+/// It is sent four times at power-up so the chip catches it, with these waits after.
+const TWO_LINES_WAITS: [Duration; 4] = [
+    Duration::from_micros(4_500),
+    Duration::from_micros(150),
+    Duration::ZERO,
+    Duration::ZERO,
+];
+/// The display on, with no cursor and no blinking.
+const DISPLAY_ON: u8 = 0x0C;
+/// Clears the display, which takes the chip up to 2 ms.
+const CLEAR: u8 = 0x01;
+const AFTER_CLEAR: Duration = Duration::from_millis(2);
+/// Letters go left to right, and the text doesn't slide along.
+const LEFT_TO_RIGHT: u8 = 0x06;
+/// Goes to the start of the first line, or the second.
+const LINE_STARTS: [u8; SCREEN_LINES] = [0x80, 0xC0];
+
+/// The light chip on version 5.0: a register and a value to reset it, the time that takes, the
+/// setting that turns all three lights on, and the red, green and blue registers.
+const V5_RESET: [u8; 2] = [0x00, 0x07];
+const V5_AFTER_RESET: Duration = Duration::from_micros(200);
+const V5_ALL_ON: [u8; 2] = [0x04, 0x15];
+const V5_COLORS: [u8; 3] = [0x06, 0x07, 0x08];
+/// The PCA9633 light chip on version 4.0 and earlier: wake it, let each light follow its own
+/// brightness, set the group setting Seeed's library uses, and its red, green and blue registers.
+const V4_WAKE: [u8; 2] = [0x00, 0x00];
+const V4_EACH_OWN: [u8; 2] = [0x08, 0xFF];
+const V4_GROUP: [u8; 2] = [0x01, 0x20];
+const V4_COLORS: [u8; 3] = [0x04, 0x03, 0x02];
 const WHITE: (u8, u8, u8) = (255, 255, 255);
 const CLEAR_LIMIT: Duration = Duration::from_millis(500);
 /// Changes are written at most 5 times a second.
@@ -294,11 +330,12 @@ impl Writer {
             Some(written) => written,
             None => self.written.insert(set_up(&mut talk, self.backlight)?),
         };
-        for (number, (line, before)) in wanted.lines.iter().zip(&mut written.lines).enumerate() {
+        let lines = wanted.lines.iter().zip(&mut written.lines).zip(LINE_STARTS);
+        for ((line, before), start) in lines {
             if line != before {
-                talk.command(if number == 0 { 0x80 } else { 0xC0 })?;
+                talk.command(start)?;
                 // One control byte, then every letter: the chip takes letters until the write ends.
-                let mut letters = [0x40; WIDTH + 1];
+                let mut letters = [LETTERS_NEXT; WIDTH + 1];
                 letters[1..].copy_from_slice(line);
                 talk.send(TEXT, &letters)?;
                 *before = *line;
@@ -314,10 +351,11 @@ impl Writer {
         } else if self.backlight && written.light != Some(light) {
             let (red, green, blue) = light;
             let registers = if written.chip == Light::V5 {
-                [(0x06, red), (0x07, green), (0x08, blue)]
+                V5_COLORS
             } else {
-                [(0x04, red), (0x03, green), (0x02, blue)]
+                V4_COLORS
             };
+            let registers = registers.into_iter().zip([red, green, blue]);
             let address = if written.chip == Light::V5 {
                 LIGHT_V5
             } else {
@@ -350,7 +388,7 @@ impl Talk<'_> {
     }
 
     fn command(&mut self, command: u8) -> Result<(), HardwareError> {
-        self.send(TEXT, &[0x80, command])
+        self.send(TEXT, &[COMMAND_NEXT, command])
     }
 
     /// Whether a chip is at this address, by giving it its first setting.
@@ -363,24 +401,23 @@ impl Talk<'_> {
 /// Sets up the text chip, and finds the light chip if there should be one. The steps and waits
 /// are the ones in Seeed's own library.
 fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, HardwareError> {
-    // Two lines of letters 5 dots wide and 8 high, sent a few times so the chip catches it.
-    for wait in [4_500, 150, 0, 0] {
-        talk.command(0x28)?;
-        thread::sleep(Duration::from_micros(wait));
+    for wait in TWO_LINES_WAITS {
+        talk.command(TWO_LINES)?;
+        thread::sleep(wait);
     }
-    talk.command(0x0C)?; // The display on, with no cursor.
-    talk.command(0x01)?; // Clear.
-    thread::sleep(Duration::from_millis(2));
-    talk.command(0x06)?; // Letters go left to right.
+    talk.command(DISPLAY_ON)?;
+    talk.command(CLEAR)?;
+    thread::sleep(AFTER_CLEAR);
+    talk.command(LEFT_TO_RIGHT)?;
     let mut chip = Light::Missing;
     if backlight {
-        if talk.answers(LIGHT_V5, &[0x00, 0x07])? {
-            thread::sleep(Duration::from_micros(200));
-            talk.send(LIGHT_V5, &[0x04, 0x15])?;
+        if talk.answers(LIGHT_V5, &V5_RESET)? {
+            thread::sleep(V5_AFTER_RESET);
+            talk.send(LIGHT_V5, &V5_ALL_ON)?;
             chip = Light::V5;
-        } else if talk.answers(LIGHT_V4, &[0x00, 0x00])? {
-            talk.send(LIGHT_V4, &[0x08, 0xFF])?;
-            talk.send(LIGHT_V4, &[0x01, 0x20])?;
+        } else if talk.answers(LIGHT_V4, &V4_WAKE)? {
+            talk.send(LIGHT_V4, &V4_EACH_OWN)?;
+            talk.send(LIGHT_V4, &V4_GROUP)?;
             chip = Light::V4;
         }
     }
