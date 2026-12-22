@@ -1675,6 +1675,7 @@ version = "0.3.0"
 dependencies = [
  "tempfile",
  "thiserror",
+ "tokio",
  "tracing",
  "zonk-board",
  "zonk-engine",
@@ -1704,6 +1705,7 @@ name = "zonk-util"
 version = "0.3.0"
 dependencies = [
  "tempfile",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]
