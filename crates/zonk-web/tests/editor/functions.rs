@@ -46,7 +46,7 @@ fn project(mut stacks: Json, functions: &[Json], more: &[Json]) -> Json {
     stacks
 }
 
-fn functions(browser: &Browser, id: &str) -> Json {
+fn functions(browser: &Browser, id: &zonk_store::ProjectId) -> Json {
     browser.saved(id)["zonk_functions"].clone()
 }
 

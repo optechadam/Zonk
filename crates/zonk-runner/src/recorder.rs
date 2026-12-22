@@ -72,9 +72,12 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
                         | EntryKind::Stopped
                         | EntryKind::Finished
                 );
-                // What is printed is for whoever watches, never for the log.
-                if event.entry.kind != EntryKind::Printed {
-                    store.hold(&event.project, event.entry);
+                // What is printed is for whoever watches, never for the log. A tune being tried
+                // out isn't a project, so it has no log.
+                if event.entry.kind != EntryKind::Printed
+                    && let Ok(project) = event.project.parse()
+                {
+                    store.hold(&project, event.entry);
                 }
                 (now, stuck)
             }
@@ -98,7 +101,7 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
 
 fn write(store: &Store) {
     for (project, error) in store.save_held() {
-        tracing::error!(%error, project, "a log couldn't be written");
+        tracing::error!(%error, %project, "a log couldn't be written");
     }
 }
 
@@ -106,7 +109,7 @@ fn write(store: &Store) {
 mod tests {
     use std::sync::mpsc::channel;
 
-    use zonk_store::{Entry, Stamp};
+    use zonk_store::{Entry, ProjectId, Stamp};
 
     use super::*;
 
@@ -132,15 +135,19 @@ mod tests {
         let (sender, events) = channel();
         let (stuck, was_stuck) = channel();
         let recorder = record(events, Arc::clone(&store), move || stuck.send(()).unwrap());
-        sender.send(event(&id, EntryKind::Started)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::Started)).unwrap();
         // Printed lines are only for whoever watches, so they never reach the log.
-        sender.send(event(&id, EntryKind::Printed)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::Printed)).unwrap();
+        // Lines for a project that is gone, or for a tune being tried out, are dropped.
         sender.send(event("deleted", EntryKind::Wrote)).unwrap();
-        sender.send(event(&id, EntryKind::NotSafe)).unwrap();
+        sender.send(event("tune:page", EntryKind::Wrote)).unwrap();
+        let gone = ProjectId::random().unwrap();
+        sender.send(event(gone.as_str(), EntryKind::Wrote)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::NotSafe)).unwrap();
         was_stuck.recv_timeout(Duration::from_secs(5)).unwrap();
         let log = store.log(&id).unwrap();
         assert_eq!(log.newest(10).unwrap().len(), 2);
-        sender.send(event(&id, EntryKind::Wrote)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
         drop(sender);

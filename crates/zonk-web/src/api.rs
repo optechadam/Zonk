@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
 use zonk_runner::{StartedBy, StoppedBy};
-use zonk_store::{Entry, Kind, StoreError};
+use zonk_store::{Entry, Kind, ProjectId, StoreError};
 use zonk_wire::RunId;
 
 use crate::{
@@ -158,6 +158,7 @@ struct Page {
 }
 
 async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let id = project_id(&id)?;
     let opened = work(app, move |app| app.open(&id, &page.page, page.take_over));
     let (project, editor) = opened.await?;
     let summary = project.summary();
@@ -177,6 +178,7 @@ struct Opened<'a> {
 }
 
 async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let id = project_id(&id)?;
     app.close(&id, &page.page);
     done()
 }
@@ -189,6 +191,7 @@ struct Save {
 }
 
 async fn save(State(app): Shared, Path(id): Path<String>, Body(save): Body<Save>) -> Answer {
+    let id = project_id(&id)?;
     let saved = work(app, move |app| {
         app.save(&id, &save.page, save.revision, &save.workspace)
     });
@@ -198,6 +201,7 @@ async fn save(State(app): Shared, Path(id): Path<String>, Body(save): Body<Save>
 }
 
 async fn remove(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let id = project_id(&id)?;
     work(app, move |app| app.delete(&id, &page.page)).await?;
     done()
 }
@@ -209,6 +213,7 @@ struct Name {
 }
 
 async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name>) -> Answer {
+    let id = project_id(&id)?;
     work(app, move |app| {
         app.check_editor(&id, &new.page)?;
         app.store.rename(&id, &new.name)
@@ -227,9 +232,15 @@ async fn start_with_pi(
     Path(id): Path<String>,
     Body(switch): Body<Switch>,
 ) -> Answer {
+    let id = project_id(&id)?;
     let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
     let (warning, clash) = warning_words(warning);
     answer(&Warned { warning, clash })
+}
+
+/// The project a page's address names. Anything that isn't an ID names no project.
+fn project_id(text: &str) -> Result<ProjectId, ZonkError> {
+    Ok(text.parse::<ProjectId>()?)
 }
 
 /// What may keep projects from starting with the Pi, and whether it's about sharing a socket.
@@ -243,7 +254,7 @@ fn warning_words(warning: Option<ZonkError>) -> (Option<String>, bool) {
 
 fn starts_json(starts: &[Start]) -> Vec<StartNow<'_>> {
     let starts = starts.iter().map(|start| StartNow {
-        id: &start.id,
+        id: start.id.as_str(),
         name: &start.name,
         problem: start.problem.as_ref().map(ZonkError::message),
     });
@@ -261,7 +272,10 @@ struct Order {
 }
 
 async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
-    let starts = work(app, move |app| app.set_start_order(&order.ids)).await?;
+    // An ID that isn't one can't be a project that starts with the Pi.
+    let ids: Result<Vec<ProjectId>, _> = order.ids.iter().map(|id| id.parse()).collect();
+    let ids = ids.map_err(|_not_an_id| ZonkError::from(StoreError::StartsChanged))?;
+    let starts = work(app, move |app| app.set_start_order(&ids)).await?;
     answer(&starts_json(&starts))
 }
 
@@ -276,6 +290,7 @@ struct HowToRun {
 }
 
 async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
+    let id = project_id(&id)?;
     let by = if start.step {
         StartedBy::Step
     } else {
@@ -386,6 +401,7 @@ async fn stop_everything(State(app): Shared) -> Answer {
 }
 
 async fn checkpoints(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let id = project_id(&id)?;
     answer(&work(app, move |app| app.store.checkpoints(&id)).await?)
 }
 
@@ -399,6 +415,7 @@ async fn checkpoint(
     Path(id): Path<String>,
     Body(new): Body<NewCheckpoint>,
 ) -> Answer {
+    let id = project_id(&id)?;
     let made = work(app, move |app| {
         let name = new.name.filter(|name| !name.trim().is_empty());
         // One that was asked for is kept like a named one, so it needs a name.
@@ -415,6 +432,7 @@ async fn go_back(
     Path((id, number)): Path<(String, u64)>,
     Body(page): Body<Page>,
 ) -> Answer {
+    let id = project_id(&id)?;
     work(app, move |app| {
         app.check_editor(&id, &page.page)?;
         app.store.go_back(&id, number).map(|_project| ())
@@ -428,6 +446,7 @@ async fn trash(State(app): Shared) -> Answer {
 }
 
 async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let id = project_id(&id)?;
     answer(&work(app, move |app| app.store.undelete(&id)).await?)
 }
 
@@ -443,6 +462,7 @@ async fn read_log(
     Path(id): Path<String>,
     Query(form): Query<LogForm>,
 ) -> Answer {
+    let id = project_id(&id)?;
     let lines = work(app, move |app| app.store.newest_lines(&id, MOST_LOG_LINES)).await?;
     if !form.file {
         return answer(&lines);

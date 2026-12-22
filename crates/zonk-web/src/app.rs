@@ -13,7 +13,7 @@ use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
-use zonk_store::{Entry, EntryKind, Kind, Project, Stamp, Store, Summary};
+use zonk_store::{Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::lock;
 use zonk_wire::{Lease, Live, RunId, Running};
 
@@ -42,12 +42,12 @@ const TUNE_PROJECT: &str = "tune:";
 /// A project that starts with the Pi.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Start {
-    pub(crate) id: String,
+    pub(crate) id: ProjectId,
     pub(crate) name: String,
     /// What would keep it from starting.
     pub(crate) problem: Option<ZonkError>,
     /// The earlier project that would have one of its sockets.
-    pub(crate) blocked_by: Option<String>,
+    pub(crate) blocked_by: Option<ProjectId>,
 }
 
 /// What the web server needs to start.
@@ -86,9 +86,9 @@ pub struct App {
 #[derive(Default)]
 struct Pages {
     /// The page that may change each project, and when it was last heard from.
-    editing: BTreeMap<String, (String, Instant)>,
+    editing: BTreeMap<ProjectId, (String, Instant)>,
     /// The revision each project had when it was last run.
-    ran: BTreeMap<String, u64>,
+    ran: BTreeMap<ProjectId, u64>,
 }
 
 /// Who may change a project, as one page sees it.
@@ -111,7 +111,7 @@ pub(crate) struct Seen {
 
 #[derive(Debug, Serialize)]
 struct SeenProject {
-    id: String,
+    id: ProjectId,
     revision: u64,
     name: String,
     start_with_pi: bool,
@@ -187,13 +187,13 @@ impl App {
         lock(&self.problems).push(skipped);
     }
 
-    fn note_not_started(&self, id: &str, error: ZonkError) {
+    fn note_not_started(&self, id: &ProjectId, error: ZonkError) {
         tracing::warn!(%error, "a project didn't start with the Pi");
         self.write_in_log(id, &error);
         lock(&self.problems).push(error);
     }
 
-    fn write_in_log(&self, id: &str, error: &ZonkError) {
+    fn write_in_log(&self, id: &ProjectId, error: &ZonkError) {
         let entry = Entry {
             seconds: 0.0,
             when: Stamp::now(),
@@ -204,14 +204,14 @@ impl App {
         };
         let written = self.store.log(id).and_then(|log| Ok(log.add(&[entry])?));
         if let Err(error) = written {
-            tracing::error!(%error, id, "a log couldn't be written");
+            tracing::error!(%error, %id, "a log couldn't be written");
         }
     }
 
-    fn start_last_run(&self, id: &str) -> Result<(), ZonkError> {
+    fn start_last_run(&self, id: &ProjectId) -> Result<(), ZonkError> {
         let ran = self.store.last_run(id)?;
         self.start(
-            id,
+            id.as_str(),
             &ran.name,
             ran.workspace.get(),
             StartedBy::Pi,
@@ -220,7 +220,7 @@ impl App {
         .map_err(|refused| refused.problem.error)?;
         // Pages say so if the blocks have changed since.
         if self.store.get(id)?.workspace.get() == ran.workspace.get() {
-            self.pages().ran.insert(id.to_owned(), ran.revision);
+            self.pages().ran.insert(id.clone(), ran.revision);
         }
         Ok(())
     }
@@ -229,7 +229,7 @@ impl App {
     /// starts with the Pi, from starting.
     pub(crate) fn set_start_with_pi(
         &self,
-        id: &str,
+        id: &ProjectId,
         on: bool,
     ) -> Result<Option<ZonkError>, ZonkError> {
         self.store.set_start_with_pi(id, on)?;
@@ -278,15 +278,15 @@ impl App {
 
     /// What keeps a project that starts with the Pi from starting, or else a later project that it
     /// keeps from starting.
-    fn start_warning(&self, id: &str) -> Option<ZonkError> {
+    fn start_warning(&self, id: &ProjectId) -> Option<ZonkError> {
         let starts = self.starts();
-        let own = starts.iter().find(|start| start.id == id);
+        let own = starts.iter().find(|start| start.id == *id);
         if let Some(problem) = own.and_then(|start| start.problem.clone()) {
             return Some(problem);
         }
         let blocked = starts
             .into_iter()
-            .find(|start| start.blocked_by.as_deref() == Some(id))?;
+            .find(|start| start.blocked_by.as_ref() == Some(id))?;
         // Only a clash over a socket is this project's doing. Any other problem the later project
         // has is its own, and it shows on that project instead.
         let problem = blocked.problem?;
@@ -301,7 +301,7 @@ impl App {
     }
 
     /// Changes the order that projects start in when the Pi turns on.
-    pub(crate) fn set_start_order(&self, ids: &[String]) -> Result<Vec<Start>, ZonkError> {
+    pub(crate) fn set_start_order(&self, ids: &[ProjectId]) -> Result<Vec<Start>, ZonkError> {
         self.store.set_start_order(ids)?;
         Ok(self.starts())
     }
@@ -309,7 +309,7 @@ impl App {
     /// Opens a project in a page. Returns it, and whether the page may change it.
     pub(crate) fn open(
         &self,
-        id: &str,
+        id: &ProjectId,
         page: &str,
         take_over: bool,
     ) -> Result<(Project, Editor), ZonkError> {
@@ -321,14 +321,14 @@ impl App {
         let project = self.store.get(id)?;
         if editor == Editor::Nobody {
             let holder = (page.to_owned(), Instant::now());
-            self.pages().editing.insert(id.to_owned(), holder);
+            self.pages().editing.insert(id.clone(), holder);
             editor = Editor::You;
         }
         Ok((project, editor))
     }
 
     /// Lets others change the project that this page had open.
-    pub(crate) fn close(&self, id: &str, page: &str) {
+    pub(crate) fn close(&self, id: &ProjectId, page: &str) {
         let mut pages = self.pages();
         if pages
             .editing
@@ -339,7 +339,7 @@ impl App {
         }
     }
 
-    fn editor(&self, id: &str, page: &str) -> Editor {
+    fn editor(&self, id: &ProjectId, page: &str) -> Editor {
         match self.pages().editing.get(id) {
             Some((holder, _)) if holder == page => Editor::You,
             Some((_, heard)) if heard.elapsed() < PAGE_GONE => Editor::SomeoneElse,
@@ -349,7 +349,7 @@ impl App {
     }
 
     /// Notes that a page is still there.
-    pub(crate) fn heard_from(&self, id: &str, page: &str) {
+    pub(crate) fn heard_from(&self, id: &ProjectId, page: &str) {
         if let Some((holder, heard)) = self.pages().editing.get_mut(id)
             && holder == page
         {
@@ -359,7 +359,7 @@ impl App {
 
     /// Checks that a page may change a project. A page that lost its connection for a while may
     /// go on, unless someone else started in the meantime.
-    pub(crate) fn check_editor(&self, id: &str, page: &str) -> Result<(), ZonkError> {
+    pub(crate) fn check_editor(&self, id: &ProjectId, page: &str) -> Result<(), ZonkError> {
         match self.editor(id, page) {
             Editor::SomeoneElse => Err(WebError::OpenElsewhere.into()),
             Editor::You | Editor::Nobody => Ok(()),
@@ -369,7 +369,7 @@ impl App {
     /// Saves a page's blocks. If the page may not change the project, they become a checkpoint.
     pub(crate) fn save(
         &self,
-        id: &str,
+        id: &ProjectId,
         page: &str,
         revision: u64,
         workspace: &RawValue,
@@ -381,8 +381,8 @@ impl App {
         let saved = self.store.save(id, revision, workspace.get())?;
         // What runs is always what the blocks say: blocks that do something else stop the run.
         // Blocks that were only moved still do what runs, so pages say it is the newest version.
-        if self.runner.stop_if_changed(id, workspace.get()) == Edited::Same {
-            self.pages().ran.insert(id.to_owned(), saved);
+        if self.runner.stop_if_changed(id.as_str(), workspace.get()) == Edited::Same {
+            self.pages().ran.insert(id.clone(), saved);
         }
         Ok(saved)
     }
@@ -391,21 +391,21 @@ impl App {
     /// it, or another project, from starting with the Pi, if it starts with the Pi.
     pub(crate) fn run(
         &self,
-        id: &str,
+        id: &ProjectId,
         by: StartedBy,
         watching: &Watching,
     ) -> Result<(RunId, Option<ZonkError>), Failure> {
         let project = self.store.get(id)?;
         let workspace = project.workspace.get();
-        let run = self.start(id, &project.name, workspace, by, watching)?;
-        self.pages().ran.insert(id.to_owned(), project.revision);
+        let run = self.start(id.as_str(), &project.name, workspace, by, watching)?;
+        self.pages().ran.insert(id.clone(), project.revision);
         if by == StartedBy::Step {
             // Someone looking for a mistake doesn't want the Pi to start with this version.
             return Ok((run, None));
         }
         // Its blocks run whether or not the copy can be kept, for example in a newer Zonk's file.
         if let Err(error) = self.store.mark_run(&project) {
-            tracing::warn!(%error, id, "the version that ran wasn't kept");
+            tracing::warn!(%error, %id, "the version that ran wasn't kept");
         }
         let warning = project
             .start_with_pi
@@ -478,9 +478,9 @@ impl App {
     }
 
     /// Stops a project if it is running, then moves it to the trash.
-    pub(crate) fn delete(&self, id: &str, page: &str) -> Result<(), ZonkError> {
+    pub(crate) fn delete(&self, id: &ProjectId, page: &str) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
-        self.runner.stop_project(id, StoppedBy::Deleted)?;
+        self.runner.stop_project(id.as_str(), StoppedBy::Deleted)?;
         self.store.delete(id)
     }
 
@@ -488,6 +488,8 @@ impl App {
     pub(crate) fn seen(&self, page: &str, project: Option<&str>) -> Seen {
         let asked = project.map(String::from);
         let project = project.and_then(|id| {
+            let id: ProjectId = id.parse().ok()?;
+            let id = &id;
             let summary = self.store.summary(id)?;
             Some(SeenProject {
                 revision: summary.revision,
@@ -495,7 +497,7 @@ impl App {
                 start_with_pi: summary.start_with_pi,
                 editor: self.editor(id, page),
                 ran_revision: self.pages().ran.get(id).copied(),
-                live: self.runner.live(id),
+                live: self.runner.live(id.as_str()),
                 log_lines: self.store.lines_added(id),
                 id: summary.id,
             })
@@ -549,7 +551,7 @@ impl App {
 
     /// Pretends that a page went silent a while ago.
     #[cfg(test)]
-    pub(crate) fn lose_page(&self, id: &str) {
+    pub(crate) fn lose_page(&self, id: &ProjectId) {
         let long_ago = Instant::now().checked_sub(PAGE_GONE);
         if let Some((_, heard)) = self.pages().editing.get_mut(id) {
             *heard = long_ago.unwrap_or(*heard);

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::{ProjectError, ZonkError};
 
-use crate::{StoreError, stamp::Stamp};
+use crate::{ProjectId, StoreError, stamp::Stamp};
 
 /// The newest format this Zonk can write.
 pub(crate) const FORMAT: u32 = 1;
@@ -17,7 +17,7 @@ pub struct Project {
     /// The format of the file.
     pub format: u32,
     /// The ID, which never changes.
-    pub id: String,
+    pub id: ProjectId,
     /// The name the kid chose.
     pub name: String,
     /// Goes up each time the blocks are saved.
@@ -42,7 +42,7 @@ pub struct Project {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Summary {
     /// The ID.
-    pub id: String,
+    pub id: ProjectId,
     /// The name.
     pub name: String,
     /// Goes up each time the blocks are saved.
