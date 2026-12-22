@@ -81,12 +81,12 @@ const LABELS: [(&str, &str); 1] = [("zonk_join", "Strings")];
 /// Everything the editor needs to know about blocks.
 pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
     let mut offers = built_in();
-    for module in &modules.modules {
+    for module in modules.modules() {
         offers.extend(
             module
-                .blocks
+                .blocks()
                 .iter()
-                .map(|block| module_block(module, block, module.sockets.names(sockets))),
+                .map(|block| module_block(module, block, module.sockets().names(sockets))),
         );
     }
     let drawers = Drawer::ALL.into_iter().filter_map(|drawer| {
@@ -125,10 +125,10 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
         "blocks": definitions,
         "toolbox": { "kind": "categoryToolbox", "contents": drawers },
         "notes": note_names(),
-        "modules": modules.modules.iter().map(|module| json!({
-            "id": module.id,
-            "name": module.name,
-            "tested": module.tested,
+        "modules": modules.modules().iter().map(|module| json!({
+            "id": module.id(),
+            "name": module.name(),
+            "tested": module.tested(),
         })).collect::<Vec<_>>(),
     })
 }
@@ -627,7 +627,7 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         };
         slots.push(match slot {
             Slot::Socket => {
-                fields.insert("SOCKET".into(), json!(module.default_socket));
+                fields.insert("SOCKET".into(), json!(module.default_socket()));
                 socket(sockets)
             }
             Slot::OnOff => choices("STATE", &[("on", "on"), ("off", "off")]),
@@ -686,10 +686,10 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         words.push_str(&format!("%{}", slots.len()));
     }
     let drawer = block.drawer;
-    let tip = format!("For the {}.", module.name);
+    let tip = format!("For the {}.", module.name());
     let mut made = offer(&block.kind, Some(drawer), shape, &words, slots, &tip);
     // The page draws it before the words, in their color.
-    let icon = module.icon.as_ref().map_or_else(
+    let icon = module.icon().as_ref().map_or_else(
         || format!("/brand/icons/drawers/{}.svg", drawer.id()),
         |icon| format!("/brand/icons/parts/{icon}.svg"),
     );
@@ -1044,9 +1044,7 @@ mod tests {
             );
         }
         // The relay and the servo are the only parts in Motion so far.
-        modules
-            .modules
-            .retain(|module| module.id != "relay" && module.id != "servo");
+        modules.retain(|module| module.id() != "relay" && module.id() != "servo");
         let without = names(&editor_blocks(&modules, &sockets()));
         let expected: Vec<&str> = all.into_iter().filter(|name| *name != "Motion").collect();
         assert_eq!(without, expected);
@@ -1139,9 +1137,9 @@ mod tests {
             }
         }
         let from_modules: BTreeSet<&str> = modules
-            .modules
+            .modules()
             .iter()
-            .flat_map(|module| module.blocks.iter().map(|block| block.kind.as_str()))
+            .flat_map(|module| module.blocks().iter().map(|block| block.kind.as_str()))
             .collect();
         for definition in definitions {
             let kind = definition["type"].as_str().unwrap();
@@ -1455,9 +1453,9 @@ mod tests {
     #[test]
     fn a_module_block_shows_its_parts_icon_or_else_its_drawers() {
         let (modules, blocks) = everything();
-        for module in &modules.modules {
-            let icon = module.icon.as_deref().unwrap();
-            for block in &module.blocks {
+        for module in modules.modules() {
+            let icon = module.icon().unwrap();
+            for block in module.blocks() {
                 assert_eq!(
                     definition(&blocks, &block.kind)["zonk_icon"],
                     format!("/brand/icons/parts/{icon}.svg"),
@@ -1467,9 +1465,7 @@ mod tests {
             }
         }
         let mut modules = modules;
-        for module in &mut modules.modules {
-            module.icon = None;
-        }
+        modules.forget_icons();
         let blocks = editor_blocks(&modules, &sockets());
         for (kind, drawer) in [
             ("mod:relay:set_relay", "motion"),
