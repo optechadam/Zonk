@@ -14,6 +14,40 @@ const BY_ITSELF: &str = "Type --password by itself, and I'll ask you for it.";
 /// How often someone can type two different passwords before Zonk gives up.
 const MOST_TRIES: usize = 3;
 
+/// An option that can be typed after a command.
+pub struct Flag {
+    /// The short way to type it.
+    pub short: &'static str,
+    /// The long way to type it.
+    pub long: &'static str,
+    /// What comes after it, if anything.
+    pub value: &'static str,
+    /// What it does.
+    pub about: &'static str,
+}
+
+/// The options of `zonk serve`. The help is made from these, and [`Options::read`] knows each.
+pub const FLAGS: [Flag; 3] = [
+    Flag {
+        short: "-c",
+        long: "--config",
+        value: "<file>",
+        about: "Use this settings file, not /etc/zonk/zonk.toml",
+    },
+    Flag {
+        short: "-l",
+        long: "--listen",
+        value: "<address>",
+        about: "Who can reach it and where: 0.0.0.0:8080, 0.0.0.0 or :8080",
+    },
+    Flag {
+        short: "-p",
+        long: "--password",
+        value: "",
+        about: "Pick a password that opens the editor. Zonk asks you for it",
+    },
+];
+
 /// The options of `zonk serve`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Options {
@@ -41,17 +75,23 @@ impl Options {
                 let value = joined.or_else(|| words.next());
                 value.ok_or_else(|| wrong(format!("Type something after {name}.")))
             };
-            match name {
-                "-c" | "--config" => options.config = Some(value()?.into()),
-                "-l" | "--listen" => options.listen(value()?)?,
-                "-p" | "--password" if joined.is_none() => options.password = true,
+            let flag = FLAGS
+                .iter()
+                .find(|flag| flag.short == name || flag.long == name);
+            match flag.map(|flag| flag.long) {
+                Some("--config") => options.config = Some(value()?.into()),
+                Some("--listen") => options.listen(value()?)?,
+                Some("--password") if joined.is_none() => options.password = true,
                 // Not repeated, because this may be the password.
-                "-p" | "--password" => return Err(wrong(BY_ITSELF.into())),
-                _ if name.starts_with('-') => {
+                Some("--password") => return Err(wrong(BY_ITSELF.into())),
+                Some(other) => {
+                    return Err(wrong(format!("I can't use {other} yet. Try: zonk help")));
+                }
+                None if name.starts_with('-') => {
                     return Err(wrong(format!("I don't know {name}. Try: zonk help")));
                 }
-                _ if options.password => return Err(wrong(BY_ITSELF.into())),
-                _ => {
+                None if options.password => return Err(wrong(BY_ITSELF.into())),
+                None => {
                     return Err(wrong(format!(
                         "If {word} is a settings file, type --config {word}."
                     )));
@@ -118,6 +158,19 @@ mod tests {
 
     fn read(words: &[&str]) -> Options {
         Options::read(words).unwrap_or_else(|error| panic!("{words:?}: {error}"))
+    }
+
+    #[test]
+    fn every_option_in_the_help_can_be_read() {
+        for flag in &FLAGS {
+            for name in [flag.short, flag.long] {
+                let mut words = vec![name];
+                if !flag.value.is_empty() {
+                    words.push(":8080");
+                }
+                assert!(Options::read(&words).is_ok(), "{words:?}");
+            }
+        }
     }
 
     #[test]
