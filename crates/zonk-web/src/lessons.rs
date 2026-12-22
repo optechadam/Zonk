@@ -245,7 +245,7 @@ mod tests {
         "Measure distance",
         "Make music",
         "Send Morse code",
-        "Remember things",
+        "Types",
         "Make your own blocks with functions",
         "Set up your building space",
         "Your work is saved for you",

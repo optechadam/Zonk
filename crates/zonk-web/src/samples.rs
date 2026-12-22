@@ -1170,6 +1170,33 @@ mod tests {
     }
 
     #[test]
+    fn a_reading_is_turned_into_a_string_to_print_it_with_words() {
+        let mut bench = bench_with_parts(&sample_with(r#""Light is ""#));
+        bench.set("A0", Ok(Reading::Level(42.0)));
+        bench.until(500);
+        bench.set("A0", Ok(Reading::Level(7.0)));
+        bench.until(1_500);
+        assert_eq!(bench.printed(), ["Light is 42", "Light is 7"]);
+    }
+
+    #[test]
+    fn the_doorbell_counts_its_presses() {
+        let mut bell = bench_with_parts(&sample_with(r#"" times""#));
+        bell.set("D16", Ok(Reading::On(false)));
+        bell.until(50);
+        for at in [100, 300, 500] {
+            bell.set("D16", Ok(Reading::On(true)));
+            bell.until(at);
+            bell.set("D16", Ok(Reading::On(false)));
+            bell.until(at + 50);
+        }
+        assert_eq!(
+            bell.printed(),
+            ["Pressed 1 times", "Pressed 2 times", "Pressed 3 times"]
+        );
+    }
+
+    #[test]
     fn the_guessing_game_is_won_in_seven_guesses_or_fewer() {
         let mut game = bench(&sample_with("Guess my number"));
         let (mut lowest, mut highest) = (1, 100);

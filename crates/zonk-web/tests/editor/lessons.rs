@@ -801,3 +801,17 @@ fn the_analog_pins_lesson_draws_its_samples_as_blocks() {
         sample_pictures(&browser, look, &[(0, "analog"), (2, "night-light")]);
     }
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_types_lesson_draws_its_samples_as_blocks() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Types", 2);
+        for (at, part) in [(0, "Light is"), (0, "as a string"), (1, "Pressed")] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        sample_pictures(&browser, look, &[(0, "types")]);
+    }
+}
