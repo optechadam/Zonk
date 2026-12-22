@@ -142,9 +142,9 @@ fn a_lesson_turns_to_the_next_and_back_and_its_place_is_kept() {
         browser.run(
             "return [...document.querySelectorAll('.lesson-turn button')].map((go) => go.textContent);"
         ),
-        json!(["Next: Make a doorbell"])
+        json!(["Next: How a project starts"])
     );
-    browser.press("Next: Make a doorbell");
+    browser.press("Next: How a project starts");
     lesson_says(&browser, &format!("Lesson 2 of {count}"));
     browser.press("Back: Hello Zonk");
     lesson_says(&browser, &format!("Lesson 1 of {count}"));
@@ -178,7 +178,7 @@ fn a_lesson_turns_to_the_next_and_back_and_its_place_is_kept() {
         "const goes = [...document.querySelectorAll('.lesson-turn button')];
          return goes.length > 0 && goes.map((go) => go.textContent);",
     );
-    assert_eq!(turn, json!(["Back: Find bugs with the debugger"]));
+    assert_eq!(turn, json!(["Back: When something isn't right"]));
     browser.press("All lessons");
     let web = browser.wait_for(
         "const link = document.querySelector('.lesson-footer a');

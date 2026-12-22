@@ -29,35 +29,9 @@ Your words show in the **console**, the panel under your blocks. The console sho
 
 ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
 
-This project is done as soon as it has printed, so ZONK! comes back by itself. A project that keeps going, such as the doorbell in the next lesson, runs until you press **Stop**.
+This project is done as soon as it has printed, so ZONK! comes back by itself. A project that keeps going, such as the doorbell you make later, runs until you press **Stop**.
 
 **Try this:** add a second **print** under the first, with your own name in it. Each one prints a new line.
-
-## Make a doorbell
-
-Now let's make something happen in the real world. Plug in your parts first. Each socket has a name printed next to it, such as `D5`. Start with these three:
-
-| Part | Socket |
-|---|---|
-| Button with a light | `D16` |
-| Buzzer | `D5` |
-| Distance sensor | `D22` |
-
-You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
-
-Make a new project and snap these blocks together:
-
-```text
-when button [D16] pressed
-  play note [E5] for [0.3] seconds on [D5]
-  play note [C5] for [0.5] seconds on [D5]
-```
-
-Press **ZONK!**, then press the button on `D16`. You should hear two notes.
-
-This project keeps going, waiting for the next press, until you press **Stop**. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
-
-**Try this:** change the notes, or add a third one.
 
 ## How a project starts
 
@@ -73,22 +47,6 @@ Every stack needs an event block on top. It tells Zonk when to run the blocks un
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
 
 You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline. When a block is done, its outline fades away over a second, so you can see the path your project took even when it runs fast.
-
-## Measure distance
-
-The distance sensor sends out a sound too high for you to hear, then listens for the echo. You can measure in **cm** or **inches**. Pick one on the block.
-
-This alarm beeps when something gets close:
-
-```text
-when started
-  forever
-    if distance [D22] in [cm] < [20] then
-      play note [A5] for [0.1] seconds on [D5]
-    wait [0.1] seconds
-```
-
-It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
 ## Loops
 
@@ -123,6 +81,61 @@ when started
 ```
 
 "Stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+
+## Find bugs with the debugger
+
+The debugger lets you watch your project one block at a time. Press **Debugger** at the right edge of the page to open it beside your blocks, and press it again to close it.
+
+- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
+- **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
+- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
+- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
+- **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
+- **Continue:** runs on until the next breakpoint.
+- **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade, and the slower Rev runs: one stride for each block. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
+
+The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
+
+The debugger also shows:
+
+| Part | What it shows |
+|---|---|
+| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
+| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block. A stack inside a function also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first |
+| Timer | The project's timer, in seconds |
+| Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
+
+Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. When your project reaches a breakpoint, the debugger opens by itself, even if it was closed.
+
+Zonk remembers your breakpoints, slow motion and the debugger's size in this web browser. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
+
+Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
+
+## Make a doorbell
+
+Now let's make something happen in the real world. Plug in your parts first. Each socket has a name printed next to it, such as `D5`. Start with these three:
+
+| Part | Socket |
+|---|---|
+| Button with a light | `D16` |
+| Buzzer | `D5` |
+| Distance sensor | `D22` |
+
+You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
+
+Make a new project and snap these blocks together:
+
+```text
+when button [D16] pressed
+  play note [E5] for [0.3] seconds on [D5]
+  play note [C5] for [0.5] seconds on [D5]
+```
+
+Press **ZONK!**, then press the button on `D16`. You should hear two notes.
+
+This project keeps going, waiting for the next press, until you press **Stop**. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
+
+**Try this:** change the notes, or add a third one.
 
 ## More parts
 
@@ -193,6 +206,22 @@ when started
 The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
 
 Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+
+## Measure distance
+
+The distance sensor sends out a sound too high for you to hear, then listens for the echo. You can measure in **cm** or **inches**. Pick one on the block.
+
+This alarm beeps when something gets close:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      play note [A5] for [0.1] seconds on [D5]
+    wait [0.1] seconds
+```
+
+It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
 
 ## Make music
 
@@ -414,35 +443,6 @@ If nothing happens at all:
 4. What does your project's **Log** say?
 
 Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day. The [debugger](#find-bugs-with-the-debugger) helps you do it.
-
-## Find bugs with the debugger
-
-The debugger lets you watch your project one block at a time. Press **Debugger** at the right edge of the page to open it beside your blocks, and press it again to close it.
-
-- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
-- **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
-- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
-- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
-- **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
-- **Continue:** runs on until the next breakpoint.
-- **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade, and the slower Rev runs: one stride for each block. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
-
-The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
-
-The debugger also shows:
-
-| Part | What it shows |
-|---|---|
-| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
-| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block. A stack inside a function also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first |
-| Timer | The project's timer, in seconds |
-| Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
-
-Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. When your project reaches a breakpoint, the debugger opens by itself, even if it was closed.
-
-Zonk remembers your breakpoints, slow motion and the debugger's size on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
-
-Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
 
 ## Words to know
 
