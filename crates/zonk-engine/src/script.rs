@@ -9,8 +9,8 @@ use crate::{
     BlockError,
     program::{DeviceId, Does, Program, Stop},
     value::Value,
-    view::Call,
-    world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World, wrong_reading},
+    view::{Call, Doing, Question},
+    world::{Act, Devices, LONGEST_LINE, Reading, Use, World, wrong_reading},
 };
 
 /// The most steps in one turn, so other scripts get theirs.
@@ -80,6 +80,21 @@ pub(crate) enum Waiting {
     },
 }
 
+/// Whether a script can have a turn, and what must happen first.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Ready<'a> {
+    /// Not yet.
+    No,
+    /// Yes, it isn't waiting.
+    Now,
+    /// It was asked to start, and can begin from the top.
+    Begin,
+    /// Its wait is over. The sound or light it had on for a while, if any, must end first.
+    WaitOver(Option<Use>),
+    /// Once these runs of other scripts have finished.
+    Others(&'a [(usize, u64)]),
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Playing {
     Tune(DeviceId, usize),
@@ -100,20 +115,20 @@ struct Frame {
 
 #[derive(Debug, Default)]
 pub(crate) struct ScriptRun {
-    pub(crate) running: bool,
+    running: bool,
     /// It was asked to start, and hasn't yet.
-    pub(crate) start_asked: bool,
-    pub(crate) started_tick: Option<u128>,
+    start_asked: bool,
+    started_tick: Option<u128>,
     /// Counts starts, so a wait for an old run ends when a new one replaces it.
-    pub(crate) run_number: u64,
-    pub(crate) waiting: Waiting,
+    run_number: u64,
+    waiting: Waiting,
     /// When the last wait or note was due. The next one counts from here.
-    pub(crate) due: Option<Duration>,
+    due: Option<Duration>,
     /// The sensor that stopped it. It starts again when that answers.
-    pub(crate) lost: Option<DeviceId>,
+    lost: Option<DeviceId>,
     /// How many of its next step's blocks, from the outside in, it has gone past without pausing.
     /// While it is paused, the block it is paused at is the next one.
-    pub(crate) passed: usize,
+    passed: usize,
     /// While a "wait until" looks again, the step where that look ends, and how deep in functions
     /// it is. Nothing before it pauses the script, or a breakpoint in the condition would hold it
     /// at every tick. A function the condition uses is part of the look.
@@ -172,6 +187,189 @@ impl ScriptRun {
             | Waiting::Step
             | Waiting::Slow(_)
             | Waiting::Answer { .. } => None,
+        }
+    }
+
+    pub(crate) const fn is_running(&self) -> bool {
+        self.running
+    }
+
+    /// Whether it is paused before a block, going step by step or at a breakpoint.
+    pub(crate) fn is_paused(&self) -> bool {
+        self.running && self.waiting == Waiting::Step
+    }
+
+    /// Whether it waits for something only a person or another script can end: the next step,
+    /// an answer, or other scripts.
+    pub(crate) const fn is_held(&self) -> bool {
+        !self.start_asked
+            && matches!(
+                self.waiting,
+                Waiting::Step | Waiting::Scripts(_) | Waiting::Answer { .. }
+            )
+    }
+
+    /// When the last wait or note was due.
+    pub(crate) const fn due(&self) -> Option<Duration> {
+        self.due
+    }
+
+    /// The sensor that stopped it, if one did.
+    pub(crate) const fn lost_sensor(&self) -> Option<DeviceId> {
+        self.lost
+    }
+
+    /// Stops because a sensor stopped answering. It starts again when the sensor answers.
+    pub(crate) fn lose_sensor(&mut self, device: DeviceId) {
+        self.halt();
+        self.lost = Some(device);
+    }
+
+    /// What it is doing now, for a debugger.
+    pub(crate) fn doing(&self, now: Duration) -> Doing {
+        if !self.running {
+            return Doing::NotRunning;
+        }
+        match self.waiting {
+            Waiting::No | Waiting::Tick(_) | Waiting::Slow(_) => Doing::Running,
+            Waiting::Step => Doing::Paused,
+            Waiting::Until(due) => Doing::Waiting(due.saturating_sub(now)),
+            Waiting::Sound { due, .. } => Doing::Sound(due.saturating_sub(now)),
+            Waiting::Scripts(_) => Doing::WaitingForStacks,
+            Waiting::Answer { .. } => Doing::Asking,
+        }
+    }
+
+    /// The question it is waiting to have answered, and its place in line.
+    pub(crate) fn question(&self) -> Option<(u64, Question)> {
+        match &self.waiting {
+            Waiting::Answer {
+                order,
+                question,
+                number,
+            } if self.running => Some((
+                *order,
+                Question {
+                    text: question.clone(),
+                    number: *number,
+                },
+            )),
+            Waiting::Answer { .. }
+            | Waiting::No
+            | Waiting::Tick(_)
+            | Waiting::Until(_)
+            | Waiting::Sound { .. }
+            | Waiting::Scripts(_)
+            | Waiting::Step
+            | Waiting::Slow(_) => None,
+        }
+    }
+
+    /// Whether a timed wait of its ends by this time.
+    pub(crate) fn is_due(&self, now: Duration) -> bool {
+        match self.waiting {
+            Waiting::Until(due) | Waiting::Slow(due) | Waiting::Sound { due, .. } => due <= now,
+            Waiting::No
+            | Waiting::Tick(_)
+            | Waiting::Scripts(_)
+            | Waiting::Step
+            | Waiting::Answer { .. } => false,
+        }
+    }
+
+    /// When it next needs a turn, if it is running and waits for a time. `next_tick` is when
+    /// the next tick begins.
+    pub(crate) fn wakes_at(&self, next_tick: Duration) -> Option<Duration> {
+        if !self.running {
+            return None;
+        }
+        match self.waiting {
+            _ if self.start_asked => Some(next_tick),
+            Waiting::No | Waiting::Tick(_) => Some(next_tick),
+            Waiting::Until(due)
+            | Waiting::Slow(due)
+            | Waiting::Sound {
+                used: None, due, ..
+            } => Some(due),
+            Waiting::Sound { quiet, .. } => Some(quiet),
+            Waiting::Scripts(_) | Waiting::Step | Waiting::Answer { .. } => None,
+        }
+    }
+
+    /// Whether it can have a turn at this time and tick.
+    pub(crate) fn ready(&self, now: Duration, tick: u128) -> Ready<'_> {
+        if !self.running {
+            return Ready::No;
+        }
+        if self.start_asked {
+            return if self.started_tick == Some(tick) {
+                Ready::No
+            } else {
+                Ready::Begin
+            };
+        }
+        match &self.waiting {
+            Waiting::No => Ready::Now,
+            Waiting::Tick(before) if tick > *before => Ready::WaitOver(None),
+            Waiting::Until(due) | Waiting::Slow(due) if *due <= now => Ready::WaitOver(None),
+            Waiting::Sound { used, quiet, .. } if *quiet <= now => Ready::WaitOver(*used),
+            Waiting::Scripts(runs) => Ready::Others(runs),
+            Waiting::Tick(_)
+            | Waiting::Until(_)
+            | Waiting::Slow(_)
+            | Waiting::Sound { .. }
+            | Waiting::Step
+            | Waiting::Answer { .. } => Ready::No,
+        }
+    }
+
+    /// Ends a wait that [`ScriptRun::ready`] said was over, after the sound or light it had on
+    /// has ended. A note goes quiet before it is due, so its script may still have to wait.
+    /// Runs it waited for count from when the last of them was due. Returns whether it can go on.
+    pub(crate) fn end_wait(&mut self, now: Duration, others_due: Option<Option<Duration>>) -> bool {
+        if let Waiting::Sound { used, due, .. } = &mut self.waiting {
+            *used = None;
+            if *due > now {
+                return false;
+            }
+        }
+        if let Some(due) = others_due {
+            self.due = due.or(self.due);
+        }
+        self.waiting = Waiting::No;
+        true
+    }
+
+    /// Whether the run with this number has ended, and if so when its last wait was due. A run
+    /// that a newer one replaced has ended too, with no time. `None` if it is still going.
+    pub(crate) fn has_ended(&self, number: u64) -> Option<Option<Duration>> {
+        if self.run_number != number {
+            return Some(None);
+        }
+        if self.running {
+            return None;
+        }
+        Some(self.due)
+    }
+
+    /// Waits for these runs to finish, unless it was asked to start again.
+    pub(crate) fn wait_for(&mut self, runs: Vec<(usize, u64)>) {
+        if !self.start_asked {
+            self.waiting = Waiting::Scripts(runs);
+        }
+    }
+
+    /// Goes on past a pause, if it is paused. It pauses again at the next breakpoint.
+    pub(crate) fn leave_pause(&mut self) {
+        if self.waiting == Waiting::Step {
+            self.go_on();
+        }
+    }
+
+    /// Stops waiting before a block in slow motion.
+    pub(crate) fn end_slow_wait(&mut self) {
+        if matches!(self.waiting, Waiting::Slow(_)) {
+            self.waiting = Waiting::No;
         }
     }
 
@@ -273,15 +471,15 @@ impl ScriptRun {
         {
             self.looking_again = None;
         }
-        if let Some(gap) = world.slow
-            && !world.stepping
+        if let Some(gap) = world.slow()
+            && !world.is_stepping()
             && !self.waited_slowly
             && step.pause_at.is_some()
         {
             // A wait or a note after this counts from now, not from before the gap.
             self.waited_slowly = true;
             self.due = None;
-            self.waiting = Waiting::Slow(world.now.saturating_add(gap));
+            self.waiting = Waiting::Slow(world.now().saturating_add(gap));
             return Ok(None);
         }
         let quiet = if self.looking_again.is_some() {
@@ -290,13 +488,13 @@ impl ScriptRun {
             self.passed
         };
         let blocks = step.begins.iter().enumerate().skip(quiet);
-        let stepping = world.stepping && self.over.is_none_or(|limit| depth <= limit);
+        let stepping = world.is_stepping() && self.over.is_none_or(|limit| depth <= limit);
         let mut pauses = blocks.filter(|&(_, block)| {
-            world.breakpoints.contains(block) || (stepping && step.pause_at.as_ref() == Some(block))
+            world.is_breakpoint(block) || (stepping && step.pause_at.as_ref() == Some(block))
         });
         if let Some((place, _)) = pauses.next() {
             // A breakpoint pauses every stack, the way a debugger does.
-            world.stepping = true;
+            world.set_stepping(true);
             self.over = None;
             self.waiting = Waiting::Step;
             self.passed = place;
@@ -304,9 +502,7 @@ impl ScriptRun {
         }
         self.passed = 0;
         self.waited_slowly = false;
-        if let Some(taken) = world.taken.get_mut(self.step) {
-            *taken = true;
-        }
+        world.take_step(self.step);
         self.step = self.step.saturating_add(1);
         match step.does {
             Does::End => return Ok(Some(TurnEnd::Finished)),
@@ -324,13 +520,11 @@ impl ScriptRun {
 
             Does::Give(ref value) => self.values.push(value.clone()),
             Does::Variable(place) => {
-                let value = world.variables.get(place).cloned();
-                let value = value.ok_or_else(|| internal(format!("no variable {place}")))?;
-                self.values.push(value);
+                self.values.push(world.variable(place)?);
             }
             Does::Timer => {
-                let time = world.now.saturating_sub(world.timer_start);
-                self.give_number(to_places(time.as_secs_f64(), HUNDREDTHS));
+                let time = world.timer().as_secs_f64();
+                self.give_number(to_places(time, HUNDREDTHS));
             }
             Does::Unary(operation) => {
                 let answer = operation.apply(&self.take()?)?;
@@ -339,19 +533,16 @@ impl ScriptRun {
             Does::Binary(operation) => {
                 let (left, right) = self.take_two()?;
                 self.values
-                    .push(operation.apply(&left, &right, &mut world.random)?);
+                    .push(operation.apply(&left, &right, world.random())?);
             }
 
             Does::SetVariable(place) => {
                 let value = self.take()?;
-                let variable = world.variables.get_mut(place);
-                *variable.ok_or_else(|| internal(format!("no variable {place}")))? = value;
+                world.set_variable(place, value)?;
             }
             Does::ChangeVariable(place) => {
                 let change = self.take()?;
-                let variable = world.variables.get_mut(place);
-                let variable = variable.ok_or_else(|| internal(format!("no variable {place}")))?;
-                *variable = variable.plus(&change);
+                world.change_variable(place, &change)?;
             }
             Does::Log => {
                 let line = self.take()?.to_string();
@@ -372,9 +563,8 @@ impl ScriptRun {
                     .take(LONGEST_LINE)
                     .collect();
                 world.print(&question);
-                world.asked = world.asked.saturating_add(1);
                 self.waiting = Waiting::Answer {
-                    order: world.asked,
+                    order: world.ask(),
                     question,
                     number,
                 };
@@ -412,11 +602,11 @@ impl ScriptRun {
                         .push(answer.unwrap_or_else(|| Value::starting(kind)));
                 }
             }
-            Does::ResetTimer => world.timer_start = world.now,
+            Does::ResetTimer => world.reset_timer(),
             Does::SetTempo => {
-                world.beats_per_minute = self.take_number(SLOWEST_TEMPO, FASTEST_TEMPO)?
+                world.set_tempo(self.take_number(SLOWEST_TEMPO, FASTEST_TEMPO)?);
             }
-            Does::SetMorseDot => world.morse_dot = self.take_number(SHORTEST_DOT, LONGEST_DOT)?,
+            Does::SetMorseDot => world.set_morse_dot(self.take_number(SHORTEST_DOT, LONGEST_DOT)?),
 
             Does::Wait => {
                 let seconds = self.take_number(0.0, LONGEST_WAIT)?;
@@ -489,14 +679,14 @@ impl ScriptRun {
                 let degrees = asked.clamp(0.0, MOST_DEGREES);
                 // Said once for each block in a run, so a loop doesn't fill the console.
                 let place = self.step.saturating_sub(1);
-                if (asked < 0.0 || asked > MOST_DEGREES) && world.servo_ends_said.insert(place) {
+                if (asked < 0.0 || asked > MOST_DEGREES) && world.first_past_end(place) {
                     world.print(&past_the_end(asked, degrees));
                 }
                 world.turn_on(devices, device, Act::Angle(degrees))?;
-                world.angles.insert(device, degrees);
+                world.servo_turned(device, degrees);
             }
             Does::ServoAngle(device) => {
-                let degrees = world.angles.get(&device).copied();
+                let degrees = world.servo_angle(device);
                 let degrees = degrees.ok_or(BlockError::ServoAngleUnknown)?;
                 self.give_number(to_places(degrees, TENTHS));
             }
@@ -523,7 +713,7 @@ impl ScriptRun {
             return false;
         };
         let text: String = text.chars().take(LONGEST_LINE).collect();
-        world.reports.push(Report::Answered(text.clone()));
+        world.answered(text.clone());
         let value = if number {
             match Value::String(text.clone()).to_number() {
                 Ok(value) => value,
@@ -585,7 +775,7 @@ impl ScriptRun {
             Playing::Tune(device, tune) => {
                 let note = program.tunes.get(tune).and_then(|notes| notes.get(place));
                 note.map(|note| {
-                    let seconds = note.beats * 60.0 / world.beats_per_minute;
+                    let seconds = world.beats_last(note.beats);
                     let sound = note.hz.map(|hz| (device, Act::Tone(hz)));
                     (sound, seconds, gap(seconds))
                 })
@@ -597,7 +787,7 @@ impl ScriptRun {
                 };
                 let step = program.morse.get(code).and_then(|steps| steps.get(place));
                 step.map(|step| {
-                    let seconds = f64::from(step.units) * world.morse_dot;
+                    let seconds = world.units_last(step.units);
                     (step.on.then_some((device, act)), seconds, 0.0)
                 })
             }
@@ -638,8 +828,8 @@ impl ScriptRun {
     fn next_due(&mut self, seconds: f64, world: &World) -> Duration {
         let from = self
             .due
-            .filter(|due| world.now.saturating_sub(*due) <= LATEST)
-            .unwrap_or(world.now);
+            .filter(|due| world.now().saturating_sub(*due) <= LATEST)
+            .unwrap_or(world.now());
         let due = from.saturating_add(time_of(seconds));
         self.due = Some(due);
         due
@@ -684,7 +874,7 @@ impl ScriptRun {
         self.passed = usize::MAX;
         self.waited_slowly = true;
         self.due = None;
-        self.waiting = Waiting::Tick(world.tick);
+        self.waiting = Waiting::Tick(world.tick());
     }
 
     fn give_number(&mut self, number: f64) {
@@ -771,6 +961,167 @@ mod tests {
         assert!(!script.running && !script.start_asked);
         assert_eq!(script.ask_start(None), 2);
         assert_eq!(script.due, None);
+    }
+
+    const fn at(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    fn waiting(waiting: Waiting) -> ScriptRun {
+        ScriptRun {
+            running: true,
+            waiting,
+            ..ScriptRun::default()
+        }
+    }
+
+    #[test]
+    fn a_script_is_ready_when_its_wait_is_over() {
+        let used = Use::new(DeviceId::new(1), 7);
+        assert_eq!(ScriptRun::default().ready(at(0), 0), Ready::No);
+        assert_eq!(waiting(Waiting::No).ready(at(0), 0), Ready::Now);
+        assert_eq!(waiting(Waiting::Tick(3)).ready(at(0), 3), Ready::No);
+        assert_eq!(
+            waiting(Waiting::Tick(3)).ready(at(0), 4),
+            Ready::WaitOver(None)
+        );
+        let until = waiting(Waiting::Until(at(50)));
+        assert_eq!(until.ready(at(49), 0), Ready::No);
+        assert_eq!(until.ready(at(50), 0), Ready::WaitOver(None));
+        let slow = waiting(Waiting::Slow(at(50)));
+        assert_eq!(slow.ready(at(50), 0), Ready::WaitOver(None));
+        let sound = waiting(Waiting::Sound {
+            used: Some(used),
+            quiet: at(40),
+            due: at(50),
+        });
+        assert_eq!(sound.ready(at(39), 0), Ready::No);
+        assert_eq!(sound.ready(at(40), 0), Ready::WaitOver(Some(used)));
+        let runs = vec![(2, 5)];
+        assert_eq!(
+            waiting(Waiting::Scripts(runs.clone())).ready(at(0), 0),
+            Ready::Others(&runs)
+        );
+        assert_eq!(waiting(Waiting::Step).ready(at(0), 0), Ready::No);
+        let answer = Waiting::Answer {
+            order: 1,
+            question: "Name?".into(),
+            number: false,
+        };
+        assert_eq!(waiting(answer).ready(at(0), 0), Ready::No);
+    }
+
+    #[test]
+    fn a_script_asked_to_start_begins_once_a_tick() {
+        let mut script = waiting(Waiting::Step);
+        script.ask_start(None);
+        assert_eq!(script.ready(at(0), 0), Ready::Begin);
+        script.begin(0, 4);
+        script.ask_start(None);
+        assert_eq!(script.ready(at(0), 4), Ready::No);
+        assert_eq!(script.ready(at(0), 5), Ready::Begin);
+    }
+
+    #[test]
+    fn a_note_that_went_quiet_still_waits_until_it_is_due() {
+        let mut script = waiting(Waiting::Sound {
+            used: Some(Use::new(DeviceId::new(0), 1)),
+            quiet: at(40),
+            due: at(50),
+        });
+        assert!(!script.end_wait(at(45), None));
+        assert_eq!(script.ready(at(45), 0), Ready::WaitOver(None));
+        assert!(script.end_wait(at(50), None));
+        assert_eq!(script.waiting, Waiting::No);
+    }
+
+    #[test]
+    fn after_waiting_for_others_a_script_counts_from_when_they_were_due() {
+        let mut script = waiting(Waiting::Scripts(vec![(1, 1)]));
+        script.due = Some(at(10));
+        assert!(script.end_wait(at(90), Some(Some(at(70)))));
+        assert_eq!(script.due, Some(at(70)));
+        script.waiting = Waiting::Scripts(vec![(1, 1)]);
+        assert!(script.end_wait(at(90), Some(None)));
+        assert_eq!(script.due, Some(at(70)));
+    }
+
+    #[test]
+    fn a_run_has_ended_when_it_stops_or_a_newer_one_replaces_it() {
+        let mut script = ScriptRun::default();
+        let first = script.ask_start(Some(at(20)));
+        assert_eq!(script.has_ended(first), None);
+        script.halt();
+        assert_eq!(script.has_ended(first), Some(Some(at(20))));
+        script.ask_start(None);
+        assert_eq!(script.has_ended(first), Some(None));
+    }
+
+    #[test]
+    fn a_script_asked_to_start_again_does_not_wait_for_others() {
+        let mut script = waiting(Waiting::No);
+        script.wait_for(vec![(1, 1)]);
+        assert_eq!(script.waiting, Waiting::Scripts(vec![(1, 1)]));
+        let mut script = waiting(Waiting::No);
+        script.ask_start(None);
+        script.wait_for(vec![(1, 1)]);
+        assert_eq!(script.waiting, Waiting::No);
+    }
+
+    #[test]
+    fn a_script_waking_up_needs_a_turn_at_its_time() {
+        let tick = at(10);
+        assert_eq!(ScriptRun::default().wakes_at(tick), None);
+        assert_eq!(waiting(Waiting::No).wakes_at(tick), Some(tick));
+        assert_eq!(waiting(Waiting::Tick(0)).wakes_at(tick), Some(tick));
+        assert_eq!(waiting(Waiting::Until(at(30))).wakes_at(tick), Some(at(30)));
+        let sound = |used| {
+            waiting(Waiting::Sound {
+                used,
+                quiet: at(25),
+                due: at(30),
+            })
+        };
+        assert_eq!(sound(None).wakes_at(tick), Some(at(30)));
+        let used = Some(Use::new(DeviceId::new(0), 1));
+        assert_eq!(sound(used).wakes_at(tick), Some(at(25)));
+        assert_eq!(waiting(Waiting::Step).wakes_at(tick), None);
+        let mut starting = waiting(Waiting::Step);
+        starting.ask_start(None);
+        assert_eq!(starting.wakes_at(tick), Some(tick));
+    }
+
+    #[test]
+    fn a_script_is_held_only_by_a_person_or_other_scripts() {
+        assert!(waiting(Waiting::Step).is_held());
+        assert!(waiting(Waiting::Scripts(Vec::new())).is_held());
+        assert!(!waiting(Waiting::Until(at(5))).is_held());
+        let mut starting = waiting(Waiting::Step);
+        starting.ask_start(None);
+        assert!(!starting.is_held());
+    }
+
+    #[test]
+    fn a_lost_sensor_stops_the_script_until_it_answers() {
+        let mut script = waiting(Waiting::No);
+        script.lose_sensor(DeviceId::new(3));
+        assert!(!script.is_running());
+        assert_eq!(script.lost_sensor(), Some(DeviceId::new(3)));
+    }
+
+    #[test]
+    fn leaving_a_pause_or_a_slow_wait_only_changes_a_script_that_has_one() {
+        let mut script = waiting(Waiting::Step);
+        script.leave_pause();
+        assert_eq!(script.waiting, Waiting::No);
+        assert_eq!(script.passed, 1);
+        let mut script = waiting(Waiting::Until(at(5)));
+        script.leave_pause();
+        script.end_slow_wait();
+        assert_eq!(script.waiting, Waiting::Until(at(5)));
+        let mut script = waiting(Waiting::Slow(at(5)));
+        script.end_slow_wait();
+        assert_eq!(script.waiting, Waiting::No);
     }
 
     #[test]
