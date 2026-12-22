@@ -127,6 +127,25 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 - Area enums inside `zonk-errors`, wrapped by a `ZonkError` enum. This groups the errors, but the fields stay strings and every new error still rebuilds everything.
 - Each crate's errors, with `ZonkError` as an enum of them all in a crate above the store and the runner. Every match would stay exhaustive, but crates below that one couldn't return `ZonkError`, and the switch would have to happen in one step.
 
+### Words people read
+
+Errors aren't the only sentences that come from Rust. A run says when it starts, stops and finishes, the console notes where a servo went, and `zonk run`, `zonk serve` and `zonk help` print lines of their own. Keeping them in one place makes it possible to check the voice of all of them, and to translate them later.
+
+- **Errors** stay in each area's `error.rs`, behind `Problem::message()`, beside their codes.
+- **Block words and tooltips** stay with their blocks: the catalog in `zonk-engine`, `blocks.rs` in `zonk-web` and each module file. Each belongs to one block, and the block tests check them.
+- **Every other sentence** comes from the `words` module in `zonk-errors`. That covers what a run says when it starts, stops, finishes or gets a sensor back, notes in the console, what `zonk run`, `zonk serve` and `zonk test` print, and the command-line hints and `zonk help`.
+- The pages' own text, in `web/editor/`, isn't covered here.
+
+**How a sentence is written.** Each one is a `const` if it takes no values, or a function that takes its values as named arguments and gives back the whole sentence: `words::answers_again(part)`. A call site never builds a sentence with `format!`. It may put whole sentences one after another, as `zonk help` does with its lines.
+
+**Checks.** `words::every()` gives back every sentence, filled in with sample values, and a test checks them by the same rules as error messages: short, in sentence case, with no technical words and no exclamation mark except in ZONK!.
+
+**Translating later.** The bodies of the `words` functions and of each `message()` would become lookups by language. No call site would change.
+
+**The cost.** `zonk-errors` is the crate every other crate uses, so changing a sentence rebuilds them all. Sentences change rarely, and one place to read them all is worth it.
+
+**Moving them.** The runner's lines, `zonk run` and the command line move first, unchanged. The console notes from the engine, `zonk serve`, the web server's fallback answer and the steps of `zonk test` follow.
+
 ## Engine
 
 ### From blocks to program
