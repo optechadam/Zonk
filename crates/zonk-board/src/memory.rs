@@ -10,8 +10,8 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Board, HardwareError, Input, Output, Place, Pull, Screen, Sensor, Servo, Sockets, Tone,
-    Wire,
+    Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, Sensor, Servo, Sockets,
+    Tone, Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -131,7 +131,7 @@ impl Board for MemoryBoard {
         Ok(self.take(place)?)
     }
 
-    fn input(&self, place: &Place, _: Pull, _: bool) -> Result<Box<dyn Input>, HardwareError> {
+    fn input(&self, place: &Place, _: InputSettings) -> Result<Box<dyn Input>, HardwareError> {
         Ok(self.take(place)?)
     }
 
@@ -317,6 +317,12 @@ mod tests {
 
     use super::*;
 
+    /// A Grove button: pulled up, and low when pressed.
+    const BUTTON: InputSettings = InputSettings {
+        pull: crate::Pull::Up,
+        invert: true,
+    };
+
     #[test]
     fn a_wire_belongs_to_one_user_until_it_is_dropped() {
         let board = MemoryBoard::new();
@@ -330,7 +336,7 @@ mod tests {
             })
         );
         let button = board
-            .input(&Place::new("D16", Wire::Second), Pull::Up, true)
+            .input(&Place::new("D16", Wire::Second), BUTTON)
             .unwrap();
         assert_eq!(board.taken(), ["D16", "D16"]);
         light.set(true).unwrap();
@@ -344,7 +350,7 @@ mod tests {
     fn it_gives_back_the_readings_it_was_given() {
         let board = MemoryBoard::new();
         let mut button = board
-            .input(&Place::new("D16", Wire::Second), Pull::Up, true)
+            .input(&Place::new("D16", Wire::Second), BUTTON)
             .unwrap();
         assert_eq!(button.is_on(), Ok(false));
         board.press("D16", true);

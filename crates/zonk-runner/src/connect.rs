@@ -1,7 +1,8 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
 use zonk_board::{
-    Air, Board, HardwareError, Input, Output, Place, Screen, Sensor, Servo, Tone, Wire,
+    Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, Sensor, Servo, Tone,
+    Wire,
 };
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
@@ -43,7 +44,7 @@ impl Connected {
                 kind: match signal {
                     Signal::Output(wire) => Kind::Output(board.output(&place(wire))?),
                     Signal::Input { wire, pull, invert } => {
-                        Kind::Input(board.input(&place(wire), pull, invert)?)
+                        Kind::Input(board.input(&place(wire), InputSettings { pull, invert })?)
                     }
                     Signal::Tone(wire) => Kind::Tone(board.tone(&place(wire))?),
                     Signal::PulseEcho(wire) => Kind::Distance(board.distance(&place(wire))?),
