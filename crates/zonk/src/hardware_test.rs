@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::{Board, InputSettings, Output, Place, Pull, Tone, Wire};
+use zonk_board::{Board, InputSettings, Output, Place, Pull, ScreenSettings, Tone, Wire};
 use zonk_errors::{Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
@@ -232,7 +232,8 @@ fn air(socket: &str) -> Result<(), ZonkError> {
 /// Shows text on a screen on I2C, and with `colors`, changes its light.
 fn screen(colors: bool) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
-    let mut screen = hat.screen(&Place::new("I2C", Wire::First), colors)?;
+    let settings = ScreenSettings { backlight: colors };
+    let mut screen = hat.screen(&Place::new("I2C", Wire::First), settings)?;
     screen.show(1, "Hello from Zonk")?;
     screen.show(2, "Line 2: 21°C")?;
     say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;

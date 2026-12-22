@@ -10,8 +10,8 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, Sensor, Servo, Sockets,
-    Tone, Wire,
+    Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor,
+    Servo, Sockets, Tone, Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -147,8 +147,13 @@ impl Board for MemoryBoard {
         Ok(Box::new(MemoryLevel(self.take(place)?)))
     }
 
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError> {
+    fn screen(
+        &self,
+        place: &Place,
+        settings: ScreenSettings,
+    ) -> Result<Box<dyn Screen>, HardwareError> {
         let taken = self.take(place)?;
+        let backlight = settings.backlight;
         Ok(Box::new(MemoryScreen { taken, backlight }))
     }
 
@@ -317,6 +322,10 @@ mod tests {
 
     use super::*;
 
+    /// A screen whose light can change color, and one whose light can't.
+    const COLOR: ScreenSettings = ScreenSettings { backlight: true };
+    const PLAIN: ScreenSettings = ScreenSettings { backlight: false };
+
     /// A Grove button: pulled up, and low when pressed.
     const BUTTON: InputSettings = InputSettings {
         pull: crate::Pull::Up,
@@ -439,9 +448,13 @@ mod tests {
     fn a_screen_says_what_it_shows_and_needs_a_backlight_for_color() {
         let board = MemoryBoard::new();
         let mut plain = board
-            .screen(&Place::new("I2C", Wire::First), false)
+            .screen(&Place::new("I2C", Wire::First), PLAIN)
             .unwrap();
-        assert!(board.screen(&Place::new("I2C", Wire::First), true).is_err());
+        assert!(
+            board
+                .screen(&Place::new("I2C", Wire::First), COLOR)
+                .is_err()
+        );
         plain.show(1, "hello").unwrap();
         for line in [0, 3] {
             assert!(
@@ -463,7 +476,9 @@ mod tests {
         );
         plain.clear().unwrap();
         drop(plain);
-        let mut colored = board.screen(&Place::new("I2C", Wire::First), true).unwrap();
+        let mut colored = board
+            .screen(&Place::new("I2C", Wire::First), COLOR)
+            .unwrap();
         colored.color(0, 128, 255).unwrap();
         assert_eq!(
             board.told(),

@@ -59,6 +59,13 @@ pub struct InputSettings {
     pub invert: bool,
 }
 
+/// What kind of text screen a module is, given to its driver when it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScreenSettings {
+    /// Whether its light can change color.
+    pub backlight: bool,
+}
+
 /// The names of a board's sockets, by the kind of module that fits each.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sockets {
@@ -91,9 +98,12 @@ pub trait Board: Send + Sync {
     fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError>;
     /// Something that gives a level, in an analog socket, from 0 to [`HIGHEST_LEVEL`].
     fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError>;
-    /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
-    /// change color.
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError>;
+    /// A text screen on the I2C bus. Starts blank.
+    fn screen(
+        &self,
+        place: &Place,
+        settings: ScreenSettings,
+    ) -> Result<Box<dyn Screen>, HardwareError>;
     /// A temperature and humidity sensor, read in the background.
     fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError>;
     /// A servo. Starts limp, until it is told an angle.
