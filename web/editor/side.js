@@ -2,10 +2,11 @@
 // open at a time, beside the strip: the debugger, the lessons, and more later. The choice and
 // each panel's width are kept in this browser.
 
+import { kept } from "./kept.js";
 import { make } from "./page.js";
 import { Resizer } from "./resize.js";
 
-const OPEN = "zonk-side";
+const OPEN = "side";
 /** A panel's width: the least, and to start. The most is part of the room beside the blocks. */
 const NARROWEST = 260;
 const STARTING = 340;
@@ -49,7 +50,7 @@ export class SidePanel {
       panel: this.#panel,
       edge,
       size: "width",
-      key: `zonk-${name}-size`,
+      key: `${name}-size`,
       least: NARROWEST,
       most: () => Math.round((this.#panel.parentElement?.clientWidth || NARROWEST) * WIDEST_SHARE),
       starting: () => STARTING,
@@ -123,7 +124,7 @@ export class Side {
       if (!open) panel.show(false);
     }
     found?.panel.show(wanted !== null);
-    if (keep) localStorage.setItem(OPEN, wanted ?? "");
+    if (keep) kept.set(OPEN, wanted ?? "");
   }
 
   toggle(name) {
@@ -132,7 +133,7 @@ export class Side {
 
   /** Opens the panel that was open last in this browser. */
   restore() {
-    this.show(localStorage.getItem(OPEN) || null, { keep: false });
+    this.show(kept.get(OPEN) || null, { keep: false });
   }
 
   /** Closes a panel that can't stay open, such as the debugger with no project, but keeps the choice. */

@@ -2,6 +2,8 @@
 // The size is kept in this browser. The side panels and the console both grow away from the edge
 // of the page they sit on, so the arrow that points into the page makes them bigger.
 
+import { kept } from "./kept.js";
+
 /** How much one press of an arrow key changes the size. */
 const STEP = 40;
 
@@ -13,8 +15,8 @@ const SIDES = {
 };
 
 /**
- * Makes `edge` change the `size` ("width" or "height") of `panel`. `key` is where the size is
- * kept in this browser. `least` is the smallest size; `most()` and `starting()` are worked out
+ * Makes `edge` change the `size` ("width" or "height") of `panel`. `key` is the name the size is
+ * kept under in this browser. `least` is the smallest size; `most()` and `starting()` are worked out
  * each time, from the room there is then. `isOpen()` says whether it is showing, so a change to
  * the window's size fits it to the new room.
  */
@@ -50,7 +52,7 @@ export class Resizer {
 
   /** Gives the panel the size it was given in this browser, or the starting size, as far as it fits. */
   fit() {
-    this.#set(Number(localStorage.getItem(this.#key)) || this.#starting());
+    this.#set(Number(kept.get(this.#key)) || this.#starting());
   }
 
   /** Sets the size, as far as it fits, and returns the size it got. */
@@ -64,7 +66,7 @@ export class Resizer {
   }
 
   #keep(wanted) {
-    localStorage.setItem(this.#key, String(this.#set(wanted)));
+    kept.set(this.#key, this.#set(wanted));
   }
 
   #pressed(event) {

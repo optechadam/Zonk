@@ -4,12 +4,13 @@
 // the project.
 
 import { post, project } from "./api.js";
+import { kept } from "./kept.js";
 import { button, make } from "./page.js";
 import { SidePanel } from "./side.js";
 
-const BREAKPOINTS = "zonk-breakpoints:";
-const SLOW_ON = "zonk-slow-on";
-const SLOW_SECONDS = "zonk-slow-seconds";
+const BREAKPOINTS = "breakpoints:";
+const SLOW_ON = "slow-on";
+const SLOW_SECONDS = "slow-seconds";
 /** The wait before each block in slow motion, in seconds: the least, the most, and to start. */
 const SLOW_LEAST = 0.1;
 const SLOW_MOST = 2;
@@ -91,17 +92,17 @@ export class DebuggerPanel {
     this.#timer = make("p", { class: "debug-timer" });
     this.#marks = make("ul", { class: "debug-list debug-marks" });
     this.#slowSwitch = make("button", {
-      type: "button", class: "switch", role: "switch", "aria-checked": String(localStorage.getItem(SLOW_ON) === "true"),
+      type: "button", class: "switch", role: "switch", "aria-checked": String(kept.get(SLOW_ON) === "true"),
       onclick: act(() => {
         const on = this.#slowSwitch.getAttribute("aria-checked") !== "true";
-        localStorage.setItem(SLOW_ON, String(on));
+        kept.set(SLOW_ON, on);
         this.#slowSwitch.setAttribute("aria-checked", String(on));
         this.#slowed(this.slow);
         return this.#tellSlow();
       }),
     }, checkBox(), "Slow motion");
-    const kept = Number(localStorage.getItem(SLOW_SECONDS));
-    const seconds = kept >= SLOW_LEAST && kept <= SLOW_MOST ? kept : SLOW_START;
+    const chosen = Number(kept.get(SLOW_SECONDS));
+    const seconds = chosen >= SLOW_LEAST && chosen <= SLOW_MOST ? chosen : SLOW_START;
     this.#speedWords = make("output", { for: "slow-speed" });
     this.#speed = make("input", {
       type: "range", id: "slow-speed", min: SLOW_LEAST, max: SLOW_MOST, step: 0.1, value: seconds,
@@ -110,7 +111,7 @@ export class DebuggerPanel {
         this.#slowed(this.slow);
       },
       onchange: act(() => {
-        localStorage.setItem(SLOW_SECONDS, this.#speed.value);
+        kept.set(SLOW_SECONDS, this.#speed.value);
         return this.#tellSlow();
       }),
     });
@@ -201,7 +202,7 @@ export class DebuggerPanel {
   /** Keeps the breakpoints in this browser, and tells a running project about them. */
   async #keep(ids) {
     if (!this.#project) return;
-    localStorage.setItem(BREAKPOINTS + this.#project, JSON.stringify(ids));
+    kept.setJson(BREAKPOINTS + this.#project, ids);
     this.#draw();
     if (this.#isRunning()) await post(`/api/runs/${this.#live.run}/breakpoints`, { blocks: ids });
   }
@@ -352,10 +353,6 @@ function checkBox() {
 
 /** The breakpoints kept for a project in this browser. */
 function saved(id) {
-  try {
-    const ids = JSON.parse(localStorage.getItem(BREAKPOINTS + id));
-    return Array.isArray(ids) ? ids.filter((found) => typeof found === "string") : [];
-  } catch {
-    return [];
-  }
+  const ids = kept.json(BREAKPOINTS + id);
+  return Array.isArray(ids) ? ids.filter((found) => typeof found === "string") : [];
 }

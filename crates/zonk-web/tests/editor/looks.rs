@@ -173,8 +173,8 @@ fn the_keep_open_switch_never_covers_a_drawer() {
         let id = browser.open_project("Short", &started(&[light("light", "on")]));
         // A tall console leaves little room for the blocks, as on a small laptop screen.
         browser.run(
-            "localStorage.setItem('zonk-console-open', 'true');
-             localStorage.setItem('zonk-console-size', '400');",
+            "localStorage.setItem('zonk:console-open', 'true');
+             localStorage.setItem('zonk:console-size', '400');",
         );
         browser.reopen(&id);
         browser.wait_for(
