@@ -7,6 +7,10 @@
 //! its second line ("else") at its own indent. A slot is written in square brackets or round
 //! ones, such as `[D16]` or `(presses as a string)`, and a string in quotes. A block in a slot
 //! can go without brackets, as long as there is only one way to read it.
+//!
+//! A function is written as its block shows it, such as `function average (a: number, b: number)
+//! gives number`, with its blocks under it. Its inputs are used by name, and it is called with
+//! `call average a [2] b [4]`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -66,6 +70,16 @@ impl Type {
             "Number" => Some(Self::Number),
             "String" => Some(Self::String),
             "Boolean" => Some(Self::Boolean),
+            _ => None,
+        }
+    }
+
+    /// The type a function's line names, as its block shows it.
+    fn word(word: &str) -> Option<Self> {
+        match word {
+            "number" => Some(Self::Number),
+            "string" => Some(Self::String),
+            "boolean" => Some(Self::Boolean),
             _ => None,
         }
     }
@@ -380,15 +394,25 @@ impl Samples {
 
     /// A sample as a project that the editor can show: its blocks, variables, messages and tunes.
     pub(crate) fn read(&self, text: &str) -> Result<Json, Unreadable> {
-        let lines = lines(text)?;
+        let mut lines = lines(text)?;
+        let functions = functions(&mut lines)?;
+        let mut templates = self.templates.clone();
+        if !functions.is_empty() {
+            templates.extend(returns());
+        }
+        templates.extend(functions.iter().flat_map(Function::templates));
+        let inputs: BTreeSet<&str> = functions
+            .iter()
+            .flat_map(|function| function.inputs.iter().map(|(name, _)| name.as_str()))
+            .collect();
         // A variable's type comes from the blocks that use it, so they are read once to learn it,
         // with each variable fitting anywhere, then again with the types.
-        let learning = Reader::new(&self.templates, None);
+        let learning = Reader::new(&templates, None, &inputs);
         // Nothing is kept from the first reading but the types, so whether it works doesn't
         // matter here: the second one says.
         drop(learning.sample(&lines));
         let types = learning.types()?;
-        let stacks = Reader::new(&self.templates, Some(&types)).sample(&lines)?;
+        let stacks = Reader::new(&templates, Some(&types), &inputs).sample(&lines)?;
         let names: BTreeSet<&Named> = stacks.iter().flat_map(|stack| &stack.names).collect();
         let mut blocks: Vec<Json> = stacks.iter().map(|stack| stack.block.clone()).collect();
         let mut count = 0;
@@ -419,8 +443,206 @@ impl Samples {
         if !tunes.is_empty() {
             put(&mut project, "zonk_tunes", Json::Array(tunes));
         }
+        if !functions.is_empty() {
+            let saved = functions.iter().map(Function::saved).collect();
+            put(&mut project, "zonk_functions", Json::Array(saved));
+        }
         Ok(project)
     }
+}
+
+/// A function a sample makes, from its line.
+#[derive(Debug, Clone, PartialEq)]
+struct Function {
+    name: String,
+    inputs: Vec<(String, Type)>,
+    gives: Option<Type>,
+}
+
+impl Function {
+    /// Reads a function's line, such as `function average (a: number, b: number) gives number`.
+    fn read(tokens: &[Token]) -> Option<Self> {
+        let [
+            Token::Word(function),
+            Token::Word(name),
+            Token::Group(inputs),
+            rest @ ..,
+        ] = tokens
+        else {
+            return None;
+        };
+        if function != "function" || !variable_name(name) {
+            return None;
+        }
+        let inputs = inputs
+            .split(',')
+            .map(str::trim)
+            .filter(|input| !input.is_empty())
+            .map(|input| {
+                let (name, kind) = input.split_once(':')?;
+                let name = name.trim();
+                variable_name(name).then_some((name.to_owned(), Type::word(kind.trim())?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let gives = match rest {
+            [] => None,
+            [Token::Word(gives), Token::Word(kind)] if gives == "gives" => Some(Type::word(kind)?),
+            _ => return None,
+        };
+        Some(Self {
+            name: name.clone(),
+            inputs,
+            gives,
+        })
+    }
+
+    fn id(&self) -> String {
+        format!("function:{}", self.name)
+    }
+
+    fn input_id(&self, input: &str) -> String {
+        format!("input:{}:{input}", self.name)
+    }
+
+    /// The slot that names this function.
+    fn named(&self) -> Part {
+        Part::Slot {
+            name: "FUNCTION".to_owned(),
+            slot: Slot::Choice(vec![(self.name.clone(), self.id())]),
+        }
+    }
+
+    /// The slot that names one of its inputs.
+    fn input(&self, input: &str) -> Part {
+        Part::Slot {
+            name: "INPUT".to_owned(),
+            slot: Slot::Choice(vec![(input.to_owned(), self.input_id(input))]),
+        }
+    }
+
+    /// The function block, the blocks that call it, and the ones that use its inputs.
+    fn templates(&self) -> Vec<Template> {
+        let template = |kind: &str, shape, parts| Template {
+            kind: kind.to_owned(),
+            shape,
+            rows: vec![Row {
+                parts,
+                inside: None,
+            }],
+            typed_variable: false,
+        };
+        let mut call = vec![Part::Word("call".to_owned()), self.named()];
+        for (input, kind) in &self.inputs {
+            call.push(Part::Word(input.clone()));
+            call.push(Part::Slot {
+                name: format!("IN_{}", self.input_id(input)),
+                slot: Slot::Value(Some(*kind)),
+            });
+        }
+        let word = |word: &str| Part::Word(word.to_owned());
+        let mut templates = vec![
+            template(
+                "zonk_function",
+                Shape::Event,
+                vec![word("function"), self.named()],
+            ),
+            template("zonk_call", Shape::Step, call.clone()),
+        ];
+        if let Some(gives) = self.gives {
+            templates.push(template("zonk_call_value", Shape::Gives(Some(gives)), call));
+        }
+        for (input, kind) in &self.inputs {
+            let value = |name: &str| Part::Slot {
+                name: name.to_owned(),
+                slot: Slot::Value(Some(*kind)),
+            };
+            templates.push(template(
+                "zonk_input",
+                Shape::Gives(Some(*kind)),
+                vec![self.input(input)],
+            ));
+            templates.push(template(
+                "zonk_set_input",
+                Shape::Step,
+                vec![word("set"), self.input(input), word("to"), value("VALUE")],
+            ));
+            if *kind == Type::Number {
+                templates.push(template(
+                    "zonk_change_input",
+                    Shape::Step,
+                    vec![
+                        word("change"),
+                        self.input(input),
+                        word("by"),
+                        value("DELTA"),
+                    ],
+                ));
+            }
+        }
+        templates
+    }
+
+    /// The function as the project lists it.
+    fn saved(&self) -> Json {
+        let inputs: Vec<Json> = self
+            .inputs
+            .iter()
+            .map(|(input, kind)| {
+                json!({ "id": self.input_id(input), "name": input, "type": kind.name() })
+            })
+            .collect();
+        json!({
+            "id": self.id(),
+            "name": self.name,
+            "inputs": inputs,
+            "gives": self.gives.map(Type::name),
+        })
+    }
+}
+
+/// The functions a sample makes. Each one's line is left with only the words its block starts
+/// with, `function` and its name, so it reads like any other block.
+fn functions(lines: &mut [Line]) -> Result<Vec<Function>, Unreadable> {
+    let mut found = Vec::new();
+    for line in lines.iter_mut() {
+        if line.indent > 0 || line.tokens.first() != Some(&Token::Word("function".to_owned())) {
+            continue;
+        }
+        let function = Function::read(&line.tokens).ok_or(Unreadable {
+            line: line.number,
+            problem: Problem::NoBlock,
+        })?;
+        line.tokens.truncate(2);
+        found.push(function);
+    }
+    Ok(found)
+}
+
+/// The blocks that end a function: one that gives back a value, and one that doesn't.
+fn returns() -> [Template; 2] {
+    let template = |kind: &str, parts| Template {
+        kind: kind.to_owned(),
+        shape: Shape::Step,
+        rows: vec![Row {
+            parts,
+            inside: None,
+        }],
+        typed_variable: false,
+    };
+    let word = || Part::Word("return".to_owned());
+    [
+        template(
+            "zonk_return_value",
+            vec![
+                word(),
+                Part::Slot {
+                    name: "VALUE".to_owned(),
+                    slot: Slot::Value(None),
+                },
+            ],
+        ),
+        template("zonk_return", vec![word()]),
+    ]
 }
 
 fn variable_id(name: &str) -> String {
@@ -510,16 +732,23 @@ struct Reader<'a> {
     stuck: RefCell<usize>,
     /// The values that tokens were found to be, because the same ones are tried again and again.
     known: RefCell<HashMap<Vec<Token>, Vec<Value>>>,
+    /// The names of the sample's functions' inputs, which aren't variables.
+    inputs: &'a BTreeSet<&'a str>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(templates: &'a [Template], types: Option<&'a BTreeMap<String, Type>>) -> Self {
+    fn new(
+        templates: &'a [Template],
+        types: Option<&'a BTreeMap<String, Type>>,
+        inputs: &'a BTreeSet<&'a str>,
+    ) -> Self {
         Self {
             templates,
             types,
             needs: RefCell::default(),
             stuck: RefCell::default(),
             known: RefCell::default(),
+            inputs,
         }
     }
 
@@ -778,7 +1007,9 @@ impl<'a> Reader<'a> {
             Slot::Number => plain(number(token.text()?)?),
             Slot::Code => plain(json!(token.text()?)),
             Slot::Variable(types) => {
-                let name = token.text().filter(|name| variable_name(name))?;
+                let name = token
+                    .text()
+                    .filter(|name| variable_name(name) && !self.inputs.contains(name))?;
                 if let Some(kind) = self.variable_type(name) {
                     if !types.is_empty() && !types.contains(&kind) {
                         return None;
@@ -1196,6 +1427,52 @@ mod tests {
         );
     }
 
+    /// What the LED on D18 was told when the button is pressed, then the touch sensor touched.
+    fn blinks(text: &str) -> Vec<String> {
+        let mut bench = bench_with_parts(text);
+        for socket in ["D16", "D24"] {
+            bench.set(socket, Ok(Reading::On(false)));
+        }
+        bench.until(50);
+        for (socket, at) in [("D16", 100), ("D24", 2_000)] {
+            bench.set(socket, Ok(Reading::On(true)));
+            bench.until(at);
+            bench.set(socket, Ok(Reading::On(false)));
+            bench.until(at + 50);
+        }
+        bench.until(4_000);
+        bench.devices.told.clone()
+    }
+
+    #[test]
+    fn the_blink_function_does_what_the_blocks_built_twice_did() {
+        let twice = blinks(&sample_with(
+            "when touch sensor [D24] touched\n  repeat [1]",
+        ));
+        let function = blinks(&sample_with("function blink (times: number)"));
+        assert_eq!(twice, function);
+        let ons = |told: &[String]| told.iter().filter(|told| told.ends_with("D18 on")).count();
+        assert_eq!(
+            ons(&function),
+            4,
+            "three for the button and one for the touch"
+        );
+    }
+
+    #[test]
+    fn an_input_is_a_copy_and_a_function_can_give_back_a_value() {
+        assert_eq!(
+            printed(&sample_with("function countdown (from: number)")),
+            ["3", "2", "1", "3"]
+        );
+        assert_eq!(
+            printed(&sample_with(
+                "function average (a: number, b: number) gives number"
+            )),
+            ["3"]
+        );
+    }
+
     #[test]
     fn the_guessing_game_is_won_in_seven_guesses_or_fewer() {
         let mut game = bench(&sample_with("Guess my number"));
@@ -1358,6 +1635,100 @@ mod tests {
         assert_eq!(
             fail("when started\n  print [\"hi]\n"),
             (2, Problem::Unclosed)
+        );
+    }
+
+    #[test]
+    fn a_function_is_written_as_its_block_shows_it() {
+        let text = "function twice (n: number, words: string) gives string
+  change n by [1]
+  set words to [words + words]
+  return [words + (n as a string)]
+when started
+  print [call twice n [2] words [\"ab\"]]
+  call twice n [0] words [\"x\"]
+";
+        let project = read(text).unwrap();
+        assert_eq!(
+            project["zonk_functions"],
+            json!([{
+                "id": "function:twice",
+                "name": "twice",
+                "inputs": [
+                    { "id": "input:twice:n", "name": "n", "type": "Number" },
+                    { "id": "input:twice:words", "name": "words", "type": "String" },
+                ],
+                "gives": "String",
+            }])
+        );
+        // Inputs aren't variables.
+        assert_eq!(project["variables"], json!([]));
+        let kinds = kinds(&project);
+        for kind in [
+            "zonk_function",
+            "zonk_change_input",
+            "zonk_set_input",
+            "zonk_input",
+            "zonk_return_value",
+            "zonk_call_value",
+            "zonk_call",
+        ] {
+            assert!(kinds.contains(&kind.to_owned()), "{kind} in {kinds:?}");
+        }
+        assert_eq!(printed(text), ["abab3"]);
+    }
+
+    #[test]
+    fn a_function_that_gives_nothing_back_can_end_early() {
+        let text = "function hello ()
+  print [\"hi\"]
+  return
+  print [\"never\"]
+when started
+  call hello
+  call hello
+";
+        assert_eq!(
+            read(text).unwrap()["zonk_functions"][0]["gives"],
+            Json::Null
+        );
+        assert_eq!(printed(text), ["hi", "hi"]);
+    }
+
+    #[test]
+    fn a_function_line_that_cant_be_read_points_at_itself() {
+        for line in [
+            "function",
+            "function blink",
+            "function blink times",
+            "function blink (times)",
+            "function blink (times: colour)",
+            "function blink (2: number)",
+            "function blink () gives",
+            "function blink () gives colour",
+            "function blink () gives number too",
+            "function (times: number)",
+        ] {
+            let text = format!("when started\n  print [\"a\"]\n{line}\n  print [\"b\"]\n");
+            assert_eq!(fail(&text), (3, Problem::NoBlock), "{line}");
+        }
+        // Calling a function the sample doesn't make is no block.
+        assert_eq!(fail("when started\n  call blink\n"), (2, Problem::NoBlock));
+    }
+
+    #[test]
+    fn an_input_s_name_is_not_a_variable_even_outside_its_function() {
+        // Only inside its function does an input work, so the engine finds this one, not the
+        // reader: here it is the input block, not a variable.
+        let project =
+            read("function show (n: number)\n  print [n]\nwhen started\n  print [n]\n").unwrap();
+        assert_eq!(project["variables"], json!([]));
+        assert_eq!(
+            kinds(&project)
+                .iter()
+                .filter(|kind| *kind == "zonk_input")
+                .count(),
+            2
         );
     }
 

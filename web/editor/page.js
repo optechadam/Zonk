@@ -112,3 +112,26 @@ export function when({ time, sure }) {
   });
   return sure ? words : `${words} (the Pi's clock may be wrong)`;
 }
+
+/** The closest box around an element that scrolls up and down, if any. */
+function scrollerOf(element) {
+  for (let box = element.parentElement; box && box !== document.body; box = box.parentElement) {
+    const { overflowY } = getComputedStyle(box);
+    if ((overflowY === "auto" || overflowY === "scroll") && box.scrollHeight > box.clientHeight) return box;
+  }
+  return null;
+}
+
+/**
+ * Scrolls the closest box that scrolls until an element is in sight: only as far as needed, or
+ * until it is in the middle. Unlike scrollIntoView, it never moves the page around the box.
+ */
+export function bringIntoSight(element, { middle = false } = {}) {
+  const box = scrollerOf(element);
+  if (!box) return;
+  const inner = element.getBoundingClientRect();
+  const outer = box.getBoundingClientRect();
+  if (middle) box.scrollTop += (inner.top + inner.bottom) / 2 - (outer.top + outer.bottom) / 2;
+  else if (inner.top < outer.top) box.scrollTop += inner.top - outer.top;
+  else if (inner.bottom > outer.bottom) box.scrollTop += Math.min(inner.bottom - outer.bottom, inner.top - outer.top);
+}

@@ -457,6 +457,18 @@ fn numbered_steps_go_one_at_a_time_and_ring_their_parts() {
                  .find((button) => button.textContent.trim() === 'Make a function')",
         )
     });
+    // The steps are low in the lesson, and the drawer low in its list. Each scrolls into sight in
+    // its own box, and the page around them stays still.
+    assert_eq!(
+        browser.run(
+            "const body = document.querySelector('.lesson-body');
+             const step = document.querySelector('ol.is-stepping > li.is-current').getBoundingClientRect();
+             const box = body.getBoundingClientRect();
+             return [document.scrollingElement.scrollTop, body.scrollTop > 0,
+                     step.top >= box.top && step.bottom <= box.bottom];"
+        ),
+        json!([0, true, true])
+    );
     // A step with no part has no ring.
     browser.click(".lesson-steps [data-go=next]");
     assert_eq!(
@@ -813,5 +825,32 @@ fn the_types_lesson_draws_its_samples_as_blocks() {
             assert!(words[at].contains(part), "{part} in {}", words[at]);
         }
         sample_pictures(&browser, look, &[(0, "types")]);
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_functions_lesson_draws_function_blocks_with_their_inputs() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Make your own blocks with functions", 4);
+        for (at, part) in [
+            (1, "function blink (times: number)"),
+            (1, "call blink times"),
+            (2, "function countdown (from: number)"),
+            (2, "change from by"),
+            (3, "function average (a: number, b: number) gives number"),
+            (3, "return"),
+            (3, "call average"),
+        ] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        // Each sample has its own functions: the project's drawer has none.
+        let functions = browser.run(
+            "return Blockly.getMainWorkspace().getAllBlocks(false).some((block) => block.type.startsWith('zonk_function'));",
+        );
+        assert_eq!(functions, json!(false));
+        sample_pictures(&browser, look, &[(1, "function"), (3, "average")]);
     }
 }
