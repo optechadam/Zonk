@@ -18,12 +18,9 @@ test-fixtures = ["zonk-errors/test-fixtures"]
 serde.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-tracing.workspace = true
 zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true
 
 [dev-dependencies]
-zonk-board = { workspace = true, features = ["memory"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
-zonk-util = { workspace = true, features = ["test-fixtures"] }

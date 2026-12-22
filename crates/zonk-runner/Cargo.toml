@@ -30,3 +30,4 @@ tempfile.workspace = true
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
 zonk-board = { workspace = true, features = ["memory"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }
+zonk-util = { workspace = true, features = ["test-fixtures"] }

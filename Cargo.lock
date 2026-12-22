@@ -1663,11 +1663,9 @@ dependencies = [
  "serde",
  "thiserror",
  "toml",
- "tracing",
  "zonk-board",
  "zonk-engine",
  "zonk-errors",
- "zonk-util",
 ]
 
 [[package]]

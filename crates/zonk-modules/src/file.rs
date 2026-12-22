@@ -324,7 +324,7 @@ impl Modules {
     }
 
     /// One part of a module.
-    pub(crate) fn signal(&self, module: &str, signal: &str) -> Option<Signal> {
+    pub fn signal(&self, module: &str, signal: &str) -> Option<Signal> {
         let module = self.modules.iter().find(|found| found.id == module)?;
         module.signals.get(signal).copied()
     }

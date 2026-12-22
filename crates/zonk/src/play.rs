@@ -12,7 +12,8 @@ use zonk_board::Board;
 use zonk_engine::{Next, Problem, Program, Report, Run};
 use zonk_errors::{ProjectError, ZonkError};
 use zonk_hat::Hat;
-use zonk_modules::{Connected, Modules};
+use zonk_modules::Modules;
+use zonk_runner::Connected;
 
 use crate::{error::ProgramError, say};
 

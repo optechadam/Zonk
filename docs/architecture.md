@@ -51,11 +51,11 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns | Any other Zonk crate |
 | `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
-| `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
+| `zonk-modules` | Reads and checks module files; produces block definitions and says which wire of a socket each part uses, in the board's terms | GPIO, the web, the runner |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
 | `zonk-hat` | Base HAT drivers | The web, the engine |
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
-| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log | GPIO, the web |
+| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; connecting a project's parts to the board while it runs | GPIO, the web |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
