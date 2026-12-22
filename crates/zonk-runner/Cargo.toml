@@ -16,6 +16,7 @@ test-fixtures = ["zonk-errors/test-fixtures"]
 
 [dependencies]
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 zonk-board.workspace = true
 zonk-engine.workspace = true

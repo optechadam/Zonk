@@ -98,6 +98,56 @@ impl Bench {
     }
 }
 
+/// Whether a change is heard of within this time. It waits without asking again and again.
+fn heard(changes: &mut watch::Receiver<u64>, within: Duration) -> bool {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(within, changes.changed())
+            .await
+            .is_ok()
+    })
+}
+
+#[test]
+fn pages_hear_of_each_change_without_asking() {
+    let bench = bench();
+    let mut changes = bench.runner.changes();
+    assert!(!heard(&mut changes, Duration::from_millis(50)));
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    assert!(heard(&mut changes, Duration::from_secs(5)), "the start");
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    // Its end may still be on its way.
+    heard(&mut changes, Duration::from_millis(200));
+    // Nothing happens now, so nothing wakes whoever waits.
+    assert!(!heard(&mut changes, Duration::from_millis(300)));
+    bench.start("b", &started(FOREVER)).unwrap();
+    assert!(
+        heard(&mut changes, Duration::from_secs(5)),
+        "the second start"
+    );
+    bench.runner.stop_everything(StoppedBy::StopEverything);
+    bench.wait_for("b", |live| live.phase == Phase::Stopped);
+    assert!(heard(&mut changes, Duration::from_secs(5)), "the stop");
+}
+
+#[test]
+fn a_paused_project_wakes_nobody_until_something_changes() {
+    let bench = bench();
+    let mut changes = bench.runner.changes();
+    let run = bench.start_stepping("a", &started(FOREVER));
+    bench.wait_for("a", is_paused);
+    // It still looks at itself ten times a second, but nothing it shows is new.
+    // Changes from getting ready are done in a moment; a page that kept hearing of them never
+    // would be.
+    let settled = (0..10).any(|_| !heard(&mut changes, Duration::from_millis(300)));
+    assert!(settled, "it kept waking whoever waits");
+    bench.runner.step(run);
+    assert!(heard(&mut changes, Duration::from_secs(5)), "the step");
+}
+
 #[test]
 fn a_project_runs_to_its_end_and_frees_everything() {
     let bench = bench();

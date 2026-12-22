@@ -10,12 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tokio::sync::watch;
 use zonk_board::{Board, Sockets};
 use zonk_engine::{Catalog, Problem, Program, Run};
 use zonk_errors::ZonkError;
 use zonk_modules::Modules;
 use zonk_store::{Entry, EntryKind, Stamp};
-use zonk_util::sync::lock;
+use zonk_util::sync::{Changes, lock};
 use zonk_wire::{Lease, Live, RunId, Running};
 
 use crate::{
@@ -77,6 +78,8 @@ struct Shared {
     /// Signals the end of a run.
     ended: Condvar,
     events: Sender<Event>,
+    /// Counts changes to what pages see of `state`.
+    changes: Changes,
 }
 
 #[derive(Default)]
@@ -127,6 +130,7 @@ impl Runner {
                 state: Mutex::default(),
                 ended: Condvar::new(),
                 events,
+                changes: Changes::new(),
             }),
             starting: Mutex::new(()),
             threads: Mutex::default(),
@@ -178,6 +182,7 @@ impl Runner {
             );
             id
         };
+        self.shared.changes.changed();
         self.shared.tell(Event {
             project: request.project.to_owned(),
             entry: Entry {
@@ -356,6 +361,13 @@ impl Runner {
         runs.all(|active| now.saturating_duration_since(active.heard) < SILENT_LIMIT)
     }
 
+    /// A way to wait until what [`Runner::running`] or [`Runner::live`] says changes, instead of
+    /// asking again and again.
+    #[must_use]
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.shared.changes.watch()
+    }
+
     /// Every project that is running, the first one started first.
     #[must_use]
     pub fn running(&self) -> Vec<Running> {
@@ -500,6 +512,8 @@ impl Shared {
         if let Some(active) = state.runs.remove(&run) {
             state.last.insert(active.project, active.live);
         }
+        drop(state);
+        self.changes.changed();
         self.ended.notify_all();
     }
 }
@@ -512,9 +526,16 @@ struct ToPages<'a> {
 
 impl Audience for ToPages<'_> {
     fn show(&self, change: &mut dyn FnMut(&mut Live)) {
-        if let Some(active) = self.shared.state().runs.get_mut(&self.id) {
+        let mut state = self.shared.state();
+        if let Some(active) = state.runs.get_mut(&self.id) {
+            let before = active.live.clone();
             change(&mut active.live);
             active.heard = Instant::now();
+            let changed = active.live != before;
+            drop(state);
+            if changed {
+                self.shared.changes.changed();
+            }
         }
     }
 
