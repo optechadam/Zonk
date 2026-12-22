@@ -6,8 +6,7 @@ use zonk_board::{
 };
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
-
-use crate::file::{Modules, Signal};
+use zonk_modules::{Modules, Signal};
 
 /// A project's devices, ready to use. Dropping it turns them off and frees their sockets.
 pub struct Connected(Vec<Part>);

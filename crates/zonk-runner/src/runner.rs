@@ -13,10 +13,11 @@ use std::{
 use zonk_board::{Board, Sockets};
 use zonk_engine::{Catalog, Problem, Program, Run};
 use zonk_errors::ZonkError;
-use zonk_modules::{Connected, Modules};
+use zonk_modules::Modules;
 use zonk_util::sync::lock;
 
 use crate::{
+    connect::Connected,
     error::{Broke, RunError},
     event::{Ask, Event, EventKind, StartedBy, StoppedBy},
     live::{Lease, Live, Phase, RunId, Running},
