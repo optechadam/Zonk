@@ -12,7 +12,7 @@ pub use checkpoints::{Checkpoint, Kind};
 pub use error::StoreError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
-pub use log::{Entry, Log};
+pub use log::{Entry, EntryKind, Log};
 pub use project::{Project, Summary};
 pub use stamp::Stamp;
 pub use store::Store;

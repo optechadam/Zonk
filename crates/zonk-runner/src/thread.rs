@@ -9,11 +9,12 @@ use std::{
 
 use zonk_engine::{Device, DeviceId, Devices, Next, Report, Run};
 use zonk_errors::ZonkError;
+use zonk_store::{Entry, EntryKind, Stamp};
 use zonk_wire::{Live, LiveProblem, Phase, ReadingNow};
 
 use crate::{
     error::{Broke, RunError, panic_words},
-    event::{Ask, Event, EventKind, StoppedBy},
+    event::{Ask, Event, StoppedBy},
     live::{inside_now, measured},
 };
 
@@ -80,18 +81,18 @@ impl<D: Devices> Job<D> {
         let ended = catch_unwind(AssertUnwindSafe(|| self.drive(began, audience)));
         let safe = catch_unwind(AssertUnwindSafe(|| self.run.stop(&mut self.devices)));
         let (phase, kind, words) = match ended {
-            Ok(None) => (Phase::Finished, EventKind::Finished, "Finished."),
-            Ok(Some(by)) => (Phase::Stopped, EventKind::Stopped, by.words()),
+            Ok(None) => (Phase::Finished, EntryKind::Finished, "Finished."),
+            Ok(Some(by)) => (Phase::Stopped, EntryKind::Stopped, by.words()),
             Err(panic) => {
                 let why = Broke::Panicked(panic_words(&*panic));
                 self.problem(
                     began,
                     audience,
-                    EventKind::Problem,
+                    EntryKind::Problem,
                     &RunError::RunBroke { why }.into(),
                     None,
                 );
-                (Phase::Stopped, EventKind::Stopped, "Stopped.")
+                (Phase::Stopped, EntryKind::Stopped, "Stopped.")
             }
         };
         let safe = safe.unwrap_or_else(|panic| {
@@ -100,7 +101,7 @@ impl<D: Devices> Job<D> {
         });
         audience.tell(self.event(began, kind, words.into()));
         if let Err(error) = safe {
-            self.problem(began, audience, EventKind::NotSafe, &error, None);
+            self.problem(began, audience, EntryKind::NotSafe, &error, None);
         }
         audience.show(&mut |live| {
             live.phase = phase;
@@ -218,15 +219,15 @@ impl<D: Devices> Job<D> {
     fn pass_on(&self, began: Instant, audience: &dyn Audience, report: Report) {
         match report {
             Report::Problem(problem) => {
-                let kind = EventKind::Problem;
+                let kind = EntryKind::Problem;
                 self.problem(began, audience, kind, &problem.error, problem.block);
             }
             Report::Wrote(line) => {
                 audience.show(&mut |live| live.add_line(line.clone()));
-                audience.tell(self.event(began, EventKind::Wrote, line));
+                audience.tell(self.event(began, EntryKind::Wrote, line));
             }
             Report::LinesSkipped => {
-                audience.tell(self.event(began, EventKind::LinesSkipped, TOO_MANY.into()));
+                audience.tell(self.event(began, EntryKind::LinesSkipped, TOO_MANY.into()));
             }
             // The console is only for pages to show. It never goes in the log.
             Report::Printed(line) | Report::Answered(line) => {
@@ -235,7 +236,7 @@ impl<D: Devices> Job<D> {
             Report::PrintsSkipped => audience.show(&mut |live| live.add_printed(TOO_MANY.into())),
             Report::SensorBack(device) => {
                 let text = format!("The {} answers again.", self.part(device));
-                audience.tell(self.event(began, EventKind::SensorBack, text));
+                audience.tell(self.event(began, EntryKind::SensorBack, text));
             }
         }
     }
@@ -244,7 +245,7 @@ impl<D: Devices> Job<D> {
         &self,
         began: Instant,
         audience: &dyn Audience,
-        kind: EventKind,
+        kind: EntryKind,
         error: &ZonkError,
         block: Option<String>,
     ) {
@@ -255,21 +256,23 @@ impl<D: Devices> Job<D> {
                 message: message.clone(),
             });
         });
-        audience.tell(Event {
-            detail: Some(error.to_string()),
-            block,
-            ..self.event(began, kind, message)
-        });
+        let mut event = self.event(began, kind, message);
+        event.entry.detail = Some(error.to_string());
+        event.entry.block = block;
+        audience.tell(event);
     }
 
-    fn event(&self, began: Instant, kind: EventKind, text: String) -> Event {
+    fn event(&self, began: Instant, kind: EntryKind, text: String) -> Event {
         Event {
             project: self.project.clone(),
-            seconds: (began.elapsed().as_secs_f64() * 100.0).round() / 100.0,
-            kind,
-            text,
-            detail: None,
-            block: None,
+            entry: Entry {
+                seconds: (began.elapsed().as_secs_f64() * 100.0).round() / 100.0,
+                when: Stamp::now(),
+                kind,
+                text,
+                detail: None,
+                block: None,
+            },
         }
     }
 
@@ -313,7 +316,7 @@ mod tests {
     }
 
     /// What a job showed, the kind of each line it told the log, and each line's detail.
-    struct Listener(Mutex<(Live, Vec<EventKind>, Vec<Option<String>>)>);
+    struct Listener(Mutex<(Live, Vec<EntryKind>, Vec<Option<String>>)>);
 
     impl Audience for Listener {
         fn show(&self, change: &mut dyn FnMut(&mut Live)) {
@@ -322,8 +325,8 @@ mod tests {
 
         fn tell(&self, event: Event) {
             let mut heard = self.0.lock().unwrap();
-            heard.1.push(event.kind);
-            heard.2.push(event.detail);
+            heard.1.push(event.entry.kind);
+            heard.2.push(event.entry.detail);
         }
     }
 
@@ -368,7 +371,7 @@ mod tests {
         let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
         assert_eq!(job(true).work(&listener), Phase::Stopped);
         let heard = listener.0.into_inner().unwrap();
-        assert_eq!(heard.1, [EventKind::Problem, EventKind::Stopped]);
+        assert_eq!(heard.1, [EntryKind::Problem, EntryKind::Stopped]);
         let broke = RunError::RunBroke {
             why: Broke::Panicked("a bug".into()),
         };
@@ -406,7 +409,7 @@ mod tests {
             live.console.back().map(String::as_str),
             Some("I left out some lines, because there were too many.")
         );
-        assert_eq!(events, [EventKind::Finished]);
+        assert_eq!(events, [EntryKind::Finished]);
     }
 
     #[test]
@@ -450,6 +453,6 @@ mod tests {
     fn with_nobody_left_to_stop_it_a_project_stops() {
         let listener = Listener(Mutex::new((Live::new(1), Vec::new(), Vec::new())));
         assert_eq!(job(false).work(&listener), Phase::Stopped);
-        assert_eq!(listener.0.into_inner().unwrap().1, [EventKind::Stopped]);
+        assert_eq!(listener.0.into_inner().unwrap().1, [EntryKind::Stopped]);
     }
 }

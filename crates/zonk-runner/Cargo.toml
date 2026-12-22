@@ -15,7 +15,6 @@ workspace = true
 test-fixtures = ["zonk-errors/test-fixtures"]
 
 [dependencies]
-serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 zonk-board.workspace = true

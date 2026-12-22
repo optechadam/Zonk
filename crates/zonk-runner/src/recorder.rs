@@ -11,9 +11,9 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_store::{Entry, Stamp, Store, StoreError};
+use zonk_store::{EntryKind, Store, StoreError};
 
-use crate::{Event, EventKind};
+use crate::Event;
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);
@@ -64,16 +64,15 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
         );
         let (now, stuck) = match event {
             Ok(event) => {
-                let stuck = event.kind == EventKind::NotSafe;
+                let stuck = event.entry.kind == EntryKind::NotSafe;
                 let now = matches!(
-                    event.kind,
-                    EventKind::NotSafe
-                        | EventKind::Problem
-                        | EventKind::Stopped
-                        | EventKind::Finished
+                    event.entry.kind,
+                    EntryKind::NotSafe
+                        | EntryKind::Problem
+                        | EntryKind::Stopped
+                        | EntryKind::Finished
                 );
-                let project = event.project.clone();
-                store.hold(&project, entry(event));
+                store.hold(&event.project, event.entry);
                 (now, stuck)
             }
             Err(RecvTimeoutError::Timeout) => (true, false),
@@ -100,31 +99,25 @@ fn write(store: &Store) {
     }
 }
 
-fn entry(event: Event) -> Entry {
-    Entry {
-        seconds: event.seconds,
-        when: Stamp::now(),
-        kind: event.kind.name().into(),
-        text: event.text,
-        detail: event.detail,
-        block: event.block,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc::channel;
 
+    use zonk_store::{Entry, Stamp};
+
     use super::*;
 
-    fn event(project: &str, kind: EventKind) -> Event {
+    fn event(project: &str, kind: EntryKind) -> Event {
         Event {
             project: project.into(),
-            seconds: 1.0,
-            kind,
-            text: kind.name().into(),
-            detail: None,
-            block: None,
+            entry: Entry {
+                seconds: 1.0,
+                when: Stamp::now(),
+                kind,
+                text: kind.name().into(),
+                detail: None,
+                block: None,
+            },
         }
     }
 
@@ -136,23 +129,26 @@ mod tests {
         let (sender, events) = channel();
         let (stuck, was_stuck) = channel();
         let recorder = record(events, Arc::clone(&store), move || stuck.send(()).unwrap());
-        sender.send(event(&id, EventKind::Started)).unwrap();
-        sender.send(event("deleted", EventKind::Wrote)).unwrap();
-        sender.send(event(&id, EventKind::NotSafe)).unwrap();
+        sender.send(event(&id, EntryKind::Started)).unwrap();
+        sender.send(event("deleted", EntryKind::Wrote)).unwrap();
+        sender.send(event(&id, EntryKind::NotSafe)).unwrap();
         was_stuck.recv_timeout(Duration::from_secs(5)).unwrap();
         let log = store.log(&id).unwrap();
         assert_eq!(log.newest(10).unwrap().len(), 2);
-        sender.send(event(&id, EventKind::Wrote)).unwrap();
+        sender.send(event(&id, EntryKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
         drop(sender);
         recorder.finish();
-        let kinds: Vec<String> = log
+        let kinds: Vec<EntryKind> = log
             .newest(10)
             .unwrap()
             .into_iter()
             .map(|e| e.kind)
             .collect();
-        assert_eq!(kinds, ["started", "not_safe", "wrote"]);
+        assert_eq!(
+            kinds,
+            [EntryKind::Started, EntryKind::NotSafe, EntryKind::Wrote]
+        );
     }
 }
