@@ -38,6 +38,10 @@ pub enum ProgramError {
         /// What the system said.
         detail: String,
     },
+    /// A project run in the terminal ended, but something it turned on may still be on. What
+    /// couldn't be turned off was shown already.
+    #[error("left_on")]
+    LeftOn,
     /// Text couldn't be shown.
     #[error("print_failed detail={detail:?}")]
     PrintFailed {
@@ -54,6 +58,7 @@ impl Problem for ProgramError {
             Self::BadCommand { .. } => "bad_command",
             Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
             Self::NoPasswordPrompt { .. } => "no_password_prompt",
+            Self::LeftOn => "left_on",
             Self::PrintFailed { .. } => "print_failed",
         }
     }
@@ -73,6 +78,7 @@ impl Problem for ProgramError {
             Self::NoPasswordPrompt { .. } => {
                 "I can't ask for a password here. Put class_code in settings.toml instead.".into()
             }
+            Self::LeftOn => "Something may still be on. Try: zonk all-off".into(),
             Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
         }
     }
@@ -84,12 +90,12 @@ impl Problem for ProgramError {
             | Self::BadPiName { .. }
             | Self::CtrlCUnavailable { .. }
             | Self::NoPasswordPrompt { .. }
+            | Self::LeftOn
             | Self::PrintFailed { .. } => Kind::PiFailed,
         }
     }
 }
 
-/// Every error of this area, one of each, for the tests that check them all.
 #[cfg(test)]
 mod tests {
     use zonk_errors::{ZonkError, testing::check_every};
@@ -111,6 +117,7 @@ mod tests {
             },
             CtrlCUnavailable { detail: detail() },
             NoPasswordPrompt { detail: detail() },
+        LeftOn,
             PrintFailed { detail: detail() },
         ]
     }
@@ -141,8 +148,8 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 3, hardware 13, modules 1, blocks 28, storage 12, running 3, web 11, program 6.
-        assert_eq!(errors.len(), 77);
+        // Shared 3, hardware 13, modules 1, blocks 28, storage 12, running 3, web 11, program 7.
+        assert_eq!(errors.len(), 78);
     }
 
     #[test]

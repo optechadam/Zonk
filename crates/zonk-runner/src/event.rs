@@ -22,6 +22,8 @@ pub enum StartedBy {
     Step,
     /// The Pi turning on.
     Pi,
+    /// `zonk run`, typed in a terminal.
+    Terminal,
 }
 
 impl StartedBy {
@@ -30,6 +32,7 @@ impl StartedBy {
             Self::Zonk => "Started with ZONK!",
             Self::Step => "Started, one step at a time.",
             Self::Pi => "Started because the Pi turned on.",
+            Self::Terminal => "Started from the terminal.",
         }
     }
 }
@@ -71,6 +74,8 @@ pub enum StoppedBy {
     Shutdown,
     /// Its blocks were changed, so it no longer runs what they say.
     Changed,
+    /// It asked a question in a terminal that nobody can type in any more.
+    NothingToAnswer,
 }
 
 impl StoppedBy {
@@ -82,6 +87,7 @@ impl StoppedBy {
             Self::Deleted => "Stopped, because the project was deleted.",
             Self::Shutdown => "Stopped, because Zonk was turned off.",
             Self::Changed => "Stopped, because the blocks changed.",
+            Self::NothingToAnswer => "Stopped, because nothing is left to answer.",
         }
     }
 }
