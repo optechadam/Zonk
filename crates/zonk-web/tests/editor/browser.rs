@@ -227,6 +227,11 @@ impl Browser {
         self.post("/actions", &actions);
     }
 
+    /// Makes the browser's window this size.
+    pub fn window(&self, width: u32, height: u32) {
+        self.post("/window/rect", &json!({ "width": width, "height": height }));
+    }
+
     /// Presses the mouse at one place in the window, and lets go at another.
     pub fn drag(&self, from: (i64, i64), to: (i64, i64)) {
         let at = |(x, y): (i64, i64), wait: u32| json!({ "type": "pointerMove", "x": x, "y": y, "duration": wait });

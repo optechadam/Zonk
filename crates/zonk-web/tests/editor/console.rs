@@ -270,6 +270,53 @@ fn the_console_can_be_made_bigger_or_smaller_and_keeps_its_size() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_console_and_a_side_panel_fit_a_smaller_window_and_grow_back() {
+    let browser = Browser::logged_in();
+    browser.open_project("Room", &started(&[print("say", "hi")]));
+    browser.press("Console");
+    browser.wait_for(SHOWN);
+    browser.click("#debugger");
+    browser.wait_for("return !document.querySelector('#debugger-panel').hidden;");
+    for edge in ["#console-edge", "#debugger-edge"] {
+        browser.run(&format!("document.querySelector('{edge}').focus();"));
+        browser.keys(END);
+    }
+    // Each is as big as the room lets it be, and says so.
+    let fits = "const room = (panel, size, share) => Math.max(share === 1 ? 150 : 260,
+                    Math.round(document.querySelector(panel).parentElement[size] * share));
+         const fit = (panel, edge, size, room) =>
+             Math.abs(document.querySelector(panel).getBoundingClientRect()[size] - room) < 1
+             && document.querySelector(edge).getAttribute('aria-valuemax') === String(room);
+         return fit('#console-panel', '#console-edge', 'height', room('#console-panel', 'clientHeight', 1))
+             && fit('#debugger-panel', '#debugger-edge', 'width', room('#debugger-panel', 'clientWidth', 0.7));";
+    browser.wait_for(fits);
+    let sizes = "return [document.querySelector('#console-panel').getBoundingClientRect().height,
+                         document.querySelector('#debugger-panel').getBoundingClientRect().width];";
+    let big = browser.run(sizes);
+    browser.window(900, 600);
+    browser.wait_for(&format!(
+        "return innerWidth < 1000 && (() => {{ {fits} }})();"
+    ));
+    let small = browser.run(sizes);
+    for (big, small) in big
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(small.as_array().unwrap())
+    {
+        assert!(small.as_f64() < big.as_f64(), "{small} after {big}");
+    }
+    // The size that was chosen is kept, so they grow back when there is room again.
+    browser.window(1280, 800);
+    browser.wait_for(&format!(
+        "const [height, width] = (() => {{ {sizes} }})();
+         return Math.abs(height - {}) < 1 && Math.abs(width - {}) < 1;",
+        big[0], big[1]
+    ));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_log_window_shows_new_lines_by_itself() {
     let browser = Browser::logged_in();
     let blocks = started(&[

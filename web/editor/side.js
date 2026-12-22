@@ -3,14 +3,13 @@
 // each panel's width are kept in this browser.
 
 import { make } from "./page.js";
+import { Resizer } from "./resize.js";
 
 const OPEN = "zonk-side";
 /** A panel's width: the least, and to start. The most is part of the room beside the blocks. */
 const NARROWEST = 260;
 const STARTING = 340;
 const WIDEST_SHARE = 0.7;
-/** How much one press of an arrow key changes the width. */
-const STEP = 40;
 /** The sign on a strip button: it points the way its panel goes. */
 const TO_OPEN = "M15 5l-7 7 7 7";
 const TO_CLOSE = "M9 5l7 7-7 7";
@@ -33,33 +32,28 @@ export function sign(path) {
  */
 export class SidePanel {
   #panel;
-  #edge;
-  #size;
+  #width;
   #shown;
 
   constructor({ name, title, tools = [], body, shown = () => {} }) {
     this.name = name;
     this.title = title;
-    this.#size = `zonk-${name}-size`;
     this.#shown = shown;
-    this.#edge = make("div", {
-      id: `${name}-edge`,
-      class: "side-edge",
-      role: "separator",
-      tabindex: "0",
-      "aria-orientation": "vertical",
-      "aria-label": `${title} size`,
-      "aria-valuemin": String(NARROWEST),
-      onkeydown: (event) => this.#key(event),
-      onpointerdown: (event) => this.#grab(event),
-    });
+    const edge = make("div", { id: `${name}-edge`, class: "side-edge", "aria-label": `${title} size` });
     body.classList.add("side-body");
     // The edge lies under the title, so the whole title is easy to grab.
     this.#panel = make("section", { id: `${name}-panel`, class: "side-panel", "aria-labelledby": `${name}-title`, hidden: "" },
-      make("div", { class: "side-head" }, this.#edge, make("h2", { id: `${name}-title` }, title), ...tools),
+      make("div", { class: "side-head" }, edge, make("h2", { id: `${name}-title` }, title), ...tools),
       body);
-    addEventListener("resize", () => {
-      if (this.isOpen) this.#resize(this.#wanted());
+    this.#width = new Resizer({
+      panel: this.#panel,
+      edge,
+      size: "width",
+      key: `zonk-${name}-size`,
+      least: NARROWEST,
+      most: () => Math.round((this.#panel.parentElement?.clientWidth || NARROWEST) * WIDEST_SHARE),
+      starting: () => STARTING,
+      isOpen: () => this.isOpen,
     });
   }
 
@@ -75,58 +69,8 @@ export class SidePanel {
   show(open) {
     const was = this.isOpen;
     this.#panel.hidden = !open;
-    if (open) this.#resize(this.#wanted());
+    if (open) this.#width.fit();
     if (was !== open) this.#shown(open);
-  }
-
-  /** The width it was given in this browser. */
-  #wanted() {
-    return Number(localStorage.getItem(this.#size)) || STARTING;
-  }
-
-  #widest() {
-    const room = this.#panel.parentElement?.clientWidth || NARROWEST;
-    return Math.max(NARROWEST, Math.round(room * WIDEST_SHARE));
-  }
-
-  #resize(wanted) {
-    const widest = this.#widest();
-    const size = Math.round(Math.min(Math.max(wanted, NARROWEST), widest));
-    this.#panel.style.width = `${size}px`;
-    this.#edge.setAttribute("aria-valuemax", String(widest));
-    this.#edge.setAttribute("aria-valuenow", String(size));
-    return size;
-  }
-
-  #keepWidth(wanted) {
-    localStorage.setItem(this.#size, String(this.#resize(wanted)));
-  }
-
-  /** It is on the right, so the left arrow makes it wider. */
-  #key(event) {
-    const now = this.#panel.getBoundingClientRect().width;
-    const sizes = { ArrowLeft: now + STEP, ArrowRight: now - STEP, Home: NARROWEST, End: this.#widest() };
-    if (!(event.key in sizes)) return;
-    event.preventDefault();
-    this.#keepWidth(sizes[event.key]);
-  }
-
-  #grab(event) {
-    event.preventDefault();
-    const edge = this.#edge;
-    edge.setPointerCapture(event.pointerId);
-    const { left, right } = this.#panel.getBoundingClientRect();
-    // Keeps the spot that was grabbed under the pointer.
-    const along = event.clientX - left;
-    const move = (moved) => this.#keepWidth(right - (moved.clientX - along));
-    const done = () => {
-      edge.removeEventListener("pointermove", move);
-      edge.removeEventListener("pointerup", done);
-      edge.removeEventListener("pointercancel", done);
-    };
-    edge.addEventListener("pointermove", move);
-    edge.addEventListener("pointerup", done);
-    edge.addEventListener("pointercancel", done);
   }
 }
 
