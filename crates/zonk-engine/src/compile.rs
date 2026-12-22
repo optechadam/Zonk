@@ -1421,6 +1421,15 @@ mod tests {
             wrong.error.downcast_ref(),
             Some(HardwareError::WrongSocket { .. })
         ));
+        // An analog socket on a button is refused when the project is read, before anything
+        // runs, at the block that picked it.
+        let button = block("mod:led_button:when_pressed", "p", r#""SOCKET":"A2""#, "");
+        let refused = read(&[button]).unwrap_err();
+        assert_eq!(refused.block, Some("p".into()));
+        assert_eq!(
+            refused.error.message(),
+            "The LED button can't use A2. Pick another socket on this block."
+        );
         let buzzer = block("mod:buzzer:stop", "z", r#""SOCKET":"D16""#, "");
         let problem = read(&[when_started(&[light("D16"), buzzer])]).unwrap_err();
         assert_eq!(problem.block, Some("z".into()));
