@@ -3,7 +3,6 @@ id = "temp_humidity"
 name = "temperature and humidity sensor"
 sockets = "digital"
 icon = "temperature"
-works_at = ["3.3V", "5V"]
 tested = true
 
 # A DHT11. It measures about once every two seconds, so a quick change shows a little late.

@@ -3,7 +3,6 @@ id = "lcd_rgb"
 name = "LCD RGB Backlight"
 sockets = "i2c"
 icon = "color_lcd"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # The Grove LCD RGB Backlight: two lines of 16 letters, with a light that mixes red, green and

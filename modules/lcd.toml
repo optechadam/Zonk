@@ -3,7 +3,6 @@ id = "lcd"
 name = "16 x 2 LCD"
 sockets = "i2c"
 icon = "lcd"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # The Grove 16 x 2 LCD, white on blue: two lines of 16 letters. Its light is always on and can't

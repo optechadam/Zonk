@@ -3,7 +3,6 @@ id = "sound_sensor"
 name = "sound sensor"
 sockets = "analog"
 icon = "sound"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # How loud it is right now, from 0 in silence. A clap jumps up for a moment.

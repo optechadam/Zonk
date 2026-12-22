@@ -3,7 +3,6 @@ id = "buzzer"
 name = "buzzer"
 sockets = "digital"
 icon = "buzzer"
-works_at = ["3.3V", "5V"]
 tested = true
 
 [signals]

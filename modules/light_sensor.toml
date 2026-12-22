@@ -3,7 +3,6 @@ id = "light_sensor"
 name = "light sensor"
 sockets = "analog"
 icon = "light"
-works_at = ["3.3V", "5V"]
 tested = true
 
 # 0 in the dark, up to 100 in bright light.

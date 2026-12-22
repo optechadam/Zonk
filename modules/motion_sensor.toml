@@ -3,7 +3,6 @@ id = "motion_sensor"
 name = "motion sensor"
 sockets = "digital"
 icon = "motion"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # The Grove mini PIR motion sensor is on while it sees something warm move, and for a few seconds

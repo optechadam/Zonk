@@ -85,6 +85,11 @@ pub const PART_ICONS: [&str; 17] = [
 /// What every socket on the board supplies.
 pub(crate) const BOARD_VOLTAGE: &str = "3.3V";
 
+/// The supply voltages of a module file that doesn't list them: Grove modules work at both.
+fn usual_voltages() -> Vec<String> {
+    vec![BOARD_VOLTAGE.to_owned(), "5V".to_owned()]
+}
+
 /// The modules that can be used.
 #[derive(Debug, Clone, Default)]
 pub struct Modules {
@@ -181,6 +186,7 @@ struct ModuleFile {
     sockets: SocketKind,
     #[serde(default)]
     icon: Option<String>,
+    #[serde(default = "usual_voltages")]
     works_at: Vec<String>,
     #[serde(default)]
     tested: bool,
@@ -610,6 +616,16 @@ mod tests {
         );
         assert_eq!(refused("a } b {socket}"), BlockFault::CloseFirst);
         assert_eq!(refused("{socket"), BlockFault::Unclosed);
+    }
+
+    #[test]
+    fn a_file_without_works_at_works_at_the_usual_voltages() {
+        let without = GOOD.replace("works_at = [\"3.3V\"]\n", "");
+        assert!(!without.contains("works_at"));
+        let found = read(&without);
+        assert_eq!(found.problems, []);
+        assert!(found.modules.iter().any(|module| module.id == "lamp"));
+        assert_eq!(usual_voltages(), ["3.3V", "5V"]);
     }
 
     const GOOD: &str = r#"
@@ -1081,6 +1097,7 @@ use = "dial.level"
             ),
             ("\"Lamp\"", "\" \"", Fault::EmptyName),
             ("[\"3.3V\"]", "[\"5V\"]", Fault::WrongVoltage),
+            ("[\"3.3V\"]", "[]", Fault::WrongVoltage),
             (
                 "works_at",
                 "icon = \"lamp\"\nworks_at",
