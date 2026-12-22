@@ -732,3 +732,42 @@ fn the_debugger_lesson_finds_its_planted_bug_with_a_breakpoint() {
         );
     }
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_digital_pins_lesson_draws_its_samples_as_blocks() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Parts", &started(&[light("light", "on")]));
+        browser.click("#lessons");
+        browser.press("Digital pins");
+        browser.wait_for(
+            "const all = [...document.querySelectorAll('.lesson-blocks')];
+             return all.length === 5 && all.every((figure) => figure.classList.contains('is-drawn'));",
+        );
+        let samples = browser.run(SAMPLES);
+        let words: Vec<&str> = samples
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sample| sample[1].as_str().unwrap())
+            .collect();
+        for (at, part) in [
+            (0, "read digital"),
+            (1, "touch sensor"),
+            (2, "turn LED"),
+            (3, "forever"),
+            (4, "when button"),
+        ] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        for (at, name) in [(0, "digital"), (4, "doorbell")] {
+            browser.run(&format!(
+                "document.querySelectorAll('.lesson-blocks')[{at}].scrollIntoView({{ block: 'center' }});
+                 document.scrollingElement.scrollTop = 0;"
+            ));
+            browser.take_picture(&format!("lesson-{name}-{look}"));
+        }
+    }
+}

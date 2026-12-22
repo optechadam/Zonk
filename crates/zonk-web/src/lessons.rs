@@ -239,7 +239,7 @@ mod tests {
         "Do things in order",
         "Loops and choices",
         "Find bugs with the debugger",
-        "Make a doorbell",
+        "Digital pins",
         "More parts",
         "Measure distance",
         "Make music",

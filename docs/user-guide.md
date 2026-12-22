@@ -56,7 +56,7 @@ Every stack needs an event block on top. It tells Zonk when to run the blocks un
 |---|---|
 | when started | When you press ZONK! |
 | when I receive | When another stack broadcasts that message |
-| when button pressed | Each time you press the button. See [Make a doorbell](#make-a-doorbell) |
+| when button pressed | Each time you press the button. See [Digital pins](#digital-pins) |
 | when distance is less than | When something gets closer than the number you pick. See [Measure distance](#measure-distance) |
 
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
@@ -278,19 +278,72 @@ Before you press Step, guess what will change. If a variable shows a value you d
 
 The debugger has two more buttons for functions, **Step over** and **Step out**. [Make your own blocks with functions](#make-your-own-blocks-with-functions) shows them.
 
-## Make a doorbell
+## Digital pins
 
-Now let's make something happen in the real world. Plug in your parts first. Each socket has a name printed next to it, such as `D5`. Start with these three:
+Now let's make something happen in the real world. Your parts plug into the sockets on your Pi. Each socket has a name printed next to it, such as `D5`. The sockets whose names start with **D** are **digital**: each pin in them is either on or off, like a light switch, with nothing in between.
+
+Plug in these four parts:
 
 | Part | Socket |
 |---|---|
+| Touch sensor | `D24` |
+| LED | `D18` |
 | Button with a light | `D16` |
 | Buzzer | `D5` |
-| Distance sensor | `D22` |
 
 You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
 
-Make a new project and snap these blocks together:
+Every block for a part starts with a small picture of that part, so you can match the block to the part in your hand. The button's blocks start with a button and the buzzer's with a buzzer, even when they sit beside other blocks of the same color.
+
+### Read a pin
+
+Reading a digital pin gives a boolean: true when it's on, false when it's off. **read digital** is in the **Sensors** drawer, and it reads any digital socket, whatever is plugged in:
+
+```text
+when started
+  forever
+    print [read digital [D24]]
+    wait [0.5] seconds
+```
+
+Press ZONK!, then touch the touch sensor's pad and watch false turn to true. Let go and it's false again.
+
+Now take the **read digital** block out, and put **touch sensor [D24] touched?** in its place. It reads the same pin, and its name says what the pin means. A socket holds one part, so the two can't be in your project at once.
+
+```text
+when started
+  forever
+    print [touch sensor [D24] touched?]
+    wait [0.5] seconds
+```
+
+### Turn a pin on and off
+
+A part can turn a pin on and off too. **turn LED** is in the **Lights** drawer:
+
+```text
+when started
+  turn LED [D18] [on]
+  wait [1] seconds
+  turn LED [D18] [off]
+```
+
+Put it in a loop with a wait after each turn, and it blinks:
+
+```text
+when started
+  forever
+    turn LED [D18] [on]
+    wait [0.5] seconds
+    turn LED [D18] [off]
+    wait [0.5] seconds
+```
+
+Without the waits, it would blink so fast that it looks on all the time.
+
+### Make a doorbell
+
+A forever loop can check a pin again and again, but an event block is easier: **when button [D16] pressed** starts its stack each time the button's pin turns on. Make a new project and snap these blocks together:
 
 ```text
 when button [D16] pressed
@@ -298,25 +351,36 @@ when button [D16] pressed
   play note [C5] for [0.5] seconds on [D5]
 ```
 
-Press **ZONK!**, then press the button on `D16`. You should hear two notes.
+Press **ZONK!**, then press the button on `D16`. You should hear two notes. Pressing the button again while the notes are still playing does nothing, so the tune never gets mixed up.
 
 This project keeps going, waiting for the next press, until you press **Stop**. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
 
-**Try this:** change the notes, or add a third one.
+**Try this:** make the LED stay on while you hold the button down, and go off when you let go. You need **forever**, **if** with **else**, and **button [D16] pressed?**.
 
-## More parts
+### Digital parts
 
-Every block for a part starts with a small picture of that part, so you can match the block to the part in your hand. The button's blocks start with a button and the buzzer's with a buzzer, even when they sit beside other blocks of the same color.
-
-These parts plug into a digital socket, like the button. Pick the socket on the block.
+These parts plug into a digital socket. Pick the socket on the block.
 
 | Part | Blocks | What it does |
 |---|---|---|
+| Button with a light | when button pressed, button pressed?, turn button light on or off, button light on? | A button to press, with a light inside it |
 | Touch sensor | when touch sensor touched, touch sensor touched? | Notices a finger on its pad. Nothing needs to move |
 | Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
 | LED | turn LED on or off, LED on?, flash Morse on LED | A light on its own |
 | Relay | turn relay on or off, relay on?, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
-| Temperature and humidity sensor | temperature in °C or °F, humidity | How warm the air is, and how much water is in it, from 0 to 100 percent |
+| Buzzer | play note, start tone, stop buzzer, play tune, play Morse | Plays notes and tunes. [Make music](#make-music) shows how |
+
+"read digital [D5]" is false when nothing is plugged in.
+
+"LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
+
+The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
+
+Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+
+## More parts
+
+The temperature and humidity sensor plugs into a digital socket too, but it sends numbers, not just on or off. "temperature in °C or °F" tells you how warm the air is, and "humidity" how much water is in it, from 0 to 100 percent.
 
 These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
 
@@ -329,9 +393,7 @@ These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number 
 
 Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "when" block, and pick `>` to start when the level goes above it, or `<` to start when it goes below.
 
-Two blocks in the Sensors drawer read any socket, whatever is plugged in. "read digital [D5]" is true when the pin is on and false when it's off, or when nothing is plugged in. "read analog [A0]" gives a number from 0 to 100. Try one beside a part's own block, such as "read analog" next to "light level" on the same kind of sensor: the number is what the sensor really sends, and the named block puts words on it. A socket still holds one part, so a reader can't share a socket with another block in your project.
-
-"LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
+"read analog [A0]", in the Sensors drawer, reads any analog socket, whatever is plugged in, and gives a number from 0 to 100. Try it in place of a part's own block, such as "read analog" in place of "light level": the number is what the sensor really sends, and the named block puts words on it. A socket holds one part, so a reader can't share a socket with another block in your project.
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
 
@@ -370,9 +432,7 @@ when started
       turn relay [D26] [off]
 ```
 
-The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
-
-Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+The relay is only for things with their own battery. Never connect it to a wall socket.
 
 ## Measure distance
 
