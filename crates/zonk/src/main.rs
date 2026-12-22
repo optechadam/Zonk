@@ -22,19 +22,93 @@ use zonk_hat::Hat;
 
 use crate::{error::ProgramError, options::Options};
 
-const HELP: &str = "\
-zonk                          Show the version and license
-zonk serve                    Open the editor for web browsers, until Ctrl+C
-  -c, --config <file>         Use this settings file, not /etc/zonk/zonk.toml
-  -l, --listen <address>      Who can reach it and where: 0.0.0.0:8080, 0.0.0.0 or :8080
-  -p, --password              Pick a password that opens the editor. Zonk asks you for it
-zonk run <project file>       Run one saved project
-zonk test                     Try the parts that are plugged in
-zonk all-off                  Turn off everything that is plugged in
-zonk set-name                 Give the Pi the name in the teacher's settings. Needs root
-zonk help                     Show this
+/// Something that can follow `zonk`. The help is made from these, so the two can't drift apart.
+struct Command {
+    /// What is typed, with what comes after it.
+    usage: &'static str,
+    /// What it does.
+    about: &'static str,
+    /// The options it takes, shown under it.
+    options: &'static [options::Flag],
+    run: fn(&[&str]) -> Result<(), ZonkError>,
+}
 
-Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.";
+/// Every command, in the order the help lists them. The first is `zonk` by itself.
+const COMMANDS: [Command; 7] = [
+    Command {
+        usage: "",
+        about: "Show the version and license",
+        options: &[],
+        run: |_| say(&about()),
+    },
+    Command {
+        usage: "serve",
+        about: "Open the editor for web browsers, until Ctrl+C",
+        options: &options::FLAGS,
+        run: |options| serve::run(Options::read(options)?),
+    },
+    Command {
+        usage: "run <project file>",
+        about: "Run one saved project",
+        options: &[],
+        run: |words| match words {
+            [file] => play::run(file),
+            _ => Err(bad_command()),
+        },
+    },
+    Command {
+        usage: "test",
+        about: "Try the parts that are plugged in",
+        options: &[],
+        run: hardware_test::run,
+    },
+    Command {
+        usage: "all-off",
+        about: "Turn off everything that is plugged in",
+        options: &[],
+        run: |words| match words {
+            [] => Ok(Hat::open()?.all_off()?),
+            _ => Err(bad_command()),
+        },
+    },
+    Command {
+        usage: "set-name",
+        about: "Give the Pi the name in the teacher's settings. Needs root",
+        options: &[],
+        run: |words| match words {
+            [] => name::run(),
+            _ => Err(bad_command()),
+        },
+    },
+    Command {
+        usage: "help",
+        about: "Show this",
+        options: &[],
+        run: |_| say(&help()),
+    },
+];
+
+/// Where the help's explanations start.
+const ABOUT_AT: usize = 30;
+
+/// What each command and option does, one to a line, made from [`COMMANDS`].
+fn help() -> String {
+    let mut lines = Vec::new();
+    for command in &COMMANDS {
+        let typed = format!("zonk {}", command.usage);
+        lines.push(format!("{:ABOUT_AT$}{}", typed.trim_end(), command.about));
+        for flag in command.options {
+            let typed = format!("  {}, {} {}", flag.short, flag.long, flag.value);
+            lines.push(format!("{:ABOUT_AT$}{}", typed.trim_end(), flag.about));
+        }
+    }
+    lines.push(String::new());
+    lines.push(
+        "Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card."
+            .into(),
+    );
+    lines.join("\n")
+}
 
 fn main() -> ExitCode {
     let done = read_words(env::args_os().skip(1)).and_then(|words| {
@@ -51,18 +125,22 @@ fn main() -> ExitCode {
 }
 
 fn run(words: &[&str]) -> Result<(), ZonkError> {
-    match words {
-        [] => say(&about()),
-        ["all-off"] => Ok(Hat::open()?.all_off()?),
-        ["help" | "-h" | "--help"] | ["serve", "-h" | "--help"] => say(HELP),
-        ["serve", options @ ..] => serve::run(Options::read(options)?),
-        ["set-name"] => name::run(),
-        ["run", file] => play::run(file),
-        ["test", rest @ ..] => hardware_test::run(rest),
-        _ => Err(ZonkError::from(ProgramError::BadCommand {
-            hint: "Try: zonk help".into(),
-        })),
+    if let ["-h" | "--help"] | [_, "-h" | "--help"] = words {
+        return say(&help());
     }
+    let (name, rest) = words
+        .split_first()
+        .map_or(("", words), |(name, rest)| (*name, rest));
+    let command = COMMANDS
+        .iter()
+        .find(|command| command.usage.split(' ').next() == Some(name));
+    command.map_or_else(|| Err(bad_command()), |command| (command.run)(rest))
+}
+
+fn bad_command() -> ZonkError {
+    ZonkError::from(ProgramError::BadCommand {
+        hint: "Try: zonk help".into(),
+    })
 }
 
 /// The words typed after `zonk`. A word that isn't UTF-8, which a Linux file name can be, is a
@@ -155,10 +233,56 @@ mod tests {
     }
 
     #[test]
+    fn each_command_takes_only_the_words_it_needs() {
+        for words in [
+            &["run"][..],
+            &["run", "a.json", "b.json"],
+            &["all-off", "now"],
+            &["set-name", "pi"],
+        ] {
+            assert_eq!(run(words), Err(bad_command()), "{words:?}");
+        }
+    }
+
+    #[test]
+    fn the_help_lists_every_command_and_option() {
+        let help = help();
+        for command in &COMMANDS {
+            let line = format!("zonk {}", command.usage);
+            let listed = help
+                .lines()
+                .find(|found| found.starts_with(line.trim_end()));
+            assert!(
+                listed.is_some_and(|found| found.ends_with(command.about)),
+                "{line}"
+            );
+            for flag in command.options {
+                let typed = format!("  {}, {}", flag.short, flag.long);
+                assert!(help.contains(&typed), "{typed}");
+            }
+        }
+        // Each line's explanation starts in the same place.
+        let starts = help
+            .lines()
+            .filter(|line| line.starts_with("zonk") || line.starts_with("  "));
+        assert!(starts.clone().count() > COMMANDS.len());
+        assert!(starts.into_iter().all(|line| line.len() > ABOUT_AT
+            && line.as_bytes()[ABOUT_AT - 1] == b' '
+            && line.as_bytes()[ABOUT_AT] != b' '));
+    }
+
+    #[test]
     fn help_is_there_however_it_is_asked_for() {
-        for words in [&["help"][..], &["-h"], &["--help"], &["serve", "--help"]] {
+        for words in [
+            &["help"][..],
+            &["-h"],
+            &["--help"],
+            &["serve", "--help"],
+            &["test", "-h"],
+        ] {
             assert_eq!(run(words), Ok(()), "{words:?}");
         }
+        let help = help();
         for option in [
             "-c, --config",
             "-l, --listen",
@@ -170,8 +294,8 @@ mod tests {
             "zonk set-name",
             "zonk help",
         ] {
-            assert!(HELP.contains(option), "{option}");
+            assert!(help.contains(option), "{option}");
         }
-        assert!(HELP.lines().all(|line| line.len() <= 90));
+        assert!(help.lines().all(|line| line.len() <= 90));
     }
 }
