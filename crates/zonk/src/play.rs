@@ -15,7 +15,7 @@ use std::{
 
 use zonk_board::Board;
 use zonk_engine::Problem;
-use zonk_errors::{ProjectError, ZonkError};
+use zonk_errors::{ProjectError, ZonkError, words};
 use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::{Request, Runner, StartedBy, StoppedBy, watch};
@@ -110,7 +110,7 @@ fn play(
             runner.stop(run, StoppedBy::NothingToAnswer);
         }
     };
-    let watched = show("Running. Press Ctrl+C to stop.")
+    let watched = show(words::RUNNING_IN_THE_TERMINAL)
         .and_then(|()| watch(&events, PROJECT, show, &mut look));
     // Outputs are made safe even if showing something failed.
     runner.shut_down()?;

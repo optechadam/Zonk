@@ -6,11 +6,10 @@ use std::{
     path::PathBuf,
 };
 
-use zonk_errors::ZonkError;
+use zonk_errors::{ZonkError, words};
 
 use crate::error::ProgramError;
 
-const BY_ITSELF: &str = "Type --password by itself, and I'll ask you for it.";
 /// How often someone can type two different passwords before Zonk gives up.
 const MOST_TRIES: usize = 3;
 
@@ -32,19 +31,19 @@ pub const FLAGS: [Flag; 3] = [
         short: "-c",
         long: "--config",
         value: "<file>",
-        about: "Use this settings file, not /etc/zonk/zonk.toml",
+        about: words::HELP_CONFIG,
     },
     Flag {
         short: "-l",
         long: "--listen",
         value: "<address>",
-        about: "Who can reach it and where: 0.0.0.0:8080, 0.0.0.0 or :8080",
+        about: words::HELP_LISTEN,
     },
     Flag {
         short: "-p",
         long: "--password",
         value: "",
-        about: "Pick a password that opens the editor. Zonk asks you for it",
+        about: words::HELP_PASSWORD,
     },
 ];
 
@@ -73,7 +72,7 @@ impl Options {
             };
             let mut value = || {
                 let value = joined.or_else(|| words.next());
-                value.ok_or_else(|| wrong(format!("Type something after {name}.")))
+                value.ok_or_else(|| wrong(words::type_after(name)))
             };
             let flag = FLAGS
                 .iter()
@@ -83,19 +82,15 @@ impl Options {
                 Some("--listen") => options.listen(value()?)?,
                 Some("--password") if joined.is_none() => options.password = true,
                 // Not repeated, because this may be the password.
-                Some("--password") => return Err(wrong(BY_ITSELF.into())),
+                Some("--password") => return Err(wrong(words::PASSWORD_BY_ITSELF.into())),
                 Some(other) => {
-                    return Err(wrong(format!("I can't use {other} yet. Try: zonk help")));
+                    return Err(wrong(words::cant_use_yet(other)));
                 }
                 None if name.starts_with('-') => {
-                    return Err(wrong(format!("I don't know {name}. Try: zonk help")));
+                    return Err(wrong(words::unknown_option(name)));
                 }
-                None if options.password => return Err(wrong(BY_ITSELF.into())),
-                None => {
-                    return Err(wrong(format!(
-                        "If {word} is a settings file, type --config {word}."
-                    )));
-                }
+                None if options.password => return Err(wrong(words::PASSWORD_BY_ITSELF.into())),
+                None => return Err(wrong(words::maybe_a_settings_file(word))),
             }
         }
         Ok(options)
@@ -110,9 +105,7 @@ impl Options {
         } else if let Some(Ok(port)) = text.strip_prefix(':').map(str::parse) {
             self.port = Some(port);
         } else {
-            return Err(wrong(format!(
-                "{text} isn't an address. Try 0.0.0.0:8080, 0.0.0.0 or :8080."
-            )));
+            return Err(wrong(words::not_an_address(text)));
         }
         Ok(())
     }
@@ -132,20 +125,18 @@ pub fn ask_password(
     };
     let mut hint = "";
     for _try in 0..MOST_TRIES {
-        let password = ask(&format!("{hint}Pick a password: "))?;
+        let password = ask(&[hint, words::PICK_A_PASSWORD].concat())?;
         // An empty class code in the settings means none. Here it must be a mistake.
         if password.trim().is_empty() {
-            hint = "That was empty. ";
+            hint = words::PASSWORD_WAS_EMPTY;
             continue;
         }
-        if ask("Type it again: ")? == password {
+        if ask(words::TYPE_IT_AGAIN)? == password {
             return Ok(password);
         }
-        hint = "Those weren't the same. ";
+        hint = words::PASSWORDS_NOT_THE_SAME;
     }
-    Err(wrong(
-        "I didn't get the same password twice. Start again.".into(),
-    ))
+    Err(wrong(words::PASSWORDS_NEVER_THE_SAME.into()))
 }
 
 fn wrong(hint: String) -> ZonkError {
@@ -261,6 +252,34 @@ mod tests {
         // What the system said is for the log only.
         assert!(!error.message().contains("no terminal"));
         assert!(error.to_string().contains("no terminal"));
+    }
+
+    #[test]
+    fn mistakes_are_said_word_for_word() {
+        for (words, says) in [
+            (&["-l"][..], "Type something after -l."),
+            (
+                &["-l", "8080"],
+                "8080 isn't an address. Try 0.0.0.0:8080, 0.0.0.0 or :8080.",
+            ),
+            (&["-x"], "I don't know -x. Try: zonk help"),
+            (
+                &["zonk.toml"],
+                "If zonk.toml is a settings file, type --config zonk.toml.",
+            ),
+            (
+                &["-p", "rocket"],
+                "Type --password by itself, and I'll ask you for it.",
+            ),
+        ] {
+            let message = Options::read(words).err().unwrap().message();
+            assert_eq!(message, format!("I don't understand that. {says}"));
+        }
+        let (_, password) = answer(&["a", "b", "c", "d", "e", "f"]);
+        assert_eq!(
+            password.unwrap_err().message(),
+            "I don't understand that. I didn't get the same password twice. Start again."
+        );
     }
 
     #[test]

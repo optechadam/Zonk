@@ -8,7 +8,7 @@ use std::{
 };
 
 use zonk_engine::{Device, DeviceId, Devices, Next, Report, Run};
-use zonk_errors::ZonkError;
+use zonk_errors::{ZonkError, words};
 use zonk_store::{Entry, EntryKind, Stamp};
 use zonk_wire::{Live, LiveProblem, Phase, ReadingNow};
 
@@ -53,8 +53,6 @@ impl Clock {
     }
 }
 
-const TOO_MANY: &str = "I left out some lines, because there were too many.";
-
 /// One project, ready to run.
 pub(crate) struct Job<D> {
     pub(crate) project: String,
@@ -81,7 +79,7 @@ impl<D: Devices> Job<D> {
         let ended = catch_unwind(AssertUnwindSafe(|| self.drive(began, audience)));
         let safe = catch_unwind(AssertUnwindSafe(|| self.run.stop(&mut self.devices)));
         let (phase, kind, words) = match ended {
-            Ok(None) => (Phase::Finished, EntryKind::Finished, "Finished."),
+            Ok(None) => (Phase::Finished, EntryKind::Finished, words::FINISHED),
             Ok(Some(by)) => (Phase::Stopped, EntryKind::Stopped, by.words()),
             Err(panic) => {
                 let why = Broke::Panicked(panic_words(&*panic));
@@ -92,7 +90,7 @@ impl<D: Devices> Job<D> {
                     &RunError::RunBroke { why }.into(),
                     None,
                 );
-                (Phase::Stopped, EntryKind::Stopped, "Stopped.")
+                (Phase::Stopped, EntryKind::Stopped, words::STOPPED)
             }
         };
         let safe = safe.unwrap_or_else(|panic| {
@@ -229,7 +227,11 @@ impl<D: Devices> Job<D> {
                 audience.tell(self.event(began, EntryKind::Wrote, line));
             }
             Report::LinesSkipped => {
-                audience.tell(self.event(began, EntryKind::LinesSkipped, TOO_MANY.into()));
+                audience.tell(self.event(
+                    began,
+                    EntryKind::LinesSkipped,
+                    words::LINES_LEFT_OUT.into(),
+                ));
             }
             // What was typed is shown already, in the console of the page or terminal it came from.
             Report::Answered(line) => audience.show(&mut |live| live.add_printed(line.clone())),
@@ -239,11 +241,11 @@ impl<D: Devices> Job<D> {
                 audience.tell(self.event(began, EntryKind::Printed, line));
             }
             Report::PrintsSkipped => {
-                audience.show(&mut |live| live.add_printed(TOO_MANY.into()));
-                audience.tell(self.event(began, EntryKind::Printed, TOO_MANY.into()));
+                audience.show(&mut |live| live.add_printed(words::LINES_LEFT_OUT.into()));
+                audience.tell(self.event(began, EntryKind::Printed, words::LINES_LEFT_OUT.into()));
             }
             Report::SensorBack(device) => {
-                let text = format!("The {} answers again.", self.part(device));
+                let text = words::answers_again(&self.part(device));
                 audience.tell(self.event(began, EntryKind::SensorBack, text));
             }
         }
