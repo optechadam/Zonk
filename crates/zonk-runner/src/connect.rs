@@ -1,8 +1,7 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
 use zonk_board::{
-    Air, Analog, Board, Climate, Distance, HardwareError, Input, Output, Place, Screen, Servo,
-    Tone, Wire,
+    Air, Board, HardwareError, Input, Output, Place, Screen, Sensor, Servo, Tone, Wire,
 };
 use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
 use zonk_errors::ZonkError;
@@ -20,9 +19,9 @@ enum Kind {
     Output(Box<dyn Output>),
     Input(Box<dyn Input>),
     Tone(Box<dyn Tone>),
-    Distance(Box<dyn Distance>),
-    Analog(Box<dyn Analog>),
-    Climate(Box<dyn Climate>),
+    Distance(Box<dyn Sensor<f64>>),
+    Analog(Box<dyn Sensor<f64>>),
+    Climate(Box<dyn Sensor<Air>>),
     Screen(Box<dyn Screen>),
     Servo(Box<dyn Servo>),
 }

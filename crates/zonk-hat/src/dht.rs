@@ -14,7 +14,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Air, Climate};
+use zonk_board::{Air, Sensor};
 use zonk_util::sync::lock;
 
 use crate::{
@@ -319,7 +319,7 @@ impl Measuring {
     }
 }
 
-impl Climate for Measuring {
+impl Sensor<Air> for Measuring {
     fn latest(&mut self) -> Result<Option<Air>, HardwareError> {
         lock(&self.latest).clone()
     }

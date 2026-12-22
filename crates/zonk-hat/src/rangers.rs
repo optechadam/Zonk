@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use zonk_board::Distance;
 use zonk_board::HardwareError;
+use zonk_board::Sensor;
 
 use crate::{
-    background::{Background, Polling, Sensor, Turns},
+    background::{Background, Polling, Probe, Turns},
     ranger::{DistanceFilter, Ranger},
 };
 
@@ -20,7 +20,7 @@ pub(crate) struct Pinged {
     filter: DistanceFilter,
 }
 
-impl Sensor for Pinged {
+impl Probe for Pinged {
     type Value = f64;
 
     fn read(&mut self) -> Result<Option<f64>, HardwareError> {
@@ -60,7 +60,7 @@ impl Rangers {
 #[derive(Debug)]
 pub(crate) struct Measuring(Polling<Pinged>);
 
-impl Distance for Measuring {
+impl Sensor<f64> for Measuring {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.0.latest()
     }

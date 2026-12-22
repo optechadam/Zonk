@@ -8,11 +8,11 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Analog, Place, Wire};
+use zonk_board::{Place, Sensor, Wire};
 use zonk_util::sync::lock;
 
 use crate::{
-    background::{Background, Polling, Sensor, Turns},
+    background::{Background, Polling, Probe, Turns},
     bus::{AnalogSocket, Bus},
 };
 
@@ -26,7 +26,7 @@ pub(crate) struct Channel {
     socket: String,
 }
 
-impl Sensor for Channel {
+impl Probe for Channel {
     type Value = f64;
 
     fn read(&mut self) -> Result<Option<f64>, HardwareError> {
@@ -95,7 +95,7 @@ pub(crate) struct Reading {
     place: Place,
 }
 
-impl Analog for Reading {
+impl Sensor<f64> for Reading {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.polling.as_ref().map_or(Ok(None), Polling::latest)
     }
