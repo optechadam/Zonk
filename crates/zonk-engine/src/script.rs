@@ -1,13 +1,13 @@
 //! One script while it runs: where it is, and what it is waiting for.
 
-use std::{cmp::Ordering, time::Duration};
+use std::time::Duration;
 
 use zonk_board::{HIGHEST_HZ, LOWEST_HZ, MOST_DEGREES};
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
     BlockError,
-    program::{Comparison, DeviceId, Does, Math, Program, Stop},
+    program::{DeviceId, Does, Program, Stop},
     value::Value,
     view::Call,
     world::{Act, Devices, LONGEST_LINE, Reading, Report, Use, World, wrong_reading},
@@ -332,83 +332,14 @@ impl ScriptRun {
                 let time = world.now.saturating_sub(world.timer_start);
                 self.give_number(to_places(time.as_secs_f64(), HUNDREDTHS));
             }
-            Does::Math(math) => {
-                let (left, right) = self.take_two()?;
-                let answer = match math {
-                    Math::Plus => left.plus(&right),
-                    Math::Minus => left.minus(&right),
-                    Math::Times => left.times(&right),
-                    Math::Divide => left.divided_by(&right)?,
-                    Math::Remainder => left.remainder_of(&right)?,
-                    Math::Random => {
-                        Value::number(world.random.between(left.as_number(), right.as_number()))
-                    }
-                };
+            Does::Unary(operation) => {
+                let answer = operation.apply(&self.take()?)?;
                 self.values.push(answer);
             }
-            Does::Round => {
-                let rounded = self.take()?.rounded();
-                self.values.push(rounded);
-            }
-            Does::Compare(comparison) => {
+            Does::Binary(operation) => {
                 let (left, right) = self.take_two()?;
-                let order = left.compare(&right);
-                self.give_truth(match comparison {
-                    Comparison::Less => order == Some(Ordering::Less),
-                    Comparison::LessOrEqual => order.is_some_and(Ordering::is_le),
-                    Comparison::Equal => order == Some(Ordering::Equal),
-                    Comparison::NotEqual => order != Some(Ordering::Equal),
-                    Comparison::MoreOrEqual => order.is_some_and(Ordering::is_ge),
-                    Comparison::More => order == Some(Ordering::Greater),
-                });
-            }
-            Does::And => {
-                let (left, right) = self.take_two()?;
-                self.give_truth(left.as_boolean() && right.as_boolean());
-            }
-            Does::Or => {
-                let (left, right) = self.take_two()?;
-                self.give_truth(left.as_boolean() || right.as_boolean());
-            }
-            Does::Not => {
-                let opposite = !self.take()?.as_boolean();
-                self.give_truth(opposite);
-            }
-            Does::Join => {
-                let (left, right) = self.take_two()?;
-                self.values.push(left.joined(&right)?);
-            }
-            Does::RepeatString => {
-                let (text, times) = self.take_two()?;
-                self.values.push(text.repeated(&times)?);
-            }
-            Does::Contains => {
-                let (text, part) = self.take_two()?;
-                self.values.push(text.contains(&part));
-            }
-            Does::Length => {
-                let length = self.take()?.length();
-                self.values.push(length);
-            }
-            Does::Lowercase => {
-                let lowercase = self.take()?.lowercase()?;
-                self.values.push(lowercase);
-            }
-            Does::ToNumber => {
-                let number = self.take()?.to_number()?;
-                self.values.push(number);
-            }
-            Does::IsNumber => {
-                let is_number = self.take()?.is_number();
-                self.values.push(is_number);
-            }
-            Does::Written => {
-                let written = self.take()?.written();
-                self.values.push(written);
-            }
-            Does::Format => {
-                let (number, places) = self.take_two()?;
-                self.values.push(number.formatted(&places));
+                self.values
+                    .push(operation.apply(&left, &right, &mut world.random)?);
             }
 
             Does::SetVariable(place) => {
