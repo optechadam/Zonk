@@ -11,7 +11,7 @@ import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
 import { LESSON_CHANNEL, Pointer } from "./pointer.js";
 import { Saver, forget, unsent } from "./saving.js";
 import { Side } from "./side.js";
-import { editTune } from "./tunes.js";
+import { editTune, useNotes } from "./tunes.js";
 
 const at = (id) => document.getElementById(id);
 const LAST = "zonk:last";
@@ -509,6 +509,7 @@ async function start() {
     import("./workspace.js"),
     document.fonts.load("600 14px Rubik"),
   ]);
+  useNotes(list.notes);
   blocks = new Blocks(at("blocks"), list, {
     changed: (workspace) => {
       saver?.changed(workspace);

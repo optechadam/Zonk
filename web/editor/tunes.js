@@ -3,12 +3,13 @@
 import { page, post } from "./api.js";
 import { button, dialog, make } from "./page.js";
 
-const NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-/** From C7 down to C3, because higher notes are drawn higher. */
-export const NOTES = [
-  "C7",
-  ...[6, 5, 4, 3].flatMap((octave) => [...NAMES].reverse().map((name) => `${name}${octave}`)),
-];
+/** The notes a tune can have, highest first, because higher notes are drawn higher. */
+export const NOTES = [];
+
+/** Takes the notes from the server's list of blocks, which has them lowest first. */
+export function useNotes(lowestFirst) {
+  NOTES.splice(0, NOTES.length, ...[...lowestFirst].reverse());
+}
 /** Squares are half a beat, and a tune is up to 64 beats. */
 export const SQUARES = 128;
 const MOST_TUNES = 50;
