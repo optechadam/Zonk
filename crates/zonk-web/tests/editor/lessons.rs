@@ -228,24 +228,16 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
         browser.open_project("Samples", &started(&[light("light", "on")]));
         let areas = browser.run(AREAS);
         browser.click("#lessons");
-        browser.press("Remember things");
+        browser.press("Loops and choices");
         browser.wait_for(
             "const all = [...document.querySelectorAll('.lesson-blocks')];
-             return all.length === 2 && all.every((figure) => figure.classList.contains('is-drawn'));",
+             return all.length === 7 && all.every((figure) => figure.classList.contains('is-drawn'));",
         );
         let samples = browser.run(SAMPLES);
         let first = &samples[0];
         assert_eq!(first[0], json!(true));
         let words = first[1].as_str().unwrap();
-        for part in [
-            "when button",
-            "D16",
-            "pressed",
-            "change",
-            "score",
-            "by",
-            "print",
-        ] {
+        for part in ["when started", "repeat", "3", "print", "Hip hip hooray"] {
             assert!(words.contains(part), "{part} in {words}");
         }
         let (width, height) = (first[2].as_i64().unwrap(), first[3].as_i64().unwrap());
@@ -255,26 +247,30 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
             (&json!(true), &json!(true)),
             "{first}"
         );
-        // The longest sample is wider than the panel, so it scrolls on its own.
-        let second = browser.run(
-            "const figure = document.querySelectorAll('.lesson-blocks')[1];
-             return [getComputedStyle(figure).overflowX, figure.scrollWidth >= figure.clientWidth];",
+        // The widest sample is wider than the panel, so it scrolls on its own.
+        let widest = browser.run(
+            "const all = [...document.querySelectorAll('.lesson-blocks')];
+             const figure = all.reduce((wide, next) => next.scrollWidth > wide.scrollWidth ? next : wide);
+             return [getComputedStyle(figure).overflowX, figure.scrollWidth > figure.clientWidth];",
         );
-        assert_eq!(second, json!(["auto", true]));
+        assert_eq!(widest, json!(["auto", true]));
         // The editor keeps its keys: the blocks it acts on are still the project's.
         let main = browser
             .run("return !!Blockly.getMainWorkspace().getInjectionDiv().closest('#blocks');");
         assert_eq!(main, json!(true));
         assert_eq!(
             browser.run(AREAS).as_i64().unwrap(),
-            areas.as_i64().unwrap() + 2
+            areas.as_i64().unwrap() + 7
         );
         browser.take_picture(&format!("lesson-samples-{look}"));
-        // Another lesson puts the blocks away: two lessons on, as the next has a sample of its own.
-        browser.press("Next: Ask a question");
-        lesson_says(&browser, "Ask a question");
-        browser.press("Next: Make your own blocks with functions");
-        lesson_says(&browser, "Make your own blocks with functions");
+        // The lesson ends in a game made of everything it taught.
+        browser.run(
+            "document.querySelectorAll('.lesson-blocks')[6].scrollIntoView({ block: 'center' });",
+        );
+        browser.take_picture(&format!("lesson-game-{look}"));
+        // Another lesson puts the blocks away. The next one has no samples.
+        browser.press("Next: Find bugs with the debugger");
+        lesson_says(&browser, "Find bugs with the debugger");
         browser.wait_for(&format!("{} === {areas};", AREAS.trim_end_matches(';')));
         assert_eq!(browser.run(SAMPLES), json!([]));
     }

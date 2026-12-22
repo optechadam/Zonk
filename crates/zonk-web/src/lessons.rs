@@ -234,10 +234,10 @@ mod tests {
     /// The lessons a student goes through, in order: the language with nothing plugged in, then
     /// finding bugs, then the parts, then types and functions. Then the sections to look things
     /// up in.
-    const LESSONS: [&str; 18] = [
+    const LESSONS: [&str; 17] = [
         "Hello Zonk",
         "Do things in order",
-        "Loops",
+        "Loops and choices",
         "Find bugs with the debugger",
         "Make a doorbell",
         "More parts",
@@ -245,7 +245,6 @@ mod tests {
         "Make music",
         "Send Morse code",
         "Remember things",
-        "Ask a question",
         "Make your own blocks with functions",
         "Set up your building space",
         "Your work is saved for you",
