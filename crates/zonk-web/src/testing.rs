@@ -3,14 +3,14 @@
 
 use std::{
     path::Path,
-    sync::{Arc, mpsc::channel},
+    sync::{Arc, atomic::Ordering, mpsc::channel},
 };
 
 use zonk_board::{Board, MemoryBoard};
 use zonk_errors::ZonkError;
 use zonk_modules::Modules;
 use zonk_runner::{Recorder, Runner, record};
-use zonk_store::Store;
+use zonk_store::{ProjectId, Store};
 
 use crate::{Access, App, Setup};
 
@@ -45,4 +45,36 @@ pub fn app_on(
     };
     let app = App::new(setup, folder)?;
     Ok((Arc::new(app), recorder))
+}
+
+/// What page `page` sees now, with `project` open, as the live view sends it.
+///
+/// # Errors
+///
+/// What [`serde_json::to_value`] gives, which it never does for what a page sees.
+pub fn seen(app: &App, page: &str, project: Option<&str>) -> serde_json::Result<serde_json::Value> {
+    serde_json::to_value(app.seen(page, project))
+}
+
+/// How many times pages have looked at what they see.
+#[must_use]
+pub fn looks(app: &App) -> u64 {
+    app.looks.load(Ordering::Relaxed)
+}
+
+/// Pretends that the page editing `id` went silent a while ago.
+pub fn lose_page(app: &App, id: &ProjectId) {
+    app.lose_page(id);
+}
+
+/// The app's projects.
+#[must_use]
+pub fn store(app: &App) -> &Arc<Store> {
+    &app.store
+}
+
+/// What runs the app's projects.
+#[must_use]
+pub fn runner(app: &App) -> &Runner {
+    &app.runner
 }

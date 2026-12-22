@@ -84,7 +84,7 @@ pub struct App {
     /// Counts changes to what pages see of `pages`.
     changes: Changes,
     /// How many times pages have looked, for tests.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) looks: std::sync::atomic::AtomicU64,
 }
 
@@ -147,7 +147,7 @@ impl App {
             problems: Mutex::new(problems),
             pages: Mutex::default(),
             changes: Changes::new(),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-fixtures"))]
             looks: std::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -500,7 +500,7 @@ impl App {
 
     /// What one page should see now.
     pub(crate) fn seen(&self, page: &str, project: Option<&str>) -> Seen {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-fixtures"))]
         self.looks
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let asked = project.map(String::from);
@@ -577,7 +577,7 @@ impl App {
     }
 
     /// Pretends that a page went silent a while ago.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn lose_page(&self, id: &ProjectId) {
         let long_ago = Instant::now().checked_sub(PAGE_GONE);
         if let Some((_, heard)) = self.pages().editing.get_mut(id) {
