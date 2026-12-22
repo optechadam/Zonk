@@ -41,6 +41,7 @@ tokio-tungstenite.workspace = true
 tower.workspace = true
 ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
 zonk-modules = { workspace = true, features = ["test-fixtures"] }
 zonk-web = { workspace = true, features = ["test-fixtures"] }

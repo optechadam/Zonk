@@ -933,7 +933,7 @@ fn attach(built: &mut Built, next: Option<Built>) {
 #[cfg(test)]
 mod tests {
     use zonk_board::{Board, MemoryBoard};
-    use zonk_engine::Program;
+    use zonk_engine::{Program, testing::Bench};
     use zonk_modules::Modules;
 
     use super::*;
@@ -979,6 +979,43 @@ mod tests {
             let read = Program::read(&project.to_string(), &catalog);
             assert!(read.is_ok(), "{read:?}\n{text}\n{project:#}");
         }
+    }
+
+    /// The sample in the guide that has this line.
+    fn sample_with(line: &str) -> String {
+        guide_samples()
+            .into_iter()
+            .find(|text| text.contains(line))
+            .unwrap_or_else(|| panic!("no sample has {line}"))
+    }
+
+    /// Runs a sample that needs no parts for ten seconds, and gives what it printed.
+    fn printed(text: &str) -> Vec<String> {
+        let (modules, samples) = everything();
+        let catalog = modules.catalog(&MemoryBoard::new().sockets());
+        let project = samples.read(text).unwrap();
+        let program = Program::read(&project.to_string(), &catalog).unwrap();
+        let mut bench = Bench::from_program(program);
+        assert_eq!(bench.devices.sockets, Vec::<String>::new(), "{text}");
+        bench.until(10_000);
+        bench.printed().into_iter().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_samples_for_doing_things_in_order_print_what_the_lesson_says() {
+        assert_eq!(
+            printed(&sample_with(r#"print ["Steady"]"#)),
+            ["Ready", "Steady", "Go"]
+        );
+        assert_eq!(
+            printed(&sample_with(r#"print ["tock"]"#)),
+            ["tick", "tock", "tick", "tock"]
+        );
+        let knock = sample_with("broadcast [who] and wait");
+        assert_eq!(printed(&knock), ["Knock knock", "Who's there?", "Zonk"]);
+        // Without waiting, the first stack goes straight on.
+        let plain = knock.replace("broadcast [who] and wait", "broadcast [who]");
+        assert_eq!(printed(&plain), ["Knock knock", "Zonk", "Who's there?"]);
     }
 
     fn read(text: &str) -> Result<Json, Unreadable> {

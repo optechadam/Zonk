@@ -33,20 +33,71 @@ This project is done as soon as it has printed, so ZONK! comes back by itself. A
 
 **Try this:** add a second **print** under the first, with your own name in it. Each one prints a new line.
 
-## How a project starts
+## Do things in order
+
+Blocks under an event block run from the top down, one after another. Programmers call this a **sequence**. This one starts a race, with a second between each line. **wait** is in the **Control** drawer:
+
+```text
+when started
+  print ["Ready"]
+  wait [1] seconds
+  print ["Steady"]
+  wait [1] seconds
+  print ["Go"]
+```
+
+Swap two of the print blocks and they print the other way round.
+
+### Events start stacks
 
 Every stack needs an event block on top. It tells Zonk when to run the blocks under it.
 
 | Event block | When it runs |
 |---|---|
 | when started | When you press ZONK! |
-| when button pressed | Each time you press the button |
-| when distance is less than | When something gets closer than the number you pick |
 | when I receive | When another stack broadcasts that message |
+| when button pressed | Each time you press the button. See [Make a doorbell](#make-a-doorbell) |
+| when distance is less than | When something gets closer than the number you pick. See [Measure distance](#measure-distance) |
 
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
 
+### Stacks run at the same time
+
 You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline. When a block is done, its outline fades away over a second, so you can see the path your project took even when it runs fast.
+
+These two stacks start together and take turns:
+
+```text
+when started
+  print ["tick"]
+  wait [1] seconds
+  print ["tick"]
+when started
+  wait [0.5] seconds
+  print ["tock"]
+  wait [1] seconds
+  print ["tock"]
+```
+
+The console shows tick, tock, tick, tock.
+
+### Send a message
+
+A stack can start other stacks with a message. **broadcast** starts every **when I receive** stack with that message, and goes straight on. **broadcast and wait** waits until those stacks are done before it goes on. All three are in the **Events** drawer.
+
+```text
+when started
+  print ["Knock knock"]
+  broadcast [who] and wait
+  print ["Zonk"]
+when I receive [who]
+  wait [1] seconds
+  print ["Who's there?"]
+```
+
+The console shows "Knock knock", then "Who's there?", then "Zonk". Change **broadcast and wait** to **broadcast**, and "Zonk" comes before "Who's there?", because the first stack doesn't wait any more.
+
+**Try this:** make a countdown that prints 3, 2 and 1, a second apart, and then ZONK!.
 
 ## Loops
 
