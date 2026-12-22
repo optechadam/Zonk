@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use zonk_board::HardwareError;
 use zonk_board::{
-    Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets, Tone,
-    Wire,
+    Air, Board, Input, Output, Place, Pull, Screen, Sensor, Servo, Sockets, Tone, Wire,
 };
 
 use crate::{
@@ -118,11 +117,11 @@ impl Board for Hat {
         Ok(Box::new(Buzzer::new(wired.socket, wired)?))
     }
 
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError> {
+    fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
         Ok(Box::new(self.rangers.add(self.take_ranger(place)?)?))
     }
 
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError> {
+    fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
         Ok(Box::new(self.levels.add(place)?))
     }
 
@@ -130,7 +129,7 @@ impl Board for Hat {
         Ok(Box::new(self.screens.add(place, backlight)?))
     }
 
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError> {
+    fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError> {
         Ok(Box::new(Measuring::start(
             self.take_dht(place)?,
             Pace::DHT11,

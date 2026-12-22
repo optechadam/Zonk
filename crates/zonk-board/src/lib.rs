@@ -79,15 +79,15 @@ pub trait Board: Send + Sync {
     ) -> Result<Box<dyn Input>, HardwareError>;
     /// A buzzer. Starts silent.
     fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError>;
-    /// An ultrasonic distance sensor.
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError>;
-    /// Something that gives a level, in an analog socket.
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError>;
+    /// An ultrasonic distance sensor. It measures in centimeters, up to [`FURTHEST_CM`].
+    fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError>;
+    /// Something that gives a level, in an analog socket, from 0 to [`HIGHEST_LEVEL`].
+    fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError>;
     /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
     /// change color.
     fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError>;
     /// A temperature and humidity sensor, read in the background.
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError>;
+    fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError>;
     /// A servo. Starts limp, until it is told an angle.
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError>;
 }
@@ -133,16 +133,12 @@ pub const FURTHEST_CM: u16 = 350;
 /// Levels, such as light or moisture, run from 0 to this.
 pub const HIGHEST_LEVEL: u16 = 100;
 
-/// A distance sensor that measures by itself in the background.
-pub trait Distance: Send {
-    /// The newest distance in centimeters, up to [`FURTHEST_CM`]. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
-}
-
-/// A sensor that gives a level, such as light or moisture, read in the background.
-pub trait Analog: Send {
-    /// The newest level, from 0 to [`HIGHEST_LEVEL`]. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
+/// A sensor that measures by itself in the background, such as a distance sensor, a light
+/// sensor or a temperature sensor. `T` is what it measures; the [`Board`] method that gives it
+/// says in what unit.
+pub trait Sensor<T>: Send {
+    /// The newest measurement. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<T>, HardwareError>;
 }
 
 /// What a temperature and humidity sensor measured.
@@ -152,12 +148,6 @@ pub struct Air {
     pub celsius: f64,
     /// The relative humidity, from 0 to 100 percent.
     pub humidity: f64,
-}
-
-/// A temperature and humidity sensor that measures by itself in the background.
-pub trait Climate: Send {
-    /// The newest measurement. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<Air>, HardwareError>;
 }
 
 /// How many lines of text every screen Zonk drives has.

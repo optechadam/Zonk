@@ -10,8 +10,8 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Analog, Board, Climate, Distance, HardwareError, Input, Output, Place, Pull, Screen,
-    Servo, Sockets, Tone, Wire,
+    Air, Board, HardwareError, Input, Output, Place, Pull, Screen, Sensor, Servo, Sockets, Tone,
+    Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -139,12 +139,12 @@ impl Board for MemoryBoard {
         Ok(self.take(place)?)
     }
 
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError> {
-        Ok(self.take(place)?)
+    fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
+        Ok(Box::new(MemoryDistance(self.take(place)?)))
     }
 
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError> {
-        Ok(self.take(place)?)
+    fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
+        Ok(Box::new(MemoryLevel(self.take(place)?)))
     }
 
     fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError> {
@@ -152,7 +152,7 @@ impl Board for MemoryBoard {
         Ok(Box::new(MemoryScreen { taken, backlight }))
     }
 
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError> {
+    fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError> {
         Ok(self.take(place)?)
     }
 
@@ -276,25 +276,33 @@ impl Servo for Taken {
     }
 }
 
-impl Distance for Taken {
+/// A distance sensor in memory, which gives what `set_distance` set.
+struct MemoryDistance(Box<Taken>);
+
+impl Sensor<f64> for MemoryDistance {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
-        self.board.check(&self.place.socket)?;
-        let state = self.board.state();
-        let reading = state.distances.get(&self.place.socket).cloned();
+        let Self(taken) = self;
+        taken.board.check(&taken.place.socket)?;
+        let state = taken.board.state();
+        let reading = state.distances.get(&taken.place.socket).cloned();
         reading.unwrap_or(Ok(None))
     }
 }
 
-impl Analog for Taken {
+/// An analog sensor in memory, which gives what `set_level` set.
+struct MemoryLevel(Box<Taken>);
+
+impl Sensor<f64> for MemoryLevel {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
-        self.board.check(&self.place.socket)?;
-        let state = self.board.state();
-        let reading = state.levels.get(&self.place.socket).cloned();
+        let Self(taken) = self;
+        taken.board.check(&taken.place.socket)?;
+        let state = taken.board.state();
+        let reading = state.levels.get(&taken.place.socket).cloned();
         reading.unwrap_or(Ok(None))
     }
 }
 
-impl Climate for Taken {
+impl Sensor<Air> for Taken {
     fn latest(&mut self) -> Result<Option<Air>, HardwareError> {
         self.board.check(&self.place.socket)?;
         let state = self.board.state();
@@ -361,6 +369,18 @@ mod tests {
         assert!(light.latest().is_err());
         board.break_socket("D5");
         assert!(air.latest().is_err());
+    }
+
+    #[test]
+    fn a_distance_and_a_level_are_kept_apart() {
+        let board = MemoryBoard::new();
+        let mut ranger = board.distance(&Place::new("D22", Wire::First)).unwrap();
+        board.set_level("D22", Ok(Some(55.0)));
+        assert_eq!(ranger.latest(), Ok(None));
+        drop(ranger);
+        let mut level = board.analog(&Place::new("D22", Wire::First)).unwrap();
+        board.set_distance("D22", Ok(Some(12.0)));
+        assert_eq!(level.latest(), Ok(Some(55.0)));
     }
 
     #[test]
