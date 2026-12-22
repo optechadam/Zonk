@@ -159,7 +159,7 @@ pub struct Pretend {
 
 impl Pretend {
     fn socket(&self, device: DeviceId) -> &str {
-        &self.sockets[device]
+        &self.sockets[device.index()]
     }
 }
 

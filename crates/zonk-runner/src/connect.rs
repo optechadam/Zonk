@@ -61,7 +61,9 @@ impl Connected {
     }
 
     fn part(&mut self, device: DeviceId) -> Result<&mut Part, ZonkError> {
-        self.0.get_mut(device).ok_or_else(|| wrong_part("?"))
+        self.0
+            .get_mut(device.index())
+            .ok_or_else(|| wrong_part("?"))
     }
 }
 
@@ -103,7 +105,7 @@ impl Devices for Connected {
     }
 
     fn is_sensor(&self, device: DeviceId) -> bool {
-        let part = self.0.get(device);
+        let part = self.0.get(device.index());
         part.is_some_and(|part| {
             matches!(
                 part.kind,
@@ -150,13 +152,13 @@ mod tests {
 
     use super::*;
 
-    const LIGHT: DeviceId = 0;
-    const BUTTON: DeviceId = 1;
-    const BUZZER: DeviceId = 2;
-    const RANGER: DeviceId = 3;
-    const LIGHT_SENSOR: DeviceId = 4;
-    const AIR: DeviceId = 5;
-    const SERVO: DeviceId = 6;
+    const LIGHT: DeviceId = DeviceId::new(0);
+    const BUTTON: DeviceId = DeviceId::new(1);
+    const BUZZER: DeviceId = DeviceId::new(2);
+    const RANGER: DeviceId = DeviceId::new(3);
+    const LIGHT_SENSOR: DeviceId = DeviceId::new(4);
+    const AIR: DeviceId = DeviceId::new(5);
+    const SERVO: DeviceId = DeviceId::new(6);
 
     fn devices() -> Vec<Device> {
         [
@@ -215,7 +217,9 @@ mod tests {
         assert_eq!(connected.read(RANGER), Ok(Reading::Distance(42.0)));
         assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::Level(63.0)));
         assert!(connected.act(LIGHT_SENSOR, Act::Light(true)).is_err());
-        let sensors = (0..9).filter(|device| connected.is_sensor(*device));
+        let sensors = (0..9)
+            .map(DeviceId::new)
+            .filter(|device| connected.is_sensor(*device));
         assert_eq!(Vec::from_iter(sensors), [BUTTON, RANGER, LIGHT_SENSOR, AIR]);
     }
 
@@ -249,7 +253,7 @@ mod tests {
         assert!(connected.act(LIGHT, Act::Tone(440.0)).is_err());
         assert!(connected.act(RANGER, Act::Light(true)).is_err());
         assert!(connected.read(BUZZER).is_err());
-        assert!(connected.read(9).is_err());
+        assert!(connected.read(DeviceId::new(9)).is_err());
         let unknown = Device {
             module: "car".into(),
             signal: "horn".into(),
@@ -295,22 +299,24 @@ mod tests {
             line: 2,
             text: "hello".into(),
         };
-        plain.act(0, hello).unwrap();
+        plain.act(DeviceId::new(0), hello).unwrap();
         assert_eq!(
-            plain.act(0, Act::ScreenColor(1, 2, 3)),
+            plain.act(DeviceId::new(0), Act::ScreenColor(1, 2, 3)),
             Err(HardwareError::NoBacklight {
                 socket: "I2C".into()
             }
             .into())
         );
-        assert!(plain.read(0).is_err());
-        assert!(!plain.is_sensor(0));
+        assert!(plain.read(DeviceId::new(0)).is_err());
+        assert!(!plain.is_sensor(DeviceId::new(0)));
         plain.all_safe().unwrap();
         drop(plain);
         let mut colored = Connected::new(&[screen("lcd_rgb")], &modules, &board).unwrap();
-        colored.act(0, Act::ScreenColor(1, 2, 3)).unwrap();
-        colored.act(0, Act::ClearScreen).unwrap();
-        assert!(colored.act(0, Act::Light(true)).is_err());
+        colored
+            .act(DeviceId::new(0), Act::ScreenColor(1, 2, 3))
+            .unwrap();
+        colored.act(DeviceId::new(0), Act::ClearScreen).unwrap();
+        assert!(colored.act(DeviceId::new(0), Act::Light(true)).is_err());
         assert_eq!(
             board.told(),
             [
