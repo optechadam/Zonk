@@ -35,18 +35,6 @@ pub trait Lights: Send {
     fn let_go(&mut self);
 }
 
-/// Until the driver is built: nothing can be lit, and it says so.
-#[derive(Debug, Default)]
-pub struct NoDriver;
-
-impl Lights for NoDriver {
-    fn show(&mut self, _colors: &[Rgb]) -> Result<(), String> {
-        Err("no driver yet".into())
-    }
-
-    fn let_go(&mut self) {}
-}
-
 /// The helper. Its clones share one strip.
 #[derive(Clone)]
 pub struct Helper {
@@ -331,12 +319,5 @@ pub(crate) mod tests {
         helper.stop();
         assert_eq!(lights.said(), ["let go"]);
         assert!(format!("{helper:?}").starts_with("Helper { taken: false"));
-    }
-
-    #[test]
-    fn without_a_driver_nothing_can_be_lit() {
-        let mut lights = NoDriver;
-        assert_eq!(lights.show(&[Rgb::OFF]), Err("no driver yet".into()));
-        lights.let_go();
     }
 }
