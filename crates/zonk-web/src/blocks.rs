@@ -118,7 +118,11 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
         })
     });
     let drawers: Vec<Json> = drawers.collect();
-    let mut definitions: Vec<&Json> = offers.iter().map(|offer| &offer.definition).collect();
+    let mut definitions: Vec<&Json> = offers
+        .iter()
+        .map(|offer| &offer.definition)
+        .filter(|definition| !definition.is_null())
+        .collect();
     // A block with several signs is offered once for each, and defined once.
     definitions.dedup();
     json!({
@@ -282,6 +286,14 @@ fn control() -> Vec<Offer> {
                 inside("ELSE"),
             ],
             "Runs the first blocks if this is true, and the others if it isn't.",
+        ),
+        drawn_by_page(
+            BuiltIn::Switch,
+            Drawer::Control,
+            json!({
+                "extraState": { "cases": 1, "default": false, "type": "Number" },
+                "inputs": { "VALUE": { "shadow": { "type": "zonk_number", "fields": { "NUM": 1 } } } },
+            }),
         ),
         step(
             BuiltIn::WaitUntil,
@@ -739,6 +751,20 @@ fn offer(
     }
 }
 
+/// A built-in block the page's script draws, so it has no definition here, offered in a drawer
+/// with these settings.
+fn drawn_by_page(built_in: BuiltIn, drawer: Drawer, settings: Json) -> Offer {
+    let mut start = json!({ "kind": "block", "type": built_in.kind() });
+    if let (Some(start), Json::Object(settings)) = (start.as_object_mut(), settings) {
+        start.extend(settings);
+    }
+    Offer {
+        definition: Json::Null,
+        drawer: Some(drawer),
+        start,
+    }
+}
+
 /// A built-in block, with its shape and the types of its slots from the engine's list.
 fn listed(
     built_in: BuiltIn,
@@ -880,7 +906,10 @@ fn notes() -> Json {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::LazyLock,
+    };
 
     use zonk_engine::Program;
 
@@ -901,6 +930,11 @@ mod tests {
         json[key].as_array().unwrap()
     }
 
+    /// What the tests need to know of a step the page draws: its ends, and that it has no fields
+    /// until the page gives it some.
+    static PAGE_STEP: LazyLock<Json> =
+        LazyLock::new(|| json!({ "previousStatement": null, "nextStatement": null, "args0": [] }));
+
     /// Each block as it would be saved right after it is dragged out of its drawer.
     fn dragged_out(blocks: &Json) -> Vec<(Json, &Json)> {
         let drawers = array(&blocks["toolbox"], "contents").iter();
@@ -911,7 +945,13 @@ mod tests {
             .map(|(number, start)| {
                 let mut definitions = array(blocks, "blocks").iter();
                 let definition = definitions.find(|found| found["type"] == start["type"]);
-                let definition = definition.unwrap();
+                let definition = definition.unwrap_or_else(|| {
+                    let kind = start["type"].as_str().unwrap();
+                    let built_in = BuiltIn::from_kind(kind).unwrap();
+                    assert!(built_in.about().drawn_by_page, "{kind} has no definition");
+                    assert!(Shape::from(built_in.shape()) == Shape::Step, "{kind}");
+                    &PAGE_STEP
+                });
                 let mut saved = start.clone();
                 saved["id"] = json!(format!("b{number}"));
                 for field in array(definition, "args0") {
@@ -1145,40 +1185,67 @@ mod tests {
         }
     }
 
+    /// The page's scripts that draw blocks.
+    const PAGE_SCRIPTS: [&str; 2] = ["functions.js", "switch.js"];
+
+    /// Each block a script draws, with the part of the script from where it starts drawing it
+    /// to where the next one starts. A block is drawn as `Blockly.Blocks.kind = ` or as
+    /// `Blockly.Blocks[NAME] = `, where the script says `export const NAME = "kind"`.
+    fn drawn_in(script: &str) -> Vec<(String, &str)> {
+        let mut drawn = Vec::new();
+        for rest in script.split("Blockly.Blocks").skip(1) {
+            let kind = if let Some(after) = rest.strip_prefix('.') {
+                after.split_once(" =").map(|(kind, _)| kind.to_owned())
+            } else if let Some(after) = rest.strip_prefix('[') {
+                after.split_once("] =").and_then(|(name, _)| {
+                    let constant = format!("export const {name} = \"");
+                    let (_, value) = script.split_once(&constant)?;
+                    value.split_once('"').map(|(kind, _)| kind.to_owned())
+                })
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                drawn.push((kind, rest));
+            }
+        }
+        drawn
+    }
+
     #[test]
     fn the_page_draws_the_blocks_the_engine_lists_for_it_with_their_slots() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/editor/functions.js");
-        let script = std::fs::read_to_string(path).unwrap();
-        let define = script
-            .split_once("export const DEFINE = \"")
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .map(|(kind, _)| kind)
-            .unwrap();
-        assert!(script.contains("Blockly.Blocks[DEFINE] ="));
-        let drawn: BTreeSet<&str> = script
-            .split("Blockly.Blocks.")
-            .skip(1)
-            .filter_map(|rest| rest.split_once(" =").map(|(kind, _)| kind))
-            .chain([define])
+        let scripts: Vec<String> = PAGE_SCRIPTS
+            .iter()
+            .map(|name| {
+                let path = format!("{}/../../web/editor/{name}", env!("CARGO_MANIFEST_DIR"));
+                std::fs::read_to_string(path).unwrap()
+            })
             .collect();
+        let drawn: BTreeMap<String, &str> =
+            scripts.iter().flat_map(|script| drawn_in(script)).collect();
         let listed: BTreeSet<&str> = BuiltIn::ALL
             .into_iter()
             .filter(|built_in| built_in.about().drawn_by_page)
             .map(BuiltIn::kind)
             .collect();
-        assert_eq!(drawn, listed);
+        assert_eq!(
+            drawn.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            listed
+        );
         for built_in in BuiltIn::ALL {
             let about = built_in.about();
-            if !about.drawn_by_page || about.slots.is_empty() {
+            if !about.drawn_by_page {
                 continue;
             }
-            let (_, from) = script
-                .split_once(&format!("Blockly.Blocks.{} =", about.kind))
-                .unwrap();
-            let own = from.split("Blockly.Blocks").next().unwrap();
+            let own = drawn[about.kind];
             for &(name, takes) in about.slots {
+                let shape = if takes == Takes::Stack {
+                    "statement"
+                } else {
+                    "value"
+                };
                 assert!(
-                    own.contains(&format!("[\"{name}\", \"value\"]")),
+                    own.contains(&format!("[\"{name}\", \"{shape}\"]")),
                     "{} {name}",
                     about.kind
                 );

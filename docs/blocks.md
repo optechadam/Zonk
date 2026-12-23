@@ -20,6 +20,7 @@ Status: second draft, revised after an adversarial review.
 | Control | repeat [while, until] < > | repeat until ("while" **added**) |
 | Control | forever | same, but blocks can go under it, for "stop this loop" |
 | Control | if, if/else | same |
+| Control | switch, with case and default | none (**added**). "+" adds the default, then more cases; "−" takes the last one off |
 | Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
 | Operators | + − × ÷ | same |
 | Operators | remainder of [ ] ÷ [ ] | mod (**added**) |

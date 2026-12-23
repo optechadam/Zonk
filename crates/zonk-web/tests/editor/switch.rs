@@ -1,0 +1,364 @@
+//! The switch block, and the "+" and "−" buttons that make it grow: "+" adds the default, then a
+//! case above it, and "−" takes off the last case, or the default once only one case is left.
+
+use serde_json::{Value as Json, json};
+
+use crate::{browser::Browser, started, types::drop_into};
+
+fn print(id: &str, text: &str) -> Json {
+    json!({ "type": "zonk_print", "id": id, "inputs": { "TEXT": {
+        "shadow": { "type": "zonk_text", "id": format!("{id}-words"), "fields": { "TEXT": text } },
+    } } })
+}
+
+/// A switch on a number, with cases 1, 2 and 3 that print "one", "two" and "three", and a default
+/// that prints "other".
+fn one_two_three(value: f64) -> Json {
+    json!({
+        "type": "zonk_switch", "id": "sw",
+        "extraState": { "cases": 3, "default": true, "type": "Number" },
+        "fields": { "CASE0": 1, "CASE1": 2, "CASE2": 3 },
+        "inputs": {
+            "VALUE": { "shadow": { "type": "zonk_number", "id": "sw-value", "fields": { "NUM": value } } },
+            "DO0": { "block": print("p1", "one") },
+            "DO1": { "block": print("p2", "two") },
+            "DO2": { "block": print("p3", "three") },
+            "DEFAULT": { "block": print("p4", "other") },
+        },
+    })
+}
+
+/// A switch as it comes out of the drawer, alone on the workspace.
+fn fresh_switch(dark: bool) -> Browser {
+    let browser = Browser::logged_in_with(dark);
+    let switch = json!({
+        "type": "zonk_switch", "id": "sw", "x": 160, "y": 60,
+        "extraState": { "cases": 1, "default": false, "type": "Number" },
+        "fields": { "CASE0": 1 },
+        "inputs": { "VALUE": { "shadow": { "type": "zonk_number", "id": "sw-value", "fields": { "NUM": 1 } } } },
+    });
+    browser.open_project(
+        "Switch",
+        &json!({ "blocks": { "languageVersion": 0, "blocks": [switch] } }),
+    );
+    browser
+}
+
+/// The names of the switch's inputs, and whether "−" and "+" can be seen.
+fn shape(browser: &Browser) -> Json {
+    browser.run(
+        "const block = Blockly.getMainWorkspace().getBlockById('sw');
+         return [block.inputList.map((input) => input.name),
+                 block.getField('ZONK_TAKE_OFF').isVisible(), block.getField('ZONK_ADD').isVisible()];",
+    )
+}
+
+/// Clicks "+" or "−" on the switch, where it is on the screen.
+fn press(browser: &Browser, button: &str) {
+    let spot = browser.run(&format!(
+        "await Blockly.renderManagement.finishQueuedRenders();
+         const field = Blockly.getMainWorkspace().getBlockById('sw').getField({});
+         const box = field.getSvgRoot().getBoundingClientRect();
+         return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
+        json!(button)
+    ));
+    browser.click_at((spot[0].as_i64().unwrap(), spot[1].as_i64().unwrap()));
+}
+
+fn add(browser: &Browser) {
+    press(browser, "ZONK_ADD");
+}
+
+fn take_off(browser: &Browser) {
+    press(browser, "ZONK_TAKE_OFF");
+}
+
+/// Each case's value, as its field holds it.
+fn cases(browser: &Browser) -> Json {
+    browser.run(
+        "const block = Blockly.getMainWorkspace().getBlockById('sw');
+         return block.inputList.filter((input) => input.name.startsWith('CASE_ROW'))
+           .map((input) => block.getFieldValue(input.name.replace('_ROW', '')));",
+    )
+}
+
+const ONE_CASE: [&str; 4] = ["VALUE", "CASE_ROW0", "DO0", "ZONK_GROW"];
+const ONE_CASE_AND_DEFAULT: [&str; 6] = [
+    "VALUE",
+    "CASE_ROW0",
+    "DO0",
+    "DEFAULT_ROW",
+    "DEFAULT",
+    "ZONK_GROW",
+];
+const TWO_CASES_AND_DEFAULT: [&str; 8] = [
+    "VALUE",
+    "CASE_ROW0",
+    "DO0",
+    "CASE_ROW1",
+    "DO1",
+    "DEFAULT_ROW",
+    "DEFAULT",
+    "ZONK_GROW",
+];
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn plus_adds_the_default_then_cases_and_minus_takes_off_the_last() {
+    let browser = fresh_switch(false);
+    assert_eq!(shape(&browser), json!([ONE_CASE, false, true]));
+    add(&browser);
+    assert_eq!(shape(&browser), json!([ONE_CASE_AND_DEFAULT, true, true]));
+    // A new case goes above the default, with the next number, so it doesn't match the others.
+    add(&browser);
+    assert_eq!(shape(&browser), json!([TWO_CASES_AND_DEFAULT, true, true]));
+    assert_eq!(cases(&browser), json!([1, 2]));
+    take_off(&browser);
+    assert_eq!(shape(&browser), json!([ONE_CASE_AND_DEFAULT, true, true]));
+    // With one case left, "−" takes off the default, then can't be pressed.
+    take_off(&browser);
+    assert_eq!(shape(&browser), json!([ONE_CASE, false, true]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn undo_and_redo_take_back_each_press() {
+    let browser = fresh_switch(false);
+    add(&browser);
+    add(&browser);
+    take_off(&browser);
+    let undo = |redo: bool| {
+        browser.run(&format!("Blockly.getMainWorkspace().undo({redo});"));
+        shape(&browser)[0].clone()
+    };
+    assert_eq!(undo(false), json!(TWO_CASES_AND_DEFAULT));
+    assert_eq!(undo(false), json!(ONE_CASE_AND_DEFAULT));
+    assert_eq!(undo(true), json!(TWO_CASES_AND_DEFAULT));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn blocks_in_a_case_that_is_taken_off_stay_on_the_workspace_and_undo_puts_them_back() {
+    let browser = fresh_switch(false);
+    add(&browser);
+    add(&browser);
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const inside = ws.newBlock('zonk_reset_timer', 'inside');
+         inside.initSvg();
+         inside.render();
+         ws.getBlockById('sw').getInput('DO1').connection.connect(inside.previousConnection);",
+    );
+    take_off(&browser);
+    let found = browser.run(
+        "const inside = Blockly.getMainWorkspace().getBlockById('inside');
+         return [!!inside && !inside.isDeadOrDying(), inside?.getParent()?.id ?? null];",
+    );
+    assert_eq!(found, json!([true, null]));
+    browser.run("Blockly.getMainWorkspace().undo(false);");
+    let found = browser.run(
+        "return Blockly.getMainWorkspace().getBlockById('sw').getInputTargetBlock('DO1')?.id ?? null;",
+    );
+    assert_eq!(found, json!("inside"));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_saved_shape_that_is_odd_or_too_big_is_read_safely() {
+    let browser = fresh_switch(false);
+    let read = |state: &str| {
+        browser.run(&format!(
+            "const block = Blockly.getMainWorkspace().getBlockById('sw');
+             block.loadExtraState({state});
+             const saved = block.saveExtraState();
+             return [saved.cases, saved.default, saved.type, block.inputList.length];"
+        ))
+    };
+    // Each case is two inputs, the default two more, and the value and the buttons one each.
+    assert_eq!(
+        read("{ cases: 9999, default: true, type: 'String' }"),
+        json!([50, true, "String", 104])
+    );
+    assert_eq!(
+        read("{ cases: -3, default: 'yes', type: 'Boolean' }"),
+        json!([1, false, "Number", 4])
+    );
+    assert_eq!(read("{ cases: 2.5 }"), json!([1, false, "Number", 4]));
+    assert_eq!(read("null"), json!([1, false, "Number", 4]));
+    // At the most cases, "+" can't add more.
+    read("{ cases: 50, default: true }");
+    assert_eq!(shape(&browser)[2], json!(false));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn each_button_is_a_big_enough_target_and_is_named_for_a_screen_reader() {
+    let browser = fresh_switch(false);
+    add(&browser);
+    let found = browser.run(
+        "const block = Blockly.getMainWorkspace().getBlockById('sw');
+         return ['ZONK_TAKE_OFF', 'ZONK_ADD'].map((name) => {
+           const field = block.getField(name);
+           const box = field.getSvgRoot().getBoundingClientRect();
+           return [Math.round(box.width) >= 44 && Math.round(box.height) >= 44,
+                   field.isClickable(), field.getAriaValue()];
+         });",
+    );
+    assert_eq!(
+        found,
+        json!([
+            [true, true, "Take off the last case, or the default"],
+            [true, true, "Add a case, or the default"]
+        ])
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_cases_change_type_with_the_value_and_keep_what_fits() {
+    let browser = fresh_switch(false);
+    add(&browser);
+    add(&browser);
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const words = ws.newBlock('zonk_text', 'words');
+         words.initSvg();
+         words.render();
+         words.moveBy(500, 300);
+         const block = ws.getBlockById('sw');
+         block.setFieldValue(7, 'CASE1');",
+    );
+    drop_into(&browser, "words", "sw", "VALUE");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === 'String'",
+    );
+    assert_eq!(cases(&browser), json!(["1", "7"]));
+    // A string that isn't a number is kept, and comes back if the value is a string again.
+    browser.run("Blockly.getMainWorkspace().getBlockById('sw').setFieldValue('go', 'CASE1');");
+    browser.run(
+        "Blockly.getMainWorkspace().getBlockById('words').unplug(); \
+         Blockly.getMainWorkspace().getBlockById('words').moveBy(0, 200);",
+    );
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === 'Number'",
+    );
+    assert_eq!(cases(&browser), json!([1, 0]));
+    drop_into(&browser, "words", "sw", "VALUE");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === 'String'",
+    );
+    assert_eq!(cases(&browser), json!(["1", "go"]));
+    // Undo takes the change of type back too.
+    browser.run("Blockly.getMainWorkspace().undo(false);");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === 'Number'",
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_boolean_does_not_fit_and_says_why() {
+    let browser = fresh_switch(false);
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const truth = ws.newBlock('zonk_boolean', 'truth');
+         truth.initSvg();
+         truth.render();
+         truth.moveBy(500, 300);",
+    );
+    drop_into(&browser, "truth", "sw", "VALUE");
+    browser
+        .wait_for_words("That space needs a number or a string, and this block gives a boolean.");
+    let parent = browser
+        .run("return Blockly.getMainWorkspace().getBlockById('truth').getParent()?.id ?? null;");
+    assert_eq!(parent, Json::Null);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_switch_runs_the_matching_case_and_opens_again_as_it_was_saved() {
+    let browser = Browser::logged_in();
+    let blocks = started(&[one_two_three(2.0), print("after", "after")]);
+    let id = browser.open_project("Choices", &blocks);
+    browser.click("#run");
+    browser.wait_for(
+        "return [...document.querySelectorAll('#console-panel .console li')].some((line) => line.textContent === 'after')",
+    );
+    let printed = browser.run(
+        "return [...document.querySelectorAll('#console-panel .console li:not(.is-empty)')].map((line) => line.textContent);",
+    );
+    assert_eq!(printed, json!(["two", "after"]));
+    browser.reopen(&id);
+    assert_eq!(
+        shape(&browser)[0],
+        json!([
+            "VALUE",
+            "CASE_ROW0",
+            "DO0",
+            "CASE_ROW1",
+            "DO1",
+            "CASE_ROW2",
+            "DO2",
+            "DEFAULT_ROW",
+            "DEFAULT",
+            "ZONK_GROW"
+        ])
+    );
+    assert_eq!(cases(&browser), json!([1, 2, 3]));
+    let saved = browser.saved(&id);
+    let switch = &saved["blocks"]["blocks"][0]["next"]["block"];
+    assert_eq!(
+        switch["extraState"],
+        json!({ "cases": 3, "default": true, "type": "Number" })
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn two_equal_cases_are_marked_before_anything_runs() {
+    let browser = Browser::logged_in();
+    let mut switch = one_two_three(2.0);
+    switch["fields"]["CASE2"] = json!(1);
+    browser.open_project("Twice", &started(&[switch]));
+    browser.click("#run");
+    browser.wait_for_words("Two cases in this switch both check 1. Change one of them.");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_control_drawer_offers_a_switch_with_one_case() {
+    let browser = Browser::logged_in();
+    browser.open_project("Drawer", &json!({}));
+    browser.open_drawer("Control");
+    let found = browser.run(
+        "const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+         const offered = flyout.getTopBlocks().find((found) => found.type === 'zonk_switch');
+         const ws = Blockly.getMainWorkspace();
+         const block = Blockly.serialization.blocks.append(
+           Blockly.serialization.blocks.save(offered), ws);
+         return [block.saveExtraState(), block.getFieldValue('CASE0'),
+                 block.getInputTargetBlock('VALUE')?.type, block.getInputTargetBlock('VALUE')?.isShadow()];",
+    );
+    assert_eq!(
+        found,
+        json!([{ "cases": 1, "default": false, "type": "Number" }, 1, "zonk_number", true])
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_buttons_take_the_color_of_the_words_in_light_and_dark() {
+    for dark in [false, true] {
+        let browser = fresh_switch(dark);
+        add(&browser);
+        add(&browser);
+        let colors = browser.run(
+            "const block = Blockly.getMainWorkspace().getBlockById('sw');
+             const sign = block.getField('ZONK_ADD').getSvgRoot().querySelector('.zonk-grow-sign');
+             const words = block.getInput('VALUE').fieldRow[0].getSvgRoot().querySelector('text');
+             return [getComputedStyle(sign).stroke, getComputedStyle(words).fill];",
+        );
+        assert_eq!(colors[0], colors[1], "dark {dark}");
+        browser.take_picture(if dark { "switch-dark" } else { "switch-light" });
+    }
+}

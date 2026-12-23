@@ -17,4 +17,5 @@ mod sensors;
 mod slow_motion;
 mod sound;
 mod stepping;
+mod switch;
 mod timing;

@@ -618,6 +618,12 @@ impl ScriptRun {
                     self.step = place;
                 }
             }
+            Does::Switch(place) => {
+                let value = self.take()?;
+                let switch = program.switches.get(place);
+                let switch = switch.ok_or_else(|| internal(format!("no switch {place}")))?;
+                self.step = switch.step_for(&value);
+            }
             Does::NextPass(place) => {
                 self.step = place;
                 return Ok(Some(TurnEnd::Paused));
