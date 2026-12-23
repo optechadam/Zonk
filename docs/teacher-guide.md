@@ -78,7 +78,7 @@ Zonk works like Scratch wherever it can. There are no sprites or stage; the part
 | "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
 | Every value has a type: number, string or boolean | Values change type without a word |
 | Strings are compared exactly, so capitals count | Comparing ignores capitals |
-| One "if" block: "+" adds an else, then "else if" parts, and "−" takes the last one off | "if" and "if else" are two blocks, and there is no "else if" |
+| One "if" block: "+" adds an "else if" and "−" takes the last one off; "+ else" adds the else, which has its own "−" | "if" and "if else" are two blocks, and there is no "else if" |
 | A switch runs the case that matches a number or a string, or its default | No switch: students build a row of "if" blocks |
 | One compare block and one sum block. Students pick the sign from a dropdown | A block for each sign |
 | "whole part of 7 ÷ 2" gives 3, and "remainder of 7 ÷ 2" gives 1 | "floor of (7 / 2)" and "7 mod 2" |

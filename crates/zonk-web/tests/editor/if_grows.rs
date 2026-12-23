@@ -1,5 +1,5 @@
-//! The one "if" block, and its "+" and "−" buttons: "+" adds the else, then an "else if" above it,
-//! and "−" takes off the last "else if", or the else once there are none.
+//! The one "if" block, and its buttons: "+" adds an "else if" and "−" takes off the last one,
+//! while "+ else" adds the else and the else's own "−" takes it off.
 
 use serde_json::{Value as Json, json};
 
@@ -26,16 +26,16 @@ fn fresh_if(dark: bool) -> Browser {
     browser
 }
 
-/// The names of the block's inputs, and whether "−" and "+" can be seen.
+/// The names of the block's inputs, and whether "−", "+" and "+ else" can be seen.
 fn shape(browser: &Browser) -> Json {
     browser.run(
         "const block = Blockly.getMainWorkspace().getBlockById('if');
          return [block.inputList.map((input) => input.name),
-                 block.getField('ZONK_TAKE_OFF').isVisible(), block.getField('ZONK_ADD').isVisible()];",
+                 ...['ZONK_TAKE_OFF', 'ZONK_ADD', 'ZONK_ADD_END'].map((name) => block.getField(name).isVisible())];",
     )
 }
 
-/// Clicks "+" or "−" on the block, where it is on the screen. The block grows taller than the
+/// Clicks a button on the block, where it is on the screen. The block grows taller than the
 /// view, so it is scrolled into view first.
 fn press(browser: &Browser, button: &str) {
     let spot = browser.run(&format!(
@@ -59,8 +59,37 @@ fn take_off(browser: &Browser) {
     press(browser, "ZONK_TAKE_OFF");
 }
 
+fn add_else(browser: &Browser) {
+    press(browser, "ZONK_ADD_END");
+}
+
+fn take_off_else(browser: &Browser) {
+    press(browser, "ZONK_TAKE_OFF_END");
+}
+
 const IF_ALONE: [&str; 4] = ["CONDITION", "THEN", "DO", "ZONK_GROW"];
 const IF_ELSE: [&str; 6] = ["CONDITION", "THEN", "DO", "ELSE_ROW", "ELSE", "ZONK_GROW"];
+const ONE_ELSE_IF_ALONE: [&str; 7] = [
+    "CONDITION",
+    "THEN",
+    "DO",
+    "CONDITION1",
+    "THEN1",
+    "DO1",
+    "ZONK_GROW",
+];
+const TWO_ELSE_IFS_ALONE: [&str; 10] = [
+    "CONDITION",
+    "THEN",
+    "DO",
+    "CONDITION1",
+    "THEN1",
+    "DO1",
+    "CONDITION2",
+    "THEN2",
+    "DO2",
+    "ZONK_GROW",
+];
 const ONE_ELSE_IF: [&str; 9] = [
     "CONDITION",
     "THEN",
@@ -89,25 +118,100 @@ const TWO_ELSE_IFS: [&str; 12] = [
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn plus_adds_the_else_then_else_ifs_and_minus_takes_off_the_last() {
+fn plus_adds_an_else_if_without_an_else_and_minus_takes_off_the_last() {
     let browser = fresh_if(false);
     // Alone, there is nothing to take off.
-    assert_eq!(shape(&browser), json!([IF_ALONE, false, true]));
+    assert_eq!(shape(&browser), json!([IF_ALONE, false, true, true]));
     add(&browser);
-    assert_eq!(shape(&browser), json!([IF_ELSE, true, true]));
+    assert_eq!(
+        shape(&browser),
+        json!([ONE_ELSE_IF_ALONE, true, true, true])
+    );
     add(&browser);
-    assert_eq!(shape(&browser), json!([ONE_ELSE_IF, true, true]));
-    add(&browser);
-    assert_eq!(shape(&browser), json!([TWO_ELSE_IFS, true, true]));
+    assert_eq!(
+        shape(&browser),
+        json!([TWO_ELSE_IFS_ALONE, true, true, true])
+    );
     take_off(&browser);
-    assert_eq!(shape(&browser), json!([ONE_ELSE_IF, true, true]));
+    assert_eq!(
+        shape(&browser),
+        json!([ONE_ELSE_IF_ALONE, true, true, true])
+    );
     take_off(&browser);
-    assert_eq!(shape(&browser), json!([IF_ELSE, true, true]));
-    take_off(&browser);
-    assert_eq!(shape(&browser), json!([IF_ALONE, false, true]));
+    assert_eq!(shape(&browser), json!([IF_ALONE, false, true, true]));
     // Undo takes back each press.
     browser.undo(false);
-    assert_eq!(shape(&browser), json!([IF_ELSE, true, true]));
+    assert_eq!(
+        shape(&browser),
+        json!([ONE_ELSE_IF_ALONE, true, true, true])
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn plus_else_adds_the_else_below_the_else_ifs_and_its_own_minus_takes_off_only_the_else() {
+    let browser = fresh_if(false);
+    add_else(&browser);
+    assert_eq!(shape(&browser), json!([IF_ELSE, false, true, false]));
+    // An "else if" added after the else goes above it.
+    add(&browser);
+    assert_eq!(shape(&browser), json!([ONE_ELSE_IF, true, true, false]));
+    add(&browser);
+    assert_eq!(shape(&browser), json!([TWO_ELSE_IFS, true, true, false]));
+    // "−" at the bottom never takes off the else.
+    take_off(&browser);
+    take_off(&browser);
+    assert_eq!(shape(&browser), json!([IF_ELSE, false, true, false]));
+    add(&browser);
+    add(&browser);
+    take_off_else(&browser);
+    assert_eq!(
+        shape(&browser),
+        json!([TWO_ELSE_IFS_ALONE, true, true, true])
+    );
+    let undo = |redo: bool| {
+        browser.undo(redo);
+        shape(&browser)[0].clone()
+    };
+    assert_eq!(undo(false), json!(TWO_ELSE_IFS));
+    assert_eq!(undo(true), json!(TWO_ELSE_IFS_ALONE));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn each_button_is_a_big_enough_target_and_is_named_for_a_screen_reader() {
+    let browser = fresh_if(false);
+    add(&browser);
+    let buttons = |names: &str| {
+        browser.run(&format!(
+            "await Blockly.renderManagement.finishQueuedRenders();
+             const block = Blockly.getMainWorkspace().getBlockById('if');
+             return {names}.map((name) => {{
+               const field = block.getField(name);
+               const box = field.getSvgRoot().getBoundingClientRect();
+               return [Math.round(box.width) >= 44 && Math.round(box.height) >= 44,
+                       field.isClickable(), field.getAriaValue()];
+             }});"
+        ))
+    };
+    assert_eq!(
+        buttons("['ZONK_TAKE_OFF', 'ZONK_ADD', 'ZONK_ADD_END']"),
+        json!([
+            [true, true, "Take off the last else if"],
+            [true, true, "Add an else if"],
+            [true, true, "Add an else"]
+        ])
+    );
+    add_else(&browser);
+    assert_eq!(
+        buttons("['ZONK_TAKE_OFF_END']"),
+        json!([[true, true, "Take off the else"]])
+    );
+    let words = browser.run(
+        "return Blockly.getMainWorkspace().getBlockById('if').getField('ZONK_ADD_END')
+           .getSvgRoot().querySelector('.zonk-grow-words').textContent;",
+    );
+    assert_eq!(words, json!("else"));
 }
 
 #[test]
@@ -173,7 +277,7 @@ fn an_older_if_else_opens_as_the_if_with_an_else_and_the_same_blocks() {
         },
     });
     browser.open_project("Older", &started(&[older]));
-    assert_eq!(shape(&browser), json!([IF_ELSE, true, true]));
+    assert_eq!(shape(&browser), json!([IF_ELSE, false, true, false]));
     let inside = browser.run(
         "const block = Blockly.getMainWorkspace().getBlockById('if');
          return [block.type, ...['CONDITION', 'DO', 'ELSE'].map((name) => block.getInputTargetBlock(name)?.id)];",
@@ -204,14 +308,41 @@ fn the_buttons_take_the_color_of_the_words_in_light_and_dark() {
     for dark in [false, true] {
         let browser = fresh_if(dark);
         add(&browser);
-        add(&browser);
-        let colors = browser.run(
-            "const block = Blockly.getMainWorkspace().getBlockById('if');
-             const sign = block.getField('ZONK_ADD').getSvgRoot().querySelector('.zonk-grow-sign');
-             const words = block.getInput('CONDITION').fieldRow[0].getSvgRoot().querySelector('text');
-             return [getComputedStyle(sign).stroke, getComputedStyle(words).fill];",
-        );
-        assert_eq!(colors[0], colors[1], "dark {dark}");
+        let colors = |button: &str| {
+            browser.run(&format!(
+                "await Blockly.renderManagement.finishQueuedRenders();
+                 const block = Blockly.getMainWorkspace().getBlockById('if');
+                 const root = block.getField('{button}').getSvgRoot();
+                 const words = block.getInput('CONDITION').fieldRow[0].getSvgRoot().querySelector('text');
+                 const own = root.querySelector('.zonk-grow-words');
+                 return [getComputedStyle(root.querySelector('.zonk-grow-sign')).stroke,
+                         getComputedStyle(root.querySelector('.zonk-grow-ring')).stroke,
+                         own ? getComputedStyle(own).fill : getComputedStyle(words).fill,
+                         getComputedStyle(words).fill];"
+            ))
+        };
+        for button in ["ZONK_ADD", "ZONK_ADD_END"] {
+            let found = colors(button);
+            let word = &found[3];
+            assert_eq!(
+                found,
+                json!([word, word, word, word]),
+                "{button}, dark {dark}"
+            );
+        }
         browser.take_picture(if dark { "if-dark" } else { "if-light" });
+        add_else(&browser);
+        let found = colors("ZONK_TAKE_OFF_END");
+        let word = &found[3];
+        assert_eq!(
+            found,
+            json!([word, word, word, word]),
+            "else's minus, dark {dark}"
+        );
+        browser.take_picture(if dark {
+            "if-else-dark"
+        } else {
+            "if-else-light"
+        });
     }
 }

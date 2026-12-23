@@ -1,5 +1,5 @@
-//! The switch block, and the "+" and "−" buttons that make it grow: "+" adds the default, then a
-//! case above it, and "−" takes off the last case, or the default once only one case is left.
+//! The switch block, and the buttons that make it grow: "+" adds a case and "−" takes off the
+//! last one, while "+ default" adds the default and the default's own "−" takes it off.
 
 use serde_json::{Value as Json, json};
 
@@ -44,20 +44,24 @@ fn fresh_switch(dark: bool) -> Browser {
     browser
 }
 
-/// The names of the switch's inputs, and whether "−" and "+" can be seen.
+/// The names of the switch's inputs, and whether "−", "+" and "+ default" can be seen.
 fn shape(browser: &Browser) -> Json {
     browser.run(
         "const block = Blockly.getMainWorkspace().getBlockById('sw');
          return [block.inputList.map((input) => input.name),
-                 block.getField('ZONK_TAKE_OFF').isVisible(), block.getField('ZONK_ADD').isVisible()];",
+                 ...['ZONK_TAKE_OFF', 'ZONK_ADD', 'ZONK_ADD_END'].map((name) => block.getField(name).isVisible())];",
     )
 }
 
-/// Clicks "+" or "−" on the switch, where it is on the screen.
+/// Clicks a button on the switch, where it is on the screen. The switch grows taller than the view,
+/// so it is scrolled into view first.
 fn press(browser: &Browser, button: &str) {
     let spot = browser.run(&format!(
         "await Blockly.renderManagement.finishQueuedRenders();
-         const field = Blockly.getMainWorkspace().getBlockById('sw').getField({});
+         const ws = Blockly.getMainWorkspace();
+         ws.scrollBoundsIntoView(ws.getBlockById('sw').getBoundingRectangle());
+         await new Promise((done) => requestAnimationFrame(done));
+         const field = ws.getBlockById('sw').getField({});
          const box = field.getSvgRoot().getBoundingClientRect();
          return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
         json!(button)
@@ -73,6 +77,14 @@ fn take_off(browser: &Browser) {
     press(browser, "ZONK_TAKE_OFF");
 }
 
+fn add_default(browser: &Browser) {
+    press(browser, "ZONK_ADD_END");
+}
+
+fn take_off_default(browser: &Browser) {
+    press(browser, "ZONK_TAKE_OFF_END");
+}
+
 /// Each case's value, as its field holds it.
 fn cases(browser: &Browser) -> Json {
     browser.run(
@@ -83,6 +95,7 @@ fn cases(browser: &Browser) -> Json {
 }
 
 const ONE_CASE: [&str; 4] = ["VALUE", "CASE_ROW0", "DO0", "ZONK_GROW"];
+const TWO_CASES: [&str; 6] = ["VALUE", "CASE_ROW0", "DO0", "CASE_ROW1", "DO1", "ZONK_GROW"];
 const ONE_CASE_AND_DEFAULT: [&str; 6] = [
     "VALUE",
     "CASE_ROW0",
@@ -101,23 +114,89 @@ const TWO_CASES_AND_DEFAULT: [&str; 8] = [
     "DEFAULT",
     "ZONK_GROW",
 ];
+const THREE_CASES_AND_DEFAULT: [&str; 10] = [
+    "VALUE",
+    "CASE_ROW0",
+    "DO0",
+    "CASE_ROW1",
+    "DO1",
+    "CASE_ROW2",
+    "DO2",
+    "DEFAULT_ROW",
+    "DEFAULT",
+    "ZONK_GROW",
+];
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn plus_adds_the_default_then_cases_and_minus_takes_off_the_last() {
+fn plus_adds_a_case_without_a_default_and_minus_takes_off_the_last() {
     let browser = fresh_switch(false);
-    assert_eq!(shape(&browser), json!([ONE_CASE, false, true]));
+    assert_eq!(shape(&browser), json!([ONE_CASE, false, true, true]));
+    // A new case comes with the next number, so it doesn't match the others.
     add(&browser);
-    assert_eq!(shape(&browser), json!([ONE_CASE_AND_DEFAULT, true, true]));
-    // A new case goes above the default, with the next number, so it doesn't match the others.
-    add(&browser);
-    assert_eq!(shape(&browser), json!([TWO_CASES_AND_DEFAULT, true, true]));
+    assert_eq!(shape(&browser), json!([TWO_CASES, true, true, true]));
     assert_eq!(cases(&browser), json!([1, 2]));
+    add_default(&browser);
+    assert_eq!(
+        shape(&browser),
+        json!([TWO_CASES_AND_DEFAULT, true, true, false])
+    );
+    // A case added after the default goes above it.
+    add(&browser);
+    assert_eq!(
+        shape(&browser),
+        json!([THREE_CASES_AND_DEFAULT, true, true, false])
+    );
+    assert_eq!(cases(&browser), json!([1, 2, 3]));
     take_off(&browser);
-    assert_eq!(shape(&browser), json!([ONE_CASE_AND_DEFAULT, true, true]));
-    // With one case left, "−" takes off the default, then can't be pressed.
     take_off(&browser);
-    assert_eq!(shape(&browser), json!([ONE_CASE, false, true]));
+    // "−" never takes off the default, nor the last case.
+    assert_eq!(
+        shape(&browser),
+        json!([ONE_CASE_AND_DEFAULT, false, true, false])
+    );
+    take_off_default(&browser);
+    assert_eq!(shape(&browser), json!([ONE_CASE, false, true, true]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_defaults_own_minus_takes_off_only_the_default_and_its_blocks_stay() {
+    let browser = fresh_switch(false);
+    add(&browser);
+    add(&browser);
+    add_default(&browser);
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const inside = ws.newBlock('zonk_reset_timer', 'inside');
+         inside.initSvg();
+         inside.render();
+         ws.getBlockById('sw').getInput('DEFAULT').connection.connect(inside.previousConnection);",
+    );
+    take_off_default(&browser);
+    assert_eq!(
+        shape(&browser)[0],
+        json!([
+            "VALUE",
+            "CASE_ROW0",
+            "DO0",
+            "CASE_ROW1",
+            "DO1",
+            "CASE_ROW2",
+            "DO2",
+            "ZONK_GROW"
+        ])
+    );
+    let found = browser.run(
+        "const inside = Blockly.getMainWorkspace().getBlockById('inside');
+         return [!!inside && !inside.isDeadOrDying(), inside?.getParent()?.id ?? null];",
+    );
+    assert_eq!(found, json!([true, null]));
+    browser.undo(false);
+    let found = browser.run(
+        "return Blockly.getMainWorkspace().getBlockById('sw').getInputTargetBlock('DEFAULT')?.id ?? null;",
+    );
+    assert_eq!(found, json!("inside"));
 }
 
 #[test]
@@ -125,14 +204,16 @@ fn plus_adds_the_default_then_cases_and_minus_takes_off_the_last() {
 fn undo_and_redo_take_back_each_press() {
     let browser = fresh_switch(false);
     add(&browser);
+    add_default(&browser);
     add(&browser);
-    take_off(&browser);
+    take_off_default(&browser);
     let undo = |redo: bool| {
         browser.undo(redo);
         shape(&browser)[0].clone()
     };
+    assert_eq!(undo(false), json!(THREE_CASES_AND_DEFAULT));
     assert_eq!(undo(false), json!(TWO_CASES_AND_DEFAULT));
-    assert_eq!(undo(false), json!(ONE_CASE_AND_DEFAULT));
+    assert_eq!(undo(false), json!(TWO_CASES));
     assert_eq!(undo(true), json!(TWO_CASES_AND_DEFAULT));
 }
 
@@ -140,7 +221,6 @@ fn undo_and_redo_take_back_each_press() {
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn blocks_in_a_case_that_is_taken_off_stay_on_the_workspace_and_undo_puts_them_back() {
     let browser = fresh_switch(false);
-    add(&browser);
     add(&browser);
     browser.run(
         "const ws = Blockly.getMainWorkspace();
@@ -195,23 +275,53 @@ fn a_saved_shape_that_is_odd_or_too_big_is_read_safely() {
 fn each_button_is_a_big_enough_target_and_is_named_for_a_screen_reader() {
     let browser = fresh_switch(false);
     add(&browser);
-    let found = browser.run(
-        "const block = Blockly.getMainWorkspace().getBlockById('sw');
-         return ['ZONK_TAKE_OFF', 'ZONK_ADD'].map((name) => {
-           const field = block.getField(name);
-           const box = field.getSvgRoot().getBoundingClientRect();
-           // The row of buttons is shorter than the target, which reaches past it.
-           return [Math.round(box.width) >= 44 && Math.round(box.height) >= 44 && field.getSize().height < 44,
-                   field.isClickable(), field.getAriaValue()];
-         });",
-    );
+    let buttons = |names: &str| {
+        browser.run(&format!(
+            "await Blockly.renderManagement.finishQueuedRenders();
+             const block = Blockly.getMainWorkspace().getBlockById('sw');
+             return {names}.map((name) => {{
+               const field = block.getField(name);
+               const box = field.getSvgRoot().getBoundingClientRect();
+               // The row of buttons is shorter than the target, which reaches past it.
+               return [Math.round(box.width) >= 44 && Math.round(box.height) >= 44 && field.getSize().height < 44,
+                       field.isClickable(), field.getAriaValue()];
+             }});"
+        ))
+    };
     assert_eq!(
-        found,
+        buttons("['ZONK_TAKE_OFF', 'ZONK_ADD', 'ZONK_ADD_END']"),
         json!([
-            [true, true, "Take off the last case, or the default"],
-            [true, true, "Add a case, or the default"]
+            [true, true, "Take off the last case"],
+            [true, true, "Add a case"],
+            [true, true, "Add the default"]
         ])
     );
+    add_default(&browser);
+    assert_eq!(
+        buttons("['ZONK_TAKE_OFF_END']"),
+        json!([[true, true, "Take off the default"]])
+    );
+}
+
+/// The words on "+ default" say "default", and sit inside its outline after the sign.
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_default_button_says_default_inside_its_outline() {
+    let browser = fresh_switch(false);
+    let found = browser.run(
+        "await Blockly.renderManagement.finishQueuedRenders();
+         const root = Blockly.getMainWorkspace().getBlockById('sw').getField('ZONK_ADD_END').getSvgRoot();
+         const words = root.querySelector('.zonk-grow-words');
+         const outline = root.querySelector('.zonk-grow-ring').getBoundingClientRect();
+         const sign = root.querySelector('.zonk-grow-sign').getBoundingClientRect();
+         const box = words.getBoundingClientRect();
+         // Across, the sign and the words are inside the outline; up and down, they are centered in it.
+         const middle = (one) => (one.top + one.bottom) / 2;
+         return [words.textContent,
+                 box.left > sign.right && box.right < outline.right && sign.left > outline.left,
+                 Math.abs(middle(box) - middle(outline)) <= 1.5 && Math.abs(middle(sign) - middle(outline)) <= 1];",
+    );
+    assert_eq!(found, json!(["default", true, true]));
 }
 
 #[test]
@@ -219,7 +329,7 @@ fn each_button_is_a_big_enough_target_and_is_named_for_a_screen_reader() {
 fn the_cases_change_type_with_the_value_and_keep_what_fits() {
     let browser = fresh_switch(false);
     add(&browser);
-    add(&browser);
+    add_default(&browser);
     browser.run(
         "const ws = Blockly.getMainWorkspace();
          const words = ws.newBlock('zonk_text', 'words');
@@ -352,15 +462,42 @@ fn the_buttons_take_the_color_of_the_words_in_light_and_dark() {
     for dark in [false, true] {
         let browser = fresh_switch(dark);
         add(&browser);
-        add(&browser);
-        let colors = browser.run(
-            "const block = Blockly.getMainWorkspace().getBlockById('sw');
-             const sign = block.getField('ZONK_ADD').getSvgRoot().querySelector('.zonk-grow-sign');
-             const words = block.getInput('VALUE').fieldRow[0].getSvgRoot().querySelector('text');
-             return [getComputedStyle(sign).stroke, getComputedStyle(words).fill];",
-        );
-        assert_eq!(colors[0], colors[1], "dark {dark}");
+        let colors = |button: &str| {
+            browser.run(&format!(
+                "await Blockly.renderManagement.finishQueuedRenders();
+                 const block = Blockly.getMainWorkspace().getBlockById('sw');
+                 const root = block.getField('{button}').getSvgRoot();
+                 const words = block.getInput('VALUE').fieldRow[0].getSvgRoot().querySelector('text');
+                 const own = root.querySelector('.zonk-grow-words');
+                 return [getComputedStyle(root.querySelector('.zonk-grow-sign')).stroke,
+                         getComputedStyle(root.querySelector('.zonk-grow-ring')).stroke,
+                         own ? getComputedStyle(own).fill : getComputedStyle(words).fill,
+                         getComputedStyle(words).fill];"
+            ))
+        };
+        for button in ["ZONK_ADD", "ZONK_ADD_END"] {
+            let found = colors(button);
+            let word = &found[3];
+            assert_eq!(
+                found,
+                json!([word, word, word, word]),
+                "{button}, dark {dark}"
+            );
+        }
         browser.take_picture(if dark { "switch-dark" } else { "switch-light" });
+        add_default(&browser);
+        let found = colors("ZONK_TAKE_OFF_END");
+        let word = &found[3];
+        assert_eq!(
+            found,
+            json!([word, word, word, word]),
+            "default's minus, dark {dark}"
+        );
+        browser.take_picture(if dark {
+            "switch-default-dark"
+        } else {
+            "switch-default-light"
+        });
     }
 }
 
@@ -382,7 +519,7 @@ fn number_cases_are_round_and_string_cases_square_like_their_blocks() {
     for dark in [false, true] {
         let browser = fresh_switch(dark);
         add(&browser);
-        add(&browser);
+        add_default(&browser);
         assert_eq!(roundness(&browser), json!([1, 1]), "dark {dark}");
         browser.take_picture(if dark {
             "switch-numbers-dark"
@@ -464,7 +601,7 @@ fn the_cases_follow_a_variable_and_change_when_it_is_changed_to_another_type() {
 fn a_number_case_is_a_pill_and_keeps_a_decimal_typed_in_it() {
     let browser = fresh_switch(false);
     add(&browser);
-    add(&browser);
+    add_default(&browser);
     let spot = browser.run(
         "await Blockly.renderManagement.finishQueuedRenders();
          const box = Blockly.getMainWorkspace().getBlockById('sw').getField('CASE1').getSvgRoot().getBoundingClientRect();

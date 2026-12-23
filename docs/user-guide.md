@@ -153,7 +153,7 @@ This prints 1, 2 and 3, then "Done". "Stop this loop" only works inside a loop. 
 
 ### Make choices
 
-**if** runs the blocks inside it only when its space is true. It's in the **Control** drawer. Press **+** on it to add an **else**, with a second set of blocks for when it's false. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
+**if** runs the blocks inside it only when its space is true. It's in the **Control** drawer. Press **+ else** on it to add an **else**, with a second set of blocks for when it's false. The **−** beside the word else takes it off again. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
 
 ```text
 when started
@@ -167,7 +167,7 @@ when started
 
 This prints 1, 2, "three", 4 and 5.
 
-Press **+** again to add an **else if** just above the else. It checks something else when everything above it was false. Add as many as you need, and **−** takes the last one off, then the else.
+Press **+** to add an **else if**. It checks something else when everything above it was false, and it always goes above the else. Add as many as you need, with or without an else, and **−** takes the last one off.
 
 ```text
 when started
@@ -205,7 +205,7 @@ This prints only 3 and 4.
 
 When one value picks between many choices, a **switch** is easier to read than a row of **if** blocks. It's in the **Control** drawer. It checks its value once, then runs the blocks of the **case** that matches it. Each case has a number or a string typed in, the same type as the value. Put a string, or a string variable, in the switch and its cases turn into strings. Number cases have round ends and string cases square ones, like the blocks of each type. A number case can have decimals, such as 2.5.
 
-Press **+** to add a **default**, which runs when no case matches. Press **+** again to add more cases above it. **−** takes the last case off, or the default once only one case is left. If you take off a case with blocks in it, the blocks stay on your building space.
+Press **+** to add more cases, and **−** to take the last one off. Press **+ default** to add a **default**, which runs when no case matches, and the **−** beside the word default takes it off again. A switch doesn't need a default. If you take off a case or the default with blocks in it, the blocks stay on your building space.
 
 ```text
 when started

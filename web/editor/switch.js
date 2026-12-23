@@ -1,5 +1,6 @@
 // The switch block: it checks a number or a string once, and runs the blocks of the case that
-// matches it, or of its default. "+" and "−" add and take off cases and the default.
+// matches it, or of its default. "+" and "−" add and take off cases. "+ default" adds the default,
+// and the default's own "−" takes it off.
 
 import { growing } from "./grow.js";
 import { isOpening } from "./types.js";
@@ -100,8 +101,14 @@ const grows = growing({
       block.appendStatementInput("DEFAULT");
     },
     inputs: ["DEFAULT_ROW", "DEFAULT"],
+    label: "default",
   },
-  words: { add: "Add a case, or the default", takeOff: "Take off the last case, or the default" },
+  words: {
+    add: "Add a case",
+    takeOff: "Take off the last case",
+    addEnd: "Add the default",
+    takeOffEnd: "Take off the default",
+  },
 });
 
 Blockly.Blocks[SWITCH] = {
@@ -121,8 +128,8 @@ Blockly.Blocks[SWITCH] = {
     this.setInputsInline(false);
     this.setTooltip(
       "Checks this value once, then runs the blocks of the case that matches it. If no case " +
-        "matches, it runs the default's blocks. Press + to add a case or the default, and − to " +
-        "take the last one off.",
+        "matches, it runs the default's blocks. Press + to add a case and − to take the last one " +
+        "off. Press + default to add the default.",
     );
     this.zonkStartGrowing();
     this.setOnChange((event) => this.zonkFollowValue(event));

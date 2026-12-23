@@ -1,6 +1,6 @@
 // The "if" block: it checks its condition, then each "else if" in turn, and runs the blocks of the
-// first that is true, or of its "else" if none is. "+" adds the "else", then an "else if" above
-// it each time; "−" takes off the last "else if", or the "else" once there are none.
+// first that is true, or of its "else" if none is. "+" adds an "else if" and "−" takes off the
+// last one. "+ else" adds the else, and the else's own "−" takes it off.
 
 import { growing } from "./grow.js";
 
@@ -37,8 +37,14 @@ const grows = growing({
       block.appendStatementInput("ELSE");
     },
     inputs: ["ELSE_ROW", "ELSE"],
+    label: "else",
   },
-  words: { add: "Add an else, or an else if", takeOff: "Take off the last else if, or the else" },
+  words: {
+    add: "Add an else if",
+    takeOff: "Take off the last else if",
+    addEnd: "Add an else",
+    takeOffEnd: "Take off the else",
+  },
 });
 
 Blockly.Blocks[IF] = {
@@ -56,8 +62,9 @@ Blockly.Blocks[IF] = {
     // "then" goes on the line of its condition, and each part's blocks start a line of their own.
     this.setInputsInline(true);
     this.setTooltip(
-      "Runs the blocks inside only if this is true. Press + to add an else, which runs when " +
-        "nothing is true, then an else if, which checks something else. − takes the last one off.",
+      "Runs the blocks inside only if this is true. Press + to add an else if, which checks " +
+        "something else, and − to take the last one off. Press + else to add an else, which runs " +
+        "when nothing is true.",
     );
     this.zonkStartGrowing();
   },

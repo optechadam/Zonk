@@ -1,5 +1,6 @@
 // Blocks that grow: a "+" button adds a part and a "−" button takes the last one off, so a
-// student never has to open a little workspace inside the block to change its shape.
+// student never has to open a little workspace inside the block to change its shape. The part at
+// the end, such as an "if" block's else, has buttons of its own, so it is never needed.
 
 import { zonkBlockTextCss } from "/brand/blockly-theme.js";
 
@@ -14,26 +15,65 @@ const SIZE = 44;
 const HEIGHT = 28;
 const RADIUS = 10;
 const ARM = 5;
+/** How round a button with words is: a pill a little taller than a round button, so its words have room. */
+const PILL_RADIUS = 12;
+/** Space inside a button with words, between its outline, its sign and its words. */
+const GAP = 7;
 /** The row the buttons are on, at the bottom of the block. */
 export const BUTTONS = "ZONK_GROW";
+/** The buttons, by name, and what each does. */
+export const ADD = "ZONK_ADD";
+export const TAKE_OFF = "ZONK_TAKE_OFF";
+export const ADD_END = "ZONK_ADD_END";
+export const TAKE_OFF_END = "ZONK_TAKE_OFF_END";
 /** The most parts a block can grow to, so a held-down key can't make a block too big to use. */
 export const MOST_PARTS = 50;
 
-/** A round "+" or "−" button, in the color of its block's words. */
+/**
+ * A round "+" or "−" button, in the color of its block's words. One with words, such as
+ * "+ else", is as wide as they need.
+ */
 export class FieldGrow extends Blockly.FieldImage {
-  constructor(adds, words) {
-    super(" ", SIZE, HEIGHT, words, (field) => field.getSourceBlock()?.zonkGrow?.(adds));
-    this.zonkAdds = adds;
+  constructor(action, words, label = "") {
+    super(" ", SIZE, HEIGHT, words, (field) => field.getSourceBlock()?.zonkGrow?.(action));
+    this.zonkAdds = action === ADD || action === ADD_END;
+    this.zonkLabel = label;
     this.size_ = new Blockly.utils.Size(SIZE, HEIGHT);
   }
 
   initView() {
     const draw = Blockly.utils.dom.createSvgElement;
-    const [x, y] = [SIZE / 2, HEIGHT / 2];
     this.fieldGroup_.classList.add("zonk-grow");
-    const target = { class: "zonk-grow-target", y: (HEIGHT - SIZE) / 2, width: SIZE, height: SIZE };
-    draw("rect", target, this.fieldGroup_);
-    draw("circle", { class: "zonk-grow-ring", cx: x, cy: y, r: RADIUS }, this.fieldGroup_);
+    let width = SIZE;
+    let x = SIZE / 2;
+    const y = HEIGHT / 2;
+    const ring = { class: "zonk-grow-ring" };
+    if (this.zonkLabel) {
+      const constants = this.getConstants();
+      // Its own font, the same as the block's words, and its own color, the same as the sign's.
+      const font = `${constants.FIELD_TEXT_FONTWEIGHT} ${constants.FIELD_TEXT_FONTSIZE}pt ${constants.FIELD_TEXT_FONTFAMILY}`;
+      const text = draw("text", { class: "zonk-grow-words", y, "dominant-baseline": "central", style: `font: ${font}` });
+      text.textContent = this.zonkLabel;
+      const words = Blockly.utils.dom.getFastTextWidth(
+        text,
+        constants.FIELD_TEXT_FONTSIZE,
+        constants.FIELD_TEXT_FONTWEIGHT,
+        constants.FIELD_TEXT_FONTFAMILY,
+      );
+      const inside = GAP + ARM * 2 + GAP + words + GAP;
+      const left = Math.max((SIZE - inside) / 2, 1);
+      width = Math.max(SIZE, inside + 2);
+      x = left + GAP + ARM;
+      text.setAttribute("x", `${x + ARM + GAP}`);
+      Object.assign(ring, { x: left, y: y - PILL_RADIUS, width: inside, height: PILL_RADIUS * 2, rx: PILL_RADIUS });
+      this.size_ = new Blockly.utils.Size(width, HEIGHT);
+      draw("rect", { class: "zonk-grow-target", y: (HEIGHT - SIZE) / 2, width, height: SIZE }, this.fieldGroup_);
+      draw("rect", ring, this.fieldGroup_);
+      this.fieldGroup_.append(text);
+    } else {
+      draw("rect", { class: "zonk-grow-target", y: (HEIGHT - SIZE) / 2, width, height: SIZE }, this.fieldGroup_);
+      draw("circle", { ...ring, cx: x, cy: y, r: RADIUS }, this.fieldGroup_);
+    }
     const across = `M${x - ARM} ${y}h${ARM * 2}`;
     const down = this.zonkAdds ? `M${x} ${y - ARM}v${ARM * 2}` : "";
     draw("path", { class: "zonk-grow-sign", d: across + down }, this.fieldGroup_);
@@ -53,17 +93,18 @@ function partsFrom(saved, least) {
 
 /**
  * What a block needs to grow. Its parts are some middle parts, at least `least`, and an end part
- * after them. The first "+" adds the end; each "+" after that adds a middle part just above it.
- * "−" takes off the last middle part, or the end once only `least` middle parts are left. Blocks
- * inside a part that is taken off stay on the workspace.
+ * after them, which it may have or not. "+" adds a middle part, just above the end part, and "−"
+ * takes off the last one. The end part has a button with words to add it, and its own "−" to take
+ * it off. Blocks inside a part that is taken off stay on the workspace.
  *
  * `spec` has:
  * - `least`: how many middle parts the block always has.
  * - `saved`: the names its counts are saved under, as `{ middles, end }`.
  * - `middle`: `{ add(block, number), inputs(number) }` adds middle part `number`, counting from
  *   0, and names its inputs.
- * - `end`: `{ add(block), inputs }` adds the end part, and names its inputs.
- * - `words`: `{ add, takeOff }`, what each button is called for a screen reader.
+ * - `end`: `{ add(block), inputs, label }` adds the end part, names its inputs, the first of which
+ *   gets the end part's "−", and says what its button adds, such as "else".
+ * - `words`: `{ add, takeOff, addEnd, takeOffEnd }`, what each button is called for a screen reader.
  *
  * The block calls `zonkStartGrowing()` at the end of its `init`.
  */
@@ -73,8 +114,9 @@ export function growing(spec) {
       this.zonkMiddles = 0;
       this.zonkEnd = false;
       this.appendDummyInput(BUTTONS)
-        .appendField(new FieldGrow(false, spec.words.takeOff), "ZONK_TAKE_OFF")
-        .appendField(new FieldGrow(true, spec.words.add), "ZONK_ADD");
+        .appendField(new FieldGrow(TAKE_OFF, spec.words.takeOff), TAKE_OFF)
+        .appendField(new FieldGrow(ADD, spec.words.add), ADD)
+        .appendField(new FieldGrow(ADD_END, spec.words.addEnd, spec.end.label), ADD_END);
       this.zonkReshape(spec.least, false);
     },
 
@@ -97,23 +139,27 @@ export function growing(spec) {
         for (const name of spec.middle.inputs(this.zonkMiddles)) this.moveInputBefore(name, BUTTONS);
         this.zonkMiddles += 1;
       }
-      if (end && !this.zonkEnd) spec.end.add(this);
+      if (end && !this.zonkEnd) {
+        spec.end.add(this);
+        this.getInput(spec.end.inputs[0]).appendField(new FieldGrow(TAKE_OFF_END, spec.words.takeOffEnd), TAKE_OFF_END);
+      }
       if (!end && this.zonkEnd) for (const name of spec.end.inputs) this.removeInput(name);
       this.zonkEnd = end;
       if (end) for (const name of spec.end.inputs) this.moveInputBefore(name, BUTTONS);
-      this.getField("ZONK_TAKE_OFF")?.setVisible(end || middles > spec.least);
-      this.getField("ZONK_ADD")?.setVisible(!end || middles < MOST_PARTS);
+      this.getField(TAKE_OFF)?.setVisible(middles > spec.least);
+      this.getField(ADD)?.setVisible(middles < MOST_PARTS);
+      this.getField(ADD_END)?.setVisible(!end);
     },
 
-    /** What "+" or "−" does, as one step that undo takes back. */
-    zonkGrow(adds) {
+    /** What a button does, as one step that undo takes back. */
+    zonkGrow(action) {
       if (this.isInFlyout || !this.isEditable()) return;
       let middles = this.zonkMiddles;
       let end = this.zonkEnd;
-      if (adds && !end) end = true;
-      else if (adds) middles = Math.min(middles + 1, MOST_PARTS);
-      else if (middles > spec.least) middles -= 1;
-      else end = false;
+      if (action === ADD) middles = Math.min(middles + 1, MOST_PARTS);
+      else if (action === TAKE_OFF) middles = Math.max(middles - 1, spec.least);
+      else if (action === ADD_END) end = true;
+      else if (action === TAKE_OFF_END) end = false;
       const before = JSON.stringify(this.saveExtraState());
       const group = Blockly.Events.getGroup();
       if (!group) Blockly.Events.setGroup(true);
