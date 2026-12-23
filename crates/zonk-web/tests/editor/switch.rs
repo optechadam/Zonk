@@ -362,3 +362,98 @@ fn the_buttons_take_the_color_of_the_words_in_light_and_dark() {
         browser.take_picture(if dark { "switch-dark" } else { "switch-light" });
     }
 }
+
+/// How round each case's box is: its corner radius over half its height, so 1 is fully round.
+fn roundness(browser: &Browser) -> Json {
+    browser.run(
+        "await Blockly.renderManagement.finishQueuedRenders();
+         const block = Blockly.getMainWorkspace().getBlockById('sw');
+         return block.inputList.filter((input) => input.name.startsWith('CASE_ROW')).map((input) => {
+           const box = block.getField(input.name.replace('_ROW', '')).getSvgRoot().querySelector('rect');
+           return Number(box.getAttribute('rx')) / (Number(box.getAttribute('height')) / 2);
+         });",
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn number_cases_are_round_and_string_cases_square_like_their_blocks() {
+    for dark in [false, true] {
+        let browser = fresh_switch(dark);
+        add(&browser);
+        add(&browser);
+        assert_eq!(roundness(&browser), json!([1, 1]), "dark {dark}");
+        browser.take_picture(if dark {
+            "switch-numbers-dark"
+        } else {
+            "switch-numbers-light"
+        });
+        browser.run(
+            "const words = Blockly.getMainWorkspace().newBlock('zonk_text', 'words');
+             words.initSvg();
+             words.render();
+             words.moveBy(500, 300);",
+        );
+        drop_into(&browser, "words", "sw", "VALUE");
+        browser.wait_for(
+            "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === 'String'",
+        );
+        let square = roundness(&browser);
+        for case in square.as_array().unwrap() {
+            assert!(case.as_f64().unwrap() < 0.5, "dark {dark}: {square}");
+        }
+        browser.take_picture(if dark {
+            "switch-strings-dark"
+        } else {
+            "switch-strings-light"
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_cases_follow_a_variable_and_change_when_it_is_changed_to_another_type() {
+    let browser = Browser::logged_in();
+    let switch = json!({
+        "type": "zonk_switch", "id": "sw", "x": 160, "y": 60,
+        "extraState": { "cases": 1, "default": false, "type": "Number" },
+        "fields": { "CASE0": 1 },
+        "inputs": { "VALUE": { "shadow": { "type": "zonk_number", "id": "sw-value", "fields": { "NUM": 1 } } } },
+    });
+    let getter = json!({ "type": "variables_get", "id": "getter", "x": 600, "y": 300,
+                         "fields": { "VAR": { "id": "w" } } });
+    browser.open_project(
+        "Switch",
+        &json!({
+            "blocks": { "languageVersion": 0, "blocks": [switch, getter] },
+            "variables": [
+                { "name": "word", "id": "w", "type": "String" },
+                { "name": "num", "id": "n", "type": "Number" },
+            ],
+        }),
+    );
+    let kind = |want: &str| {
+        browser.wait_for(&format!(
+            "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === {}",
+            json!(want)
+        ));
+    };
+    drop_into(&browser, "getter", "sw", "VALUE");
+    kind("String");
+    assert_eq!(cases(&browser), json!(["1"]));
+    // Picking another variable in the block that is already there changes the cases too.
+    browser.run("Blockly.getMainWorkspace().getBlockById('getter').getField('VAR').setValue('n');");
+    kind("Number");
+    assert_eq!(cases(&browser), json!([1]));
+    browser.run("Blockly.getMainWorkspace().getBlockById('getter').getField('VAR').setValue('w');");
+    kind("String");
+    // Undo takes back the variable and the cases' type together.
+    browser.run("Blockly.getMainWorkspace().undo(false);");
+    kind("Number");
+    assert_eq!(
+        browser.run(
+            "return Blockly.getMainWorkspace().getBlockById('getter').getField('VAR').getValue();"
+        ),
+        json!("n")
+    );
+}
