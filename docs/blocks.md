@@ -24,6 +24,7 @@ Status: second draft, revised after an adversarial review.
 | Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
 | Operators | [number] + [number], with + − × ÷ in its dropdown | + − × ÷ as four blocks |
 | Operators | remainder of [ ] ÷ [ ] | mod (**added**) |
+| Operators | whole part of [ ] ÷ [ ] | none (**added**) |
 | Operators | round [ ] | same (**added**) |
 | Operators | random number from [1] to [10] | pick random |
 | Operators | [number] as a string | none (**added**) |
@@ -206,9 +207,10 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | A string × a fraction | Rounded down. 0 or less gives an empty string |
 | Random between two whole numbers | A whole number, both ends included |
 | Remainder | Takes the sign of the divisor, as in Scratch |
+| Whole part | Rounded down, as Python's `//` does, so it fits with the remainder: −7 ÷ 2 has whole part −4 and remainder 1 |
 | repeat with a fraction | Rounded |
 | A negative wait | No wait |
-| Dividing by zero, or the remainder of it | **Differs.** The script stops and says "I can't divide by zero." Scratch gives "Infinity" |
+| Dividing by zero, or its remainder or whole part | **Differs.** The script stops and says "I can't divide by zero." Scratch gives "Infinity" |
 | Loose blocks, with no event block on top | Ignored |
 | A function nothing uses | Ignored, even if it isn't finished |
 | A function that uses itself | Allowed. More than 100 functions running inside each other stops that stack with a message |

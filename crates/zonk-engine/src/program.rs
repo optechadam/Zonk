@@ -362,6 +362,7 @@ impl BinaryOp {
             Self::Math(Math::Times) => left.times(right),
             Self::Math(Math::Divide) => left.divided_by(right)?,
             Self::Math(Math::Remainder) => left.remainder_of(right)?,
+            Self::Math(Math::WholePart) => left.whole_part_of(right)?,
             Self::Math(Math::Random) => {
                 Value::number(random.between(left.as_number(), right.as_number()))
             }
@@ -383,6 +384,7 @@ pub(crate) enum Math {
     Times,
     Divide,
     Remainder,
+    WholePart,
     Random,
 }
 

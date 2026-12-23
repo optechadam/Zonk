@@ -646,6 +646,8 @@ The Logic drawer has one compare block. Pick its sign from the dropdown: < (less
 
 The sum block in the Operators drawer works the same way. It starts as +, and its dropdown turns it into − (minus), × (times) or ÷ (divide). Most programming languages write × and ÷ as `*` and `/`.
 
+÷ gives decimals: 7 ÷ 2 is 3.5. To share things out whole, use the two blocks under it. **whole part of** 7 ÷ 2 gives 3, how many whole times 2 fits in 7, and **remainder of** 7 ÷ 2 gives the 1 left over. Python writes them as `7 // 2` and `7 % 2`. The whole part rounds down, so the whole part of −7 ÷ 2 is −4, and the remainder is 1.
+
 Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
 
 ### Print and log
