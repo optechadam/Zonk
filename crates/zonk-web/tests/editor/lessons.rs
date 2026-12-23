@@ -836,11 +836,11 @@ fn the_functions_lesson_draws_function_blocks_with_their_inputs() {
         let browser = Browser::logged_in_with(dark);
         let words = parts_lesson(&browser, "Make your own blocks with functions", 4);
         for (at, part) in [
-            (1, "function blink (times: number)"),
+            (1, "function blink times"),
             (1, "call blink times"),
-            (2, "function countdown (from: number)"),
+            (2, "function countdown from"),
             (2, "change from by"),
-            (3, "function average (a: number, b: number) gives number"),
+            (3, "function average a b gives number"),
             (3, "return"),
             (3, "call average"),
         ] {

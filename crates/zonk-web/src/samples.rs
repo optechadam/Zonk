@@ -8,9 +8,9 @@
 //! ones, such as `[D16]` or `(presses as a string)`, and a string in quotes. A block in a slot
 //! can go without brackets, as long as there is only one way to read it.
 //!
-//! A function is written as its block shows it, such as `function average (a: number, b: number)
-//! gives number`, with its blocks under it. Its inputs are used by name, and it is called with
-//! `call average a [2] b [4]`.
+//! A function is written with each input and its type in brackets, such as
+//! `function average (a: number, b: number) gives number`, with its blocks under it. Its inputs
+//! are used by name, and it is called with `call average a [2] b [4]`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};

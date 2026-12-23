@@ -737,7 +737,9 @@ To make both blink slower, you'd have to change four waits, and it's easy to mis
 2. Type a name, such as `blink`.
 3. Add any **inputs** the function needs, such as a number called `times`. Each input has a name and a type. A function can have no inputs at all.
 4. Pick what it **gives back**: nothing, a number, a string or a boolean. Most functions give back nothing.
-5. Press **Make it**. A **function blink (times: number)** block appears. Build the function's blocks under it.
+5. Press **Make it**. A **function blink** block appears, with a round **times** piece on it. Build the function's blocks under it.
+
+Each input is drawn on the function block in the shape of its type: round for a number, square for a string and six-sided for a boolean. What a function gives back comes after **gives**, in the same way. The samples here write the function block as text, with each input and its type in brackets, such as `function blink (times: number)`.
 
 The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
 
