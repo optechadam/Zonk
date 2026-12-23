@@ -670,9 +670,9 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 any("TEXT")
             }
             Slot::Line => choices("LINE", &[("1", "1"), ("2", "2")]),
-            // Counted from 1, as the LEDs are.
+            // The first LED, counted from 0 as in most code.
             Slot::Led => {
-                numbers.push(("LED", 1.0));
+                numbers.push(("LED", 0.0));
                 number("LED")
             }
             Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
@@ -1568,7 +1568,7 @@ mod tests {
     }
 
     #[test]
-    fn led_ring_blocks_take_an_led_number_from_1_and_three_color_numbers() {
+    fn led_ring_blocks_take_an_led_number_from_0_and_three_color_numbers() {
         let (_, blocks) = everything();
         let all = dragged_out(&blocks);
         let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
@@ -1582,7 +1582,7 @@ mod tests {
         let shade = |slot: &str| led["inputs"][slot]["shadow"]["fields"]["NUM"].clone();
         assert_eq!(
             [shade("LED"), shade("RED"), shade("GREEN"), shade("BLUE")],
-            [json!(1.0), json!(0.0), json!(128.0), json!(255.0)]
+            [json!(0.0), json!(0.0), json!(128.0), json!(255.0)]
         );
         let (_, all_of) = find("mod:led_ring:set_all");
         assert_eq!(

@@ -108,7 +108,7 @@ pub enum HardwareError {
     NoSuchLed {
         /// The name printed on the board.
         socket: String,
-        /// How many LEDs the strip has, numbered from 1.
+        /// How many LEDs the strip has, numbered from 0.
         leds: u8,
         /// The number asked for, as the kid would see it.
         asked: String,
@@ -189,7 +189,8 @@ impl Problem for HardwareError {
                 leds,
                 asked,
             } => {
-                format!("The LEDs on {socket} are numbered 1 to {leds}, so there's no LED {asked}.")
+                let last = leds.saturating_sub(1);
+                format!("The LEDs on {socket} are numbered 0 to {last}, so there's no LED {asked}.")
             }
         }
     }

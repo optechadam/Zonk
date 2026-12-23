@@ -6,7 +6,7 @@ icon = "ring"
 tested = false
 
 # The Grove RGB LED Ring: 20 LEDs in a circle, each of which can be any color. They are numbered
-# from 1, and each one keeps its color until it is set again. The colors go to the LEDs as very
+# 0 to 19, as most code counts, and each one keeps its color until it is set again. The colors go to the LEDs as very
 # short pulses on one wire, which needs the Pi's PWM, so it goes in the PWM socket. The LEDs are
 # made for 5 V and may be dimmer at the 3.3 V the sockets give.
 [signals]

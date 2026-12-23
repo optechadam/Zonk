@@ -497,14 +497,14 @@ The temperature and humidity sensor plugs into a digital socket too, but it send
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
 
-An LED ring plugs into the `PWM` socket too. Its 20 LEDs are numbered 1 to 20, and each one can be any color you mix from red, green and blue, each from 0 to 255. "set ring LED" sets one and leaves the others as they are, so you can light them one at a time:
+An LED ring plugs into the `PWM` socket too. Each of its 20 LEDs can be any color you mix from red, green and blue, each from 0 to 255. They're numbered 0 to 19, not 1 to 20: most code counts from 0, so the first LED is LED 0 and the last is LED 19. "set ring LED" sets one and leaves the others as they are, so you can light them one at a time:
 
 ```text
 when started
   set [n] to [0]
   repeat [20]
-    change [n] by [1]
     set ring [PWM] LED [n] to red [0] green [128] blue [255]
+    change [n] by [1]
     wait [0.1] seconds
 ```
 

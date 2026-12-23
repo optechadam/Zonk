@@ -51,7 +51,7 @@ pub enum Act {
     Angle(f64),
     /// Lets a servo go limp.
     Relax,
-    /// Sets one LED of a strip, counted from 1, to a color. The number is as the blocks gave it,
+    /// Sets one LED of a strip, counted from 0, to a color. The number is as the blocks gave it,
     /// so the strip can say when it has no such LED.
     Led {
         /// Which LED.

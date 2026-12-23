@@ -161,7 +161,7 @@ pub enum Signal {
     Strip {
         /// The wire it uses.
         wire: Wire,
-        /// How many LEDs it has, numbered from 1.
+        /// How many LEDs it has, numbered from 0.
         leds: u8,
     },
 }

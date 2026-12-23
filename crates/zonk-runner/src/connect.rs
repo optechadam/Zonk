@@ -164,18 +164,18 @@ impl Devices for Connected {
     }
 }
 
-/// Where an LED, counted from 1 as the blocks count, is in a strip of `leds`. `NoSuchLed` for a
-/// number that isn't a whole number from 1 to `leds`.
+/// Where an LED is in a strip of `leds`, counted from 0 as the blocks count. `NoSuchLed` for a
+/// number that isn't a whole number from 0 to one less than `leds`.
 fn led_place(socket: &str, leds: usize, led: f64) -> Result<usize, HardwareError> {
     let whole = |number: usize| f64::from(u32::try_from(number).unwrap_or(0));
-    let place = (1..=leds).find(|number| whole(*number).total_cmp(&led).is_eq());
-    place
-        .map(|number| number - 1)
-        .ok_or_else(|| HardwareError::NoSuchLed {
-            socket: socket.to_owned(),
-            leds: u8::try_from(leds).unwrap_or(u8::MAX),
-            asked: Value::Number(led).to_string(),
-        })
+    // Adding 0 turns -0, which 0 times -1 gives, into 0.
+    let led = led + 0.0;
+    let place = (0..leds).find(|number| whole(*number).total_cmp(&led).is_eq());
+    place.ok_or_else(|| HardwareError::NoSuchLed {
+        socket: socket.to_owned(),
+        leds: u8::try_from(leds).unwrap_or(u8::MAX),
+        asked: Value::Number(led).to_string(),
+    })
 }
 
 /// The engine and the module files disagree, which only a bug in Zonk can cause.
@@ -305,7 +305,7 @@ mod tests {
             .act(
                 first,
                 Act::Led {
-                    led: 1.0,
+                    led: 0.0,
                     color: red,
                 },
             )
@@ -314,7 +314,7 @@ mod tests {
             .act(
                 first,
                 Act::Led {
-                    led: 20.0,
+                    led: 19.0,
                     color: blue,
                 },
             )
@@ -323,7 +323,7 @@ mod tests {
             .act(
                 first,
                 Act::Led {
-                    led: 1.0,
+                    led: 0.0,
                     color: blue,
                 },
             )
@@ -343,13 +343,13 @@ mod tests {
         assert!(!connected.is_sensor(first));
         assert!(connected.act(first, Act::Light(true)).is_err());
         connected.all_safe().unwrap();
-        let all_red: Vec<String> = (1..=20).map(|led| format!("{led} 255 0 0")).collect();
+        let all_red: Vec<String> = (0..20).map(|led| format!("{led} 255 0 0")).collect();
         assert_eq!(
             board.told(),
             [
-                "PWM leds 1 255 0 0".to_owned(),
-                "PWM leds 1 255 0 0, 20 0 0 255".into(),
-                "PWM leds 1 0 0 255, 20 0 0 255".into(),
+                "PWM leds 0 255 0 0".to_owned(),
+                "PWM leds 0 255 0 0, 19 0 0 255".into(),
+                "PWM leds 0 0 0 255, 19 0 0 255".into(),
                 format!("PWM leds {}", all_red.join(", ")),
                 "PWM leds dark".into(),
                 "PWM leds 3 255 0 0".into(),
@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn a_strip_has_no_led_outside_1_to_its_count_and_says_so() {
+    fn a_strip_has_no_led_outside_0_to_one_less_than_its_count_and_says_so() {
         let board = MemoryBoard::new();
         let modules = Modules::read(&[], &board.sockets());
         let ring = Device {
@@ -368,7 +368,7 @@ mod tests {
             socket: "PWM".into(),
         };
         let mut connected = Connected::new(&[ring], &modules, &board).unwrap();
-        for (led, says) in [(0.0, "0"), (21.0, "21"), (2.5, "2.5"), (-1.0, "-1")] {
+        for (led, says) in [(20.0, "20"), (21.0, "21"), (2.5, "2.5"), (-1.0, "-1")] {
             let error = connected
                 .act(
                     DeviceId::new(0),
@@ -380,13 +380,14 @@ mod tests {
                 .unwrap_err();
             assert_eq!(
                 error.message(),
-                format!("The LEDs on PWM are numbered 1 to 20, so there's no LED {says}.")
+                format!("The LEDs on PWM are numbered 0 to 19, so there's no LED {says}.")
             );
             assert_eq!(error.kind(), zonk_errors::Kind::Mistake);
         }
         assert_eq!(board.told(), Vec::<String>::new(), "nothing was shown");
-        assert_eq!(led_place("PWM", 20, 20.0), Ok(19));
-        assert_eq!(led_place("PWM", 20, 1.0), Ok(0));
+        assert_eq!(led_place("PWM", 20, 19.0), Ok(19));
+        assert_eq!(led_place("PWM", 20, 0.0), Ok(0));
+        assert_eq!(led_place("PWM", 20, -0.0), Ok(0), "0 times -1 is LED 0 too");
     }
 
     #[test]

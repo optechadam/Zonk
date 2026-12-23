@@ -307,7 +307,7 @@ pub enum Slot {
     Blue,
     /// A servo's angle.
     Degrees,
-    /// Which LED of a strip or ring, counted from 1.
+    /// Which LED of a strip or ring, counted from 0 as in most code.
     Led,
 }
 

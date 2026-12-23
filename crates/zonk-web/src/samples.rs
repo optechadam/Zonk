@@ -1586,7 +1586,7 @@ mod tests {
             .iter()
             .filter_map(|told| told.split_once(" PWM ").map(|(_, what)| what))
             .collect();
-        let expected: Vec<String> = (1..=20).map(|led| format!("led {led} 0 128 255")).collect();
+        let expected: Vec<String> = (0..20).map(|led| format!("led {led} 0 128 255")).collect();
         assert_eq!(lit, expected);
         let times: Vec<u64> = bench
             .devices

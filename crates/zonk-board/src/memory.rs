@@ -165,7 +165,7 @@ impl Board for MemoryBoard {
     }
 }
 
-/// A strip of LEDs, which says which are lit and in what color, counted from 1.
+/// A strip of LEDs, which says which are lit and in what color, counted from 0.
 struct MemoryStrip {
     taken: Box<Taken>,
     leds: u8,
@@ -179,7 +179,7 @@ impl Strip for MemoryStrip {
                 detail: format!("{} colors for {} lights", colors.len(), self.leds),
             });
         }
-        let lit: Vec<String> = (1_u8..)
+        let lit: Vec<String> = (0_u8..)
             .zip(colors)
             .filter(|(_, color)| **color != Rgb::OFF)
             .map(|(number, Rgb { red, green, blue })| format!("{number} {red} {green} {blue}"))
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(
             board.told(),
             [
-                "PWM leds 1 255 0 0, 3 0 0 9",
+                "PWM leds 0 255 0 0, 2 0 0 9",
                 "PWM leds dark",
                 "PWM leds dark"
             ]
