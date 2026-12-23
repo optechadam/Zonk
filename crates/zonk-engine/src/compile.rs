@@ -224,9 +224,13 @@ impl<'a> Compiler<'a> {
                 Some(BuiltIn::Return | BuiltIn::ReturnValue) => true,
                 Some(BuiltIn::Forever) => !self.leaves_loop(block.inputs.get("DO").copied())?,
                 Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("this" | "all")),
-                Some(BuiltIn::IfElse) => {
-                    self.always_returns(block.inputs.get("DO").copied())?
-                        && self.always_returns(block.inputs.get("ELSE").copied())?
+                // Only with an else: without one, it goes past when nothing is true.
+                Some(BuiltIn::If | BuiltIn::IfElse) => {
+                    let mut every = true;
+                    for stack in if_stacks(block) {
+                        every = every && self.always_returns(stack)?;
+                    }
+                    every
                 }
                 // Only with a default: without one, a value no case matches goes past it.
                 Some(BuiltIn::Switch) => {
@@ -255,8 +259,11 @@ impl<'a> Compiler<'a> {
             let leaves = match BuiltIn::from_kind(&block.kind) {
                 Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("loop")),
                 Some(BuiltIn::If | BuiltIn::IfElse) => {
-                    self.leaves_loop(block.inputs.get("DO").copied())?
-                        || self.leaves_loop(block.inputs.get("ELSE").copied())?
+                    let mut any = false;
+                    for stack in if_stacks(block) {
+                        any = any || self.leaves_loop(stack)?;
+                    }
+                    any
                 }
                 Some(BuiltIn::Switch) => {
                     let mut any = false;
@@ -477,23 +484,7 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            BuiltIn::If => {
-                self.fill(block, built_in)?;
-                let check = self.step(block, Does::JumpIfFalse(0));
-                self.inside(block, "DO")?;
-                self.fix(check, Does::JumpIfFalse(self.here()));
-                Ok(())
-            }
-            BuiltIn::IfElse => {
-                self.fill(block, built_in)?;
-                let check = self.step(block, Does::JumpIfFalse(0));
-                self.inside(block, "DO")?;
-                let end = self.step(block, Does::Jump(0));
-                self.fix(check, Does::JumpIfFalse(self.here()));
-                self.inside(block, "ELSE")?;
-                self.fix(end, Does::Jump(self.here()));
-                Ok(())
-            }
+            BuiltIn::If | BuiltIn::IfElse => self.if_chain(block),
             BuiltIn::Switch => self.switch(block),
             BuiltIn::Stop => {
                 let what = match choice(block, "WHAT")? {
@@ -978,6 +969,30 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// Checks each part's condition in turn, and runs the blocks of the first that is true, or
+    /// the else's if none is. The conditions after it aren't checked.
+    fn if_chain(&mut self, block: &'a Block) -> Outcome {
+        let parts = if_parts(block);
+        let has_else = block.inputs.contains_key(ELSE);
+        let mut ends = Vec::with_capacity(parts.len());
+        let last = parts.len().saturating_sub(1);
+        for (number, (condition, stack)) in parts.iter().enumerate() {
+            self.truth(block, condition)?;
+            let check = self.step(block, Does::JumpIfFalse(0));
+            self.inside(block, stack)?;
+            if number < last || has_else {
+                ends.push(self.step(block, Does::Jump(0)));
+            }
+            self.fix(check, Does::JumpIfFalse(self.here()));
+        }
+        self.inside(block, ELSE)?;
+        let end = self.here();
+        for jump in ends {
+            self.fix(jump, Does::Jump(end));
+        }
+        Ok(())
+    }
+
     fn inside(&mut self, block: &Block, slot: &str) -> Outcome {
         self.stack(block.inputs.get(slot).copied())
     }
@@ -1129,6 +1144,12 @@ impl<'a> Compiler<'a> {
     }
 }
 
+/// The slots of an "if" part: its condition and its blocks. An "else if" adds a number to each.
+const IF_CONDITION: &str = "CONDITION";
+const IF_STACK: &str = "DO";
+/// The slot of the blocks an "if" runs when nothing is true.
+const ELSE: &str = "ELSE";
+
 /// The start of the name of a switch's field for each case's value, and of its slot for each
 /// case's blocks. The first case's are `CASE0` and `DO0`.
 const CASE_VALUE: &str = "CASE";
@@ -1164,6 +1185,41 @@ fn case_count(block: &Block) -> usize {
     (0..=block.fields.len())
         .find(|number| !block.fields.contains_key(&format!("{CASE_VALUE}{number}")))
         .unwrap_or_default()
+}
+
+/// The slots of an "if": `CONDITION` and `DO`, then a numbered pair for each "else if", such as
+/// `CONDITION1` and `DO1`. An empty "else if" saves neither, so the last pair with either is the
+/// last part.
+fn if_parts(block: &Block) -> Vec<(String, String)> {
+    let numbered = |name: &str| {
+        [IF_CONDITION, IF_STACK]
+            .iter()
+            .find_map(|start| name.strip_prefix(start)?.parse::<usize>().ok())
+    };
+    let last = block
+        .inputs
+        .keys()
+        .filter_map(|name| numbered(name))
+        .max()
+        .unwrap_or(0);
+    let mut parts = vec![(IF_CONDITION.to_owned(), IF_STACK.to_owned())];
+    parts.extend((1..=last).map(|number| {
+        (
+            format!("{IF_CONDITION}{number}"),
+            format!("{IF_STACK}{number}"),
+        )
+    }));
+    parts
+}
+
+/// The first block of each part of an "if", then of its else.
+fn if_stacks(block: &Block) -> Vec<Option<usize>> {
+    if_parts(block)
+        .into_iter()
+        .map(|(_, stack)| stack)
+        .chain([ELSE.to_owned()])
+        .map(|slot| block.inputs.get(&slot).copied())
+        .collect()
 }
 
 /// The first block of each case of a switch, then of its default.

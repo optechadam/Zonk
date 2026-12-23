@@ -9,6 +9,7 @@ mod blocks;
 mod breakpoints;
 mod console;
 mod functions;
+mod if_chain;
 mod language;
 mod limits;
 mod loops;
