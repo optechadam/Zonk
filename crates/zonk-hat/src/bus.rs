@@ -1,11 +1,14 @@
 //! The I2C bus, and the analog sockets that are read over it.
 
-use std::fmt;
+use std::{
+    collections::{BTreeMap, btree_map::Entry},
+    fmt,
+};
 
 use zonk_board::HIGHEST_LEVEL;
 use zonk_board::{HardwareError, SocketId, SocketKind};
 
-use crate::hardware::I2cBus;
+use crate::hardware::LinuxI2c;
 
 const ANALOG_CHIPS: [I2cAddress; 2] = [I2cAddress::new(0x04), I2cAddress::new(0x08)];
 const FIRST_RAW_REGISTER: u8 = 0x10;
@@ -110,6 +113,67 @@ pub(crate) trait I2c: fmt::Debug + Send {
     fn write(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<Answer, HardwareError>;
 }
 
+/// One address on the bus, opened, so asking it needs no opening each time.
+pub(crate) trait I2cDevice: fmt::Debug + Send {
+    fn read_byte(&mut self) -> Answer;
+    fn read_word(&mut self, register: u8) -> Answer;
+    /// Sends bytes. `Value(0)` if it took them.
+    fn write(&mut self, bytes: &[u8]) -> Answer;
+}
+
+/// A way to open one address on the bus. `BusUnavailable` if the bus is off.
+pub(crate) trait I2cOpen: fmt::Debug + Send {
+    fn open(&self, address: I2cAddress) -> Result<Box<dyn I2cDevice>, HardwareError>;
+}
+
+/// The bus, with each address that answers opened once and kept. An address where nobody
+/// answered, or where the bus failed, is opened again next time, so a scan keeps only the chips
+/// it found and a chip that was unplugged and plugged back in starts afresh.
+#[derive(Debug)]
+pub(crate) struct Kept {
+    open: Box<dyn I2cOpen>,
+    devices: BTreeMap<I2cAddress, Box<dyn I2cDevice>>,
+}
+
+impl Kept {
+    pub(crate) fn new(open: Box<dyn I2cOpen>) -> Self {
+        Self {
+            open,
+            devices: BTreeMap::new(),
+        }
+    }
+
+    fn ask(
+        &mut self,
+        address: I2cAddress,
+        how: impl FnOnce(&mut dyn I2cDevice) -> Answer,
+    ) -> Result<Answer, HardwareError> {
+        let device = match self.devices.entry(address) {
+            Entry::Occupied(kept) => kept.into_mut(),
+            Entry::Vacant(place) => place.insert(self.open.open(address)?),
+        };
+        let answer = how(device.as_mut());
+        if !matches!(answer, Answer::Value(_)) {
+            self.devices.remove(&address);
+        }
+        Ok(answer)
+    }
+}
+
+impl I2c for Kept {
+    fn read_byte(&mut self, address: I2cAddress) -> Result<Answer, HardwareError> {
+        self.ask(address, |device| device.read_byte())
+    }
+
+    fn read_word(&mut self, address: I2cAddress, register: u8) -> Result<Answer, HardwareError> {
+        self.ask(address, |device| device.read_word(register))
+    }
+
+    fn write(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<Answer, HardwareError> {
+        self.ask(address, |device| device.write(bytes))
+    }
+}
+
 /// The Pi's I2C bus.
 #[derive(Debug)]
 pub struct Bus {
@@ -120,7 +184,7 @@ pub struct Bus {
 
 impl Default for Bus {
     fn default() -> Self {
-        Self::new(Box::new(I2cBus))
+        Self::new(Box::new(Kept::new(Box::new(LinuxI2c))))
     }
 }
 
@@ -288,7 +352,9 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use zonk_util::log::logged;
+    use std::sync::{Arc, Mutex};
+
+    use zonk_util::{log::logged, sync::lock};
 
     use super::*;
 
@@ -352,6 +418,174 @@ mod tests {
 
     const fn at(address: u16) -> I2cAddress {
         I2cAddress::new(address)
+    }
+
+    /// Opens pretend chips: each address answers what `answers` says next, or nobody, and every
+    /// opening and closing is noted.
+    #[derive(Debug, Clone, Default)]
+    struct Opener(Arc<Mutex<Opened>>);
+
+    #[derive(Debug, Default)]
+    struct Opened {
+        answers: BTreeMap<I2cAddress, Vec<Answer>>,
+        log: Vec<String>,
+        off: bool,
+    }
+
+    impl Opener {
+        fn answers(&self, address: I2cAddress, answers: &[Answer]) {
+            lock(&self.0).answers.insert(address, answers.to_vec());
+        }
+
+        fn log(&self) -> Vec<String> {
+            std::mem::take(&mut lock(&self.0).log)
+        }
+    }
+
+    impl I2cOpen for Opener {
+        fn open(&self, address: I2cAddress) -> Result<Box<dyn I2cDevice>, HardwareError> {
+            let mut opened = lock(&self.0);
+            if opened.off {
+                return Err(HardwareError::BusUnavailable {
+                    detail: "No such file or directory (os error 2)".into(),
+                });
+            }
+            opened.log.push(format!("open {address}"));
+            Ok(Box::new(Chip(self.clone(), address)))
+        }
+    }
+
+    #[derive(Debug)]
+    struct Chip(Opener, I2cAddress);
+
+    impl Chip {
+        fn next(&self, asked: String) -> Answer {
+            let mut opened = lock(&(self.0).0);
+            opened.log.push(asked);
+            let answers = opened.answers.entry(self.1).or_default();
+            if answers.is_empty() {
+                Answer::Nobody
+            } else {
+                answers.remove(0)
+            }
+        }
+    }
+
+    impl I2cDevice for Chip {
+        fn read_byte(&mut self) -> Answer {
+            self.next(format!("read {}", self.1))
+        }
+
+        fn read_word(&mut self, register: u8) -> Answer {
+            self.next(format!("read {} {register:#04x}", self.1))
+        }
+
+        fn write(&mut self, bytes: &[u8]) -> Answer {
+            self.next(format!("write {} {bytes:?}", self.1))
+        }
+    }
+
+    impl Drop for Chip {
+        fn drop(&mut self) {
+            lock(&(self.0).0).log.push(format!("close {}", self.1));
+        }
+    }
+
+    fn kept(opener: &Opener) -> Kept {
+        Kept::new(Box::new(opener.clone()))
+    }
+
+    #[test]
+    fn an_address_that_answers_is_opened_once_and_kept() {
+        let opener = Opener::default();
+        opener.answers(
+            at(0x04),
+            &[Answer::Value(1), Answer::Value(2), Answer::Value(3)],
+        );
+        opener.answers(at(0x3E), &[Answer::Value(0)]);
+        let mut kept = kept(&opener);
+        assert_eq!(kept.read_word(at(0x04), 0x10), Ok(Answer::Value(1)));
+        assert_eq!(kept.read_word(at(0x04), 0x11), Ok(Answer::Value(2)));
+        assert_eq!(kept.write(at(0x3E), &[0x80, 0x01]), Ok(Answer::Value(0)));
+        assert_eq!(kept.read_byte(at(0x04)), Ok(Answer::Value(3)));
+        assert_eq!(
+            opener.log(),
+            [
+                "open 0x04",
+                "read 0x04 0x10",
+                "read 0x04 0x11",
+                "open 0x3e",
+                "write 0x3e [128, 1]",
+                "read 0x04",
+            ]
+        );
+        drop(kept);
+        assert_eq!(opener.log(), ["close 0x04", "close 0x3e"]);
+    }
+
+    #[test]
+    fn an_address_that_doesnt_answer_or_fails_is_opened_again_next_time() {
+        let opener = Opener::default();
+        let fault = Answer::Fault("Input/output error (os error 5)".into());
+        opener.answers(
+            at(0x04),
+            &[fault.clone(), Answer::TimedOut, Answer::Value(7)],
+        );
+        let mut kept = kept(&opener);
+        assert_eq!(kept.read_byte(at(0x30)), Ok(Answer::Nobody));
+        assert_eq!(kept.read_byte(at(0x04)), Ok(fault));
+        assert_eq!(kept.read_byte(at(0x04)), Ok(Answer::TimedOut));
+        assert_eq!(kept.read_byte(at(0x04)), Ok(Answer::Value(7)));
+        assert_eq!(
+            opener.log(),
+            [
+                "open 0x30",
+                "read 0x30",
+                "close 0x30",
+                "open 0x04",
+                "read 0x04",
+                "close 0x04",
+                "open 0x04",
+                "read 0x04",
+                "close 0x04",
+                "open 0x04",
+                "read 0x04",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_bus_that_cant_be_opened_is_unavailable_and_opened_when_it_can_be() {
+        let opener = Opener::default();
+        opener.answers(at(0x04), &[Answer::Value(5)]);
+        lock(&opener.0).off = true;
+        let mut kept = kept(&opener);
+        assert!(matches!(
+            kept.read_byte(at(0x04)),
+            Err(HardwareError::BusUnavailable { .. })
+        ));
+        lock(&opener.0).off = false;
+        assert_eq!(kept.read_byte(at(0x04)), Ok(Answer::Value(5)));
+        assert_eq!(opener.log(), ["open 0x04", "read 0x04"]);
+    }
+
+    #[test]
+    fn a_scan_keeps_only_the_chips_it_found() {
+        let opener = Opener::default();
+        for address in [at(0x04), at(0x3E)] {
+            opener.answers(address, &[Answer::Value(0), Answer::Value(0)]);
+        }
+        let mut bus = Bus::new(Box::new(kept(&opener)));
+        assert_eq!(bus.scan(), Ok(vec![at(0x04), at(0x3E)]));
+        let log = opener.log();
+        let opened = log.iter().filter(|line| line.starts_with("open")).count();
+        let closed = log.iter().filter(|line| line.starts_with("close")).count();
+        assert_eq!(opened - closed, 2, "{log:?}");
+        // The two it found answer again without being opened again.
+        assert_eq!(bus.scan(), Ok(vec![at(0x04), at(0x3E)]));
+        let again = opener.log();
+        assert!(!again.contains(&"open 0x04".to_owned()), "{again:?}");
+        assert!(!again.contains(&"open 0x3e".to_owned()), "{again:?}");
     }
 
     #[test]
