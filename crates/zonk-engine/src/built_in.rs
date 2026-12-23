@@ -66,6 +66,8 @@ pub enum BuiltIn {
     Math,
     /// What is left after dividing.
     Remainder,
+    /// How many whole times one number goes into another, rounded down.
+    WholePart,
     /// The nearest whole number.
     Round,
     /// A random number.
@@ -166,7 +168,7 @@ const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -182,6 +184,7 @@ impl BuiltIn {
         Self::Stop,
         Self::Math,
         Self::Remainder,
+        Self::WholePart,
         Self::Round,
         Self::Random,
         Self::NumberAsString,
@@ -286,6 +289,7 @@ impl BuiltIn {
                 &[("OP", &["plus", "minus", "times", "divide"])],
             ),
             Self::Remainder => about("zonk_remainder", Gives(Number), &NUMBER_PAIR, &[]),
+            Self::WholePart => about("zonk_whole_part", Gives(Number), &NUMBER_PAIR, &[]),
             Self::Round => about("zonk_round", Gives(Number), &ONE_NUMBER, &[]),
             Self::Random => about(
                 "zonk_random",

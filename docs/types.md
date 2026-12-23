@@ -42,7 +42,7 @@ Every block has its types. **Decided.**
 
 | Block | Takes | Gives |
 |---|---|---|
-| + − × ÷, remainder, round, random number | numbers | number |
+| + − × ÷, remainder, whole part, round, random number | numbers | number |
 | < ≤ ≥ > | two numbers, or two strings | boolean |
 | = ≠ | two values of the same type | boolean |
 | and, or, not | booleans | boolean |
@@ -106,7 +106,7 @@ Nothing is ever turned into another type without a block. **Decided.**
 
 | Drawer | Blocks |
 |---|---|
-| Operators | + − × ÷, remainder, round, random number, number as a string, format |
+| Operators | + − × ÷, remainder, whole part, round, random number, number as a string, format |
 | Operators, under "Strings" | string + string, string × number, length, in lowercase, as a number |
 | Logic | true, false, < ≤ = ≠ ≥ >, and, or, not, contains, is it a number?, boolean as a string |
 

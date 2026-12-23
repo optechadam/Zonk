@@ -591,6 +591,7 @@ impl<'a> Compiler<'a> {
             | BuiltIn::WhenReceived
             | BuiltIn::Math
             | BuiltIn::Remainder
+            | BuiltIn::WholePart
             | BuiltIn::Round
             | BuiltIn::Random
             | BuiltIn::NumberAsString
@@ -758,6 +759,7 @@ impl<'a> Compiler<'a> {
                 (Does::Binary(BinaryOp::Math(math)), None)
             }
             BuiltIn::Remainder => (Does::Binary(BinaryOp::Math(Math::Remainder)), None),
+            BuiltIn::WholePart => (Does::Binary(BinaryOp::Math(Math::WholePart)), None),
             BuiltIn::Random => (Does::Binary(BinaryOp::Math(Math::Random)), None),
             BuiltIn::Round => (Does::Unary(UnaryOp::Round), None),
             BuiltIn::Compare => {

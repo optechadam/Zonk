@@ -164,6 +164,13 @@ impl Value {
         Ok(Self::number(if wrong_sign { left + divisor } else { left }))
     }
 
+    /// How many whole times the other goes into this number, rounded down, so it fits with
+    /// [`Self::remainder_of`]: the other times this, plus the remainder, gives back this number.
+    /// `DividedByZero` if the other is 0.
+    pub fn whole_part_of(&self, other: &Self) -> Result<Self, BlockError> {
+        Ok(Self::number((self.as_number() / divisor(other)?).floor()))
+    }
+
     /// The nearest whole number. Halves go up.
     #[must_use]
     pub fn rounded(&self) -> Self {
@@ -446,6 +453,10 @@ mod tests {
                 number(1.0).remainder_of(&zero),
                 Err(BlockError::DividedByZero)
             );
+            assert_eq!(
+                number(1.0).whole_part_of(&zero),
+                Err(BlockError::DividedByZero)
+            );
         }
     }
 
@@ -462,6 +473,28 @@ mod tests {
                 number(left).remainder_of(&number(right)),
                 Ok(number(expected))
             );
+        }
+    }
+
+    #[test]
+    fn the_whole_part_rounds_down_so_it_fits_with_the_remainder() {
+        for (left, right, expected) in [
+            (7.0, 2.0, 3.0),
+            (6.0, 2.0, 3.0),
+            (1.0, 2.0, 0.0),
+            (-7.0, 2.0, -4.0),
+            (7.0, -2.0, -4.0),
+            (-7.0, -2.0, 3.0),
+            (7.5, 2.5, 3.0),
+            (0.0, 5.0, 0.0),
+        ] {
+            let (left, right) = (number(left), number(right));
+            assert_eq!(left.whole_part_of(&right), Ok(number(expected)));
+            // Whole part times the divisor, plus the remainder, gives back the first number.
+            let back = right
+                .times(&left.whole_part_of(&right).unwrap())
+                .plus(&left.remainder_of(&right).unwrap());
+            assert_eq!(back, left);
         }
     }
 

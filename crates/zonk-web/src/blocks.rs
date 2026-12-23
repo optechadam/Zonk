@@ -353,6 +353,16 @@ fn math() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         gives(
+            BuiltIn::WholePart,
+            "whole part of %1 ÷ %2",
+            vec![value("A"), value("B")],
+            "How many whole times the second number fits in the first, rounded down. 7 ÷ 2 gives 3, \
+             and the remainder block gives the 1 left over.",
+        ),
+        &pair,
+    ));
+    offers.push(with_numbers(
+        gives(
             BuiltIn::Round,
             "round %1",
             vec![value("NUMBER")],
@@ -1270,6 +1280,7 @@ mod tests {
             ("zonk_boolean", &b, vec![]),
             ("zonk_timer", &n, vec![]),
             ("zonk_math", &n, vec![slot("A", &n), slot("B", &n)]),
+            ("zonk_whole_part", &n, vec![slot("A", &n), slot("B", &n)]),
             ("zonk_round", &n, vec![slot("NUMBER", &n)]),
             ("zonk_number_as_string", &s, vec![slot("NUMBER", &n)]),
             (
@@ -1382,6 +1393,12 @@ mod tests {
             1
         );
         assert!(math[..label].contains(&"zonk_format".to_owned()));
+        // The whole part and the remainder of a division sit together.
+        let remainder = math
+            .iter()
+            .position(|item| item == "zonk_remainder")
+            .unwrap();
+        assert_eq!(math[remainder + 1], "zonk_whole_part");
         assert!(math[label..].contains(&"zonk_as_number".to_owned()));
         for moved in ["zonk_contains", "zonk_is_number"] {
             assert!(!math.contains(&moved.to_owned()), "{moved}");

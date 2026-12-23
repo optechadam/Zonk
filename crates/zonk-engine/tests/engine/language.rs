@@ -131,6 +131,14 @@ fn sums_give_the_right_answers() {
         written(&[log_value(&two("zonk_remainder", "", -7.0, 3.0))]),
         ["2"]
     );
+    assert_eq!(
+        written(&[log_value(&two("zonk_whole_part", "", -7.0, 2.0))]),
+        ["-4"]
+    );
+    assert_eq!(
+        written(&[log_value(&two("zonk_whole_part", "", 7.0, 2.0))]),
+        ["3"]
+    );
     let round = block("zonk_round", "r", "", &number("NUMBER", 2.5));
     assert_eq!(written(&[log_value(&round)]), ["3"]);
     let inputs = format!("{},{}", number("FROM", 4.0), number("TO", 4.0));
@@ -359,4 +367,13 @@ fn dividing_by_zero_stops_only_that_script() {
     assert_eq!(bench.until(1_000), Next::Finished);
     assert_eq!(bench.problems(), ["0 two divided_by_zero"]);
     assert_eq!(bench.lines(), ["still going"]);
+}
+
+#[test]
+fn the_whole_part_of_dividing_by_zero_stops_the_script_too() {
+    let whole = log_value(&two("zonk_whole_part", "", 7.0, 0.0));
+    let mut bench = Bench::new(&[when_started(&[whole, log("never")])]);
+    assert_eq!(bench.until(1_000), Next::Finished);
+    assert_eq!(bench.problems(), ["0 two divided_by_zero"]);
+    assert_eq!(bench.lines(), Vec::<&str>::new());
 }
