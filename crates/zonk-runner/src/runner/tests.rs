@@ -719,6 +719,45 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
 }
 
 #[test]
+fn one_step_from_a_breakpoint_does_one_block_and_stays_paused_before_the_next() {
+    let bench = bench();
+    let blocks = started(
+        r#"{"type":"mod:led_button:set_light","id":"first",
+            "fields":{"SOCKET":"D16","STATE":"on"},"next":{"block":
+            {"type":"mod:led_button:set_light","id":"second",
+             "fields":{"SOCKET":"D16","STATE":"off"}}}}"#,
+    );
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace: &blocks,
+            by: StartedBy::Zonk,
+            seed: 1,
+            breakpoints: &BTreeSet::from(["first".to_owned()]),
+            slow: None,
+        })
+        .unwrap();
+    let paused_before =
+        |block: &'static str| move |live: &Live| is_paused(live) && next_block(live) == Some(block);
+    bench.wait_for("a", paused_before("first"));
+    assert!(bench.board.told().is_empty());
+    bench.runner.step(run);
+    bench.wait_for("a", paused_before("second"));
+    // A paused run looks again every few milliseconds, and no look goes on by itself.
+    thread::sleep(Duration::from_millis(300));
+    let live = bench.runner.live("a").unwrap();
+    assert_eq!(live.phase, Phase::Running);
+    assert!(paused_before("second")(&live), "{live:?}");
+    assert_eq!(bench.board.told(), ["D16 on"]);
+    bench.runner.keep_going(run);
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    // The second block, then the end of the run, which makes every output safe.
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off", "D16 off"]);
+}
+
+#[test]
 fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
     let bench = bench();
     let workspace = started(&light("D16"));

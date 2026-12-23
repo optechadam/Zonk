@@ -106,7 +106,7 @@ fn plus_adds_the_else_then_else_ifs_and_minus_takes_off_the_last() {
     take_off(&browser);
     assert_eq!(shape(&browser), json!([IF_ALONE, false, true]));
     // Undo takes back each press.
-    browser.run("Blockly.getMainWorkspace().undo(false);");
+    browser.undo(false);
     assert_eq!(shape(&browser), json!([IF_ELSE, true, true]));
 }
 

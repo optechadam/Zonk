@@ -92,11 +92,11 @@ fn make_a_function(browser: &Browser) {
 }
 
 fn undo(browser: &Browser) {
-    browser.run("Blockly.getMainWorkspace().undo(false)");
+    browser.undo(false);
 }
 
 fn redo(browser: &Browser) {
-    browser.run("Blockly.getMainWorkspace().undo(true)");
+    browser.undo(true);
 }
 
 #[test]

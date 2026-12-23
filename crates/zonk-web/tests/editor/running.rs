@@ -265,7 +265,11 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     browser.open_project("Divide", &started(&[sum]));
     browser.click("#run");
     browser.wait_for_words("I can't divide by zero.");
-    browser.wait_for("return !document.querySelector('#run').classList.contains('is-starting')");
+    // The problem can reach the page a moment before the news that the run has ended.
+    browser.wait_for(
+        "return !document.querySelector('#run').classList.contains('is-starting')
+             && !document.body.classList.contains('is-running')",
+    );
     assert_eq!(zonk_button(&browser)["look"], "ready");
     browser.open_project(
         "Empty",
