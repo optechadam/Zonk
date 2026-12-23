@@ -1,6 +1,6 @@
 //! A strip, as the Zonk service sees it: colors sent to the helper.
 
-use std::{io, os::unix::net::UnixStream, path::Path, time::Duration};
+use std::{os::unix::net::UnixStream, path::Path, time::Duration};
 
 use zonk_board::{HardwareError, Rgb, Strip};
 
@@ -17,11 +17,13 @@ pub(crate) struct HelperStrip {
     /// The socket it's plugged into, as printed on the board.
     socket: String,
     leds: u8,
+    /// How many LEDs from the first may be lit. Every LED past them is dark.
+    lit: usize,
 }
 
 impl HelperStrip {
-    /// Connects to the helper at this path and darkens the strip, so anything wrong shows as the
-    /// project starts and not at its first color.
+    /// Connects to the helper at this path and darkens the whole strip, so anything wrong shows as
+    /// the project starts and not at its first color, and no LED is left lit from before.
     pub(crate) fn connect(path: &Path, socket: &str, leds: u8) -> Result<Self, HardwareError> {
         let unavailable = |detail: String| HardwareError::StripUnavailable {
             socket: socket.into(),
@@ -41,8 +43,9 @@ impl HelperStrip {
             stream,
             socket: socket.into(),
             leds,
+            lit: 0,
         };
-        strip.show(&[])?;
+        strip.send(&vec![Rgb::OFF; usize::from(leds)])?;
         Ok(strip)
     }
 
@@ -53,9 +56,14 @@ impl HelperStrip {
         }
     }
 
-    fn send(&mut self, colors: &[Rgb]) -> io::Result<Result<(), String>> {
-        message::send_colors(&mut self.stream, colors)?;
-        message::read_answer(&mut self.stream)
+    fn send(&mut self, colors: &[Rgb]) -> Result<(), HardwareError> {
+        let answer = message::send_colors(&mut self.stream, colors)
+            .and_then(|()| message::read_answer(&mut self.stream));
+        match answer {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(sentence)) => Err(self.unavailable(sentence)),
+            Err(error) => Err(self.unavailable(format!("the strip helper: {error}"))),
+        }
     }
 }
 
@@ -68,16 +76,19 @@ impl Strip for HelperStrip {
                 self.leds
             )));
         }
-        // The whole strip each time, so the LEDs past the list go dark.
-        let mut all = vec![Rgb::OFF; usize::from(self.leds)];
-        for (led, color) in all.iter_mut().zip(colors) {
+        // Only as far as the last LED lit now or before, which darkens any past the list. The
+        // rest are dark already, and a long strip takes a while to send in full.
+        let now = colors
+            .iter()
+            .rposition(|color| *color != Rgb::OFF)
+            .map_or(0, |last| last + 1);
+        let mut reach = vec![Rgb::OFF; now.max(self.lit)];
+        for (led, color) in reach.iter_mut().zip(colors) {
             *led = *color;
         }
-        match self.send(&all) {
-            Ok(Ok(())) => Ok(()),
-            Ok(Err(sentence)) => Err(self.unavailable(sentence)),
-            Err(error) => Err(self.unavailable(format!("the strip helper: {error}"))),
-        }
+        self.send(&reach)?;
+        self.lit = now;
+        Ok(())
     }
 }
 
@@ -103,22 +114,61 @@ mod tests {
     }
 
     #[test]
-    fn a_strip_starts_dark_and_each_show_sends_every_led_so_the_rest_go_dark() {
+    fn a_strip_starts_all_dark_then_each_show_reaches_as_far_as_any_led_lit_now_or_before() {
         let lights = Told::default();
         let (_folder, path, _helper) = helper(lights.clone(), Duration::from_secs(1));
-        let mut strip = HelperStrip::connect(&path, "PWM", 3).unwrap();
+        let mut strip = HelperStrip::connect(&path, "PWM", 4).unwrap();
         strip.show(&[SKY]).unwrap();
-        strip.show(&[SKY, SKY, SKY]).unwrap();
+        strip.show(&[SKY, Rgb::OFF, SKY, Rgb::OFF]).unwrap();
+        // LED 2 was lit, so it is darkened, but LED 3 never was.
+        strip.show(&[SKY]).unwrap();
+        strip.show(&[]).unwrap();
+        strip.show(&[Rgb::OFF; 4]).unwrap();
         drop(strip);
         lights.wait_for("let go");
         assert_eq!(
             lights.said(),
             [
-                "show [0 0 0, 0 0 0, 0 0 0]",
+                "show [0 0 0, 0 0 0, 0 0 0, 0 0 0]",
+                "show [0 128 255]",
+                "show [0 128 255, 0 0 0, 0 128 255]",
                 "show [0 128 255, 0 0 0, 0 0 0]",
-                "show [0 128 255, 0 128 255, 0 128 255]",
+                "show [0 0 0]",
+                "show []",
                 "let go",
             ]
+        );
+    }
+
+    #[test]
+    fn a_long_strip_is_only_sent_as_far_as_its_lit_leds() {
+        let lights = Told::default();
+        let (_folder, path, _helper) = helper(lights.clone(), Duration::from_secs(1));
+        let mut strip = HelperStrip::connect(&path, "PWM", 255).unwrap();
+        let mut colors = vec![Rgb::OFF; 255];
+        if let Some(third) = colors.get_mut(2) {
+            *third = SKY;
+        }
+        strip.show(&colors).unwrap();
+        let said = lights.said();
+        assert_eq!(said.len(), 2);
+        assert_eq!(
+            said.last().map(String::as_str),
+            Some("show [0 0 0, 0 0 0, 0 128 255]")
+        );
+    }
+
+    #[test]
+    fn a_show_that_fails_still_darkens_what_was_lit_the_next_time() {
+        let lights = Told::default();
+        let (_folder, path, _helper) = helper(lights.clone(), Duration::from_secs(1));
+        let mut strip = HelperStrip::connect(&path, "PWM", 3).unwrap();
+        strip.show(&[SKY, SKY]).unwrap();
+        assert!(strip.show(&[SKY; 4]).is_err(), "more colors than LEDs");
+        strip.show(&[]).unwrap();
+        assert_eq!(
+            lights.said().last().map(String::as_str),
+            Some("show [0 0 0, 0 0 0]")
         );
     }
 

@@ -203,7 +203,7 @@ mod tests {
         lights.wait_for("let go");
         assert_eq!(
             lights.said(),
-            ["show [0 0 0, 0 0 0]", "show [0 128 255, 0 0 0]", "let go"]
+            ["show [0 0 0, 0 0 0]", "show [0 128 255]", "let go"]
         );
     }
 
