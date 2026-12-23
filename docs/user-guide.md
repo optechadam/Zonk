@@ -203,7 +203,7 @@ This prints only 3 and 4.
 
 ### Choose with a switch
 
-When one value picks between many choices, a **switch** is easier to read than a row of **if** blocks. It's in the **Control** drawer. It checks its value once, then runs the blocks of the **case** that matches it. Each case has a number or a string typed in, the same type as the value. Put a string, or a string variable, in the switch and its cases turn into strings. Number cases have round ends and string cases square ones, like the blocks of each type.
+When one value picks between many choices, a **switch** is easier to read than a row of **if** blocks. It's in the **Control** drawer. It checks its value once, then runs the blocks of the **case** that matches it. Each case has a number or a string typed in, the same type as the value. Put a string, or a string variable, in the switch and its cases turn into strings. Number cases have round ends and string cases square ones, like the blocks of each type. A number case can have decimals, such as 2.5.
 
 Press **+** to add a **default**, which runs when no case matches. Press **+** again to add more cases above it. **−** takes the last case off, or the default once only one case is left. If you take off a case with blocks in it, the blocks stay on your building space.
 

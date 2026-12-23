@@ -200,7 +200,8 @@ fn each_button_is_a_big_enough_target_and_is_named_for_a_screen_reader() {
          return ['ZONK_TAKE_OFF', 'ZONK_ADD'].map((name) => {
            const field = block.getField(name);
            const box = field.getSvgRoot().getBoundingClientRect();
-           return [Math.round(box.width) >= 44 && Math.round(box.height) >= 44,
+           // The row of buttons is shorter than the target, which reaches past it.
+           return [Math.round(box.width) >= 44 && Math.round(box.height) >= 44 && field.getSize().height < 44,
                    field.isClickable(), field.getAriaValue()];
          });",
     );
@@ -456,4 +457,35 @@ fn the_cases_follow_a_variable_and_change_when_it_is_changed_to_another_type() {
         ),
         json!("n")
     );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_number_case_is_a_pill_and_keeps_a_decimal_typed_in_it() {
+    let browser = fresh_switch(false);
+    add(&browser);
+    add(&browser);
+    let spot = browser.run(
+        "await Blockly.renderManagement.finishQueuedRenders();
+         const box = Blockly.getMainWorkspace().getBlockById('sw').getField('CASE1').getSvgRoot().getBoundingClientRect();
+         return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
+    );
+    browser.click_at((spot[0].as_i64().unwrap(), spot[1].as_i64().unwrap()));
+    browser.wait_for("return Blockly.WidgetDiv.isVisible();");
+    browser.run(
+        "const input = document.activeElement;
+         input.value = '2.5';
+         input.dispatchEvent(new Event('input', { bubbles: true }));",
+    );
+    browser.keys("\u{E007}");
+    browser.wait_for("return !Blockly.WidgetDiv.isVisible();");
+    assert_eq!(cases(&browser), json!([1, 2.5]));
+    // A one-digit case is wider than it is tall, like a number block.
+    let size = browser.run(
+        "await Blockly.renderManagement.finishQueuedRenders();
+         const size = Blockly.getMainWorkspace().getBlockById('sw').getField('CASE0').getSize();
+         return [size.width, size.height];",
+    );
+    let (width, height) = (size[0].as_f64().unwrap(), size[1].as_f64().unwrap());
+    assert!(width >= height * 1.3, "{size}");
 }

@@ -24,11 +24,23 @@ function converted(value, kind) {
   return String(value ?? "").trim() !== "" && Number.isFinite(number) ? number : null;
 }
 
+/** How wide a number case's box is at least, for how tall it is. */
+const LEAST_WIDTH = 1.4;
+
 /**
  * A number case's box has round ends, like a number block, so it looks different from a string
  * case's square box. Blockly draws every box on a block with small corners.
  */
 class RoundNumber extends Blockly.FieldNumber {
+  /** At least as wide as a number block's ends need, so a short number is a pill, not an oval. */
+  updateSize_(margin) {
+    super.updateSize_(margin);
+    const least = this.size_.height * LEAST_WIDTH;
+    if (this.size_.width >= least) return;
+    const padding = margin ?? this.getConstants().FIELD_BORDER_RECT_X_PADDING;
+    super.updateSize_(padding + (least - this.size_.width) / 2);
+  }
+
   positionBorderRect_() {
     super.positionBorderRect_();
     const half = `${this.size_.height / 2}`;
