@@ -39,6 +39,8 @@ futures-util.workspace = true
 tempfile.workspace = true
 tokio-tungstenite.workspace = true
 tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }

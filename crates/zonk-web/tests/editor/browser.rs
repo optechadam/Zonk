@@ -12,11 +12,28 @@ use std::{
 
 use serde_json::{Value as Json, json};
 use tokio::sync::oneshot;
+use tracing_subscriber::{filter::Targets, prelude::*};
 use zonk_board::MemoryBoard;
 use zonk_store::{ProjectId, Store};
 use zonk_web::{Access, App, serve, testing::app_on};
 
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Prints what each run is asked and does, with when, so a test that fails shows the server's
+/// side too. The test's output is shown only when it fails.
+fn note_what_runs_do() {
+    let only_runs = Targets::new().with_target("zonk_runner", tracing::Level::DEBUG);
+    let print = tracing_subscriber::fmt::layer()
+        .with_test_writer()
+        .with_ansi(false);
+    // Only the first browser of a test sets it; the others find it set.
+    drop(
+        tracing_subscriber::registry()
+            .with(print)
+            .with(only_runs)
+            .try_init(),
+    );
+}
 
 /// A server, and a browser that has its page open.
 pub struct Browser {
@@ -57,6 +74,7 @@ impl Browser {
     }
 
     fn open_with(access: Access, dark: bool, calm: bool) -> Self {
+        note_what_runs_do();
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
