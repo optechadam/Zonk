@@ -644,6 +644,8 @@ You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a s
 
 The Logic drawer has one compare block. Pick its sign from the dropdown: < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) or > (more than). The true block works the same way: its dropdown turns it into false. Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
 
+The sum block in the Operators drawer works the same way. It starts as +, and its dropdown turns it into − (minus), × (times) or ÷ (divide). Most programming languages write × and ÷ as `*` and `/`.
+
 Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
 
 ### Print and log
