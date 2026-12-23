@@ -141,6 +141,16 @@ impl Browser {
         answer["value"].clone()
     }
 
+    /// Undoes the last change to the blocks, or with `redo` does it again. Blockly puts a change
+    /// on its undo list only after the next frame is drawn, so this waits for that first, as no
+    /// person is quicker.
+    pub fn undo(&self, redo: bool) {
+        self.run(&format!(
+            "await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 0)));
+             Blockly.getMainWorkspace().undo({redo});"
+        ));
+    }
+
     /// Runs a script again and again until its answer is true, or anything else that counts.
     pub fn wait_for(&self, script: &str) -> Json {
         let began = Instant::now();

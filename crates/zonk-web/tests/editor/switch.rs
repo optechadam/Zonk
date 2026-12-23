@@ -128,7 +128,7 @@ fn undo_and_redo_take_back_each_press() {
     add(&browser);
     take_off(&browser);
     let undo = |redo: bool| {
-        browser.run(&format!("Blockly.getMainWorkspace().undo({redo});"));
+        browser.undo(redo);
         shape(&browser)[0].clone()
     };
     assert_eq!(undo(false), json!(TWO_CASES_AND_DEFAULT));

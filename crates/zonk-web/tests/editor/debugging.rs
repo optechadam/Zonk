@@ -107,7 +107,14 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
     browser.take_picture("debugger-light");
     browser.press("Step");
     browser.until("the light is on", || browser.board.told() == ["D16 on"]);
+    panel_says(&browser, "Paused before: turn button light D16 off");
     paused_on(&browser, "second");
+    assert_eq!(
+        browser.board.told(),
+        ["D16 on"],
+        "one step did one block: {}",
+        browser.run("return document.body.innerText")
+    );
     browser.press("Continue");
     panel_says(&browser, "Not running.");
     browser.wait_for("return !document.querySelector('.zonk-paused');");
@@ -505,14 +512,38 @@ fn the_debugger_can_be_made_wider_scrolled_and_closed() {
     browser.press("Continue");
 }
 
-/// Whether the row of the variable "count" is popping, and the animations its parts are playing.
+/// The value of the variable "count", whether its row popped, and the animations its parts
+/// played since the last look. The pop is shorter than a slow machine may take to look, so the
+/// animations are noted as they start, as well as those still playing.
 fn count_pops(browser: &Browser) -> Json {
     browser.run(
-        "const row = [...document.querySelectorAll('#debugger-panel .debug-variables > div')]
-             .find((row) => row.querySelector('dt').textContent.startsWith('count'));
-         return [row.querySelector('dd').textContent, row.classList.contains('is-changed'),
-                 row.getAnimations({ subtree: true }).map((played) => played.animationName).sort()];",
+        "const isCount = (row) => row?.querySelector('dt').textContent.startsWith('count');
+         if (!window.zonkPops) {
+             window.zonkPops = [];
+             document.querySelector('#debugger-panel').addEventListener('animationstart', (event) => {
+                 const row = event.target.closest('.debug-variables > div');
+                 if (isCount(row)) {
+                     window.zonkPops.push([event.animationName, row.classList.contains('is-changed')]);
+                 }
+             });
+         }
+         const row = [...document.querySelectorAll('#debugger-panel .debug-variables > div')].find(isCount);
+         const playing = row.getAnimations({ subtree: true }).map((played) => played.animationName);
+         const started = window.zonkPops;
+         window.zonkPops = [];
+         return [row.querySelector('dd').textContent,
+                 row.classList.contains('is-changed') || started.some(([, changed]) => changed),
+                 [...new Set([...playing, ...started.map(([name]) => name)])].sort()];",
     )
+}
+
+/// Waits until no variable is popping, and forgets the animations that played meanwhile.
+fn pops_ended(browser: &Browser) {
+    browser.wait_for(
+        "const ended = !document.querySelector('#debugger-panel .debug-variables > div.is-changed');
+         if (ended) window.zonkPops = [];
+         return ended;",
+    );
 }
 
 fn a_changed_value_pops(browser: &Browser, animations: &[&str]) {
@@ -529,9 +560,7 @@ fn a_changed_value_pops(browser: &Browser, animations: &[&str]) {
     paused_on(browser, "first");
     assert_eq!(count_pops(browser), json!(["5", true, animations]));
     browser.take_picture("debugger-variable-pops");
-    browser.wait_for(
-        "return !document.querySelector('#debugger-panel .debug-variables > div.is-changed');",
-    );
+    pops_ended(browser);
     // A value that stays the same doesn't pop.
     browser.press("Step");
     paused_on(browser, "second");
