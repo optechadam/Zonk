@@ -54,7 +54,8 @@ pub enum BuiltIn {
     RepeatWhileUntil,
     /// Runs its blocks again and again.
     Forever,
-    /// Runs its blocks if something is true.
+    /// Runs its blocks if something is true. It can hold a chain: each "else if" adds a slot
+    /// `CONDITIONn` and `DOn`, counting from 1, and an `ELSE` slot runs when nothing is true.
     If,
     /// Runs one set of blocks or the other.
     IfElse,
