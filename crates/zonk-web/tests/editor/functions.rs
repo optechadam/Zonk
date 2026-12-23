@@ -72,6 +72,41 @@ fn words(browser: &Browser, id: &str) -> String {
         .to_owned()
 }
 
+/// The pieces on a function block, in order: each input's name and type, then `["gives", type]`
+/// for what it gives back. A piece without the shape of its type's blocks, the block's color and
+/// outline, or the block's word color, or with words outside its outline, is named instead.
+fn pieces(browser: &Browser, id: &str) -> Json {
+    browser.run(&format!(
+        "const block = Blockly.getMainWorkspace().getBlockById({});
+         const constants = block.workspace.getRenderer().getConstants();
+         Blockly.Events.disable();
+         const shapes = {{}};
+         for (const [type, kind] of [['Number', 'zonk_number'], ['String', 'zonk_text'], ['Boolean', 'zonk_boolean']]) {{
+             const probe = block.workspace.newBlock(kind);
+             shapes[type] = constants.shapeFor(probe.outputConnection).type;
+             probe.dispose();
+         }}
+         Blockly.Events.enable();
+         const wordColor = getComputedStyle(block.getField('FUNCTION').getSvgRoot().querySelector('text')).fill;
+         const top = block.getInput('TOP').fieldRow;
+         return top.filter((field) => field.zonkType).map((field) => {{
+             const outline = field.getSvgRoot().querySelector('.zonk-piece');
+             const words = field.getSvgRoot().querySelector('text');
+             const [around, inside] = [outline.getBoundingClientRect(), words.getBoundingClientRect()];
+             const name = field.name === 'GIVES_PIECE' ? 'gives' : field.getText();
+             if (name === 'gives' && top[top.indexOf(field) - 1]?.getText() !== 'gives') return 'no gives before it';
+             if (field.zonkShape().type !== shapes[field.zonkType]) return `${{name}} has the wrong shape`;
+             if (outline.getAttribute('fill') !== block.style.colourPrimary) return `${{name}} has the wrong color`;
+             if (outline.getAttribute('stroke') !== block.style.colourTertiary) return `${{name}} has the wrong outline`;
+             if (getComputedStyle(words).fill !== wordColor) return `${{name}} has the wrong word color`;
+             if (inside.left < around.left || inside.right > around.right || inside.top < around.top
+                 || inside.bottom > around.bottom) return `${{name}}'s words stick out`;
+             return [name, {{ Number: 'number', String: 'string', Boolean: 'boolean' }}[field.zonkType]];
+         }});",
+        json!(id)
+    ))
+}
+
 fn set_value(browser: &Browser, selector: &str, value: &str) {
     browser.run(&format!(
         "const box = document.querySelector({}); box.value = {}; box.dispatchEvent(new Event('input'));",
@@ -157,10 +192,10 @@ fn make_a_function_puts_its_block_out_and_its_blocks_in_the_drawer() {
              return [box.left >= drawer.right, box.right <= area.right, box.top >= area.top];",
         );
         assert_eq!(beside, json!([true, true, true]), "left, right and top");
-        let define = browser.run("return Blockly.getMainWorkspace().getAllBlocks(false).find((block) => block.type === 'zonk_function').toString();");
+        let define = browser.run("return Blockly.getMainWorkspace().getAllBlocks(false).find((block) => block.type === 'zonk_function').id;");
         assert_eq!(
-            define,
-            json!("function average (a: number, b: number) gives number")
+            pieces(&browser, define.as_str().unwrap()),
+            json!([["a", "number"], ["b", "number"], ["gives", "number"]])
         );
         let drawer = browser.wait_for(
             "const flyout = Blockly.getMainWorkspace().getFlyout();
@@ -245,6 +280,54 @@ fn averaging() -> Json {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_function_block_shows_each_input_and_its_answer_in_the_shape_of_its_type() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let inputs = [
+            ("n", "count", "Number"),
+            ("s", "word", "String"),
+            ("b", "ready", "Boolean"),
+        ];
+        let mut main = define("main", &[]);
+        main["y"] = json!(240);
+        browser.open_project(
+            "Pieces",
+            &project(
+                started(&[]),
+                &[
+                    function("check", "check", &inputs, Some("Boolean")),
+                    function("main", "main", &[], None),
+                ],
+                &[define("check", &[]), main],
+            ),
+        );
+        assert_eq!(
+            pieces(&browser, "def-check"),
+            json!([
+                ["count", "number"],
+                ["word", "string"],
+                ["ready", "boolean"],
+                ["gives", "boolean"]
+            ])
+        );
+        // A function with no inputs that gives nothing back is only its name.
+        assert_eq!(pieces(&browser, "def-main"), json!([]));
+        assert_eq!(words(&browser, "def-main"), "function main");
+        // The pieces fit on the block's one row.
+        assert_eq!(
+            browser.run(
+                "const height = (id) => Blockly.getMainWorkspace().getBlockById(id).getHeightWidth().height;
+                 return height('def-check') === height('def-main');"
+            ),
+            json!(true)
+        );
+        browser.take_picture(&format!("function-pieces-{look}"));
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_function_runs_and_gives_back_its_answer() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Average", &averaging());
@@ -260,7 +343,7 @@ fn a_function_runs_and_gives_back_its_answer() {
     );
     assert_eq!(
         words(&browser, "def-avg"),
-        "function average (a: number, b: number) gives number"
+        "function average a b gives number"
     );
     assert_eq!(
         browser.run(
@@ -329,8 +412,8 @@ fn changing_a_function_changes_every_block_that_uses_it() {
     });
     assert_eq!(words(&browser, "call"), "call shout words hi times 0");
     assert_eq!(
-        words(&browser, "def-say"),
-        "function shout (words: string, times: number)"
+        pieces(&browser, "def-say"),
+        json!([["words", "string"], ["times", "number"]])
     );
     assert_eq!(words(&browser, "in-what"), "words");
     // Removing an input that blocks inside the function use asks first. Those blocks go, and a

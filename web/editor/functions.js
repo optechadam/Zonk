@@ -83,11 +83,64 @@ function changeFunctions(workspace, list) {
   Blockly.Events.fire(new FunctionsChanged(workspace, before, list));
 }
 
-/** How a function reads on its block: `(times: number) gives number`. */
-function signature(found) {
-  if (!found) return "";
-  const inputs = found.inputs.map((input) => `${input.name}: ${nameOf(input.type)}`).join(", ");
-  return `(${inputs})${found.gives ? ` gives ${nameOf(found.gives)}` : ""}`;
+/** The space between a piece's words and its ends, in workspace pixels. */
+const PIECE_PADDING = 6;
+
+/**
+ * One input of a function, or what it gives back, drawn on the function block in the shape of
+ * its type, as the input's own block is: round for a number, square for a string and six-sided
+ * for a boolean. It has the input block's color and outline, so it reads as that block.
+ */
+class FieldPiece extends Blockly.Field {
+  EDITABLE = false;
+  SERIALIZABLE = false;
+
+  constructor(words, type) {
+    super(words);
+    this.zonkType = type;
+  }
+
+  initView() {
+    this.zonkOutline = Blockly.utils.dom.createSvgElement("path", { class: "zonk-piece" }, this.fieldGroup_);
+    this.createTextElement_();
+  }
+
+  /** The renderer's shape for this type, as it draws the input's own block. */
+  zonkShape() {
+    const constants = this.getConstants();
+    return { Boolean: constants.HEXAGONAL, String: constants.SQUARED }[this.zonkType] ?? constants.ROUNDED;
+  }
+
+  updateSize_() {
+    const shape = this.zonkShape();
+    const constants = this.getConstants();
+    const side = shape.width(Math.max(constants.FIELD_TEXT_HEIGHT, constants.FIELD_BORDER_RECT_HEIGHT));
+    super.updateSize_(side + PIECE_PADDING);
+    const { width, height } = this.size_;
+    const ends = shape.width(height);
+    this.zonkOutline?.setAttribute("d", `M${ends} 0H${width - ends}${shape.pathRightDown(height)}H${ends}${shape.pathUp(height)}z`);
+  }
+
+  applyColour() {
+    const style = this.getSourceBlock()?.style;
+    if (!style || !this.zonkOutline) return;
+    this.zonkOutline.setAttribute("fill", style.colourPrimary);
+    this.zonkOutline.setAttribute("stroke", style.colourTertiary);
+  }
+}
+
+/** Puts a piece for each input on a function block, then "gives" and a piece for what it gives. */
+function drawPieces(block, found) {
+  const top = block.getInput("TOP");
+  if (!top) return;
+  for (const field of [...top.fieldRow]) {
+    if (field.name?.startsWith("PIECE_") || field.name?.startsWith("GIVES")) top.removeField(field.name, true);
+  }
+  for (const input of found?.inputs ?? []) top.appendField(new FieldPiece(input.name, input.type), `PIECE_${input.id}`);
+  if (found?.gives) {
+    top.appendField("gives", "GIVES");
+    top.appendField(new FieldPiece(nameOf(found.gives), found.gives), "GIVES_PIECE");
+  }
 }
 
 /** A field that names a function or an input by its ID, and shows its name. */
@@ -133,8 +186,7 @@ Blockly.Blocks[DEFINE] = {
   init() {
     this.appendDummyInput("TOP")
       .appendField("function")
-      .appendField(functionField(), "FUNCTION")
-      .appendField(new Blockly.FieldLabel(""), "SIGNATURE");
+      .appendField(functionField(), "FUNCTION");
     this.setNextStatement(true);
     this.setStyle(STYLE);
     this.setTooltip(() => {
@@ -144,8 +196,9 @@ Blockly.Blocks[DEFINE] = {
     });
   },
   zonkFollowFunction() {
-    this.getField("SIGNATURE")?.setValue(signature(findFunction(this.workspace, this.getFieldValue("FUNCTION"))));
+    drawPieces(this, findFunction(this.workspace, this.getFieldValue("FUNCTION")));
     this.getField("FUNCTION")?.forceRerender();
+    redraw(this);
   },
   // Each function has one function block, so it isn't copied.
   isCopyable() {
