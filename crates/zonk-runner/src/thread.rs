@@ -117,8 +117,16 @@ impl<D: Devices> Job<D> {
         let mut shown = Duration::ZERO;
         let mut before = BTreeSet::new();
         let mut clock = Clock::start();
+        let mut was = None;
         loop {
             let next = self.run.advance(clock.now(), &mut self.devices);
+            // For troubleshooting: when the run pauses, goes on, waits or ends. Waits for another
+            // time count as the same.
+            let kind = std::mem::discriminant(&next);
+            if was != Some(kind) {
+                was = Some(kind);
+                tracing::debug!(project = %self.project, at = ?began.elapsed(), ?next, "a run goes on");
+            }
             for report in self.run.reports() {
                 self.pass_on(began, audience, report);
             }
@@ -152,6 +160,7 @@ impl<D: Devices> Job<D> {
                 match self.asked.recv_timeout(wake.saturating_sub(now)) {
                     Ok(Ask::Stop(by)) => return Some(by),
                     Ok(ask) => {
+                        tracing::debug!(project = %self.project, at = ?began.elapsed(), ?ask, "a run was asked");
                         match ask {
                             Ask::Pause => self.run.pause(),
                             Ask::Step => self.run.step(),

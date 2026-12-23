@@ -235,7 +235,7 @@ fn blocks_in_a_case_that_is_taken_off_stay_on_the_workspace_and_undo_puts_them_b
          return [!!inside && !inside.isDeadOrDying(), inside?.getParent()?.id ?? null];",
     );
     assert_eq!(found, json!([true, null]));
-    browser.run("Blockly.getMainWorkspace().undo(false);");
+    browser.undo(false);
     let found = browser.run(
         "return Blockly.getMainWorkspace().getBlockById('sw').getInputTargetBlock('DO1')?.id ?? null;",
     );
@@ -360,7 +360,7 @@ fn the_cases_change_type_with_the_value_and_keep_what_fits() {
     );
     assert_eq!(cases(&browser), json!(["1", "go"]));
     // Undo takes the change of type back too.
-    browser.run("Blockly.getMainWorkspace().undo(false);");
+    browser.undo(false);
     browser.wait_for(
         "return Blockly.getMainWorkspace().getBlockById('sw').saveExtraState().type === 'Number'",
     );
@@ -586,7 +586,7 @@ fn the_cases_follow_a_variable_and_change_when_it_is_changed_to_another_type() {
     browser.run("Blockly.getMainWorkspace().getBlockById('getter').getField('VAR').setValue('w');");
     kind("String");
     // Undo takes back the variable and the cases' type together.
-    browser.run("Blockly.getMainWorkspace().undo(false);");
+    browser.undo(false);
     kind("Number");
     assert_eq!(
         browser.run(

@@ -24,7 +24,8 @@ fn paused_on(browser: &Browser, id: &str) {
     ));
 }
 
-/// Notes each request the page sends about a run, with when and from where, in `zonkAsked`.
+/// Notes each request the page sends about a run, with when and from where, in `zonkAsked`, and
+/// each change of what the debugger and the run's state say, with when, in `zonkSaw`.
 fn note_what_the_page_asks(browser: &Browser) {
     browser.run(
         "window.zonkAsked = [];
@@ -35,8 +36,30 @@ fn note_what_the_page_asks(browser: &Browser) {
                                         options?.body, new Error().stack]);
              }
              return fetched(path, options);
-         };",
+         };
+         window.zonkSaw = [];
+         for (const shown of [document.querySelector('.debug-state'), document.querySelector('#state')]) {
+             const note = () => window.zonkSaw.push([Math.round(performance.now()), shown.textContent]);
+             note();
+             new MutationObserver(note).observe(shown, { childList: true, characterData: true, subtree: true });
+         }",
     );
+}
+
+/// Runs part of a test. If it fails, first prints what the page asked and saw, and what the
+/// lights were told, so a failure that is rare shows why it happened.
+fn telling_why(browser: &Browser, part: impl FnOnce()) {
+    if let Err(failure) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(part)) {
+        let asked = browser.run(
+            "return JSON.stringify({ asked: window.zonkAsked, saw: window.zonkSaw }, null, 1)",
+        );
+        eprintln!(
+            "What the page asked and saw: {}\nThe lights were told: {:?}",
+            asked.as_str().unwrap_or_default(),
+            browser.board.told()
+        );
+        std::panic::resume_unwind(failure);
+    }
 }
 
 fn panel_says(browser: &Browser, words: &str) {
@@ -110,40 +133,36 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
     // Breakpoints stay in this browser. The project doesn't change.
     assert!(!browser.saved_text(&id).contains("breakpoint"));
     note_what_the_page_asks(&browser);
-    browser.click("#run");
-    panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
-    paused_on(&browser, "first");
-    panel_says(&browser, "count number7");
-    assert!(
-        browser.board.told().is_empty(),
-        "it paused before the light"
-    );
-    browser.wait_for("return !!document.querySelector('.zonk-paused');");
-    browser.wait_for_words("Paused");
-    browser.take_picture("debugger-light");
-    browser.press("Step");
-    browser.until("the light is on", || browser.board.told() == ["D16 on"]);
-    panel_says(&browser, "Paused before: turn button light D16 off");
-    paused_on(&browser, "second");
-    assert_eq!(
-        browser.board.told(),
-        ["D16 on"],
-        "one step did one block: {}",
-        browser.run("return document.body.innerText")
-    );
-    // Issue 242: once in a while on CI, the run goes on and finishes by itself here, as if a
-    // second Step came late. Half a second later, it must still be paused after one Step.
-    std::thread::sleep(std::time::Duration::from_millis(500));
-    let asked = browser
-        .run("return window.zonkAsked.filter(([, , path]) => path.endsWith('/step')).length");
-    assert_eq!(
-        (asked, browser.board.told()),
-        (json!(1), vec!["D16 on".to_owned()]),
-        "one Step, and one block done. What the page asked: {}",
-        browser.run("return JSON.stringify(window.zonkAsked, null, 1)")
-    );
-    browser.press("Continue");
-    panel_says(&browser, "Not running.");
+    // Issue 242: once in a while on CI, the run goes on and finishes by itself after one Step.
+    telling_why(&browser, || {
+        browser.click("#run");
+        panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+        paused_on(&browser, "first");
+        panel_says(&browser, "count number7");
+        assert!(
+            browser.board.told().is_empty(),
+            "it paused before the light"
+        );
+        browser.wait_for("return !!document.querySelector('.zonk-paused');");
+        browser.wait_for_words("Paused");
+        browser.take_picture("debugger-light");
+        browser.press("Step");
+        browser.until("the light is on", || browser.board.told() == ["D16 on"]);
+        panel_says(&browser, "Paused before: turn button light D16 off");
+        paused_on(&browser, "second");
+        assert_eq!(browser.board.told(), ["D16 on"], "one step did one block");
+        // Half a second later, it must still be paused after one Step.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let asked = browser
+            .run("return window.zonkAsked.filter(([, , path]) => path.endsWith('/step')).length");
+        assert_eq!(
+            (asked, browser.board.told()),
+            (json!(1), vec!["D16 on".to_owned()]),
+            "one Step, and one block done"
+        );
+        browser.press("Continue");
+        panel_says(&browser, "Not running.");
+    });
     browser.wait_for("return !document.querySelector('.zonk-paused');");
     // The sign on the block takes the breakpoint away too.
     browser.press("Remove");

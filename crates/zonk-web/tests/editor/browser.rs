@@ -12,11 +12,28 @@ use std::{
 
 use serde_json::{Value as Json, json};
 use tokio::sync::oneshot;
+use tracing_subscriber::{filter::Targets, prelude::*};
 use zonk_board::MemoryBoard;
 use zonk_store::{ProjectId, Store};
 use zonk_web::{Access, App, serve, testing::app_on};
 
 const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Prints what each run is asked and does, with when, so a test that fails shows the server's
+/// side too. The test's output is shown only when it fails.
+fn note_what_runs_do() {
+    let only_runs = Targets::new().with_target("zonk_runner", tracing::Level::DEBUG);
+    let print = tracing_subscriber::fmt::layer()
+        .with_test_writer()
+        .with_ansi(false);
+    // Only the first browser of a test sets it; the others find it set.
+    drop(
+        tracing_subscriber::registry()
+            .with(print)
+            .with(only_runs)
+            .try_init(),
+    );
+}
 
 /// A server, and a browser that has its page open.
 pub struct Browser {
@@ -57,6 +74,7 @@ impl Browser {
     }
 
     fn open_with(access: Access, dark: bool, calm: bool) -> Self {
+        note_what_runs_do();
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
@@ -141,6 +159,32 @@ impl Browser {
         answer["value"].clone()
     }
 
+    /// Runs a script again and again until it gives an element, and gives its WebDriver name. The
+    /// element may be drawn again before WebDriver has it, which is stale; then it looks again.
+    fn find_by_script(&self, what: &str, script: &str) -> String {
+        let began = Instant::now();
+        loop {
+            match self.try_post("/execute/sync", &json!({ "script": script, "args": [] })) {
+                Ok(found) => {
+                    let element = found["value"]
+                        .as_object()
+                        .and_then(|found| found.values().next());
+                    if let Some(element) = element.and_then(Json::as_str) {
+                        return element.to_owned();
+                    }
+                }
+                Err(error) if error.contains("stale element") => {}
+                Err(error) => panic!("finding {what}: {error}"),
+            }
+            if began.elapsed() > PATIENCE {
+                self.take_picture("failed");
+                let text = self.run("return document.body.innerText");
+                panic!("never found {what}\nThe page says: {text}");
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
     /// Undoes the last change to the blocks, or with `redo` does it again. Blockly puts a change
     /// on its undo list only after the next frame is drawn, so this waits for that first, as no
     /// person is quicker.
@@ -189,37 +233,48 @@ impl Browser {
     /// between, as the live view does ten times a second, which leaves the one found stale. Then
     /// it is found again. `between` runs after each finding, so a test can draw it again.
     fn act_on(&self, selector: &str, action: &str, body: &Json, mut between: impl FnMut(&Self)) {
+        self.act(selector, action, body, |browser| {
+            let element = browser.element(selector);
+            between(browser);
+            element
+        });
+    }
+
+    /// Acts on the element `find` gives, and finds it again each time it was stale. WebDriver
+    /// says an element is stale before it acts, so a second try never acts twice. `what` names
+    /// the element if it fails.
+    fn act(&self, what: &str, action: &str, body: &Json, mut find: impl FnMut(&Self) -> String) {
         let began = Instant::now();
         loop {
-            let element = self.element(selector);
-            between(self);
+            let element = find(self);
             match self.try_post(&format!("/element/{element}/{action}"), body) {
                 Ok(_) => return,
                 Err(error) if error.contains("stale element") && began.elapsed() < PATIENCE => {
-                    // Shown if the test fails, in case the first try did act.
-                    eprintln!("{action} on {selector} again, after: {error}");
+                    eprintln!("{action} on {what} again, after: {error}");
                 }
-                Err(error) => panic!("{action} on {selector}: {error}"),
+                Err(error) => panic!("{action} on {what}: {error}"),
             }
         }
     }
 
     /// Clicks the newest button with these words on it. A menu item's words leave out its
-    /// shortcut key.
+    /// shortcut key. A button drawn again before the click, such as each breakpoint's Remove
+    /// button as the live view comes in, is found again by its words.
     pub fn press(&self, words: &str) {
-        let mark = format!(
+        // Finding the button and naming it to WebDriver is one step, so it can't be drawn again
+        // in between. It can still be drawn again before the click, which then finds it again.
+        let find = format!(
             "const words = (button) =>
                  (button.querySelector('.blocklyShortcutContainer > span:first-child') ?? button)
                      .textContent.trim();
-             const found = [...document.querySelectorAll('button, .blocklyMenuItem')]
-                .filter((button) => words(button) === {} && !button.disabled).at(-1);
-             document.querySelector('[data-press]')?.removeAttribute('data-press');
-             found?.setAttribute('data-press', '');
-             return !!found;",
+             return [...document.querySelectorAll('button, .blocklyMenuItem')]
+                .filter((button) => words(button) === {} && !button.disabled).at(-1) ?? null;",
             json!(words)
         );
-        self.wait_for(&mark);
-        self.click("[data-press]");
+        let what = format!("the {words} button");
+        self.act(&what, "click", &json!({}), |browser| {
+            browser.find_by_script(&what, &find)
+        });
     }
 
     pub fn type_in(&self, selector: &str, text: &str) {
@@ -564,4 +619,36 @@ fn a_button_drawn_again_between_finding_and_clicking_is_found_again() {
     });
     assert_eq!(draws, 2, "found once, drawn again, then found again");
     browser.wait_for("return document.body.dataset.clicked === 'yes'");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_button_drawn_again_just_after_press_finds_it_is_found_by_its_words_and_clicked_once() {
+    let browser = Browser::open(Access::Code("rocket".into()), false);
+    browser.post("/url", &json!({ "url": "about:blank" }));
+    // The first time a test looks for the button, the page draws it again just after, as the
+    // debugger draws each breakpoint's Remove button again ten times a second.
+    browser.run(
+        "window.clicks = 0;
+         let drawn = false;
+         const draw = () => {
+             const button = document.createElement('button');
+             button.textContent = 'Remove';
+             button.style = 'position: fixed; top: 0; left: 0; width: 60px; height: 60px; z-index: 9999';
+             button.onclick = () => { window.clicks += 1; };
+             button.querySelector = (...asked) => {
+                 if (!drawn) {
+                     drawn = true;
+                     queueMicrotask(() => button.replaceWith(draw()));
+                 }
+                 return Element.prototype.querySelector.apply(button, asked);
+             };
+             return button;
+         };
+         document.body.append(draw());",
+    );
+    browser.press("Remove");
+    browser.wait_for("return window.clicks > 0");
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(browser.run("return window.clicks"), json!(1));
 }

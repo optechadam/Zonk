@@ -1730,6 +1730,7 @@ dependencies = [
  "tokio-tungstenite",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "ureq",
  "zonk-board",
  "zonk-engine",
