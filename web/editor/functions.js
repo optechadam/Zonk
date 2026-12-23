@@ -5,7 +5,7 @@
 
 import { button, confirmWith, dialog, make } from "./page.js";
 import { SHADOWS, TYPES, nameOf } from "./type-list.js";
-import { isOpening, matchShadow, suggestName } from "./types.js";
+import { isOpening, retypeSpace, suggestName } from "./types.js";
 
 const Blockly = globalThis.Blockly;
 const STYLE = "functions_blocks";
@@ -169,12 +169,8 @@ function enclosing(block) {
   return top.type === DEFINE ? findFunction(block.workspace, top.getFieldValue("FUNCTION")) : null;
 }
 
-/** Puts a typing box of the right type in an empty space, unless a project is opening. */
-function fillSpace(input, type) {
-  if (isOpening() || !type) return;
-  if (input.connection.getShadowState(true)) matchShadow(input.connection, type);
-  else input.connection.setShadowState(SHADOWS[type]);
-}
+/** Makes a space take a type, with a typing box of that type, unless a project is opening. */
+const fillSpace = (input, type) => retypeSpace(input, type, { fillEmpty: true });
 
 function redraw(block) {
   if (block.rendered) block.queueRender();
@@ -249,7 +245,6 @@ const useBlock = (value) => ({
       const name = `IN_${input.id}`;
       const slot = this.getInput(name) ?? this.appendValueInput(name).appendField(new Blockly.FieldLabel(""), `LABEL_${input.id}`);
       this.getField(`LABEL_${input.id}`).setValue(input.name);
-      slot.setCheck(input.type);
       fillSpace(slot, input.type);
       // In the order the function lists them.
       this.moveInputBefore(name, null);
@@ -299,9 +294,7 @@ Blockly.Blocks.zonk_set_input = {
   },
   zonkFollowFunction() {
     const type = inputOf(this.workspace, this.getFieldValue("INPUT"))?.input.type ?? null;
-    const slot = this.getInput("VALUE");
-    if (type) fillSpace(slot, type);
-    slot.setCheck(type);
+    fillSpace(this.getInput("VALUE"), type);
     this.getField("INPUT")?.forceRerender();
   },
 };
@@ -345,8 +338,7 @@ Blockly.Blocks.zonk_return_value = {
     const type = enclosing(this)?.gives ?? null;
     const slot = this.getInput("VALUE");
     if ((slot.connection.getCheck()?.[0] ?? null) === type) return;
-    if (type) fillSpace(slot, type);
-    slot.setCheck(type);
+    fillSpace(slot, type);
   },
 };
 
