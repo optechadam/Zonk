@@ -24,9 +24,32 @@ function converted(value, kind) {
   return String(value ?? "").trim() !== "" && Number.isFinite(number) ? number : null;
 }
 
+/**
+ * A number case's box has round ends, like a number block, so it looks different from a string
+ * case's square box. Blockly draws every box on a block with small corners.
+ */
+class RoundNumber extends Blockly.FieldNumber {
+  positionBorderRect_() {
+    super.positionBorderRect_();
+    const half = `${this.size_.height / 2}`;
+    this.borderRect_?.setAttribute("rx", half);
+    this.borderRect_?.setAttribute("ry", half);
+  }
+
+  /** The box to type in keeps the round ends. */
+  widgetCreate_() {
+    const input = super.widgetCreate_();
+    const box = this.getScaledBBox();
+    const half = `${(box.bottom - box.top) / 2}px`;
+    input.style.borderRadius = half;
+    Blockly.WidgetDiv.getDiv().style.borderRadius = half;
+    return input;
+  }
+}
+
 /** A field for a case's value, of the type the switch checks. */
 function caseField(kind, value) {
-  return kind === "String" ? new Blockly.FieldTextInput(value ?? "") : new Blockly.FieldNumber(value ?? 0);
+  return kind === "String" ? new Blockly.FieldTextInput(value ?? "") : new RoundNumber(value ?? 0);
 }
 
 /** The next whole number above every case's value, so a new case doesn't match an old one. */
@@ -122,15 +145,24 @@ Blockly.Blocks[SWITCH] = {
     }
   },
 
-  /** When a block of the other type goes in the space, the cases change type to match. */
+  /**
+   * When a block of the other type goes in the space, or the block there changes type, such as a
+   * variable block set to another variable, the cases change type to match.
+   */
   zonkFollowValue(event) {
     if (isOpening() || this.isInFlyout || this.isDeadOrDying()) return;
-    if (event.type !== Blockly.Events.BLOCK_MOVE && event.type !== Blockly.Events.BLOCK_CREATE) return;
+    // Undo puts back each change itself, and records none.
+    if (!event.recordUndo) return;
+    const follows = [Blockly.Events.BLOCK_MOVE, Blockly.Events.BLOCK_CREATE, Blockly.Events.BLOCK_CHANGE];
+    if (!follows.includes(event.type)) return;
     const kind = typeInside(this);
     if (!kind || kind === this.zonkKind) return;
     const before = JSON.stringify(this.saveExtraState());
+    // Undo takes back a group as one step. A change made outside a group, such as picking another
+    // variable from a list, joins the group of the cases' change, so one undo takes back both.
+    if (!event.group) event.group = Blockly.utils.idGenerator.genUid();
     const group = Blockly.Events.getGroup();
-    if (!group) Blockly.Events.setGroup(event.group || true);
+    if (!group) Blockly.Events.setGroup(event.group);
     try {
       this.zonkSetKind(kind);
       const Change = Blockly.Events.get(Blockly.Events.BLOCK_CHANGE);
