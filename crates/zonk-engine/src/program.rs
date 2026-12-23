@@ -52,6 +52,27 @@ pub struct Program {
     pub(crate) morse: Vec<Vec<MorseStep>>,
     /// The functions that something uses, in the order they were first used.
     pub(crate) functions: Vec<FunctionCode>,
+    /// Each switch's cases, in the order the switches were read.
+    pub(crate) switches: Vec<SwitchCode>,
+}
+
+/// Where a switch goes for each value.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct SwitchCode {
+    /// Each case's value, and the step its blocks start at.
+    pub(crate) cases: Vec<(Value, usize)>,
+    /// The step to go to when no case matches: the default's blocks, or the step after the switch.
+    pub(crate) otherwise: usize,
+}
+
+impl SwitchCode {
+    /// The step to go to for this value.
+    pub(crate) fn step_for(&self, value: &Value) -> usize {
+        self.cases
+            .iter()
+            .find(|(case, _)| case == value)
+            .map_or(self.otherwise, |&(_, step)| step)
+    }
 }
 
 /// A function, ready to run.
@@ -205,6 +226,8 @@ pub(crate) enum Does {
     Jump(usize),
     /// Takes a value, and goes to another step if it is false.
     JumpIfFalse(usize),
+    /// Takes a value, and goes to the step of the matching case of this switch.
+    Switch(usize),
     /// Ends a loop's pass: goes back, and lets other scripts have a turn.
     NextPass(usize),
     /// Goes back to look again at the next tick.

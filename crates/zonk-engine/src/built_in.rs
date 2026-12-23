@@ -28,8 +28,8 @@ pub struct About {
     pub slots: &'static [(&'static str, Takes)],
     /// Its fields with a list to pick from, and what each choice is saved as.
     pub choices: &'static [(&'static str, &'static [&'static str])],
-    /// Drawn by the page's own script, because it changes to fit a function. The rest are drawn
-    /// from this list.
+    /// Drawn by the page's own script, because it changes to fit a function or grows. The rest
+    /// are drawn from this list.
     pub drawn_by_page: bool,
 }
 
@@ -58,6 +58,8 @@ pub enum BuiltIn {
     If,
     /// Runs one set of blocks or the other.
     IfElse,
+    /// Runs the blocks of the case that matches a value, or of the default.
+    Switch,
     /// Stops a stack, a loop, the other stacks or everything.
     Stop,
     /// Adds, takes away, multiplies or divides.
@@ -164,7 +166,7 @@ const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -176,6 +178,7 @@ impl BuiltIn {
         Self::Forever,
         Self::If,
         Self::IfElse,
+        Self::Switch,
         Self::Stop,
         Self::Math,
         Self::Remainder,
@@ -263,6 +266,12 @@ impl BuiltIn {
                     ("ELSE", Takes::Stack),
                 ],
                 &[],
+            ),
+            // Each case adds a field `CASEn` with its value and a slot `DOn` for its blocks.
+            Self::Switch => by_page(
+                "zonk_switch",
+                Step,
+                &[("VALUE", Takes::AnyValue), ("DEFAULT", Takes::Stack)],
             ),
             Self::Stop => about(
                 "zonk_stop",
@@ -440,7 +449,8 @@ const fn about(
     }
 }
 
-/// A block the page's script draws: a function's blocks, whose slots follow the function.
+/// A block the page's script draws: a function's blocks, whose slots follow the function, and
+/// blocks that grow, whose slots follow what the student added.
 const fn by_page(
     kind: &'static str,
     shape: Shape,

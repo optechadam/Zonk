@@ -716,6 +716,16 @@ mod tests {
     }
 
     #[test]
+    fn a_switch_that_lost_its_cases_stops_rather_than_going_on() {
+        let inputs = slot("VALUE", &block("zonk_number", "n", r#""NUM":1"#, ""));
+        let switch = block("zonk_switch", "sw", r#""CASE0":1"#, &inputs);
+        let bench = broken(&[switch, log("after")], |_, does| {
+            matches!(does, Does::Switch(_)).then_some(Does::Switch(99))
+        });
+        stopped_inside(&bench);
+    }
+
+    #[test]
     fn a_repeat_that_lost_its_count_stops_rather_than_ending() {
         // The repeat never counts, so going round again finds no count.
         let bench = broken(&[repeat(2.0, &[log("x")])], |place, does| {

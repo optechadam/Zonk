@@ -159,6 +159,23 @@ pub enum BlockError {
         /// The function's name.
         function: String,
     },
+    /// A switch on a boolean, which an "if" does better.
+    #[error("switch_on_boolean")]
+    SwitchOnBoolean,
+    /// A case of a different type from the value its switch checks.
+    #[error("case_wrong_type needs={needs} found={found}")]
+    CaseWrongType {
+        /// The type of the value the switch checks.
+        needs: Type,
+        /// The type of the case.
+        found: Type,
+    },
+    /// Two cases of one switch with the same value.
+    #[error("case_twice case={case:?}")]
+    CaseTwice {
+        /// The value, or the start of it.
+        case: String,
+    },
     /// Functions running inside each other, deeper than Zonk allows.
     #[error("too_deep most={most}")]
     TooDeep {
@@ -197,6 +214,9 @@ impl zonk_errors::Problem for BlockError {
             Self::MissingReturn { .. } => "missing_return",
             Self::ReturnNeedsValue { .. } => "return_needs_value",
             Self::ReturnHasValue { .. } => "return_has_value",
+            Self::SwitchOnBoolean => "switch_on_boolean",
+            Self::CaseWrongType { .. } => "case_wrong_type",
+            Self::CaseTwice { .. } => "case_twice",
             Self::TooDeep { .. } => "too_deep",
         }
     }
@@ -286,6 +306,16 @@ impl zonk_errors::Problem for BlockError {
             Self::ReturnHasValue { function } => format!(
                 "{function} gives nothing back. Use the return block without a space."
             ),
+            Self::SwitchOnBoolean => {
+                "A switch checks a number or a string. To choose between true and false, use an if block."
+                    .into()
+            }
+            Self::CaseWrongType { needs, found } => format!(
+                "This switch checks a {needs}, but one of its cases is a {found}. Type a {needs} in that case."
+            ),
+            Self::CaseTwice { case } => {
+                format!("Two cases in this switch both check {case}. Change one of them.")
+            }
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
@@ -368,6 +398,14 @@ pub fn every_error() -> Vec<BlockError> {
         },
         ReturnHasValue {
             function: function(),
+        },
+        SwitchOnBoolean,
+        CaseWrongType {
+            needs: Type::String,
+            found: Type::Number,
+        },
+        CaseTwice {
+            case: "\"twenty letters long…\"".into(),
         },
         TooDeep { most: 100 },
     ]

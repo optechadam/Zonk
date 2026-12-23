@@ -12,10 +12,10 @@ use crate::{
     music::{note_hz, read_morse, read_tune},
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
-        Scale, Script, Step, Stop, UnaryOp, Unit,
+        Scale, Script, Step, Stop, SwitchCode, UnaryOp, Unit,
     },
     project::{Block, Field, Function, Project, with_room},
-    value::{Type, Value},
+    value::{Type, Value, start_of},
 };
 
 const MOST_SCRIPTS: usize = 200;
@@ -228,6 +228,14 @@ impl<'a> Compiler<'a> {
                     self.always_returns(block.inputs.get("DO").copied())?
                         && self.always_returns(block.inputs.get("ELSE").copied())?
                 }
+                // Only with a default: without one, a value no case matches goes past it.
+                Some(BuiltIn::Switch) => {
+                    let mut every = true;
+                    for stack in switch_stacks(block) {
+                        every = every && self.always_returns(stack)?;
+                    }
+                    every
+                }
                 _ => false,
             };
             if ends {
@@ -249,6 +257,13 @@ impl<'a> Compiler<'a> {
                 Some(BuiltIn::If | BuiltIn::IfElse) => {
                     self.leaves_loop(block.inputs.get("DO").copied())?
                         || self.leaves_loop(block.inputs.get("ELSE").copied())?
+                }
+                Some(BuiltIn::Switch) => {
+                    let mut any = false;
+                    for stack in switch_stacks(block) {
+                        any = any || self.leaves_loop(stack)?;
+                    }
+                    any
                 }
                 _ => false,
             };
@@ -479,6 +494,7 @@ impl<'a> Compiler<'a> {
                 self.fix(end, Does::Jump(self.here()));
                 Ok(())
             }
+            BuiltIn::Switch => self.switch(block),
             BuiltIn::Stop => {
                 let what = match choice(block, "WHAT")? {
                     "loop" => {
@@ -790,6 +806,7 @@ impl<'a> Compiler<'a> {
             | BuiltIn::Forever
             | BuiltIn::If
             | BuiltIn::IfElse
+            | BuiltIn::Switch
             | BuiltIn::Stop
             | BuiltIn::SetVariable
             | BuiltIn::ChangeVariable
@@ -928,6 +945,37 @@ impl<'a> Compiler<'a> {
             self.step(block, Does::Give(Value::Boolean(false)));
             Ok(())
         }
+    }
+
+    /// A switch: one step goes to the blocks of the matching case, each case's blocks end by
+    /// going past the default's, and the default's are last.
+    fn switch(&mut self, block: &'a Block) -> Outcome {
+        let checked = self.inside_slot(block, "VALUE")?;
+        let kind = self.expression(checked)?;
+        if kind == Type::Boolean {
+            return Err(at(checked, BlockError::SwitchOnBoolean));
+        }
+        let values = cases(block, kind)?;
+        let place = self.program.switches.len();
+        self.program.switches.push(SwitchCode::default());
+        self.step(block, Does::Switch(place));
+        let mut cases = Vec::with_capacity(values.len());
+        let mut ends = Vec::with_capacity(values.len());
+        for (number, value) in values.into_iter().enumerate() {
+            cases.push((value, self.here()));
+            self.inside(block, &format!("{CASE_STACK}{number}"))?;
+            ends.push(self.step(block, Does::Jump(0)));
+        }
+        let otherwise = self.here();
+        self.inside(block, "DEFAULT")?;
+        let end = self.here();
+        for jump in ends {
+            self.fix(jump, Does::Jump(end));
+        }
+        if let Some(switch) = self.program.switches.get_mut(place) {
+            *switch = SwitchCode { cases, otherwise };
+        }
+        Ok(())
     }
 
     fn inside(&mut self, block: &Block, slot: &str) -> Outcome {
@@ -1079,6 +1127,52 @@ impl<'a> Compiler<'a> {
             step.does = does;
         }
     }
+}
+
+/// The start of the name of a switch's field for each case's value, and of its slot for each
+/// case's blocks. The first case's are `CASE0` and `DO0`.
+const CASE_VALUE: &str = "CASE";
+const CASE_STACK: &str = "DO";
+
+/// A switch's case values, in order. Each has to be of the type the switch checks, and no two
+/// can be the same.
+fn cases(block: &Block, kind: Type) -> Outcome<Vec<Value>> {
+    let mut values: Vec<Value> = Vec::new();
+    for number in 0..case_count(block) {
+        let (found, value) = match block.fields.get(&format!("{CASE_VALUE}{number}")) {
+            Some(Field::Number(number)) => (Type::Number, Value::number(*number)),
+            Some(Field::Text(text)) => (Type::String, Value::String(text.clone())),
+            _ => return Err(at(block, BlockError::EmptySlot)),
+        };
+        if found != kind {
+            return Err(at(block, BlockError::CaseWrongType { needs: kind, found }));
+        }
+        if values.contains(&value) {
+            let case = match &value {
+                Value::String(text) => format!("\"{}\"", start_of(text)),
+                other => other.to_string(),
+            };
+            return Err(at(block, BlockError::CaseTwice { case }));
+        }
+        values.push(value);
+    }
+    Ok(values)
+}
+
+/// How many cases a switch has: one for each field `CASE0`, `CASE1` and so on, counting up.
+fn case_count(block: &Block) -> usize {
+    (0..=block.fields.len())
+        .find(|number| !block.fields.contains_key(&format!("{CASE_VALUE}{number}")))
+        .unwrap_or_default()
+}
+
+/// The first block of each case of a switch, then of its default.
+fn switch_stacks(block: &Block) -> Vec<Option<usize>> {
+    (0..case_count(block))
+        .map(|number| format!("{CASE_STACK}{number}"))
+        .chain(["DEFAULT".to_owned()])
+        .map(|slot| block.inputs.get(&slot).copied())
+        .collect()
 }
 
 /// Gives each ID a number, in the order they turn up.
