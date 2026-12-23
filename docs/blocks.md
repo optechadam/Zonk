@@ -32,8 +32,8 @@ Status: second draft, revised after an adversarial review.
 | Operators, under "Strings" | length of [string] | same |
 | Operators, under "Strings" | [string] in lowercase | none (**added**) |
 | Operators, under "Strings" | [string] as a number | none (**added**) |
-| Logic | true, false | none (**added**) |
-| Logic | < ≤ = ≠ ≥ > | < = > ("≤", "≠" and "≥" **added**) |
+| Logic | true or false, picked from its dropdown | none (**added**) |
+| Logic | [number] < [number], with < ≤ = ≠ ≥ > in its dropdown | < = > as three blocks ("≤", "≠" and "≥" **added**) |
 | Logic | and, or, not | same |
 | Logic | [string] contains [string] | same |
 | Logic | is [string] a number? | none (**added**) |

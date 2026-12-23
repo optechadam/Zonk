@@ -619,7 +619,7 @@ You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a s
 
 ### Compare strings
 
-The compare block in the Logic drawer has < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) and > (more than). Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
+The Logic drawer has one compare block. Pick its sign from the dropdown: < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) or > (more than). The true block works the same way: its dropdown turns it into false. Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
 
 Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
 

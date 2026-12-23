@@ -436,15 +436,13 @@ fn strings() -> Vec<Offer> {
 
 fn logic() -> Vec<Offer> {
     let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Logic), words, slots, tip);
-    let mut offers = one_for_each(
-        &gives(
-            BuiltIn::Boolean,
-            "%1",
-            vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
-            "True or false.",
-        ),
-        "BOOL",
-    );
+    // One of each: the dropdown picks true or false, and the sign.
+    let mut offers = vec![gives(
+        BuiltIn::Boolean,
+        "%1",
+        vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
+        "True or false.",
+    )];
     let signs = choices(
         "OP",
         &[
@@ -467,10 +465,7 @@ fn logic() -> Vec<Offer> {
         "extensions",
         json!(["zonk_same_type"]),
     );
-    offers.extend(one_for_each(
-        &with_numbers(compare, &[("A", 0.0), ("B", 0.0)]),
-        "OP",
-    ));
+    offers.push(with_numbers(compare, &[("A", 0.0), ("B", 0.0)]));
     offers.push(gives(
         BuiltIn::And,
         "%1 and %2",
@@ -1328,12 +1323,6 @@ mod tests {
             logic,
             [
                 "zonk_boolean",
-                "zonk_boolean",
-                "zonk_compare",
-                "zonk_compare",
-                "zonk_compare",
-                "zonk_compare",
-                "zonk_compare",
                 "zonk_compare",
                 "zonk_and",
                 "zonk_or",
@@ -1360,22 +1349,17 @@ mod tests {
                 [">", "more"]
             ])
         );
-        let shown: Vec<&Json> = array(found, "contents")
-            .iter()
-            .filter(|item| item["type"] == "zonk_compare")
-            .map(|item| &item["fields"]["OP"])
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                "less",
-                "less_or_equal",
-                "equal",
-                "not_equal",
-                "more_or_equal",
-                "more"
-            ]
-        );
+        // One of each, at the dropdown's first choice: < and true.
+        for kind in ["zonk_compare", "zonk_boolean"] {
+            let shown: Vec<&Json> = array(found, "contents")
+                .iter()
+                .filter(|item| item["type"] == kind)
+                .collect();
+            assert_eq!(shown.len(), 1, "{kind}");
+            assert_eq!(shown[0].get("fields"), None, "{kind}");
+        }
+        let values = &definition(&blocks, "zonk_boolean")["args0"][0]["options"];
+        assert_eq!(values, &json!([["true", "true"], ["false", "false"]]));
         assert_eq!(definition(&blocks, "zonk_and")["style"], "logic_blocks");
     }
 
