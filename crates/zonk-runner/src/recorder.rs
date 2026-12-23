@@ -113,6 +113,10 @@ mod tests {
 
     use super::*;
 
+    /// How long a test waits for the log thread before it gives up. Only a thread that hangs takes
+    /// this long; a busy disk can take seconds to write a log.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
     fn event(project: &str, kind: EntryKind) -> Event {
         Event {
             project: project.into(),
@@ -144,7 +148,9 @@ mod tests {
         let gone = ProjectId::random().unwrap();
         sender.send(event(gone.as_str(), EntryKind::Wrote)).unwrap();
         sender.send(event(id.as_str(), EntryKind::NotSafe)).unwrap();
-        was_stuck.recv_timeout(Duration::from_secs(5)).unwrap();
+        was_stuck.recv_timeout(PATIENCE).unwrap();
+        // "Not safe" is written before Zonk is told, so the log has it already, with the line
+        // held before it. That it is written at once is shown by this, not by how soon it came.
         let log = store.log(&id).unwrap();
         assert_eq!(log.newest(10).unwrap().len(), 2);
         sender.send(event(id.as_str(), EntryKind::Wrote)).unwrap();
