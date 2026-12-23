@@ -24,7 +24,7 @@ use zonk_board::HardwareError;
 use zonk_board::Pull;
 
 use crate::{
-    bus::{Answer, I2c, I2cAddress},
+    bus::{Answer, I2cAddress, I2cDevice, I2cOpen},
     gpio::{Edge, Line, PinFault, Pins, Setup},
     servo::{PwmFault, PwmLine, Pwms},
     socket::Pin,
@@ -173,28 +173,32 @@ impl From<gpiocdev::Error> for PinFault {
     }
 }
 
-/// The Pi's I2C bus.
+/// Opens addresses on the Pi's I2C bus.
 #[derive(Debug)]
-pub(crate) struct I2cBus;
+pub(crate) struct LinuxI2c;
 
-impl I2c for I2cBus {
-    fn read_byte(&mut self, address: I2cAddress) -> Result<Answer, HardwareError> {
-        Ok(answer(device(address)?.smbus_read_byte().map(u16::from)))
-    }
-
-    fn read_word(&mut self, address: I2cAddress, register: u8) -> Result<Answer, HardwareError> {
-        Ok(answer(device(address)?.smbus_read_word_data(register)))
-    }
-
-    fn write(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<Answer, HardwareError> {
-        Ok(answer(device(address)?.write(bytes).map(|()| 0)))
+impl I2cOpen for LinuxI2c {
+    fn open(&self, address: I2cAddress) -> Result<Box<dyn I2cDevice>, HardwareError> {
+        let device = LinuxI2CDevice::new(BUS, address.get());
+        let device = device.map_err(|error| HardwareError::BusUnavailable {
+            detail: error.to_string(),
+        })?;
+        Ok(Box::new(device))
     }
 }
 
-fn device(address: I2cAddress) -> Result<LinuxI2CDevice, HardwareError> {
-    LinuxI2CDevice::new(BUS, address.get()).map_err(|error| HardwareError::BusUnavailable {
-        detail: error.to_string(),
-    })
+impl I2cDevice for LinuxI2CDevice {
+    fn read_byte(&mut self) -> Answer {
+        answer(self.smbus_read_byte().map(u16::from))
+    }
+
+    fn read_word(&mut self, register: u8) -> Answer {
+        answer(self.smbus_read_word_data(register))
+    }
+
+    fn write(&mut self, bytes: &[u8]) -> Answer {
+        answer(I2CDevice::write(self, bytes).map(|()| 0))
+    }
 }
 
 fn answer(result: Result<u16, LinuxI2CError>) -> Answer {
