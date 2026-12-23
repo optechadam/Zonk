@@ -22,4 +22,4 @@ pub use dht::{Dht, Garbled, Heard};
 pub use hat::Hat;
 pub use ranger::{DistanceFilter, Echo, Ranger};
 pub use socket::{Pin, Socket};
-pub use strip::{Helper, Lights, NoDriver, SOCKET as STRIP_SOCKET};
+pub use strip::{Helper, Lights, PwmDma, SOCKET as STRIP_SOCKET};

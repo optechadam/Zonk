@@ -6,14 +6,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::{Board, InputSettings, Output, Place, Pull, ScreenSettings, SocketId, Tone, Wire};
+use zonk_board::{
+    Board, InputSettings, Output, Place, Pull, Rgb, ScreenSettings, SocketId, Tone, Wire,
+};
 use zonk_errors::{Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
 use crate::{error::ProgramError, say};
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
-                     analog A0, air D5, servo PWM, screen, color screen or bus";
+                     analog A0, air D5, servo PWM, strip PWM 20, screen, color screen or bus";
 /// Where `zonk test servo` sends the arm, and what to see.
 const SWEEP: [(f64, &str); 5] = [
     (90.0, "the middle"),
@@ -30,6 +32,16 @@ const BLINK_HALF: Duration = Duration::from_millis(400);
 /// more often than a finger can press.
 const LISTEN_FOR: Duration = Duration::from_secs(20);
 const LOOK_EVERY: Duration = Duration::from_millis(5);
+/// How long `zonk test strip` lights each LED on its own, and each color on all of them.
+const EACH_LED: Duration = Duration::from_millis(250);
+const EACH_COLOR: Duration = Duration::from_secs(1);
+/// Dim, so a long strip doesn't ask the socket for more power than it has, and easy on the eyes.
+const STRIP_COLORS: [(Rgb, &str); 4] = [
+    (Rgb::new(48, 48, 48), "white"),
+    (Rgb::new(64, 0, 0), "red"),
+    (Rgb::new(0, 64, 0), "green"),
+    (Rgb::new(0, 0, 64), "blue"),
+];
 /// How long the servo holds each place, to see where the arm went.
 const HOLD_EACH: Duration = Duration::from_secs(2);
 /// How long `zonk test tone` sounds before it is stopped and timed.
@@ -73,6 +85,7 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["analog", socket] => analog(socket),
         ["air", socket] => air(socket),
         ["servo", socket] => servo(socket),
+        ["strip", socket, leds] => strip(socket, leds),
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
@@ -147,6 +160,36 @@ fn servo(socket: &str) -> Result<(), ZonkError> {
     }
     servo.relax()?;
     say("Done. The arm should turn by hand now.")
+}
+
+/// Lights each LED on its own, from the first, then all of them in each color. Goes through the
+/// strip helper, as a project does, so it needs root or the zonk group.
+fn strip(socket: &str, leds: &str) -> Result<(), ZonkError> {
+    let leds: u8 = leds.parse().map_err(|_not_a_count| {
+        ZonkError::from(ProgramError::BadCommand {
+            hint: format!("{leds} is not a number of LEDs from 1 to 255."),
+        })
+    })?;
+    let mut strip = Hat::open()?.strip(&Place::new(socket.parse()?, Wire::First), leds)?;
+    say(&format!(
+        "Each LED on {socket} lights white on its own, from LED 0 to LED {}. Then all of them \
+         turn red, green and blue, a second each.",
+        leds.saturating_sub(1)
+    ))?;
+    let [(white, _), colors @ ..] = STRIP_COLORS;
+    for led in 0..leds {
+        let mut lit = vec![Rgb::OFF; usize::from(led)];
+        lit.push(white);
+        strip.show(&lit)?;
+        thread::sleep(EACH_LED);
+    }
+    for (color, name) in colors {
+        say(&format!("  all {name}"))?;
+        strip.show(&vec![color; usize::from(leds)])?;
+        thread::sleep(EACH_COLOR);
+    }
+    strip.show(&[])?;
+    say("Done. The LEDs should be dark.")
 }
 
 fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {

@@ -8,11 +8,36 @@
 mod client;
 mod helper;
 mod message;
+mod pi;
+mod pwm_dma;
+mod signal;
 
 pub(crate) use client::HelperStrip;
 #[cfg(test)]
 pub(crate) use helper::tests;
-pub use helper::{Helper, Lights, NoDriver};
+pub use helper::{Helper, Lights};
+pub use pwm_dma::PwmDma;
+
+impl PwmDma {
+    /// Lights a strip on this Pi's PWM socket.
+    #[must_use]
+    pub fn on_this_pi() -> Self {
+        Self::new(pi::ThisPi)
+    }
+}
 
 /// Where the helper listens. Only the `zonk` group can reach it.
 pub const SOCKET: &str = "/run/zonk-strip/socket";
+
+#[cfg(test)]
+mod pi_tests {
+    use super::*;
+
+    #[test]
+    fn the_strip_on_this_pi_takes_nothing_until_it_is_sent_colors() {
+        assert_eq!(
+            format!("{:?}", PwmDma::on_this_pi()),
+            "PwmDma { taken: false, .. }"
+        );
+    }
+}

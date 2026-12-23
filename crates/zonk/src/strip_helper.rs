@@ -6,7 +6,7 @@ use std::{io, path::Path, process};
 
 use zonk_board::HardwareError;
 use zonk_errors::ZonkError;
-use zonk_hat::{Helper, NoDriver, STRIP_SOCKET};
+use zonk_hat::{Helper, PwmDma, STRIP_SOCKET};
 
 use crate::error::ProgramError;
 
@@ -16,7 +16,7 @@ pub fn run() -> Result<(), ZonkError> {
         .without_time()
         .with_ansi(false)
         .init();
-    serve(&Helper::new(NoDriver), Path::new(STRIP_SOCKET))
+    serve(&Helper::new(PwmDma::on_this_pi()), Path::new(STRIP_SOCKET))
 }
 
 /// Listens at this path and lights strips for whoever connects. Darkens them when stopped.
@@ -51,14 +51,28 @@ mod tests {
         time::{Duration, Instant},
     };
 
+    use zonk_board::Rgb;
+    use zonk_hat::Lights;
+
     use super::*;
 
+    /// Lights on a computer that isn't a Pi.
+    struct NotAPi;
+
+    impl Lights for NotAPi {
+        fn show(&mut self, _colors: &[Rgb]) -> Result<(), String> {
+            Err("not a Pi".into())
+        }
+
+        fn let_go(&mut self) {}
+    }
+
     #[test]
-    fn the_helper_answers_each_project_and_says_it_has_no_driver_yet() {
+    fn the_helper_answers_each_project_with_what_its_lights_said() {
         let folder = tempfile::TempDir::new().unwrap();
         let path = folder.path().join("socket");
         let listening = path.clone();
-        thread::spawn(move || serve(&Helper::new(NoDriver), &listening));
+        thread::spawn(move || serve(&Helper::new(NotAPi), &listening));
         let started = Instant::now();
         let mut stream = loop {
             match UnixStream::connect(&path) {
@@ -69,17 +83,17 @@ mod tests {
                 }
             }
         };
-        // One dark LED, then the answer: failed, 13 bytes, "no driver yet".
+        // One dark LED, then the answer: failed, 8 bytes, "not a Pi".
         stream.write_all(&[1, 0, 0, 0]).unwrap();
-        let mut answer = [0; 15];
+        let mut answer = [0; 10];
         stream.read_exact(&mut answer).unwrap();
-        assert_eq!(answer.get(..2), Some(&[1, 13][..]));
-        assert_eq!(answer.get(2..), Some(&b"no driver yet"[..]));
+        assert_eq!(answer.get(..2), Some(&[1, 8][..]));
+        assert_eq!(answer.get(2..), Some(&b"not a Pi"[..]));
     }
 
     #[test]
     fn without_its_folder_the_helper_says_where_it_tried_to_listen() {
-        let error = serve(&Helper::new(NoDriver), Path::new("/nowhere/socket")).unwrap_err();
+        let error = serve(&Helper::new(NotAPi), Path::new("/nowhere/socket")).unwrap_err();
         assert!(matches!(
             error.downcast_ref(),
             Some(HardwareError::StripUnavailable { socket, detail })

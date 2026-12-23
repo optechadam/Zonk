@@ -43,4 +43,4 @@ tokens:
 # Fails under 90% of lines. Leaves out the code that only works with a real Pi: the pin and I2C
 # calls, and `zonk test`
 coverage:
-    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk/src/hardware_test\.rs'
+    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk-hat/src/strip/pi\.rs|zonk/src/hardware_test\.rs'
