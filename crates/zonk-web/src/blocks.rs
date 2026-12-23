@@ -269,24 +269,8 @@ fn control() -> Vec<Offer> {
             "Runs the blocks inside again and again, until the project stops or a \
              \"stop this loop\" inside it.",
         ),
-        step(
-            BuiltIn::If,
-            "if %1 then %2 %3",
-            vec![value("CONDITION"), new_line(), inside("DO")],
-            "Runs the blocks inside only if this is true.",
-        ),
-        step(
-            BuiltIn::IfElse,
-            "if %1 then %2 %3 else %4 %5",
-            vec![
-                value("CONDITION"),
-                new_line(),
-                inside("DO"),
-                new_line(),
-                inside("ELSE"),
-            ],
-            "Runs the first blocks if this is true, and the others if it isn't.",
-        ),
+        // One "if": "+" grows an else, then an else if above it each time.
+        drawn_by_page(BuiltIn::If, Drawer::Control, json!({})),
         drawn_by_page(
             BuiltIn::Switch,
             Drawer::Control,
@@ -1197,7 +1181,7 @@ mod tests {
     }
 
     /// The page's scripts that draw blocks.
-    const PAGE_SCRIPTS: [&str; 2] = ["functions.js", "switch.js"];
+    const PAGE_SCRIPTS: [&str; 3] = ["functions.js", "switch.js", "if.js"];
 
     /// Each block a script draws, with the part of the script from where it starts drawing it
     /// to where the next one starts. A block is drawn as `Blockly.Blocks.kind = ` or as
@@ -1325,7 +1309,6 @@ mod tests {
         for (kind, takes) in [
             ("zonk_wait", vec![slot("SECONDS", &n)]),
             ("zonk_repeat", vec![slot("TIMES", &n)]),
-            ("zonk_if", vec![slot("CONDITION", &b)]),
             ("zonk_repeat_while_until", vec![slot("CONDITION", &b)]),
             ("zonk_forever", vec![]),
             ("variables_set", vec![slot("VALUE", &Json::Null)]),

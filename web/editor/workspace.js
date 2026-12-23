@@ -9,6 +9,7 @@ import { askFor, confirmWith, dialog, button, make } from "./page.js";
 import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./types.js";
 import { upgrade } from "./upgrade.js";
 import "./switch.js";
+import "./if.js";
 
 const Blockly = globalThis.Blockly;
 const CLIPBOARD = "clipboard";

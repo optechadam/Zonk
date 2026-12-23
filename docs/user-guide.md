@@ -153,7 +153,7 @@ This prints 1, 2 and 3, then "Done". "Stop this loop" only works inside a loop. 
 
 ### Make choices
 
-**if** runs the blocks inside it only when its space is true. **if else** has a second set of blocks for when it's false. Both are in the **Control** drawer. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
+**if** runs the blocks inside it only when its space is true. It's in the **Control** drawer. Press **+** on it to add an **else**, with a second set of blocks for when it's false. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
 
 ```text
 when started
@@ -165,7 +165,25 @@ when started
       print [count]
 ```
 
-This prints 1, 2, "three", 4 and 5. To check more than one thing at once, put them together with the other blocks in the **Logic** drawer:
+This prints 1, 2, "three", 4 and 5.
+
+Press **+** again to add an **else if** just above the else. It checks something else when everything above it was false. Add as many as you need, and **−** takes the last one off, then the else.
+
+```text
+when started
+  repeat [5]
+    change [count] by [1]
+    if count < [2] then
+      print ["small"]
+    else if count < [4] then
+      print ["medium"]
+    else
+      print ["big"]
+```
+
+This prints "small", "medium", "medium", "big" and "big". Zonk checks each part in order and runs only the first one that is true, so 1 is "small" even though 1 is less than 4 too. Python writes **else if** as `elif`.
+
+To check more than one thing at once, put them together with the other blocks in the **Logic** drawer:
 
 | Block | Gives true when |
 |---|---|
@@ -868,6 +886,7 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Call | Using a function: its blocks run, then the stack carries on |
 | Input | A value a function gets each time it's used |
 | Return | Ends a function and gives back its answer |
+| Else if | A part of an **if** that checks something else, only when everything above it was false |
 | Switch | A block that runs the blocks of the case that matches its value |
 | Call stack | The functions a stack is inside right now, each inside the one that used it |
 

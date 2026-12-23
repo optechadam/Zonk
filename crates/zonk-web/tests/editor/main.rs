@@ -13,6 +13,7 @@ mod building;
 mod console;
 mod debugging;
 mod functions;
+mod if_grows;
 mod lessons;
 mod looks;
 mod loops;
