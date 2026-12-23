@@ -108,6 +108,8 @@ pub trait Board: Send + Sync {
     fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError>;
     /// A servo. Starts limp, until it is told an angle.
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError>;
+    /// A strip of `leds` LEDs that can each be any color, such as a ring or a stick. Starts dark.
+    fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError>;
 }
 
 /// A light or relay.
@@ -142,6 +144,36 @@ pub trait Servo: Send {
     fn turn(&mut self, degrees: f64) -> Result<(), HardwareError>;
     /// Stops holding, so the arm can be turned by hand. It has happened when this returns.
     fn relax(&mut self) -> Result<(), HardwareError>;
+}
+
+/// A color, mixed from red, green and blue, each from 0 to 255.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rgb {
+    /// How much red.
+    pub red: u8,
+    /// How much green.
+    pub green: u8,
+    /// How much blue.
+    pub blue: u8,
+}
+
+impl Rgb {
+    /// No light at all.
+    pub const OFF: Self = Self::new(0, 0, 0);
+
+    /// A color from its three parts.
+    #[must_use]
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+}
+
+/// LEDs in a row on one wire, each of which can be any color, such as the Grove RGB LED Ring or
+/// RGB LED Stick. A ring is a strip with its ends joined.
+pub trait Strip: Send {
+    /// Shows these colors, the first on the first light, in place of what was there. A list
+    /// shorter than the strip leaves the rest dark. It has happened when this returns.
+    fn show(&mut self, colors: &[Rgb]) -> Result<(), HardwareError>;
 }
 
 /// The furthest a distance sensor measures, in centimeters. It reads this when nothing is in

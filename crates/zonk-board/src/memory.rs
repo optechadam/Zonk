@@ -10,8 +10,8 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor,
-    Servo, Sockets, Tone, Wire,
+    Air, Board, HardwareError, Input, InputSettings, Output, Place, Rgb, Screen, ScreenSettings,
+    Sensor, Servo, Sockets, Strip, Tone, Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -157,6 +157,38 @@ impl Board for MemoryBoard {
 
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
         Ok(self.take(place)?)
+    }
+
+    fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
+        let taken = self.take(place)?;
+        Ok(Box::new(MemoryStrip { taken, leds }))
+    }
+}
+
+/// A strip of LEDs, which says which are lit and in what color, counted from 1.
+struct MemoryStrip {
+    taken: Box<Taken>,
+    leds: u8,
+}
+
+impl Strip for MemoryStrip {
+    fn show(&mut self, colors: &[Rgb]) -> Result<(), HardwareError> {
+        if colors.len() > usize::from(self.leds) {
+            return Err(HardwareError::PinFailed {
+                socket: self.taken.place.socket.to_string(),
+                detail: format!("{} colors for {} lights", colors.len(), self.leds),
+            });
+        }
+        let lit: Vec<String> = (1_u8..)
+            .zip(colors)
+            .filter(|(_, color)| **color != Rgb::OFF)
+            .map(|(number, Rgb { red, green, blue })| format!("{number} {red} {green} {blue}"))
+            .collect();
+        if lit.is_empty() {
+            self.taken.tell("leds dark")
+        } else {
+            self.taken.tell(&format!("leds {}", lit.join(", ")))
+        }
     }
 }
 
@@ -450,6 +482,31 @@ mod tests {
             ["PWM 90 degrees", "PWM 12 degrees", "PWM relaxed"]
         );
         drop(servo);
+        assert_eq!(board.taken(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_strip_says_which_leds_are_lit_and_in_what_color() {
+        let board = MemoryBoard::new();
+        let place = Place::new(SocketId::PWM, Wire::First);
+        let mut strip = board.strip(&place, 3).unwrap();
+        assert!(board.strip(&place, 3).is_err(), "one part on a socket");
+        let red = Rgb::new(255, 0, 0);
+        strip.show(&[red, Rgb::OFF, Rgb::new(0, 0, 9)]).unwrap();
+        strip.show(&[Rgb::OFF; 3]).unwrap();
+        strip.show(&[]).unwrap();
+        assert!(strip.show(&[red; 4]).is_err(), "more colors than lights");
+        board.break_socket("PWM");
+        assert!(strip.show(&[red]).is_err());
+        assert_eq!(
+            board.told(),
+            [
+                "PWM leds 1 255 0 0, 3 0 0 9",
+                "PWM leds dark",
+                "PWM leds dark"
+            ]
+        );
+        drop(strip);
         assert_eq!(board.taken(), Vec::<String>::new());
     }
 

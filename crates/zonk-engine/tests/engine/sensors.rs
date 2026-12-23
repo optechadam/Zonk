@@ -1,4 +1,4 @@
-//! Buttons, distance, light level, temperature, the screen and the servo.
+//! Buttons, distance, light level, temperature, the screen, the servo and strips of LEDs.
 
 use zonk_board::HardwareError;
 use zonk_engine::{
@@ -9,8 +9,8 @@ use zonk_engine::{
 use zonk_errors::ZonkError;
 
 use crate::blocks::{
-    air, clear_screen, distance, light_level, no_echo, screen_color, show, turn_servo, wait,
-    when_closer, when_light, when_pressed,
+    air, clear_screen, distance, leds_off, light_level, no_echo, screen_color, set_all_leds,
+    set_led, show, turn_servo, wait, when_closer, when_light, when_pressed,
 };
 
 #[test]
@@ -170,6 +170,49 @@ fn screen_colors_are_whole_numbers_from_0_to_255() {
     assert_eq!(
         bench.devices.told,
         ["0 I2C color 0 128 255", "0 I2C color 0 255 12"]
+    );
+}
+
+#[test]
+fn an_led_is_set_by_its_number_which_any_number_block_can_give() {
+    let mut bench = Bench::new(&[when_started(&[repeat(
+        3.0,
+        &[change("n", 1.0), set_led(&variable("n"), 255.0, 0.0, 0.0)],
+    )])]);
+    assert!(matches!(bench.until(100), Next::KeepingOn), "they stay lit");
+    assert_eq!(
+        bench.devices.told,
+        [
+            "0 PWM led 1 255 0 0",
+            "0 PWM led 2 255 0 0",
+            "0 PWM led 3 255 0 0"
+        ]
+    );
+    bench.stop();
+    assert_eq!(
+        bench.devices.told[3..],
+        ["0 all safe"],
+        "stopping makes every part safe, which turns a strip off"
+    );
+}
+
+#[test]
+fn a_strip_s_colors_are_whole_numbers_from_0_to_255_and_off_lets_the_project_end() {
+    let number = |led: f64| block("zonk_number", "n", &format!(r#""NUM":{led}"#), "");
+    let mut bench = Bench::new(&[when_started(&[
+        set_all_leds(-20.0, 127.6, 300.0),
+        set_led(&number(2.5), 1.0, 2.0, 3.0),
+        leds_off(),
+    ])]);
+    assert_eq!(bench.until(100), Next::Finished);
+    assert_eq!(
+        bench.devices.told,
+        [
+            "0 PWM all 0 128 255",
+            "0 PWM led 2.5 1 2 3",
+            "0 PWM ring off"
+        ],
+        "the LED's number goes to the strip as it is, so the strip can say it has none"
     );
 }
 

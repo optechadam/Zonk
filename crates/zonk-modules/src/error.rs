@@ -111,6 +111,12 @@ pub enum Fault {
     /// Two signals use the same pin.
     #[error("two signals use the same pin")]
     PinShared,
+    /// A strip says it has no LEDs.
+    #[error("signal {signal}: leds must be at least 1")]
+    NoLeds {
+        /// The signal's name.
+        signal: String,
+    },
     /// A block has a mistake.
     #[error("block {block}: {fault}")]
     Block {
@@ -252,8 +258,8 @@ mod tests {
                     icon: "lamp".into(),
                 },
                 "icon must be one of button, led, buzzer, distance, knob, light, moisture, \
-                 motion, sound, touch, temperature, relay, servo, lcd, color_lcd, digital, \
-                 analog",
+                 motion, sound, touch, temperature, relay, servo, ring, lcd, color_lcd, \
+                 digital, analog",
             ),
             (
                 Fault::WrongVoltage,
@@ -280,6 +286,12 @@ mod tests {
                 "signal moved needs sockets = \"digital\"",
             ),
             (Fault::PinShared, "two signals use the same pin"),
+            (
+                Fault::NoLeds {
+                    signal: "lights".into(),
+                },
+                "signal lights: leds must be at least 1",
+            ),
             (
                 Fault::BlockTwice {
                     kind: "mod:lamp:set".into(),

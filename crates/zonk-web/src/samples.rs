@@ -1576,6 +1576,28 @@ mod tests {
     }
 
     #[test]
+    fn the_ring_sample_lights_its_leds_one_at_a_time_and_keeps_them_lit() {
+        let mut bench = bench_with_parts(&sample_with("set ring [PWM] LED [n]"));
+        assert_eq!(bench.devices.sockets, ["PWM"]);
+        bench.until(5_000);
+        let lit: Vec<&str> = bench
+            .devices
+            .told
+            .iter()
+            .filter_map(|told| told.split_once(" PWM ").map(|(_, what)| what))
+            .collect();
+        let expected: Vec<String> = (1..=20).map(|led| format!("led {led} 0 128 255")).collect();
+        assert_eq!(lit, expected);
+        let times: Vec<u64> = bench
+            .devices
+            .told
+            .iter()
+            .filter_map(|told| told.split_once(' ')?.0.parse().ok())
+            .collect();
+        assert_eq!(times[..3], [0, 100, 200], "a tenth of a second apart");
+    }
+
+    #[test]
     fn the_night_light_turns_on_in_the_dark_and_off_in_the_light() {
         let events = "when light level [A0] [<] [30]";
         // Light at the start: the "off" stack starts straight away.

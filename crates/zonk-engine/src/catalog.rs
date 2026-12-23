@@ -63,6 +63,12 @@ pub enum Action {
     TurnServo,
     /// Gives the angle a servo was last told.
     ServoAngle,
+    /// Sets one LED of a strip or ring to a color.
+    SetLed,
+    /// Sets every LED of a strip or ring to a color.
+    SetAllLeds,
+    /// Turns every LED of a strip or ring off.
+    LedsOff,
 }
 
 /// Where a block goes in a stack.
@@ -81,7 +87,7 @@ pub enum Shape {
 
 impl Action {
     /// Every action, for checking each one.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::Set,
         Self::FlashMorse,
         Self::IsOn,
@@ -102,6 +108,9 @@ impl Action {
         Self::ScreenColor,
         Self::TurnServo,
         Self::ServoAngle,
+        Self::SetLed,
+        Self::SetAllLeds,
+        Self::LedsOff,
     ];
 
     /// Where a block with this action goes. The compiler and the drawers both ask this.
@@ -125,7 +134,10 @@ impl Action {
             | Self::Show
             | Self::ClearScreen
             | Self::ScreenColor
-            | Self::TurnServo => Shape::Step,
+            | Self::TurnServo
+            | Self::SetLed
+            | Self::SetAllLeds
+            | Self::LedsOff => Shape::Step,
         }
     }
 
@@ -295,11 +307,13 @@ pub enum Slot {
     Blue,
     /// A servo's angle.
     Degrees,
+    /// Which LED of a strip or ring, counted from 1.
+    Led,
 }
 
 impl Slot {
     /// Every slot.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Socket,
         Self::OnOff,
         Self::Code,
@@ -317,6 +331,7 @@ impl Slot {
         Self::Green,
         Self::Blue,
         Self::Degrees,
+        Self::Led,
     ];
 
     /// Its name between braces in a module file.
@@ -340,6 +355,7 @@ impl Slot {
             Self::Green => "green",
             Self::Blue => "blue",
             Self::Degrees => "degrees",
+            Self::Led => "led",
         }
     }
 
@@ -381,9 +397,10 @@ mod tests {
                 | Action::ClearScreen
                 | Action::ScreenColor
                 | Action::TurnServo
-                | Action::ServoAngle => {
-                    Action::ALL.iter().filter(|other| **other == action).count()
-                }
+                | Action::ServoAngle
+                | Action::SetLed
+                | Action::SetAllLeds
+                | Action::LedsOff => Action::ALL.iter().filter(|other| **other == action).count(),
             };
             assert_eq!(listed, 1, "{action:?}");
         }

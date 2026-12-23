@@ -1,10 +1,10 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
 use zonk_board::{
-    Air, Board, HardwareError, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor,
-    Servo, SocketId, Tone, Wire,
+    Air, Board, HardwareError, Input, InputSettings, Output, Place, Rgb, Screen, ScreenSettings,
+    Sensor, Servo, SocketId, Strip, Tone, Wire,
 };
-use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
+use zonk_engine::{Act, Device, DeviceId, Devices, Reading, Value};
 use zonk_errors::ZonkError;
 use zonk_modules::{Modules, Signal};
 
@@ -25,6 +25,8 @@ enum Kind {
     Climate(Box<dyn Sensor<Air>>),
     Screen(Box<dyn Screen>),
     Servo(Box<dyn Servo>),
+    /// A strip of LEDs, and the color each one shows now, so one can change and the rest stay.
+    Strip(Box<dyn Strip>, Vec<Rgb>),
 }
 
 impl Connected {
@@ -55,6 +57,10 @@ impl Connected {
                         board.screen(&place(Wire::First), ScreenSettings { backlight })?,
                     ),
                     Signal::Servo(wire) => Kind::Servo(board.servo(&place(wire))?),
+                    Signal::Strip { wire, leds } => Kind::Strip(
+                        board.strip(&place(wire), leds)?,
+                        vec![Rgb::OFF; usize::from(leds)],
+                    ),
                 },
             })
         });
@@ -83,6 +89,21 @@ impl Devices for Connected {
             (Kind::Screen(screen), Act::ClearScreen) => Ok(screen.clear()?),
             (Kind::Servo(servo), Act::Angle(degrees)) => Ok(servo.turn(degrees)?),
             (Kind::Servo(servo), Act::Relax) => Ok(servo.relax()?),
+            (Kind::Strip(strip, colors), Act::Led { led, color }) => {
+                let place = led_place(&part.socket, colors.len(), led)?;
+                if let Some(shown) = colors.get_mut(place) {
+                    *shown = color;
+                }
+                Ok(strip.show(colors)?)
+            }
+            (Kind::Strip(strip, colors), Act::AllLeds(color)) => {
+                colors.fill(color);
+                Ok(strip.show(colors)?)
+            }
+            (Kind::Strip(strip, colors), Act::LedsOff) => {
+                colors.fill(Rgb::OFF);
+                Ok(strip.show(colors)?)
+            }
             _ => Err(wrong_part(&part.socket)),
         }
     }
@@ -101,7 +122,9 @@ impl Devices for Connected {
                 .map_or(Reading::NotReady, |Air { celsius, humidity }| {
                     Reading::Air { celsius, humidity }
                 })),
-            Kind::Tone(_) | Kind::Screen(_) | Kind::Servo(_) => Err(wrong_part(&part.socket)),
+            Kind::Tone(_) | Kind::Screen(_) | Kind::Servo(_) | Kind::Strip(..) => {
+                Err(wrong_part(&part.socket))
+            }
         }
     }
 
@@ -123,6 +146,10 @@ impl Devices for Connected {
                 Kind::Tone(tone) => tone.stop(),
                 Kind::Screen(screen) => screen.clear(),
                 Kind::Servo(servo) => servo.relax(),
+                Kind::Strip(strip, colors) => {
+                    colors.fill(Rgb::OFF);
+                    strip.show(colors)
+                }
                 Kind::Input(_) | Kind::Distance(_) | Kind::Analog(_) | Kind::Climate(_) => Ok(()),
             };
             let socket = &part.socket;
@@ -135,6 +162,20 @@ impl Devices for Connected {
         }
         result
     }
+}
+
+/// Where an LED, counted from 1 as the blocks count, is in a strip of `leds`. `NoSuchLed` for a
+/// number that isn't a whole number from 1 to `leds`.
+fn led_place(socket: &str, leds: usize, led: f64) -> Result<usize, HardwareError> {
+    let whole = |number: usize| f64::from(u32::try_from(number).unwrap_or(0));
+    let place = (1..=leds).find(|number| whole(*number).total_cmp(&led).is_eq());
+    place
+        .map(|number| number - 1)
+        .ok_or_else(|| HardwareError::NoSuchLed {
+            socket: socket.to_owned(),
+            leds: u8::try_from(leds).unwrap_or(u8::MAX),
+            asked: Value::Number(led).to_string(),
+        })
 }
 
 /// The engine and the module files disagree, which only a bug in Zonk can cause.
@@ -246,6 +287,106 @@ mod tests {
                 "PWM relaxed"
             ]
         );
+    }
+
+    #[test]
+    fn a_strip_keeps_each_led_s_color_until_it_is_set_again_and_goes_dark_when_made_safe() {
+        let board = MemoryBoard::new();
+        let modules = Modules::read(&[], &board.sockets());
+        let ring = Device {
+            module: "led_ring".into(),
+            signal: "lights".into(),
+            socket: "PWM".into(),
+        };
+        let mut connected = Connected::new(&[ring], &modules, &board).unwrap();
+        let first = DeviceId::new(0);
+        let (red, blue) = (Rgb::new(255, 0, 0), Rgb::new(0, 0, 255));
+        connected
+            .act(
+                first,
+                Act::Led {
+                    led: 1.0,
+                    color: red,
+                },
+            )
+            .unwrap();
+        connected
+            .act(
+                first,
+                Act::Led {
+                    led: 20.0,
+                    color: blue,
+                },
+            )
+            .unwrap();
+        connected
+            .act(
+                first,
+                Act::Led {
+                    led: 1.0,
+                    color: blue,
+                },
+            )
+            .unwrap();
+        connected.act(first, Act::AllLeds(red)).unwrap();
+        connected.act(first, Act::LedsOff).unwrap();
+        connected
+            .act(
+                first,
+                Act::Led {
+                    led: 3.0,
+                    color: red,
+                },
+            )
+            .unwrap();
+        assert!(connected.read(first).is_err());
+        assert!(!connected.is_sensor(first));
+        assert!(connected.act(first, Act::Light(true)).is_err());
+        connected.all_safe().unwrap();
+        let all_red: Vec<String> = (1..=20).map(|led| format!("{led} 255 0 0")).collect();
+        assert_eq!(
+            board.told(),
+            [
+                "PWM leds 1 255 0 0".to_owned(),
+                "PWM leds 1 255 0 0, 20 0 0 255".into(),
+                "PWM leds 1 0 0 255, 20 0 0 255".into(),
+                format!("PWM leds {}", all_red.join(", ")),
+                "PWM leds dark".into(),
+                "PWM leds 3 255 0 0".into(),
+                "PWM leds dark".into(),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_strip_has_no_led_outside_1_to_its_count_and_says_so() {
+        let board = MemoryBoard::new();
+        let modules = Modules::read(&[], &board.sockets());
+        let ring = Device {
+            module: "led_ring".into(),
+            signal: "lights".into(),
+            socket: "PWM".into(),
+        };
+        let mut connected = Connected::new(&[ring], &modules, &board).unwrap();
+        for (led, says) in [(0.0, "0"), (21.0, "21"), (2.5, "2.5"), (-1.0, "-1")] {
+            let error = connected
+                .act(
+                    DeviceId::new(0),
+                    Act::Led {
+                        led,
+                        color: Rgb::OFF,
+                    },
+                )
+                .unwrap_err();
+            assert_eq!(
+                error.message(),
+                format!("The LEDs on PWM are numbered 1 to 20, so there's no LED {says}.")
+            );
+            assert_eq!(error.kind(), zonk_errors::Kind::Mistake);
+        }
+        assert_eq!(board.told(), Vec::<String>::new(), "nothing was shown");
+        assert_eq!(led_place("PWM", 20, 20.0), Ok(19));
+        assert_eq!(led_place("PWM", 20, 1.0), Ok(0));
     }
 
     #[test]

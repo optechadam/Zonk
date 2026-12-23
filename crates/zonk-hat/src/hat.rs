@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use zonk_board::HardwareError;
 use zonk_board::{
     Air, Board, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor, Servo,
-    Sockets, Tone, Wire,
+    Sockets, Strip, Tone, Wire,
 };
 
 use crate::{
@@ -132,6 +132,14 @@ impl Board for Hat {
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
         Ok(Box::new(self.servos.add(place)?))
     }
+
+    /// Not built yet: a strip of LEDs needs its own driver for its timing.
+    fn strip(&self, place: &Place, _leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
+        Err(HardwareError::StripUnavailable {
+            socket: place.socket.to_string(),
+            detail: "no driver yet".into(),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -153,6 +161,20 @@ mod tests {
         bus::testing::FakeBus,
         testing::{FakePins, FakePwms},
     };
+
+    #[test]
+    fn a_strip_of_leds_says_it_cant_be_lit_until_its_driver_is_built() {
+        let hat = Hat::with(
+            Gpio::new(FakePins::default()),
+            FakeBus::default().bus(),
+            Servos::new(FakePwms::default()),
+        );
+        let place = Place::new(SocketId::PWM, Wire::First);
+        assert!(matches!(
+            hat.strip(&place, 20).err(),
+            Some(HardwareError::StripUnavailable { socket, .. }) if socket == "PWM"
+        ));
+    }
 
     #[test]
     fn every_kind_of_part_uses_its_socket_and_gives_it_back() {

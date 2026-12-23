@@ -670,6 +670,11 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 any("TEXT")
             }
             Slot::Line => choices("LINE", &[("1", "1"), ("2", "2")]),
+            // Counted from 1, as the LEDs are.
+            Slot::Led => {
+                numbers.push(("LED", 1.0));
+                number("LED")
+            }
             Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
             // A blue, so the first try shows that the numbers mix.
             Slot::Red => {
@@ -1560,6 +1565,33 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    #[test]
+    fn led_ring_blocks_take_an_led_number_from_1_and_three_color_numbers() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
+        let (led, definition) = find("mod:led_ring:set_led");
+        assert_eq!(
+            definition["message0"],
+            "set ring %1 LED %2 to red %3 green %4 blue %5"
+        );
+        assert_eq!(definition["style"], "lights_blocks");
+        assert_eq!(led["fields"]["SOCKET"], "PWM");
+        let shade = |slot: &str| led["inputs"][slot]["shadow"]["fields"]["NUM"].clone();
+        assert_eq!(
+            [shade("LED"), shade("RED"), shade("GREEN"), shade("BLUE")],
+            [json!(1.0), json!(0.0), json!(128.0), json!(255.0)]
+        );
+        let (_, all_of) = find("mod:led_ring:set_all");
+        assert_eq!(
+            all_of["message0"],
+            "set all of ring %1 to red %2 green %3 blue %4"
+        );
+        let (_, off) = find("mod:led_ring:off");
+        assert_eq!(off["message0"], "turn ring %1 off");
+        assert_eq!(off["zonk_icon"], "/brand/icons/parts/ring.svg");
     }
 
     #[test]
