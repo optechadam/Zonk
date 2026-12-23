@@ -670,6 +670,11 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 any("TEXT")
             }
             Slot::Line => choices("LINE", &[("1", "1"), ("2", "2")]),
+            // The first LED, counted from 0 as in most code.
+            Slot::Led => {
+                numbers.push(("LED", 0.0));
+                number("LED")
+            }
             Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
             // A blue, so the first try shows that the numbers mix.
             Slot::Red => {
@@ -1560,6 +1565,33 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    #[test]
+    fn led_strip_blocks_take_an_led_number_from_0_and_three_color_numbers() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
+        let (led, definition) = find("mod:led_strip:set_led");
+        assert_eq!(
+            definition["message0"],
+            "set LED strip %1 LED %2 to red %3 green %4 blue %5"
+        );
+        assert_eq!(definition["style"], "lights_blocks");
+        assert_eq!(led["fields"]["SOCKET"], "PWM");
+        let shade = |slot: &str| led["inputs"][slot]["shadow"]["fields"]["NUM"].clone();
+        assert_eq!(
+            [shade("LED"), shade("RED"), shade("GREEN"), shade("BLUE")],
+            [json!(0.0), json!(0.0), json!(128.0), json!(255.0)]
+        );
+        let (_, all_of) = find("mod:led_strip:set_all");
+        assert_eq!(
+            all_of["message0"],
+            "set all of LED strip %1 to red %2 green %3 blue %4"
+        );
+        let (_, off) = find("mod:led_strip:off");
+        assert_eq!(off["message0"], "turn LED strip %1 off");
+        assert_eq!(off["zonk_icon"], "/brand/icons/parts/strip.svg");
     }
 
     #[test]

@@ -123,6 +123,7 @@ Each comes with Zonk as a module file. They work in the tests. Only the light se
 | Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
 | Motion | turn relay [D26] [on], relay [D26] on? | Grove relay |
 | Motion | turn servo [PWM] to [90] degrees, servo [PWM] angle | Grove servo |
+| Lights | set LED strip [PWM] LED [0] to red [0] green [128] blue [255], set all of LED strip [PWM] to red [0] green [128] blue [255], turn LED strip [PWM] off | Any strip of WS2813 LEDs up to 255 long: the Grove RGB LED Ring (20 LEDs), RGB LED Stick and WS2813 strips |
 | Events | when light level [A0] [>, <] [50] | Grove light sensor |
 | Events | when moisture level [A2] [>, <] [50] | Grove moisture sensor |
 | Events | when sound level [A4] [>, <] [50] | Grove sound sensor |
@@ -143,6 +144,8 @@ The relay is in Motion because in class it mostly switches a fan, a pump or a mo
 
 The servo only fits the PWM socket, where the Pi's own PWM sends it a steady pulse without a thread timing it, so it doesn't twitch when the Pi is busy. "turn servo" takes a number of degrees from 0 to 180; past either end it goes to that end, like color numbers past 255, and the console says so once for each block in a run: "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The number is where the arm points, not how far it turns. It doesn't wait for the arm to arrive. The arm holds its angle until the project ends, then goes limp. "servo angle" gives the angle the servo was last told in this run, to one decimal place, because a hobby servo has no wire that says where its arm is. Asked before the first turn, it stops the stack with "I don't know which way the servo points yet." The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V too, with less strength.
 
+One set of LED strip blocks works for the ring, the stick and the strips, which all take their colors the same way. A strip only fits the PWM socket, because its colors go down one wire as pulses too short for anything but the Pi's PWM to time. Its LEDs are numbered from 0, starting at the end the cable plugs into, as the hardware and most code count, so a ring's are 0 to 19. "set LED strip LED" takes any number block, so a loop with a variable can light them one after another. Each LED keeps its color until it is set again. The blocks don't know how long the strip is: a number past its end lights nothing, as on the real hardware, and "set all" and "turn off" reach every LED there is. A number that isn't a whole number from 0 to 254 stops the stack with "The LEDs on PWM are numbered 0 to 254, so there's no LED 300." Color numbers run from 0 to 255, as on the color screen. The strip goes dark when the project ends. The LEDs are made for 5 V and may be dimmer at the sockets' 3.3 V, and a long strip lit brightly needs more power than a socket has.
+
 A screen shows two lines of 16 letters. "show" takes any type, like "print", so a number or true or false fits without a conversion block. Text longer than the line is cut off, and letters the screen doesn't have show as "?", except "°", which it has. Each color number runs from 0 to 255, so kids mix red, green and blue the way a real screen does. The plain screen's light is always on, so it has no color block. The two screens have different words on their blocks, so a block always says which screen it is for. Only one screen can be plugged in at a time, because both answer at the same I2C address.
 
 The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. Each has one "when" block with a choice of `>` or `<`, like the comparison blocks, in place of separate "goes above" and "goes below" blocks; projects that have those still open and run. It starts when the level crosses the number, or straight away if the level is already past it when the project starts, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over.
@@ -154,7 +157,7 @@ The temperature and humidity sensor goes in a D socket. "temperature" offers °C
 | Module | Blocks | Needs |
 |---|---|---|
 | Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |
-| LED ring | set one light, set all, turn off | The LED chain driver |
+| LED strip | set one light, set all, turn off | The LED chain driver |
 | Thermal camera | hottest, coldest and middle temperature | Its own driver. Later |
 
 ## Later, without sprites

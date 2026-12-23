@@ -1,0 +1,34 @@
+schema = 1
+id = "led_strip"
+name = "LED strip"
+sockets = "pwm"
+icon = "strip"
+tested = false
+
+# Any strip of WS2813 LEDs, each of which can be any color: the Grove RGB LED Ring, the RGB LED
+# Stick and the WS2813 strips, up to 255 LEDs. They are numbered from 0, starting at the end the
+# cable plugs into, as most code counts, and each one keeps its color until it is set again. A
+# number past the end of a shorter strip lights nothing, as on the real hardware. The colors go to
+# the LEDs as very short pulses on one wire, which needs the Pi's PWM, so it goes in the PWM
+# socket. The LEDs are made for 5 V and may be dimmer at the 3.3 V the sockets give, and a long
+# strip needs more power than a socket has: keep the colors low, or give it its own supply.
+[signals]
+lights = { type = "led_strip", pin = 1, leds = 255 }
+
+[[blocks]]
+id = "set_led"
+category = "lights"
+text = "set LED strip {socket} LED {led} to red {red} green {green} blue {blue}"
+use = "lights.set_led"
+
+[[blocks]]
+id = "set_all"
+category = "lights"
+text = "set all of LED strip {socket} to red {red} green {green} blue {blue}"
+use = "lights.set_all"
+
+[[blocks]]
+id = "off"
+category = "lights"
+text = "turn LED strip {socket} off"
+use = "lights.off"

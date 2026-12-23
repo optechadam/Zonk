@@ -8,7 +8,7 @@ use zonk_engine::{Action, Catalog, Drawer, ModuleBlock, Slot};
 
 use crate::error::{BlockFault, Fault, ModuleError};
 
-const BUILT_IN: [(&str, &str); 17] = [
+const BUILT_IN: [(&str, &str); 18] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -29,6 +29,10 @@ const BUILT_IN: [(&str, &str); 17] = [
     ),
     ("relay.toml", include_str!("../../../modules/relay.toml")),
     ("servo.toml", include_str!("../../../modules/servo.toml")),
+    (
+        "led_strip.toml",
+        include_str!("../../../modules/led_strip.toml"),
+    ),
     (
         "light_sensor.toml",
         include_str!("../../../modules/light_sensor.toml"),
@@ -63,7 +67,7 @@ const BUILT_IN: [(&str, &str); 17] = [
 pub(crate) const SCHEMA: u32 = 1;
 /// The parts Zonk has an icon for, in `brand/icons/parts/`. A module names one with `icon =`, so a
 /// new part can look like the one it is most like without a new program.
-pub const PART_ICONS: [&str; 17] = [
+pub const PART_ICONS: [&str; 18] = [
     "button",
     "led",
     "buzzer",
@@ -77,6 +81,7 @@ pub const PART_ICONS: [&str; 17] = [
     "temperature",
     "relay",
     "servo",
+    "strip",
     "lcd",
     "color_lcd",
     "digital",
@@ -151,6 +156,14 @@ pub enum Signal {
     },
     /// A servo, which turns to an angle when given a steady pulse.
     Servo(Wire),
+    /// LEDs in a row that can each be any color, such as a WS2813 ring or stick, which take
+    /// their colors as pulses on one wire.
+    Strip {
+        /// The wire it uses.
+        wire: Wire,
+        /// How many LEDs it has, numbered from 0.
+        leds: u8,
+    },
 }
 
 /// How a block looks in the editor.
@@ -225,6 +238,10 @@ enum SignalFile {
     },
     Servo {
         pin: u8,
+    },
+    LedStrip {
+        pin: u8,
+        leds: u8,
     },
 }
 
@@ -396,10 +413,7 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, Fault> {
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
-        let signal = read_signal(&signal).map_err(|pin| Fault::BadPin {
-            signal: name.clone(),
-            pin,
-        })?;
+        let signal = read_signal(&name, &signal)?;
         if signal.socket_kind() != kind {
             return Err(Fault::SignalNeedsSockets {
                 signal: name,
@@ -447,12 +461,16 @@ fn check_id(id: &str) -> Result<(), Fault> {
     }
 }
 
-/// The signal, or else the pin it names that isn't 1 or 2.
-fn read_signal(signal: &SignalFile) -> Result<Signal, u8> {
+/// The signal called `name`. `BadPin` for a pin that isn't 1 or 2, and `NoLeds` for a strip
+/// without any.
+fn read_signal(name: &str, signal: &SignalFile) -> Result<Signal, Fault> {
     let wire = |pin: u8| match pin {
         1 => Ok(Wire::First),
         2 => Ok(Wire::Second),
-        _ => Err(pin),
+        _ => Err(Fault::BadPin {
+            signal: name.to_owned(),
+            pin,
+        }),
     };
     Ok(match signal {
         SignalFile::DigitalOut { pin } => Signal::Output(wire(*pin)?),
@@ -473,6 +491,15 @@ fn read_signal(signal: &SignalFile) -> Result<Signal, u8> {
             backlight: *backlight,
         },
         SignalFile::Servo { pin } => Signal::Servo(wire(*pin)?),
+        SignalFile::LedStrip { leds: 0, .. } => {
+            return Err(Fault::NoLeds {
+                signal: name.to_owned(),
+            });
+        }
+        SignalFile::LedStrip { pin, leds } => Signal::Strip {
+            wire: wire(*pin)?,
+            leds: *leds,
+        },
     })
 }
 
@@ -485,7 +512,8 @@ impl Signal {
             | Self::PulseEcho(wire)
             | Self::Analog(wire)
             | Self::Climate(wire)
-            | Self::Servo(wire) => wire,
+            | Self::Servo(wire)
+            | Self::Strip { wire, .. } => wire,
             // A module on the bus is found by its address, not by a wire.
             Self::TextScreen { .. } => Wire::First,
         }
@@ -496,7 +524,8 @@ impl Signal {
         match self {
             Self::Analog(_) => SocketKind::Analog,
             Self::TextScreen { .. } => SocketKind::I2c,
-            Self::Servo(_) => SocketKind::Pwm,
+            // A strip's timing needs the Pi's PWM, which only this socket has.
+            Self::Servo(_) | Self::Strip { .. } => SocketKind::Pwm,
             Self::Output(_)
             | Self::Input { .. }
             | Self::Tone(_)
@@ -542,6 +571,15 @@ impl Signal {
             ),
             (Self::Servo(_), "turn") => (Action::TurnServo, &[Slot::Socket, Slot::Degrees]),
             (Self::Servo(_), "angle") => (Action::ServoAngle, &[Slot::Socket]),
+            (Self::Strip { .. }, "set_led") => (
+                Action::SetLed,
+                &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
+            ),
+            (Self::Strip { .. }, "set_all") => (
+                Action::SetAllLeds,
+                &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+            ),
+            (Self::Strip { .. }, "off") => (Action::LedsOff, &[Slot::Socket]),
             _ => return None,
         })
     }
@@ -737,6 +775,7 @@ use = "bulb.set"
                 "motion_sensor",
                 "relay",
                 "servo",
+                "led_strip",
                 "light_sensor",
                 "moisture_sensor",
                 "sound_sensor",
@@ -749,8 +788,25 @@ use = "bulb.set"
             ]
         );
         let catalog = found.catalog(&Sockets::base_hat());
-        assert_eq!(catalog.len(), 40);
+        assert_eq!(catalog.len(), 43);
         assert_eq!(catalog["mod:servo:angle"].action, Action::ServoAngle);
+        for (kind, action) in [
+            ("mod:led_strip:set_led", Action::SetLed),
+            ("mod:led_strip:set_all", Action::SetAllLeds),
+            ("mod:led_strip:off", Action::LedsOff),
+        ] {
+            assert_eq!(
+                (catalog[kind].action, catalog[kind].sockets.as_slice()),
+                (action, ["PWM".to_owned()].as_slice())
+            );
+        }
+        assert_eq!(
+            found.signal("led_strip", "lights"),
+            Some(Signal::Strip {
+                wire: Wire::First,
+                leds: 255
+            })
+        );
         let digital = &catalog["mod:digital_reader:read"];
         assert_eq!((digital.action, digital.sockets.len()), (Action::IsOn, 6));
         // Off when nothing is plugged in, and on when the pin is high.
@@ -800,11 +856,12 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 10] = [
+    const STILL_TO_TRY: [&str; 11] = [
         "led",
         "touch_sensor",
         "motion_sensor",
         "servo",
+        "led_strip",
         "sound_sensor",
         "knob",
         "lcd",
@@ -1014,6 +1071,76 @@ use = "text.color"
         assert_eq!(lit.problems, []);
     }
 
+    /// A module file for a stick of LEDs, as someone would write one for a part Zonk doesn't have.
+    const STICK: &str = r#"
+schema = 1
+id = "lamp"
+name = "LED stick"
+sockets = "pwm"
+icon = "strip"
+
+[signals]
+lights = { type = "led_strip", pin = 1, leds = 10 }
+
+[[blocks]]
+id = "set_led"
+category = "lights"
+text = "set stick {socket} LED {led} to red {red} green {green} blue {blue}"
+use = "lights.set_led"
+
+[[blocks]]
+id = "set_all"
+category = "lights"
+text = "set all of stick {socket} to red {red} green {green} blue {blue}"
+use = "lights.set_all"
+
+[[blocks]]
+id = "off"
+category = "lights"
+text = "turn stick {socket} off"
+use = "lights.off"
+"#;
+
+    #[test]
+    fn any_strip_of_leds_needs_only_a_module_file_with_its_count() {
+        let found = read(STICK);
+        assert_eq!(found.problems, []);
+        assert_eq!(
+            found.signal("lamp", "lights"),
+            Some(Signal::Strip {
+                wire: Wire::First,
+                leds: 10
+            })
+        );
+        let catalog = found.catalog(&Sockets::base_hat());
+        assert_eq!(catalog["mod:lamp:set_led"].action, Action::SetLed);
+        assert_eq!(catalog["mod:lamp:off"].sockets, ["PWM"]);
+    }
+
+    #[test]
+    fn a_strip_needs_leds_the_pwm_socket_and_the_slots_its_blocks_use() {
+        let none = STICK.replace("leds = 10", "leds = 0");
+        let no_leds = Fault::NoLeds {
+            signal: "lights".into(),
+        };
+        assert_eq!(fault(&read(&none)), no_leds);
+        let digital = STICK.replace("sockets = \"pwm\"", "sockets = \"digital\"");
+        let needs = Fault::SignalNeedsSockets {
+            signal: "lights".into(),
+            needs: SocketKind::Pwm,
+        };
+        assert_eq!(fault(&read(&digital)), needs);
+        let no_led = STICK.replace("LED {led} to", "LED to");
+        let missing = BlockFault::MissingSlot { slot: Slot::Led };
+        assert_eq!(fault(&read(&no_led)), in_block("set_led", missing));
+        assert!(
+            fault(&read(&STICK.replace("leds = 10", "leds = 300")))
+                .to_string()
+                .contains("leds"),
+            "more than 255 doesn't fit"
+        );
+    }
+
     #[test]
     fn a_signal_must_fit_the_kind_of_socket() {
         let analog = GOOD.replace("sockets = \"digital\"", "sockets = \"analog\"");
@@ -1098,6 +1225,7 @@ use = "dial.level"
                 ("motion_sensor", Some("motion")),
                 ("relay", Some("relay")),
                 ("servo", Some("servo")),
+                ("led_strip", Some("strip")),
                 ("light_sensor", Some("light")),
                 ("moisture_sensor", Some("moisture")),
                 ("sound_sensor", Some("sound")),

@@ -95,6 +95,24 @@ pub enum HardwareError {
         /// What the system reported.
         detail: String,
     },
+    /// What drives a strip of LEDs, such as a ring or a stick, can't be reached.
+    #[error("strip_unavailable socket={socket} detail={detail:?}")]
+    StripUnavailable {
+        /// The name printed on the board.
+        socket: String,
+        /// What went wrong.
+        detail: String,
+    },
+    /// A block asked for an LED the strip doesn't have.
+    #[error("no_such_led socket={socket} leds={leds} asked={asked}")]
+    NoSuchLed {
+        /// The name printed on the board.
+        socket: String,
+        /// How many LEDs the strip has, numbered from 0.
+        leds: u8,
+        /// The number asked for, as the kid would see it.
+        asked: String,
+    },
 }
 
 impl Problem for HardwareError {
@@ -113,6 +131,8 @@ impl Problem for HardwareError {
             Self::NoBacklight { .. } => "no_backlight",
             Self::BusUnavailable { .. } => "bus_unavailable",
             Self::PwmOff { .. } => "pwm_off",
+            Self::StripUnavailable { .. } => "strip_unavailable",
+            Self::NoSuchLed { .. } => "no_such_led",
         }
     }
 
@@ -161,6 +181,17 @@ impl Problem for HardwareError {
                 "The {socket} socket isn't ready for a servo yet. Restart the Pi once, then try \
                  again."
             ),
+            Self::StripUnavailable { socket, .. } => {
+                format!("I can't light the LEDs on {socket}. Restart the Pi, then try again.")
+            }
+            Self::NoSuchLed {
+                socket,
+                leds,
+                asked,
+            } => {
+                let last = leds.saturating_sub(1);
+                format!("The LEDs on {socket} are numbered 0 to {last}, so there's no LED {asked}.")
+            }
         }
     }
 
@@ -176,11 +207,13 @@ impl Problem for HardwareError {
             | Self::ClimateNoAnswer { .. }
             | Self::ScreenMissing { .. }
             | Self::BusUnavailable { .. }
-            | Self::PwmOff { .. } => Kind::PiFailed,
+            | Self::PwmOff { .. }
+            | Self::StripUnavailable { .. } => Kind::PiFailed,
             // The blocks name a socket or ask for something the part can't do.
-            Self::UnknownSocket { .. } | Self::WrongSocket { .. } | Self::NoBacklight { .. } => {
-                Kind::Mistake
-            }
+            Self::UnknownSocket { .. }
+            | Self::WrongSocket { .. }
+            | Self::NoBacklight { .. }
+            | Self::NoSuchLed { .. } => Kind::Mistake,
         }
     }
 }
@@ -223,6 +256,15 @@ pub fn every_error() -> Vec<HardwareError> {
             socket: "PWM".into(),
             detail: detail(),
         },
+        StripUnavailable {
+            socket: "PWM".into(),
+            detail: detail(),
+        },
+        NoSuchLed {
+            socket: "PWM".into(),
+            leds: 20,
+            asked: "2.5".into(),
+        },
     ]
 }
 
@@ -260,6 +302,8 @@ mod tests {
                 ("no_backlight", Kind::Mistake),
                 ("bus_unavailable", Kind::PiFailed),
                 ("pwm_off", Kind::PiFailed),
+                ("strip_unavailable", Kind::PiFailed),
+                ("no_such_led", Kind::Mistake),
             ]
         );
     }

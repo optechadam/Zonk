@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use zonk_board::HardwareError;
+use zonk_board::{HardwareError, Rgb};
 use zonk_errors::ZonkError;
 
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
@@ -146,7 +146,29 @@ pub fn catalog() -> Catalog {
                 (format!("mod:servo:{id}"), block)
             }),
         )
+        .chain(
+            [
+                ("set_led", Action::SetLed),
+                ("set_all", Action::SetAllLeds),
+                ("off", Action::LedsOff),
+            ]
+            .map(|(id, action)| {
+                let block = ModuleBlock {
+                    module: "ring".into(),
+                    name: "LED ring".into(),
+                    signal: "lights".into(),
+                    action,
+                    sockets: vec!["PWM".into()],
+                };
+                (format!("mod:ring:{id}"), block)
+            }),
+        )
         .collect()
+}
+
+/// A color as its three numbers.
+fn rgb(Rgb { red, green, blue }: Rgb) -> String {
+    format!("{red} {green} {blue}")
 }
 
 /// Pretend devices that remember what they were told, and when.
@@ -191,6 +213,9 @@ impl Devices for Pretend {
             Act::ClearScreen => "clear".into(),
             Act::Angle(degrees) => format!("{degrees:.1} degrees"),
             Act::Relax => "relaxed".into(),
+            Act::Led { led, color } => format!("led {led} {}", rgb(color)),
+            Act::AllLeds(color) => format!("all {}", rgb(color)),
+            Act::LedsOff => "ring off".into(),
         };
         self.told
             .push(format!("{} {socket} {what}", self.now.as_millis()));

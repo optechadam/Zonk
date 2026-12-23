@@ -63,7 +63,7 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 
 ## What it does
 
-- **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
+- **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, LED rings and strips, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
 - **Sensor events:** "when light level > 50" starts a stack when a level crosses your number, with a choice of `>` or `<`. A level that wobbles near the line doesn't start it over and over.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
 - **Choices:** an "if" that grows "else if" and "else" parts with + and −, and a switch that picks a case by a number or a string.

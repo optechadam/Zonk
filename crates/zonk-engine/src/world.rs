@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use zonk_board::Rgb;
 use zonk_errors::{Internal, ZonkError};
 
 use crate::{
@@ -50,6 +51,18 @@ pub enum Act {
     Angle(f64),
     /// Lets a servo go limp.
     Relax,
+    /// Sets one LED of a strip, counted from 0, to a color. The number is as the blocks gave it,
+    /// so the strip can say when it has no such LED.
+    Led {
+        /// Which LED.
+        led: f64,
+        /// Its color.
+        color: Rgb,
+    },
+    /// Sets every LED of a strip to a color.
+    AllLeds(Rgb),
+    /// Turns every LED of a strip off.
+    LedsOff,
 }
 
 /// What a sensor says.
@@ -396,6 +409,7 @@ impl World {
             Act::Tone(_) | Act::Silence => Act::Silence,
             Act::Show { .. } | Act::ScreenColor(..) | Act::ClearScreen => Act::ClearScreen,
             Act::Angle(_) | Act::Relax => Act::Relax,
+            Act::Led { .. } | Act::AllLeds(_) | Act::LedsOff => Act::LedsOff,
         };
         devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);

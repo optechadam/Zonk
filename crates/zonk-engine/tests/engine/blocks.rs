@@ -59,6 +59,34 @@ pub(crate) fn screen_color(red: f64, green: f64, blue: f64) -> String {
     block("mod:screen:color", "color", r#""SOCKET":"I2C""#, &inputs)
 }
 
+/// Sets an LED of the ring on PWM, given as a block, to a color.
+pub(crate) fn set_led(led: &str, red: f64, green: f64, blue: f64) -> String {
+    let inputs = format!(
+        "{},{},{},{}",
+        slot("LED", led),
+        number("RED", red),
+        number("GREEN", green),
+        number("BLUE", blue)
+    );
+    block("mod:ring:set_led", "led", r#""SOCKET":"PWM""#, &inputs)
+}
+
+/// Sets every LED of the ring on PWM to a color.
+pub(crate) fn set_all_leds(red: f64, green: f64, blue: f64) -> String {
+    let inputs = format!(
+        "{},{},{}",
+        number("RED", red),
+        number("GREEN", green),
+        number("BLUE", blue)
+    );
+    block("mod:ring:set_all", "all", r#""SOCKET":"PWM""#, &inputs)
+}
+
+/// Turns the ring on PWM off.
+pub(crate) fn leds_off() -> String {
+    block("mod:ring:off", "off", r#""SOCKET":"PWM""#, "")
+}
+
 pub(crate) fn turn_servo(degrees: &str) -> String {
     block(
         "mod:servo:turn",

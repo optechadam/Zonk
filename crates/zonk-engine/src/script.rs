@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use zonk_board::{HIGHEST_HZ, LOWEST_HZ, MOST_DEGREES};
+use zonk_board::{HIGHEST_HZ, LOWEST_HZ, MOST_DEGREES, Rgb};
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
@@ -675,9 +675,7 @@ impl ScriptRun {
             }
             Does::ClearScreen(device) => world.turn_off(devices, device, Act::ClearScreen)?,
             Does::ScreenColor(device) => {
-                let blue = self.take_color()?;
-                let green = self.take_color()?;
-                let red = self.take_color()?;
+                let Rgb { red, green, blue } = self.take_rgb()?;
                 world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
             }
             Does::TurnServo(device) => {
@@ -691,6 +689,16 @@ impl ScriptRun {
                 world.turn_on(devices, device, Act::Angle(degrees))?;
                 world.servo_turned(device, degrees);
             }
+            Does::SetLed(device) => {
+                let color = self.take_rgb()?;
+                let led = self.take()?.as_number();
+                world.turn_on(devices, device, Act::Led { led, color })?;
+            }
+            Does::SetAllLeds(device) => {
+                let color = self.take_rgb()?;
+                world.turn_on(devices, device, Act::AllLeds(color))?;
+            }
+            Does::LedsOff(device) => world.turn_off(devices, device, Act::LedsOff)?,
             Does::ServoAngle(device) => {
                 let degrees = world.servo_angle(device);
                 let degrees = degrees.ok_or(BlockError::ServoAngleUnknown)?;
@@ -906,6 +914,14 @@ impl ScriptRun {
 
     fn take_number(&mut self, least: f64, most: f64) -> Result<f64, ZonkError> {
         Ok(self.take()?.as_number().clamp(least, most))
+    }
+
+    /// Three numbers, red, green and blue, each from 0 to 255.
+    fn take_rgb(&mut self) -> Result<Rgb, ZonkError> {
+        let blue = self.take_color()?;
+        let green = self.take_color()?;
+        let red = self.take_color()?;
+        Ok(Rgb::new(red, green, blue))
     }
 
     /// A number from 0 to 255, for one part of a color.

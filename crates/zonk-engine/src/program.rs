@@ -184,6 +184,13 @@ pub(crate) enum Does {
     TurnServo(DeviceId),
     /// Leaves the angle a servo was last told.
     ServoAngle(DeviceId),
+    /// Takes an LED's number and three numbers, red, green and blue, and sets that LED of a
+    /// strip to them.
+    SetLed(DeviceId),
+    /// Takes three numbers, red, green and blue, and sets every LED of a strip to them.
+    SetAllLeds(DeviceId),
+    /// Turns every LED of a strip off.
+    LedsOff(DeviceId),
     /// Takes a value and leaves the answer.
     Unary(UnaryOp),
     /// Takes two values and leaves the answer.

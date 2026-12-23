@@ -19,6 +19,13 @@ use crate::{
 };
 
 const MOST_SCRIPTS: usize = 200;
+
+/// The three number slots of a block that takes a color.
+const COLOR: [(&str, Type); 3] = [
+    ("RED", Type::Number),
+    ("GREEN", Type::Number),
+    ("BLUE", Type::Number),
+];
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
 
@@ -662,13 +669,19 @@ impl<'a> Compiler<'a> {
                 return self.with_number(block, "DEGREES", Does::TurnServo(device));
             }
             Action::ScreenColor => {
-                use Type::Number;
-                self.takes(
-                    block,
-                    &[("RED", Number), ("GREEN", Number), ("BLUE", Number)],
-                )?;
+                self.takes(block, &COLOR)?;
                 Does::ScreenColor(device)
             }
+            Action::SetLed => {
+                self.takes(block, &[("LED", Type::Number)])?;
+                self.takes(block, &COLOR)?;
+                Does::SetLed(device)
+            }
+            Action::SetAllLeds => {
+                self.takes(block, &COLOR)?;
+                Does::SetAllLeds(device)
+            }
+            Action::LedsOff => Does::LedsOff(device),
             // Their shape isn't a step, so they never get here.
             Action::IsOn
             | Action::TurnedOn
@@ -855,7 +868,10 @@ impl<'a> Compiler<'a> {
             | Action::Show
             | Action::ClearScreen
             | Action::ScreenColor
-            | Action::TurnServo => return Err(unknown_block(block)),
+            | Action::TurnServo
+            | Action::SetLed
+            | Action::SetAllLeds
+            | Action::LedsOff => return Err(unknown_block(block)),
         };
         Ok((does, gives))
     }
@@ -1737,6 +1753,46 @@ mod tests {
             block_error(&read(&[when_started(&[color])]).unwrap_err().error),
             BlockError::WrongType { .. }
         ));
+    }
+
+    #[test]
+    fn a_strip_s_blocks_take_numbers_for_the_led_and_its_color() {
+        let text = block("zonk_text", "t", r#""TEXT":"one""#, "");
+        let color = format!(
+            "{},{},{}",
+            number("RED", 1.0),
+            number("GREEN", 2.0),
+            number("BLUE", 3.0)
+        );
+        let set = |led: &str| {
+            let inputs = format!("{led},{color}");
+            block("mod:ring:set_led", "s", r#""SOCKET":"PWM""#, &inputs)
+        };
+        let all = block("mod:ring:set_all", "a", r#""SOCKET":"PWM""#, &color);
+        let off = block("mod:ring:off", "o", r#""SOCKET":"PWM""#, "");
+        let program = read(&[when_started(&[set(&number("LED", 4.0)), all, off])]).unwrap();
+        let ring = DeviceId::new(0);
+        let does: Vec<_> = program.steps.iter().map(|step| step.does.clone()).collect();
+        for wanted in [
+            Does::SetLed(ring),
+            Does::SetAllLeds(ring),
+            Does::LedsOff(ring),
+        ] {
+            assert!(does.contains(&wanted), "{wanted:?} in {does:?}");
+        }
+        assert!(matches!(
+            block_error(
+                &read(&[when_started(&[set(&slot("LED", &text))])])
+                    .unwrap_err()
+                    .error
+            ),
+            BlockError::WrongType { .. }
+        ));
+        let in_d5 = block("mod:ring:off", "o", r#""SOCKET":"D5""#, "");
+        assert!(
+            read(&[when_started(&[in_d5])]).is_err(),
+            "only the PWM socket"
+        );
     }
 
     #[test]
