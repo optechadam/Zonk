@@ -62,7 +62,7 @@ Status: second draft, revised after an adversarial review.
 | Functions, inside a function | set [times] to [ ], change [times] by [1] | none (**added**) |
 | Functions, inside a function | return [ ], and return with no space | none (**added**) |
 
-The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
+The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, remainder and round cover "every third time" and whole-number readings, and whole part shares things out evenly. "else if" and the switch choose between many things without nesting one "if" inside another. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
 
 The Operators drawer is Scratch's name for it too. Logic holds the blocks that give true or false. "print" and "log" are at the top of the Variables drawer, so a long list of variables never pushes them out of sight.
 

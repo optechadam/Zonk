@@ -31,7 +31,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
 1. **Install Zonk.** This is done in a terminal for now. The Pi needs the 64-bit Raspberry Pi OS based on Debian 13. Download the package from [Releases](https://github.com/optechadam/Zonk/releases), copy it to the Pi, and in the same folder run:
 
    ```sh
-   sudo dpkg -i zonk_0.3.0_arm64.deb
+   sudo dpkg -i zonk_0.4.0_arm64.deb
    ```
 
    Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
@@ -76,6 +76,10 @@ Zonk works like Scratch wherever it can. There are no sprites or stage; the part
 | "Play note" uses seconds. Tempo changes tunes only | Notes use beats |
 | Every value has a type: number, string or boolean | Values change type without a word |
 | Strings are compared exactly, so capitals count | Comparing ignores capitals |
+| One "if" block: "+" adds an else, then "else if" parts, and "−" takes the last one off | "if" and "if else" are two blocks, and there is no "else if" |
+| A switch runs the case that matches a number or a string, or its default | No switch: students build a row of "if" blocks |
+| One compare block and one sum block. Students pick the sign from a dropdown | A block for each sign |
+| "whole part of 7 ÷ 2" gives 3, and "remainder of 7 ÷ 2" gives 1 | "floor of (7 / 2)" and "7 mod 2" |
 | "print" shows text in the console under the blocks, and "log" keeps it on the Pi with the time | "say" shows a speech bubble |
 
 ### Why Zonk has types
@@ -95,7 +99,7 @@ A good order to teach it in:
 
 Two things may surprise students. `"Yes" = "yes"` is false; "in lowercase" fixes it. And `0.1 + 0.2` written as a string is `"0.30000000000000004"`, because computers store most decimals as a number very close to them. That's a real lesson, and "format" rounds it. [types.md](types.md) has the full design.
 
-Projects made before Zonk had types still open. A block that no longer fits is moved beside its old place with a note, and the project runs again once the empty spaces are filled.
+Projects made before Zonk had types still open. A block that no longer fits is moved beside its old place with a note, and the project runs again once the empty spaces are filled. Projects with the older "if else" block open as the "if" with an else, with the same blocks inside.
 
 ## Lesson ideas
 
@@ -106,6 +110,8 @@ Each one builds on the last. Times are up to you and your group.
 | Doorbell | Press the button, hear two notes | Events, order of steps |
 | Flashing light | A light that blinks in a pattern | Loops, waiting |
 | Too close | A beep when something is near | Sensors, if and else, comparing |
+| Weather words | The temperature sensor prints "cold", "nice" or "hot" | Else if, checking in order |
+| Rock, paper, scissors | A random number from 1 to 3 picks rock, paper or scissors, shown on the screen | Switch, random numbers |
 | Parking helper | Beeps that get faster as something gets closer | Math with sensor readings |
 | Secret message | A word flashed in Morse code | Codes, patterns, careful work |
 | Our song | A song made from an intro, verse and chorus | Breaking a problem into parts |
