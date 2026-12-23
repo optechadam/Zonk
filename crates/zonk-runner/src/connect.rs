@@ -294,7 +294,7 @@ mod tests {
         let board = MemoryBoard::new();
         let modules = Modules::read(&[], &board.sockets());
         let ring = Device {
-            module: "led_ring".into(),
+            module: "led_strip".into(),
             signal: "lights".into(),
             socket: "PWM".into(),
         };
@@ -343,7 +343,8 @@ mod tests {
         assert!(!connected.is_sensor(first));
         assert!(connected.act(first, Act::Light(true)).is_err());
         connected.all_safe().unwrap();
-        let all_red: Vec<String> = (0..20).map(|led| format!("{led} 255 0 0")).collect();
+        // The blocks don't know how long the strip is, so "all" is every LED it could have.
+        let all_red: Vec<String> = (0..255).map(|led| format!("{led} 255 0 0")).collect();
         assert_eq!(
             board.told(),
             [
@@ -359,16 +360,16 @@ mod tests {
     }
 
     #[test]
-    fn a_strip_has_no_led_outside_0_to_one_less_than_its_count_and_says_so() {
+    fn a_strip_has_no_led_outside_0_to_254_and_says_so() {
         let board = MemoryBoard::new();
         let modules = Modules::read(&[], &board.sockets());
         let ring = Device {
-            module: "led_ring".into(),
+            module: "led_strip".into(),
             signal: "lights".into(),
             socket: "PWM".into(),
         };
         let mut connected = Connected::new(&[ring], &modules, &board).unwrap();
-        for (led, says) in [(20.0, "20"), (21.0, "21"), (2.5, "2.5"), (-1.0, "-1")] {
+        for (led, says) in [(255.0, "255"), (300.0, "300"), (2.5, "2.5"), (-1.0, "-1")] {
             let error = connected
                 .act(
                     DeviceId::new(0),
@@ -380,12 +381,17 @@ mod tests {
                 .unwrap_err();
             assert_eq!(
                 error.message(),
-                format!("The LEDs on PWM are numbered 0 to 19, so there's no LED {says}.")
+                format!("The LEDs on PWM are numbered 0 to 254, so there's no LED {says}.")
             );
             assert_eq!(error.kind(), zonk_errors::Kind::Mistake);
         }
         assert_eq!(board.told(), Vec::<String>::new(), "nothing was shown");
+        assert_eq!(led_place("PWM", 255, 254.0), Ok(254));
         assert_eq!(led_place("PWM", 20, 19.0), Ok(19));
+        assert!(
+            led_place("PWM", 20, 20.0).is_err(),
+            "a part file can give a shorter strip"
+        );
         assert_eq!(led_place("PWM", 20, 0.0), Ok(0));
         assert_eq!(led_place("PWM", 20, -0.0), Ok(0), "0 times -1 is LED 0 too");
     }

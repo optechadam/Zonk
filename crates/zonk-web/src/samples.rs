@@ -1577,7 +1577,7 @@ mod tests {
 
     #[test]
     fn the_ring_sample_lights_its_leds_one_at_a_time_and_keeps_them_lit() {
-        let mut bench = bench_with_parts(&sample_with("set ring [PWM] LED [n]"));
+        let mut bench = bench_with_parts(&sample_with("set LED strip [PWM] LED [n]"));
         assert_eq!(bench.devices.sockets, ["PWM"]);
         bench.until(5_000);
         let lit: Vec<&str> = bench

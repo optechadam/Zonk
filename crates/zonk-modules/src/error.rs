@@ -258,7 +258,7 @@ mod tests {
                     icon: "lamp".into(),
                 },
                 "icon must be one of button, led, buzzer, distance, knob, light, moisture, \
-                 motion, sound, touch, temperature, relay, servo, ring, lcd, color_lcd, \
+                 motion, sound, touch, temperature, relay, servo, strip, lcd, color_lcd, \
                  digital, analog",
             ),
             (

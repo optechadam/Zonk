@@ -473,7 +473,7 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 | `dht` | `temperature`, `humidity` | DHT11. DHT22 later |
 | `text_screen` | `show`, `clear`, and `color` with `backlight = true` | Grove 16 x 2 LCD, Grove LCD RGB Backlight |
 | `servo` | `turn`, `angle` | Servo, in the PWM socket |
-| `led_strip` | `set_led`, `set_all`, `off` | A ring, stick or strip of WS2813 LEDs, in the PWM socket. `leds` says how many |
+| `led_strip` | `set_led`, `set_all`, `off` | A ring, stick or strip of WS2813 LEDs, in the PWM socket. `leds` says how many it can number, up to 255. The built-in LED strip says 255, so one set of blocks works for any length |
 
 - `is_on` on an output reads its pin back, so it says whether the pin is on. It can't tell whether a relay clicked or a light is plugged in.
 - `passes` is one event block with a choice of `>` or `<`, saved as `above` or `below` in its `COMPARE` field. It took the place of separate "goes above" and "goes below" blocks. Projects saved with those still open and run: the editor's `upgrade.js` and the engine both turn each into the new block with its choice.
@@ -481,7 +481,7 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 - `turn` takes an angle from 0 to 180 degrees. Angles past either end go to that end, as color numbers past 255 do, and each "turn servo" block that does this prints a line saying so in the console, once a run, so a loop doesn't fill it. The servo holds its angle until the project ends, then goes limp. `angle` gives the angle the engine last sent it in this run, kept in the run's world, since a servo can't report its arm. Before the first turn it is a `servo_angle_unknown` error for that stack.
 
 - `works_at` lists the module's supply voltages, such as `["3.3V"]`. A module without `3.3V` is refused, because that is what the sockets supply. Left out, it is `["3.3V", "5V"]`, which fits Grove modules, so the built-in files leave it out.
-- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `ring`, `lcd`, `color_lcd`, `digital` or `analog`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
+- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `strip`, `lcd`, `color_lcd`, `digital` or `analog`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
 - `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
 - IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
 - A bad file is skipped. The status page shows the file, the line and what to fix.

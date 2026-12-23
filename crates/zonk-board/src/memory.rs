@@ -179,8 +179,9 @@ impl Strip for MemoryStrip {
                 detail: format!("{} colors for {} lights", colors.len(), self.leds),
             });
         }
-        let lit: Vec<String> = (0_u8..)
-            .zip(colors)
+        let lit: Vec<String> = colors
+            .iter()
+            .enumerate()
             .filter(|(_, color)| **color != Rgb::OFF)
             .map(|(number, Rgb { red, green, blue })| format!("{number} {red} {green} {blue}"))
             .collect();
@@ -508,6 +509,19 @@ mod tests {
         );
         drop(strip);
         assert_eq!(board.taken(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_strip_as_long_as_a_strip_can_be_numbers_its_last_led_254() {
+        let board = MemoryBoard::new();
+        let mut strip = board
+            .strip(&Place::new(SocketId::PWM, Wire::First), 255)
+            .unwrap();
+        let mut colors = vec![Rgb::OFF; 255];
+        colors.push(Rgb::new(1, 2, 3));
+        colors.remove(0);
+        strip.show(&colors).unwrap();
+        assert_eq!(board.told(), ["PWM leds 254 1 2 3"]);
     }
 
     #[test]

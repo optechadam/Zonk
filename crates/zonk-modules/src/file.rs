@@ -30,8 +30,8 @@ const BUILT_IN: [(&str, &str); 18] = [
     ("relay.toml", include_str!("../../../modules/relay.toml")),
     ("servo.toml", include_str!("../../../modules/servo.toml")),
     (
-        "led_ring.toml",
-        include_str!("../../../modules/led_ring.toml"),
+        "led_strip.toml",
+        include_str!("../../../modules/led_strip.toml"),
     ),
     (
         "light_sensor.toml",
@@ -81,7 +81,7 @@ pub const PART_ICONS: [&str; 18] = [
     "temperature",
     "relay",
     "servo",
-    "ring",
+    "strip",
     "lcd",
     "color_lcd",
     "digital",
@@ -775,7 +775,7 @@ use = "bulb.set"
                 "motion_sensor",
                 "relay",
                 "servo",
-                "led_ring",
+                "led_strip",
                 "light_sensor",
                 "moisture_sensor",
                 "sound_sensor",
@@ -791,9 +791,9 @@ use = "bulb.set"
         assert_eq!(catalog.len(), 43);
         assert_eq!(catalog["mod:servo:angle"].action, Action::ServoAngle);
         for (kind, action) in [
-            ("mod:led_ring:set_led", Action::SetLed),
-            ("mod:led_ring:set_all", Action::SetAllLeds),
-            ("mod:led_ring:off", Action::LedsOff),
+            ("mod:led_strip:set_led", Action::SetLed),
+            ("mod:led_strip:set_all", Action::SetAllLeds),
+            ("mod:led_strip:off", Action::LedsOff),
         ] {
             assert_eq!(
                 (catalog[kind].action, catalog[kind].sockets.as_slice()),
@@ -801,10 +801,10 @@ use = "bulb.set"
             );
         }
         assert_eq!(
-            found.signal("led_ring", "lights"),
+            found.signal("led_strip", "lights"),
             Some(Signal::Strip {
                 wire: Wire::First,
-                leds: 20
+                leds: 255
             })
         );
         let digital = &catalog["mod:digital_reader:read"];
@@ -861,7 +861,7 @@ use = "bulb.set"
         "touch_sensor",
         "motion_sensor",
         "servo",
-        "led_ring",
+        "led_strip",
         "sound_sensor",
         "knob",
         "lcd",
@@ -1077,7 +1077,7 @@ schema = 1
 id = "lamp"
 name = "LED stick"
 sockets = "pwm"
-icon = "ring"
+icon = "strip"
 
 [signals]
 lights = { type = "led_strip", pin = 1, leds = 10 }
@@ -1225,7 +1225,7 @@ use = "dial.level"
                 ("motion_sensor", Some("motion")),
                 ("relay", Some("relay")),
                 ("servo", Some("servo")),
-                ("led_ring", Some("ring")),
+                ("led_strip", Some("strip")),
                 ("light_sensor", Some("light")),
                 ("moisture_sensor", Some("moisture")),
                 ("sound_sensor", Some("sound")),

@@ -1568,14 +1568,14 @@ mod tests {
     }
 
     #[test]
-    fn led_ring_blocks_take_an_led_number_from_0_and_three_color_numbers() {
+    fn led_strip_blocks_take_an_led_number_from_0_and_three_color_numbers() {
         let (_, blocks) = everything();
         let all = dragged_out(&blocks);
         let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
-        let (led, definition) = find("mod:led_ring:set_led");
+        let (led, definition) = find("mod:led_strip:set_led");
         assert_eq!(
             definition["message0"],
-            "set ring %1 LED %2 to red %3 green %4 blue %5"
+            "set LED strip %1 LED %2 to red %3 green %4 blue %5"
         );
         assert_eq!(definition["style"], "lights_blocks");
         assert_eq!(led["fields"]["SOCKET"], "PWM");
@@ -1584,14 +1584,14 @@ mod tests {
             [shade("LED"), shade("RED"), shade("GREEN"), shade("BLUE")],
             [json!(0.0), json!(0.0), json!(128.0), json!(255.0)]
         );
-        let (_, all_of) = find("mod:led_ring:set_all");
+        let (_, all_of) = find("mod:led_strip:set_all");
         assert_eq!(
             all_of["message0"],
-            "set all of ring %1 to red %2 green %3 blue %4"
+            "set all of LED strip %1 to red %2 green %3 blue %4"
         );
-        let (_, off) = find("mod:led_ring:off");
-        assert_eq!(off["message0"], "turn ring %1 off");
-        assert_eq!(off["zonk_icon"], "/brand/icons/parts/ring.svg");
+        let (_, off) = find("mod:led_strip:off");
+        assert_eq!(off["message0"], "turn LED strip %1 off");
+        assert_eq!(off["zonk_icon"], "/brand/icons/parts/strip.svg");
     }
 
     #[test]
