@@ -269,7 +269,7 @@ fn control() -> Vec<Offer> {
             "Runs the blocks inside again and again, until the project stops or a \
              \"stop this loop\" inside it.",
         ),
-        // One "if": "+" grows an else, then an else if above it each time.
+        // One "if": "+" adds an else if, and "+ else" adds the else.
         drawn_by_page(BuiltIn::If, Drawer::Control, json!({})),
         drawn_by_page(
             BuiltIn::Switch,
