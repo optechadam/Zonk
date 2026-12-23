@@ -7,8 +7,13 @@ const Blockly = globalThis.Blockly;
 
 /** Each button is a tap target this big, in workspace pixels. */
 const SIZE = 44;
-const RADIUS = 15;
-const ARM = 7;
+/**
+ * The row of buttons is only this tall, so it doesn't make the block much bigger. The target
+ * reaches past it, above and below, into the block's own padding.
+ */
+const HEIGHT = 28;
+const RADIUS = 10;
+const ARM = 5;
 /** The row the buttons are on, at the bottom of the block. */
 export const BUTTONS = "ZONK_GROW";
 /** The most parts a block can grow to, so a held-down key can't make a block too big to use. */
@@ -17,19 +22,20 @@ export const MOST_PARTS = 50;
 /** A round "+" or "−" button, in the color of its block's words. */
 export class FieldGrow extends Blockly.FieldImage {
   constructor(adds, words) {
-    super(" ", SIZE, SIZE, words, (field) => field.getSourceBlock()?.zonkGrow?.(adds));
+    super(" ", SIZE, HEIGHT, words, (field) => field.getSourceBlock()?.zonkGrow?.(adds));
     this.zonkAdds = adds;
-    this.size_ = new Blockly.utils.Size(SIZE, SIZE);
+    this.size_ = new Blockly.utils.Size(SIZE, HEIGHT);
   }
 
   initView() {
     const draw = Blockly.utils.dom.createSvgElement;
-    const middle = SIZE / 2;
+    const [x, y] = [SIZE / 2, HEIGHT / 2];
     this.fieldGroup_.classList.add("zonk-grow");
-    draw("rect", { class: "zonk-grow-target", width: SIZE, height: SIZE }, this.fieldGroup_);
-    draw("circle", { class: "zonk-grow-ring", cx: middle, cy: middle, r: RADIUS }, this.fieldGroup_);
-    const across = `M${middle - ARM} ${middle}h${ARM * 2}`;
-    const down = this.zonkAdds ? `M${middle} ${middle - ARM}v${ARM * 2}` : "";
+    const target = { class: "zonk-grow-target", y: (HEIGHT - SIZE) / 2, width: SIZE, height: SIZE };
+    draw("rect", target, this.fieldGroup_);
+    draw("circle", { class: "zonk-grow-ring", cx: x, cy: y, r: RADIUS }, this.fieldGroup_);
+    const across = `M${x - ARM} ${y}h${ARM * 2}`;
+    const down = this.zonkAdds ? `M${x} ${y - ARM}v${ARM * 2}` : "";
     draw("path", { class: "zonk-grow-sign", d: across + down }, this.fieldGroup_);
   }
 
