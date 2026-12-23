@@ -17,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde_json::{Map, Value as Json, json};
+use zonk_engine::BuiltIn;
 
 /// How much further in a line goes for the blocks inside the one above it.
 const INDENT: usize = 2;
@@ -255,6 +256,8 @@ struct Template {
     rows: Vec<Row>,
     /// Its variable has the type of the value it gives or is set to.
     typed_variable: bool,
+    /// What a block that grows saves about its shape.
+    extra: Option<Json>,
 }
 
 impl Template {
@@ -313,6 +316,7 @@ impl Template {
             shape,
             rows,
             typed_variable,
+            extra: None,
         })
     }
 
@@ -384,12 +388,12 @@ impl Samples {
     /// Learns the words of every block in the editor's list. Blocks that need something text
     /// can't say are left out.
     pub(crate) fn new(definitions: &[Json]) -> Self {
-        Self {
-            templates: definitions
-                .iter()
-                .filter_map(Template::from_definition)
-                .collect(),
-        }
+        let mut templates: Vec<Template> = definitions
+            .iter()
+            .filter_map(Template::from_definition)
+            .collect();
+        templates.extend(switches());
+        Self { templates }
     }
 
     /// A sample as a project that the editor can show: its blocks, variables, messages and tunes.
@@ -530,6 +534,7 @@ impl Function {
                 inside: None,
             }],
             typed_variable: false,
+            extra: None,
         };
         let mut call = vec![Part::Word("call".to_owned()), self.named()];
         for (input, kind) in &self.inputs {
@@ -628,6 +633,7 @@ fn returns() -> [Template; 2] {
             inside: None,
         }],
         typed_variable: false,
+        extra: None,
     };
     let word = || Part::Word("return".to_owned());
     [
@@ -643,6 +649,55 @@ fn returns() -> [Template; 2] {
         ),
         template("zonk_return", vec![word()]),
     ]
+}
+
+/// The most cases a switch in a sample can have.
+const MOST_SAMPLE_CASES: usize = 8;
+
+/// The switch, which the page draws: once for each number of cases, with a default or not, and
+/// checking a number or a string. Its first line is `switch [value]`, then each case is
+/// `case [1]` or `case "go"` with its blocks under it, then `default` with its blocks.
+fn switches() -> Vec<Template> {
+    let word = |word: &str| Part::Word(word.to_owned());
+    let mut templates = Vec::new();
+    for (kind, case) in [(Type::Number, Slot::Number), (Type::String, Slot::Text)] {
+        for cases in 1..=MOST_SAMPLE_CASES {
+            for default in [false, true] {
+                let value = Part::Slot {
+                    name: "VALUE".to_owned(),
+                    slot: Slot::Value(Some(kind)),
+                };
+                let mut rows = vec![Row {
+                    parts: vec![word("switch"), value],
+                    inside: None,
+                }];
+                rows.extend((0..cases).map(|number| Row {
+                    parts: vec![
+                        word("case"),
+                        Part::Slot {
+                            name: format!("CASE{number}"),
+                            slot: case.clone(),
+                        },
+                    ],
+                    inside: Some(format!("DO{number}")),
+                }));
+                if default {
+                    rows.push(Row {
+                        parts: vec![word("default")],
+                        inside: Some("DEFAULT".to_owned()),
+                    });
+                }
+                templates.push(Template {
+                    kind: BuiltIn::Switch.kind().to_owned(),
+                    shape: Shape::Step,
+                    rows,
+                    typed_variable: false,
+                    extra: Some(json!({ "cases": cases, "default": default, "type": kind.name() })),
+                });
+            }
+        }
+    }
+    templates
 }
 
 fn variable_id(name: &str) -> String {
@@ -661,7 +716,11 @@ fn number_blocks(json: &mut Json, count: &mut usize) {
                 *count += 1;
                 object.insert("id".to_owned(), json!(format!("b{count}")));
             }
-            for (_, inside) in object.iter_mut() {
+            // What a block keeps about itself isn't blocks, even where it has a "type".
+            let blocks = object
+                .iter_mut()
+                .filter(|(key, _)| !matches!(key.as_str(), "extraState" | "fields"));
+            for (_, inside) in blocks {
                 number_blocks(inside, count);
             }
         }
@@ -1136,6 +1195,9 @@ impl<'a> Reader<'a> {
             }
         }
         let mut block = json!({ "type": template.kind });
+        if let Some(extra) = &template.extra {
+            put(&mut block, "extraState", extra.clone());
+        }
         if !fields.is_empty() {
             put(&mut block, "fields", Json::Object(fields));
         }
@@ -1241,6 +1303,65 @@ mod tests {
         let mut bench = bench(text);
         bench.until(10_000);
         bench.printed().into_iter().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_switch_sample_prints_what_the_lesson_says() {
+        let sample = sample_with("switch count");
+        assert_eq!(printed(&sample), ["one", "two", "lots", "lots"]);
+        let (_, samples) = everything();
+        let project = samples.read(&sample).unwrap();
+        let switch = &project["blocks"]["blocks"][0]["next"]["block"]["inputs"]["DO"]["block"]["next"]
+            ["block"];
+        assert_eq!(switch["type"], "zonk_switch");
+        assert_eq!(
+            switch["extraState"],
+            json!({ "cases": 2, "default": true, "type": "Number" })
+        );
+        assert_eq!(switch["fields"], json!({ "CASE0": 1, "CASE1": 2 }));
+    }
+
+    #[test]
+    fn a_switch_is_read_with_any_number_of_cases_a_default_or_not_and_strings() {
+        let (_, samples) = everything();
+        let read = |text: &str| {
+            samples
+                .read(text)
+                .map(|project| project["blocks"]["blocks"][0]["next"]["block"].clone())
+        };
+        let words =
+            "when started\n  switch [\"hi\"]\n  case \"hi\"\n    print [\"yes\"]\n  case \"bye\"\n";
+        let switch = read(words).unwrap();
+        assert_eq!(
+            switch["extraState"],
+            json!({ "cases": 2, "default": false, "type": "String" })
+        );
+        assert_eq!(switch["fields"], json!({ "CASE0": "hi", "CASE1": "bye" }));
+        let one = read("when started\n  switch [3]\n  case [3]\n").unwrap();
+        assert_eq!(
+            one["extraState"],
+            json!({ "cases": 1, "default": false, "type": "Number" })
+        );
+        // A string case in a number switch, a default with no case before it, or more cases
+        // than a sample can have, aren't blocks.
+        for wrong in [
+            "when started\n  switch [3]\n  case \"3\"\n",
+            "when started\n  switch [3]\n  default\n",
+        ] {
+            assert_eq!(
+                read(wrong).map_err(|why| why.problem),
+                Err(Problem::NoBlock),
+                "{wrong}"
+            );
+        }
+        let mut many = "when started\n  switch [3]\n".to_owned();
+        for number in 0..=MOST_SAMPLE_CASES {
+            many.push_str(&format!("  case [{number}]\n"));
+        }
+        assert_eq!(
+            read(&many).map_err(|why| why.problem),
+            Err(Problem::NoBlock)
+        );
     }
 
     #[test]
@@ -1888,6 +2009,11 @@ when started
         let odd = json!({ "type": "odd", "message0": "odd %1", "args0": [{ "type": "field_colour", "name": "C" }] });
         assert_eq!(Template::from_definition(&odd), None);
         let samples = Samples::new(&[odd]);
-        assert!(samples.templates.is_empty());
+        assert!(
+            samples
+                .templates
+                .iter()
+                .all(|template| template.kind != "odd")
+        );
     }
 }

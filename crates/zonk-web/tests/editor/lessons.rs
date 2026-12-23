@@ -231,7 +231,7 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
         browser.press("Loops and choices");
         browser.wait_for(
             "const all = [...document.querySelectorAll('.lesson-blocks')];
-             return all.length === 7 && all.every((figure) => figure.classList.contains('is-drawn'));",
+             return all.length === 8 && all.every((figure) => figure.classList.contains('is-drawn'));",
         );
         let samples = browser.run(SAMPLES);
         let first = &samples[0];
@@ -260,12 +260,12 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
         assert_eq!(main, json!(true));
         assert_eq!(
             browser.run(AREAS).as_i64().unwrap(),
-            areas.as_i64().unwrap() + 7
+            areas.as_i64().unwrap() + 8
         );
         browser.take_picture(&format!("lesson-samples-{look}"));
         // The lesson ends in a game made of everything it taught.
         browser.run(
-            "document.querySelectorAll('.lesson-blocks')[6].scrollIntoView({ block: 'center' });",
+            "document.querySelectorAll('.lesson-blocks')[7].scrollIntoView({ block: 'center' });",
         );
         browser.take_picture(&format!("lesson-game-{look}"));
         // Another lesson puts the blocks away. The next one has only one sample.

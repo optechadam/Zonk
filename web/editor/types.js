@@ -119,7 +119,7 @@ function whyNot(input, output) {
   const found = typeOfBlock(output.getSourceBlock());
   const needs = input.getCheck();
   if (needs && found && !needs.includes(found)) {
-    return `That space needs a ${nameOf(needs[0])}, and this block gives a ${nameOf(found)}.`;
+    return `That space needs a ${needs.map(nameOf).join(" or a ")}, and this block gives a ${nameOf(found)}.`;
   }
   if (parent.type !== "zonk_compare" || !found) return null;
   if (found === "Boolean" && inOrder(parent.getFieldValue("OP"))) {

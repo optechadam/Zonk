@@ -31,8 +31,8 @@ fn switch(id: &str, value: &str, cases: &[(&str, Vec<String>)], default: &[Strin
 
 /// A number switch with cases 1, 2 and 3, each writing its name, and a default if `default`.
 fn one_two_three(value: f64, default: bool) -> String {
-    let cases = [("1", "one"), ("2", "two"), ("3", "three")]
-        .map(|(case, word)| (case, vec![log(word)]));
+    let cases =
+        [("1", "one"), ("2", "two"), ("3", "three")].map(|(case, word)| (case, vec![log(word)]));
     let default = if default { vec![log("other")] } else { vec![] };
     switch("sw", &num(value), &cases, &default)
 }
@@ -119,12 +119,7 @@ fn switches_inside_each_other_each_pick_their_own_case() {
 
 #[test]
 fn stop_this_loop_inside_a_case_leaves_the_loop() {
-    let leave = switch(
-        "sw",
-        &num(1.0),
-        &[("1", vec![log("x"), stop("loop")])],
-        &[],
-    );
+    let leave = switch("sw", &num(1.0), &[("1", vec![log("x"), stop("loop")])], &[]);
     let blocks = [around("zonk_forever", &[leave]), log("after")];
     assert_eq!(written(&blocks), ["x", "after"]);
     // And from the default too.
@@ -213,7 +208,10 @@ fn two_cases_with_the_same_value_are_refused() {
 #[test]
 fn an_empty_value_or_case_is_an_empty_space() {
     let no_value = block("zonk_switch", "sw", r#""CASE0":1"#, "");
-    assert_eq!(problem(&[no_value]), (BlockError::EmptySlot, Some("sw".into())));
+    assert_eq!(
+        problem(&[no_value]),
+        (BlockError::EmptySlot, Some("sw".into()))
+    );
     let empty_case = switch("sw", &num(1.0), &[("null", vec![])], &[]);
     assert_eq!(
         problem(&[empty_case]),
@@ -223,12 +221,18 @@ fn an_empty_value_or_case_is_an_empty_space() {
 
 /// A project with a function `f` that gives back a number, built from these blocks, and used.
 fn function_with(blocks: &[String]) -> String {
-    let define = with_next(&block("zonk_function", "def", r#""FUNCTION":"f""#, ""), blocks);
+    let define = with_next(
+        &block("zonk_function", "def", r#""FUNCTION":"f""#, ""),
+        blocks,
+    );
     let call = block(
         "zonk_log",
         "log",
         "",
-        &slot("TEXT", &block("zonk_call_value", "call", r#""FUNCTION":"f""#, "")),
+        &slot(
+            "TEXT",
+            &block("zonk_call_value", "call", r#""FUNCTION":"f""#, ""),
+        ),
     );
     project(&[when_started(&[call]), define]).replacen(
         '{',
@@ -239,14 +243,7 @@ fn function_with(blocks: &[String]) -> String {
 
 #[test]
 fn a_function_returns_from_a_switch_only_if_every_case_and_a_default_do() {
-    let give = |value: f64| {
-        block(
-            "zonk_return_value",
-            "give",
-            "",
-            &slot("VALUE", &num(value)),
-        )
-    };
+    let give = |value: f64| block("zonk_return_value", "give", "", &slot("VALUE", &num(value)));
     let every = switch(
         "sw",
         &num(2.0),

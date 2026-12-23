@@ -15,7 +15,7 @@ fn variable(id: &str, var: &str) -> Json {
 
 /// Picks up a loose block inside its shape, moves it so its left end lands on a space in another
 /// block, and lets go.
-fn drop_into(browser: &Browser, block: &str, parent: &str, input: &str) {
+pub(crate) fn drop_into(browser: &Browser, block: &str, parent: &str, input: &str) {
     let spots = browser.run(&format!(
         "const ws = Blockly.getMainWorkspace();
          const screen = (connection) =>

@@ -183,6 +183,29 @@ when started
 
 This prints only 3 and 4.
 
+### Choose with a switch
+
+When one value picks between many choices, a **switch** is easier to read than a row of **if** blocks. It's in the **Control** drawer. It checks its value once, then runs the blocks of the **case** that matches it. Each case has a number or a string typed in, the same type as the value.
+
+Press **+** to add a **default**, which runs when no case matches. Press **+** again to add more cases above it. **−** takes the last case off, or the default once only one case is left. If you take off a case with blocks in it, the blocks stay on your building space.
+
+```text
+when started
+  repeat [4]
+    change [count] by [1]
+    switch count
+    case [1]
+      print ["one"]
+    case [2]
+      print ["two"]
+    default
+      print ["lots"]
+```
+
+This prints "one", "two", "lots" and "lots". Only one case runs each time. If no case matches and there's no default, nothing in the switch runs. Strings match only if they are exactly the same, capital letters and spaces too.
+
+Two cases can't check the same value, and a switch can't check a boolean, because an **if** does that. Zonk tells you before anything runs. Many languages have a switch: JavaScript, Java and C call it `switch`, and Python calls it `match`.
+
 ### Ask a question
 
 Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
@@ -841,6 +864,7 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Call | Using a function: its blocks run, then the stack carries on |
 | Input | A value a function gets each time it's used |
 | Return | Ends a function and gives back its answer |
+| Switch | A block that runs the blocks of the case that matches its value |
 | Call stack | The functions a stack is inside right now, each inside the one that used it |
 
 ---

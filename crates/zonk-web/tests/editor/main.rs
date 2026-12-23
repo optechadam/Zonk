@@ -20,6 +20,7 @@ mod opening;
 mod popups;
 mod running;
 mod scripts;
+mod switch;
 mod tunes;
 mod types;
 
