@@ -22,7 +22,7 @@ Status: second draft, revised after an adversarial review.
 | Control | if, if/else | same |
 | Control | switch, with case and default | none (**added**). "+" adds the default, then more cases; "−" takes the last one off |
 | Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
-| Operators | + − × ÷ | same |
+| Operators | [number] + [number], with + − × ÷ in its dropdown | + − × ÷ as four blocks |
 | Operators | remainder of [ ] ÷ [ ] | mod (**added**) |
 | Operators | round [ ] | same (**added**) |
 | Operators | random number from [1] to [10] | pick random |

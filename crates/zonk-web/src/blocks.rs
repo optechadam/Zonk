@@ -340,7 +340,8 @@ fn math() -> Vec<Offer> {
         vec![value("A"), sums, value("B")],
         "Does a sum with two numbers. Pick the sign from the list.",
     );
-    offers.extend(one_for_each(&with_numbers(sum, &pair), "OP"));
+    // One of it, at +: the dropdown picks the sign, as with compare in the Logic drawer.
+    offers.push(with_numbers(sum, &pair));
     offers.push(with_numbers(
         gives(
             BuiltIn::Remainder,
@@ -1385,6 +1386,27 @@ mod tests {
         for moved in ["zonk_contains", "zonk_is_number"] {
             assert!(!math.contains(&moved.to_owned()), "{moved}");
         }
+        // One sum block, at +, and the dropdown picks the sign.
+        assert_eq!(math.iter().filter(|item| *item == "zonk_math").count(), 1);
+        let operators = drawers
+            .iter()
+            .find(|drawer| drawer["name"] == "Operators")
+            .unwrap();
+        let sum = array(operators, "contents")
+            .iter()
+            .find(|item| item["type"] == "zonk_math")
+            .unwrap();
+        assert_eq!(sum.get("fields"), None);
+        let sums = &definition(&blocks, "zonk_math")["args0"][1]["options"];
+        assert_eq!(
+            sums,
+            &json!([
+                ["+", "plus"],
+                ["−", "minus"],
+                ["×", "times"],
+                ["÷", "divide"]
+            ])
+        );
         let logic = drawer("Logic");
         assert_eq!(
             logic,
