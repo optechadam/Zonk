@@ -7,6 +7,8 @@
 Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's intended to be a learning language for kids and adults. Zonk attempts to be simple to pick up, while still allowing for more complex programming topics. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
 > **Version 0.4.0, early development, not ready for classrooms.** Download it from [Releases](https://github.com/optechadam/Zonk/releases), and see [Install](#install).
+>
+> Until version 1.0, Zonk is under heavy development. Its architecture and design may change in ways that break what worked in an earlier version.
 
 ![The Zonk editor with a doorbell project, and the lesson on measuring distance open beside the blocks](docs/images/editor-lessons.png)
 
