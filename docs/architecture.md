@@ -532,7 +532,7 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Tone | One thread per buzzer in use, switching the pin at absolute deadlines. It alone owns the pin | Notes stay recognizable under load |
 | Distance | One thread for all rangers, taking turns, at least 60 ms apart | Kernel timestamps catch the start of the echo after the pin switches from output to input |
 | Servo | The Pi's PWM through `/sys/class/pwm`: a pulse every 20 ms, 0.6 ms at 0 degrees to 2.4 ms at 180. No thread, no timing work on the processor. Safe state: no pulses, so the arm goes limp | |
-| Strip of LEDs | WS2813 LEDs take 24 bits of color each as pulses timed to a fraction of a microsecond, which only the Pi's PWM with DMA can send steadily; no SPI data pin is on a socket's first wire. That needs the Pi's memory directly (`/dev/mem`), which is close to root, so the Zonk service never gets it. A small helper does, `zonk strip-helper`, run by its own service, `zonk-strip`. It listens on `/run/zonk-strip/socket`, which only the `zonk` group can reach, and the HAT's strip connects to it when a project starts. Each message is the number of LEDs and a red, green and blue byte for each; the answer is "done" or a sentence for the log. One project has the strip at a time; another waits a second, so a project that starts again finds it free, and is then told it's busy. The helper takes the PWM with the first colors and, when the project hangs up, darkens the LEDs and gives the PWM back, so it never touches the PWM while no strip is in use and a servo works as before. It shares the PWM with the servo, so both use the PWM socket and the lease keeps them apart. The driver does what the `rpi_ws281x` library does: the PWM's clock runs from the crystal at about 2.4 MHz, three of its bits to each of the LEDs' bits (100 for a 0, 110 for a 1), and it sends its 32-bit queue bit by bit while DMA channel 10 keeps the queue full from memory the firmware hands out through `/dev/vcio`. Each LED takes green, red and blue, highest bit first, and the line then stays low for 320 microseconds so they show. Before it takes the PWM it saves what Linux had set for the PWM, its clock and pin 12, and puts it back when the project lets go. It leaves DMA channel 10 alone if something else is using it, and refuses a Pi 5, whose pins are on another chip. Only `zonk-hat/src/strip/pi.rs` touches the registers; what is written to them, and when, is tested with a fake. `zonk test strip PWM 20` lights each LED in turn, then all of them red, green and blue. Safe state: every LED dark | The colors are right and steady on a busy Pi, at 3.3 V |
+| Strip of LEDs | WS2813 LEDs, lit by a helper service of their own with the Pi's PWM fed by DMA, so the Zonk service never gets the Pi's memory. It shares the PWM socket with the servo, and the lease keeps them apart. See [LED strips](#led-strips). Safe state: every LED dark | The colors are right and steady on a busy Pi, at 3.3 V |
 | Analog | One thread reads each analog sensor in use every 20 ms and keeps its newest level, so a block never waits for the bus. A chip that stops answering is an error for that sensor until it answers again | Levels follow the light, the knob and a clap |
 | Temperature and humidity | One thread per DHT11 in use. It holds the wire low for 20 ms to ask, then the kernel times the edges of the answer, with room kept for all of them. The 40 high pulses before the sensor lets go of the wire are the bits: longer than 48 µs is a 1. A busy kernel can lose an edge that comes within about 25 µs of the one before, and then reports the next one going the wrong way. It still numbers every edge, so the bits are found by counting back from the last edge, and a bit missing its rise or its fall is read from the time between two falls or two rises instead: longer than 100 µs is a 1. The first bit is often lost while the wire is set to listen; it is the top bit of the humidity, which is never over 100, so it is 0. An answer whose check byte doesn't match, or whose numbers can't be real, is thrown away and asked again a second later; five in a row is an error. A good reading comes every two seconds | Kernel timestamps on a Pi 4 are close enough to tell 27 µs from 70 µs pulses |
 | I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
@@ -566,6 +566,49 @@ The Grove 16 x 2 LCD (white on blue) and the Grove LCD RGB Backlight both have 2
 - With the RGB screen's blocks and a plain screen, text still works. Only a color block says the screen has no color light.
 - Both screens answer at `0x3E`, so one is plugged in at a time, and the screen is leased like a socket.
 - The setup steps, the waits and the backlight registers come from Seeed's library. They haven't been tried on a screen yet. `zonk test screen` and `zonk test color screen` check them on the Pi.
+
+### LED strips
+
+A strip, stick or ring of WS2813 LEDs goes in the PWM socket. Its colors cross a line that nothing else in Zonk crosses: the LEDs need the Pi's memory directly, which is close to root, so the Zonk service hands them to a helper service that has that access and nothing else.
+
+```text
+ Zonk service (user zonk)                        zonk-strip service (root, CAP_SYS_RAWIO only)
+ ┌──────────────────────────────┐                ┌──────────────────────────────────────────┐
+ │ engine: "set LED strip LED"  │                │ Helper (strip/helper.rs)                 │
+ │   │                          │                │   one project at a time                  │
+ │   ▼                          │  Unix socket   │   │                                      │
+ │ runner (connect.rs):         │  /run/zonk-    │   ▼                                      │
+ │   keeps every LED's color,   │  strip/socket  │ PwmDma (strip/pwm_dma.rs)                │
+ │   sends the whole list       │  (zonk group)  │   colors ─▶ PWM bits (strip/signal.rs)   │
+ │   │                          │                │   DMA keeps the PWM's queue full         │
+ │   ▼                          │ colors ──────▶ │   │                                      │
+ │ HelperStrip (strip/client.rs)│ ◀── done, or   │   ▼                                      │
+ │   one connection per run     │   a sentence   │ ThisPi (strip/pi.rs): registers through  │
+ └──────────────────────────────┘                │   /dev/mem, memory through /dev/vcio     │
+                                                 └──────────────────┬───────────────────────┘
+                                                                    ▼
+                                                    pin 12 (PWM socket) ─▶ LED 0, 1, 2 …
+```
+
+**What each part does.**
+
+| Part | File | Job | Tested with |
+|---|---|---|---|
+| Module | `modules/led_strip.toml` | Three blocks: set one LED, set all, off. `leds = 255`, so one module works for any length; an LED past the end of a shorter strip lights nothing, as on the hardware | Module tests |
+| Runner | `zonk-runner/src/connect.rs` | Keeps the color of every LED for the run, changes the ones a block sets, and sends the whole list each time. An LED number that isn't a whole number from 0 to `leds` − 1 is an error a kid can read. Stop, an error or the end of a run sends all dark | The in-memory board |
+| Board trait | `zonk-board`: `Strip::show` | Shows a list of colors in place of what was there, and returns once they are lit | The in-memory board |
+| Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends | A helper on a test socket |
+| Messages | `zonk-hat/src/strip/message.rs` | Colors out: the number of LEDs, then red, green and blue bytes. Answer back: one byte for shown, or failed with a sentence for the log | Round trips, and damaged or cut-off messages |
+| Helper | `zonk-hat/src/strip/helper.rs` and `zonk/src/strip_helper.rs` | Listens on the socket, serves one project at a time, and makes another wait a second before it is told the strip is busy. Takes the PWM with the first colors and gives it back, dark, when the project hangs up | A fake `Lights` |
+| Signal | `zonk-hat/src/strip/signal.rs` | Turns colors into the PWM's words: 3 PWM bits for each LED bit (100 for 0, 110 for 1), green, red, blue, highest bit first, then 320 µs low so they show | Exact bit patterns |
+| Driver | `zonk-hat/src/strip/pwm_dma.rs` | What `rpi_ws281x` does: sets the PWM's clock from the crystal to about 2.4 MHz, points DMA channel 10 at the words, and waits for it to finish. Saves what Linux had set for the PWM, its clock and pin 12 first, and puts it back after | A fake `Hardware` that records every register write |
+| Registers | `zonk-hat/src/strip/pi.rs` | The only file that touches the Pi: maps the registers through `/dev/mem` and asks the firmware for memory the DMA can reach through `/dev/vcio`. Refuses a Pi 5, whose pins are on another chip | Only on a Pi: `zonk test strip PWM 20`. Left out of `just coverage` |
+
+**Why a helper, and why it is safe.** Linux's PWM driver can't time pulses this short or keep them going without a gap, and the SPI data pin isn't on any socket's first wire, so only the PWM fed by DMA works. That needs `/dev/mem`. Giving it to the Zonk service would put the whole Pi in reach of anything that broke the web server, so the service that faces the network never has it. The helper has no network, a read-only system, only `CAP_SYS_RAWIO`, `/dev/mem` and `/dev/vcio`, and a socket only the `zonk` group can open. All it can be asked to do is show a list of colors.
+
+**Sharing the PWM socket with the servo.** The servo uses Linux's PWM driver on the same pin. The two never run at once, because both lease the PWM socket, so one project can't have both. The helper only takes the PWM while a strip is in use: it saves Linux's settings when a project sends its first colors and puts them back when the project lets go, so a servo works as before afterwards. It leaves DMA channel 10 alone if something else is using it.
+
+**Power.** The LEDs are made for 5 V and run dimmer at the socket's 3.3 V. A long strip at full white needs more current than a socket gives, so the module file says to keep the colors low or give the strip its own supply.
 
 ### When the bus doesn't answer
 
