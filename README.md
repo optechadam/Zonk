@@ -6,7 +6,7 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's intended to be a learning language for kids and adults. Zonk attempts to be simple to pick up, while still allowing for more complex programming topics. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
-> **Version 0.2.0, early development, not ready for classrooms.** Download it from [Releases](https://github.com/optechadam/Zonk/releases), and see [Install](#install).
+> **Version 0.4.0, early development, not ready for classrooms.** Download it from [Releases](https://github.com/optechadam/Zonk/releases), and see [Install](#install).
 
 ![The Zonk editor with a doorbell project, and the lesson on measuring distance open beside the blocks](docs/images/editor-lessons.png)
 
@@ -38,7 +38,7 @@ Zonk needs a Raspberry Pi 4 with the 64-bit Raspberry Pi OS based on Debian 13. 
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-sudo dpkg -i zonk_0.3.0_arm64.deb
+sudo dpkg -i zonk_0.4.0_arm64.deb
 ```
 
 It turns on I2C for the analog and I2C sockets, and adds two lines to `/boot/firmware/config.txt`: one keeps a buzzer on `D5` quiet while the Pi starts, and one lets a servo use the `PWM` socket. Restart the Pi once for those to work.
@@ -64,6 +64,7 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 - **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
 - **Sensor events:** "when light level > 50" starts a stack when a level crosses your number, with a choice of `>` or `<`. A level that wobbles near the line doesn't start it over and over.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
+- **Choices:** an "if" that grows "else if" and "else" parts with + and −, and a switch that picks a case by a number or a string.
 - **Loops you can leave:** "repeat", "repeat while", "repeat until" and "forever", and "stop this loop" to get out of the closest one.
 - **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
 - **Functions:** name a group of blocks and use it like one block, with typed inputs and a value it can give back.
