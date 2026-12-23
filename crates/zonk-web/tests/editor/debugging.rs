@@ -24,6 +24,21 @@ fn paused_on(browser: &Browser, id: &str) {
     ));
 }
 
+/// Notes each request the page sends about a run, with when and from where, in `zonkAsked`.
+fn note_what_the_page_asks(browser: &Browser) {
+    browser.run(
+        "window.zonkAsked = [];
+         const fetched = window.fetch;
+         window.fetch = (path, options) => {
+             if (String(path).includes('/run')) {
+                 window.zonkAsked.push([Math.round(performance.now()), options?.method, String(path),
+                                        options?.body, new Error().stack]);
+             }
+             return fetched(path, options);
+         };",
+    );
+}
+
 fn panel_says(browser: &Browser, words: &str) {
     browser.wait_for(&format!(
         "const panel = document.querySelector('#debugger-panel');
@@ -94,6 +109,7 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
     assert_eq!(signs(&browser), 1);
     // Breakpoints stay in this browser. The project doesn't change.
     assert!(!browser.saved_text(&id).contains("breakpoint"));
+    note_what_the_page_asks(&browser);
     browser.click("#run");
     panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
     paused_on(&browser, "first");
@@ -114,6 +130,17 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
         ["D16 on"],
         "one step did one block: {}",
         browser.run("return document.body.innerText")
+    );
+    // Issue 242: once in a while on CI, the run goes on and finishes by itself here, as if a
+    // second Step came late. Half a second later, it must still be paused after one Step.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let asked = browser
+        .run("return window.zonkAsked.filter(([, , path]) => path.endsWith('/step')).length");
+    assert_eq!(
+        (asked, browser.board.told()),
+        (json!(1), vec!["D16 on".to_owned()]),
+        "one Step, and one block done. What the page asked: {}",
+        browser.run("return JSON.stringify(window.zonkAsked, null, 1)")
     );
     browser.press("Continue");
     panel_says(&browser, "Not running.");
