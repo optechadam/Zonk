@@ -1,0 +1,50 @@
+[Unit]
+Description=Zonk's helper that lights strips of LEDs
+Documentation=https://github.com/optechadam/Zonk
+# However often it ends, it is started again.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/zonk strip-helper
+Restart=always
+RestartSec=1
+TimeoutStopSec=5
+
+# Root, because the LEDs are timed by the Pi's PWM fed by DMA, which needs the Pi's memory. That is
+# why this isn't part of the Zonk service. Everything else is taken away: it only listens on its
+# socket in /run/zonk-strip, which only the zonk group can reach, and only touches the PWM while a
+# project has a strip.
+User=root
+Group=zonk
+RuntimeDirectory=zonk-strip
+RuntimeDirectoryMode=0750
+UMask=0007
+CapabilityBoundingSet=CAP_SYS_RAWIO
+NoNewPrivileges=yes
+
+# Only the Pi's memory and the firmware's mailbox, which hands out memory for the DMA
+DevicePolicy=closed
+DeviceAllow=/dev/mem rw
+DeviceAllow=/dev/vcio rw
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

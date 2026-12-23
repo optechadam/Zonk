@@ -12,6 +12,7 @@ put() { install -D -m "$1" "$2" "$root/$3"; }
 put 755 "$program" usr/bin/zonk
 put 644 "$from/zonk.service" usr/lib/systemd/system/zonk.service
 put 644 "$from/zonk-name.service" usr/lib/systemd/system/zonk-name.service
+put 644 "$from/zonk-strip.service" usr/lib/systemd/system/zonk-strip.service
 put 644 "$from/zonk.sysusers" usr/lib/sysusers.d/zonk.conf
 put 644 "$from/zonk.toml" etc/zonk/zonk.toml
 put 644 "$from/settings.toml" usr/share/zonk/settings.toml

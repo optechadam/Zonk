@@ -20,7 +20,7 @@ dpkg-deb --raw-extract "$package" "$root"
 [ "$(dpkg-deb --field "$package" Version)" = 1.2.3 ] || fail "the version isn't filled in"
 ! grep -q '@[A-Z]*@' "$root/DEBIAN/control" || fail "something isn't filled in"
 [ "$(dpkg-deb --contents "$package" | grep -vc root/root)" = 0 ] || fail "not everything is root's"
-for file in usr/bin/zonk etc/zonk/zonk.toml usr/share/zonk/settings.toml \
+for file in usr/bin/zonk etc/zonk/zonk.toml usr/lib/systemd/system/zonk-strip.service usr/share/zonk/settings.toml \
     usr/lib/sysusers.d/zonk.conf usr/share/doc/zonk/LICENSE usr/share/doc/zonk/copyright \
     usr/share/doc/zonk/fonts/Rubik-OFL.txt; do
     [ -f "$root/$file" ] || fail "$file is missing"
@@ -68,8 +68,22 @@ grep -qx 'dtoverlay=pwm,pin=12,func=4' "$config" || fail "an update didn't add t
 for unit in "$root"/usr/lib/systemd/system/*.service; do
     sed 's|/usr/bin/zonk|/bin/true|' "$unit" > "$work/$(basename "$unit")"
 done
-said=$(systemd-analyze verify --man=no "$work/zonk.service" "$work/zonk-name.service" 2>&1 |
-    grep -F "$work" || true)
+said=$(systemd-analyze verify --man=no "$work/zonk.service" "$work/zonk-name.service" \
+    "$work/zonk-strip.service" 2>&1 | grep -F "$work" || true)
 [ -z "$said" ] || fail "$said"
+
+# Every service in the package is turned on when it is installed, and off when it is removed.
+for unit in "$root"/usr/lib/systemd/system/*.service; do
+    name=$(basename "$unit")
+    grep 'systemctl enable' "$root/DEBIAN/postinst" | grep -qw "$name" || fail "$name isn't turned on"
+    grep 'systemctl disable' "$root/DEBIAN/prerm" | grep -qw "$name" || fail "$name isn't turned off"
+done
+grep -q 'systemctl restart zonk-strip.service' "$root/DEBIAN/postinst" ||
+    fail "the strip helper isn't started"
+# The Zonk service can reach the helper's socket: the helper's group is Zonk's own.
+grep -qx 'Group=zonk' "$root/usr/lib/systemd/system/zonk-strip.service" ||
+    fail "the zonk group can't reach the strip helper"
+grep -qx 'RuntimeDirectoryMode=0750' "$root/usr/lib/systemd/system/zonk-strip.service" ||
+    fail "the strip helper's folder isn't kept to its group"
 
 echo "The package is fine."

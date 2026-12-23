@@ -1,6 +1,9 @@
 //! The Base HAT as a board.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use zonk_board::HardwareError;
 use zonk_board::{
@@ -19,6 +22,8 @@ use crate::{
     ranger::Ranger,
     rangers::Rangers,
     servo::Servos,
+    socket::Socket,
+    strip::{self, HelperStrip},
 };
 
 /// A Seeed Grove Base HAT on this Pi.
@@ -29,6 +34,8 @@ pub struct Hat {
     levels: Levels,
     screens: Lcds,
     servos: Servos,
+    /// Where the strip helper listens.
+    strip_helper: PathBuf,
 }
 
 impl Hat {
@@ -38,10 +45,11 @@ impl Hat {
             Gpio::new(Header::open()?),
             Bus::default(),
             Servos::new(SysfsPwm),
+            PathBuf::from(strip::SOCKET),
         ))
     }
 
-    fn with(gpio: Gpio, bus: Bus, servos: Servos) -> Self {
+    fn with(gpio: Gpio, bus: Bus, servos: Servos, strip_helper: PathBuf) -> Self {
         let bus = Arc::new(Mutex::new(bus));
         Self {
             gpio,
@@ -49,6 +57,7 @@ impl Hat {
             levels: Levels::new(Arc::clone(&bus)),
             screens: Lcds::new(bus),
             servos,
+            strip_helper,
         }
     }
 
@@ -133,12 +142,17 @@ impl Board for Hat {
         Ok(Box::new(self.servos.add(place)?))
     }
 
-    /// Not built yet: a strip of LEDs needs its own driver for its timing.
-    fn strip(&self, place: &Place, _leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
-        Err(HardwareError::StripUnavailable {
-            socket: place.socket.to_string(),
-            detail: "no driver yet".into(),
-        })
+    /// A strip of LEDs, lit by the strip helper. Only the PWM socket's first wire can time them.
+    fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
+        let socket = Socket::try_from(place.socket)?;
+        if socket != Socket::Pwm || place.wire != Wire::First {
+            return Err(HardwareError::WrongSocket {
+                module: "LED strip".into(),
+                socket: socket.to_string(),
+            });
+        }
+        let strip = HelperStrip::connect(&self.strip_helper, &socket.to_string(), leds)?;
+        Ok(Box::new(strip))
     }
 }
 
@@ -157,23 +171,65 @@ mod tests {
         pull: zonk_board::Pull::Up,
         invert: true,
     };
+    use std::time::Duration;
+
+    use zonk_board::Rgb;
+
     use crate::{
         bus::testing::FakeBus,
+        strip::tests::{Told, helper},
         testing::{FakePins, FakePwms},
     };
 
-    #[test]
-    fn a_strip_of_leds_says_it_cant_be_lit_until_its_driver_is_built() {
-        let hat = Hat::with(
+    fn hat_with_helper(strip_helper: PathBuf) -> Hat {
+        Hat::with(
             Gpio::new(FakePins::default()),
             FakeBus::default().bus(),
             Servos::new(FakePwms::default()),
+            strip_helper,
+        )
+    }
+
+    #[test]
+    fn a_strip_of_leds_on_the_pwm_socket_is_lit_by_the_helper() {
+        let lights = Told::default();
+        let (_folder, path, _helper) = helper(lights.clone(), Duration::from_secs(1));
+        let hat = hat_with_helper(path);
+        let mut strip = hat
+            .strip(&Place::new(SocketId::PWM, Wire::First), 2)
+            .unwrap();
+        strip.show(&[Rgb::new(0, 128, 255)]).unwrap();
+        drop(strip);
+        lights.wait_for("let go");
+        assert_eq!(
+            lights.said(),
+            ["show [0 0 0, 0 0 0]", "show [0 128 255]", "let go"]
         );
+    }
+
+    #[test]
+    fn a_strip_of_leds_says_where_it_looked_when_the_helper_isn_t_running() {
+        let hat = hat_with_helper(PathBuf::from("/nowhere/socket"));
         let place = Place::new(SocketId::PWM, Wire::First);
         assert!(matches!(
             hat.strip(&place, 20).err(),
-            Some(HardwareError::StripUnavailable { socket, .. }) if socket == "PWM"
+            Some(HardwareError::StripUnavailable { socket, detail })
+                if socket == "PWM" && detail.contains("/nowhere/socket")
         ));
+    }
+
+    #[test]
+    fn a_strip_of_leds_needs_the_pwm_socket_s_first_wire() {
+        let hat = hat_with_helper(PathBuf::from("/nowhere/socket"));
+        for place in [
+            Place::new(SocketId::D5, Wire::First),
+            Place::new(SocketId::PWM, Wire::Second),
+        ] {
+            assert!(matches!(
+                hat.strip(&place, 20).err(),
+                Some(HardwareError::WrongSocket { module, .. }) if module == "LED strip"
+            ));
+        }
     }
 
     #[test]
@@ -185,6 +241,7 @@ mod tests {
             Gpio::new(pins.clone()),
             chip.bus(),
             Servos::new(pwms.clone()),
+            PathBuf::from("/nowhere/socket"),
         );
         assert_eq!(hat.sockets(), Sockets::base_hat());
         let first = |socket| Place::new(socket, Wire::First);

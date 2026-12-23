@@ -89,6 +89,8 @@ sentences! {
     HELP_ALL_OFF = "Turn off everything that is plugged in";
     /// `zonk set-name`.
     HELP_SET_NAME = "Give the Pi the name in the teacher's settings. Needs root";
+    /// `zonk strip-helper`.
+    HELP_STRIP_HELPER = "Light LED strips for the Zonk service. Needs root";
     /// `zonk help`.
     HELP_HELP = "Show this";
     /// `--config`.

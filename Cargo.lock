@@ -1652,6 +1652,7 @@ dependencies = [
  "gpiocdev-uapi",
  "i2cdev",
  "libc",
+ "tempfile",
  "tracing",
  "zonk-board",
  "zonk-errors",

@@ -3,5 +3,5 @@ set -e
 
 # An upgrade leaves it running. It is restarted once the new version is in place.
 if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now --quiet zonk.service zonk-name.service
+    systemctl disable --now --quiet zonk.service zonk-strip.service zonk-name.service
 fi
