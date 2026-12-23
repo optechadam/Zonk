@@ -131,18 +131,15 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
         "one step did one block: {}",
         browser.run("return document.body.innerText")
     );
-    // Issue 242: once in a while on CI, the run goes on and finishes by itself here.
-    let ready = browser.wait_for(
-        "const carryOn = [...document.querySelectorAll('#debugger-panel button')]
-             .find((button) => button.textContent === 'Continue');
-         if (!carryOn.disabled) return 'paused';
-         return document.querySelector('#state').textContent === 'Finished.' && 'finished';",
-    );
+    // Issue 242: once in a while on CI, the run goes on and finishes by itself here, as if a
+    // second Step came late. Half a second later, it must still be paused after one Step.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let asked = browser
+        .run("return window.zonkAsked.filter(([, , path]) => path.endsWith('/step')).length");
     assert_eq!(
-        ready,
-        "paused",
-        "it went on by itself. Lights: {:?}. What the page asked: {}",
-        browser.board.told(),
+        (asked, browser.board.told()),
+        (json!(1), vec!["D16 on".to_owned()]),
+        "one Step, and one block done. What the page asked: {}",
         browser.run("return JSON.stringify(window.zonkAsked, null, 1)")
     );
     browser.press("Continue");

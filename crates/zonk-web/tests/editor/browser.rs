@@ -195,7 +195,10 @@ impl Browser {
             between(self);
             match self.try_post(&format!("/element/{element}/{action}"), body) {
                 Ok(_) => return,
-                Err(error) if error.contains("stale element") && began.elapsed() < PATIENCE => {}
+                Err(error) if error.contains("stale element") && began.elapsed() < PATIENCE => {
+                    // Shown if the test fails, in case the first try did act.
+                    eprintln!("{action} on {selector} again, after: {error}");
+                }
                 Err(error) => panic!("{action} on {selector}: {error}"),
             }
         }
