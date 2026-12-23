@@ -8,6 +8,7 @@ mod play;
 mod serve;
 mod settings;
 mod starts;
+mod strip_helper;
 mod systemd;
 
 use std::{
@@ -34,7 +35,7 @@ struct Command {
 }
 
 /// Every command, in the order the help lists them. The first is `zonk` by itself.
-const COMMANDS: [Command; 7] = [
+const COMMANDS: [Command; 8] = [
     Command {
         usage: "",
         about: words::HELP_ABOUT,
@@ -77,6 +78,15 @@ const COMMANDS: [Command; 7] = [
         options: &[],
         run: |words| match words {
             [] => name::run(),
+            _ => Err(bad_command()),
+        },
+    },
+    Command {
+        usage: "strip-helper",
+        about: words::HELP_STRIP_HELPER,
+        options: &[],
+        run: |words| match words {
+            [] => strip_helper::run(),
             _ => Err(bad_command()),
         },
     },
@@ -191,6 +201,7 @@ mod tests {
             "zonk test                     Try the parts that are plugged in",
             "zonk all-off                  Turn off everything that is plugged in",
             "zonk set-name                 Give the Pi the name in the teacher's settings. Needs root",
+            "zonk strip-helper             Light LED strips for the Zonk service. Needs root",
             "zonk help                     Show this",
             "",
             "Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.",
@@ -255,6 +266,7 @@ mod tests {
             &["run", "a.json", "b.json"],
             &["all-off", "now"],
             &["set-name", "pi"],
+            &["strip-helper", "now"],
         ] {
             assert_eq!(run(words), Err(bad_command()), "{words:?}");
         }
@@ -308,6 +320,7 @@ mod tests {
             "zonk test",
             "zonk all-off",
             "zonk set-name",
+            "zonk strip-helper",
             "zonk help",
         ] {
             assert!(help.contains(option), "{option}");

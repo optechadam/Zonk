@@ -51,12 +51,13 @@ To update Zonk, install a newer package the same way. Projects and settings stay
 
 The package installs Zonk as a systemd service called `zonk`. There's no program to open: it starts as soon as it's installed, and again every time the Pi turns on, before anyone logs in. It serves the editor on port 80 and runs the projects, so a project set to "Run when the Pi turns on" works with no screen or keyboard. If it ever stops, systemd starts it again within a second.
 
-The service runs as its own user, `zonk`, which may use only the pins, I2C, the network and its own folder, `/var/lib/zonk`, where projects, checkpoints and logs are kept. Its settings are in `/etc/zonk/zonk.toml`, and the Pi's name and class code in `zonk/settings.toml` on the boot partition. See the [teacher guide](docs/teacher-guide.md) for both.
+The service runs as its own user, `zonk`, which may use only the pins, I2C, the network and its own folder, `/var/lib/zonk`, where projects, checkpoints and logs are kept. A second service, `zonk-strip`, lights strips of LEDs such as the LED ring. Their timing needs the Pi's memory directly, so that small helper does it and the main service never gets that access. Its settings are in `/etc/zonk/zonk.toml`, and the Pi's name and class code in `zonk/settings.toml` on the boot partition. See the [teacher guide](docs/teacher-guide.md) for both.
 
 | To | Run |
 |---|---|
 | See whether it's running | `systemctl status zonk` |
 | Read what it says | `sudo journalctl -u zonk` |
+| Read what the LED strip helper says | `sudo journalctl -u zonk-strip` |
 | Restart it, after changing `/etc/zonk/zonk.toml` | `sudo systemctl restart zonk` |
 | Stop it until the next start, to free the pins | `sudo systemctl stop zonk` |
 | Check the parts plugged in, with the service stopped | `zonk test` |

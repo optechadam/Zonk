@@ -1,7 +1,9 @@
 [Unit]
 Description=Zonk, block coding for real buttons, buzzers, lights and sensors
 Documentation=https://github.com/optechadam/Zonk
-After=zonk-name.service
+# A project with a strip of LEDs needs the helper that lights it.
+Wants=zonk-strip.service
+After=zonk-name.service zonk-strip.service
 RequiresMountsFor=/var/lib/zonk /boot/firmware
 # However often it ends, it is started again. Zonk itself stops starting projects if they are what
 # ends it.
