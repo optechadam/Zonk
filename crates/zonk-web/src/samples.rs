@@ -393,6 +393,7 @@ impl Samples {
             .filter_map(Template::from_definition)
             .collect();
         templates.extend(switches());
+        templates.extend(if_chains());
         Self { templates }
     }
 
@@ -695,6 +696,52 @@ fn switches() -> Vec<Template> {
                     extra: Some(json!({ "cases": cases, "default": default, "type": kind.name() })),
                 });
             }
+        }
+    }
+    templates
+}
+
+/// The most "else if" parts an "if" in a sample can have.
+const MOST_SAMPLE_ELSE_IFS: usize = 8;
+
+/// The "if", which the page draws: once for each number of "else if" parts, with an "else" or
+/// not. Its first line is `if [condition] then` with its blocks under it, then each
+/// `else if [condition] then` with its blocks, then `else` with its blocks.
+fn if_chains() -> Vec<Template> {
+    let word = |word: &str| Part::Word(word.to_owned());
+    let condition = |name: String| Part::Slot {
+        name,
+        slot: Slot::Value(Some(Type::Boolean)),
+    };
+    let mut templates = Vec::new();
+    for else_ifs in 0..=MOST_SAMPLE_ELSE_IFS {
+        for otherwise in [false, true] {
+            let mut rows = vec![Row {
+                parts: vec![word("if"), condition("CONDITION".to_owned()), word("then")],
+                inside: Some("DO".to_owned()),
+            }];
+            rows.extend((1..=else_ifs).map(|number| Row {
+                parts: vec![
+                    word("else"),
+                    word("if"),
+                    condition(format!("CONDITION{number}")),
+                    word("then"),
+                ],
+                inside: Some(format!("DO{number}")),
+            }));
+            if otherwise {
+                rows.push(Row {
+                    parts: vec![word("else")],
+                    inside: Some("ELSE".to_owned()),
+                });
+            }
+            templates.push(Template {
+                kind: BuiltIn::If.kind().to_owned(),
+                shape: Shape::Step,
+                rows,
+                typed_variable: false,
+                extra: Some(json!({ "elseIfs": else_ifs, "else": otherwise })),
+            });
         }
     }
     templates
@@ -1322,6 +1369,32 @@ mod tests {
     }
 
     #[test]
+    fn the_else_if_sample_prints_what_the_lesson_says() {
+        let sample = sample_with("else if count");
+        assert_eq!(
+            printed(&sample),
+            ["small", "medium", "medium", "big", "big"]
+        );
+        let (_, samples) = everything();
+        let project = samples.read(&sample).unwrap();
+        let chain = &project["blocks"]["blocks"][0]["next"]["block"]["inputs"]["DO"]["block"]["next"]
+            ["block"];
+        assert_eq!(chain["type"], "zonk_if");
+        assert_eq!(chain["extraState"], json!({ "elseIfs": 1, "else": true }));
+    }
+
+    #[test]
+    fn an_else_if_after_the_else_or_with_no_if_is_not_a_block() {
+        let (_, samples) = everything();
+        for wrong in [
+            "when started\n  if [true] then\n  else\n  else if [true] then\n",
+            "when started\n  else if [true] then\n",
+        ] {
+            assert!(samples.read(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_switch_is_read_with_any_number_of_cases_a_default_or_not_and_strings() {
         let (_, samples) = everything();
         let read = |text: &str| {
@@ -1689,12 +1762,51 @@ mod tests {
         )
         .unwrap();
         let first = &project["blocks"]["blocks"][0]["next"]["block"];
-        assert_eq!(first["type"], "zonk_if_else");
+        assert_eq!(first["type"], "zonk_if");
+        assert_eq!(first["extraState"], json!({ "elseIfs": 0, "else": true }));
         assert_eq!(first["inputs"]["DO"]["block"]["type"], "zonk_print");
         assert_eq!(first["inputs"]["ELSE"]["block"]["type"], "zonk_print");
         assert_eq!(first["next"]["block"]["type"], "zonk_print", "after the if");
         let lone = read("when started\n  if [true] then\n    print [1]\n").unwrap();
         assert_eq!(kinds(&lone)[1], "zonk_if");
+        let lone = &lone["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(lone["extraState"], json!({ "elseIfs": 0, "else": false }));
+    }
+
+    #[test]
+    fn each_else_if_is_a_numbered_part_of_the_one_if() {
+        let text = "when started\n  if [false] then\n    print [\"1\"]\n  else if [false] then\n    \
+                    print [\"2\"]\n  else if [true] then\n    print [\"3\"]\n  else\n    print [\"4\"]\n";
+        let project = read(text).unwrap();
+        let first = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(first["type"], "zonk_if");
+        assert_eq!(first["extraState"], json!({ "elseIfs": 2, "else": true }));
+        for slot in ["CONDITION", "CONDITION1", "CONDITION2"] {
+            assert_eq!(
+                first["inputs"][slot]["block"]["type"], "zonk_boolean",
+                "{slot}"
+            );
+        }
+        for (slot, printed) in [("DO", "1"), ("DO1", "2"), ("DO2", "3"), ("ELSE", "4")] {
+            let print = &first["inputs"][slot]["block"];
+            assert_eq!(
+                print["inputs"]["TEXT"]["shadow"]["fields"]["TEXT"], printed,
+                "{slot}"
+            );
+        }
+        // Without an else, and with as many else if parts as a sample can have.
+        let most = (1..=MOST_SAMPLE_ELSE_IFS)
+            .map(|_| "  else if [true] then\n    print [x]\n")
+            .collect::<String>();
+        let project = read(&format!(
+            "when started\n  if [true] then\n    print [x]\n{most}"
+        ))
+        .unwrap();
+        let first = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(
+            first["extraState"],
+            json!({ "elseIfs": MOST_SAMPLE_ELSE_IFS, "else": false })
+        );
     }
 
     #[test]

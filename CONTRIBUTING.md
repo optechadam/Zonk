@@ -108,7 +108,7 @@ when started
       turn relay [D26] [off]
 ```
 
-- One block on each line. Blocks under an event, or inside a block such as "forever", go two spaces further in. "else" lines up with its "if", and each "case" and "default" with its "switch". A switch in a sample has at most 8 cases.
+- One block on each line. Blocks under an event, or inside a block such as "forever", go two spaces further in. "else" and each "else if" line up with their "if", and each "case" and "default" with its "switch". A switch in a sample has at most 8 cases.
 - Put each slot in square or round brackets, and a string in quotes: `print ["Pressed " + ((presses as a string) + " times")]`. A block inside a slot can skip its brackets when there is only one way to read it.
 - `just test` checks that every sample reads as blocks the engine can run, and says which line doesn't.
 

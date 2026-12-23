@@ -37,10 +37,12 @@ const OLDER_LEVEL_EVENTS: [(&str, &str); 2] = [(":when_above", "above"), (":when
 const LEVEL_EVENT: &str = ":when_level";
 /// The block "repeat until" was before it had a choice.
 const OLDER_REPEAT_UNTIL: &str = "zonk_repeat_until";
+/// The block "if else" was before "if" could grow an else. Its slots are the ones "if" has.
+const OLDER_IF_ELSE: &str = "zonk_if_else";
 
 /// Projects saved when "goes above" and "goes below" were two blocks still run: each becomes the
-/// one block with its choice. So does "repeat until", from before it could be "repeat while". The
-/// editor does the same when it opens them.
+/// one block with its choice. So does "repeat until", from before it could be "repeat while", and
+/// "if else", from before "if" could grow an else. The editor does the same when it opens them.
 fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
     for block in &mut project.blocks {
         if block.kind == OLDER_REPEAT_UNTIL {
@@ -48,6 +50,10 @@ fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
             block
                 .fields
                 .insert("MODE".into(), Field::Text("until".into()));
+            continue;
+        }
+        if block.kind == OLDER_IF_ELSE {
+            block.kind = BuiltIn::If.kind().into();
             continue;
         }
         if catalog.contains_key(&block.kind) {
@@ -225,7 +231,7 @@ impl<'a> Compiler<'a> {
                 Some(BuiltIn::Forever) => !self.leaves_loop(block.inputs.get("DO").copied())?,
                 Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("this" | "all")),
                 // Only with an else: without one, it goes past when nothing is true.
-                Some(BuiltIn::If | BuiltIn::IfElse) => {
+                Some(BuiltIn::If) => {
                     let mut every = true;
                     for stack in if_stacks(block) {
                         every = every && self.always_returns(stack)?;
@@ -258,7 +264,7 @@ impl<'a> Compiler<'a> {
             let block = self.block(place)?;
             let leaves = match BuiltIn::from_kind(&block.kind) {
                 Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("loop")),
-                Some(BuiltIn::If | BuiltIn::IfElse) => {
+                Some(BuiltIn::If) => {
                     let mut any = false;
                     for stack in if_stacks(block) {
                         any = any || self.leaves_loop(stack)?;
@@ -484,7 +490,7 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            BuiltIn::If | BuiltIn::IfElse => self.if_chain(block),
+            BuiltIn::If => self.if_chain(block),
             BuiltIn::Switch => self.switch(block),
             BuiltIn::Stop => {
                 let what = match choice(block, "WHAT")? {
@@ -798,7 +804,6 @@ impl<'a> Compiler<'a> {
             | BuiltIn::RepeatWhileUntil
             | BuiltIn::Forever
             | BuiltIn::If
-            | BuiltIn::IfElse
             | BuiltIn::Switch
             | BuiltIn::Stop
             | BuiltIn::SetVariable

@@ -19,7 +19,7 @@ Status: second draft, revised after an adversarial review.
 | Control | repeat [10] | same |
 | Control | repeat [while, until] < > | repeat until ("while" **added**) |
 | Control | forever | same, but blocks can go under it, for "stop this loop" |
-| Control | if, if/else | same |
+| Control | if, with + for else, then else if | if, if/else ("else if" **added**). "+" adds the else, then an "else if" above it; "−" takes the last one off |
 | Control | switch, with case and default | none (**added**). "+" adds the default, then more cases; "−" takes the last one off |
 | Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
 | Operators | [number] + [number], with + − × ÷ in its dropdown | + − × ÷ as four blocks |

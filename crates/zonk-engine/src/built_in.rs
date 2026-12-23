@@ -57,8 +57,6 @@ pub enum BuiltIn {
     /// Runs its blocks if something is true. It can hold a chain: each "else if" adds a slot
     /// `CONDITIONn` and `DOn`, counting from 1, and an `ELSE` slot runs when nothing is true.
     If,
-    /// Runs one set of blocks or the other.
-    IfElse,
     /// Runs the blocks of the case that matches a value, or of the default.
     Switch,
     /// Stops a stack, a loop, the other stacks or everything.
@@ -169,7 +167,7 @@ const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 54] = [
+    pub const ALL: [Self; 53] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -180,7 +178,6 @@ impl BuiltIn {
         Self::RepeatWhileUntil,
         Self::Forever,
         Self::If,
-        Self::IfElse,
         Self::Switch,
         Self::Stop,
         Self::Math,
@@ -255,21 +252,15 @@ impl BuiltIn {
                 &[("MODE", &["while", "until"])],
             ),
             Self::Forever => about("zonk_forever", Step, &[("DO", Takes::Stack)], &[]),
-            Self::If => about(
+            // Each "else if" adds a slot `CONDITIONn` and `DOn`, counting from 1.
+            Self::If => by_page(
                 "zonk_if",
-                Step,
-                &[("CONDITION", Takes::Condition), ("DO", Takes::Stack)],
-                &[],
-            ),
-            Self::IfElse => about(
-                "zonk_if_else",
                 Step,
                 &[
                     ("CONDITION", Takes::Condition),
                     ("DO", Takes::Stack),
                     ("ELSE", Takes::Stack),
                 ],
-                &[],
             ),
             // Each case adds a field `CASEn` with its value and a slot `DOn` for its blocks.
             Self::Switch => by_page(
