@@ -149,9 +149,9 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 3, hardware 15, modules 1, drivers 1, blocks 31, storage 12, running 3, web 11,
+        // Shared 3, hardware 15, modules 1, drivers 1, blocks 33, storage 12, running 3, web 11,
         // program 7.
-        assert_eq!(errors.len(), 84);
+        assert_eq!(errors.len(), 86);
     }
 
     #[test]

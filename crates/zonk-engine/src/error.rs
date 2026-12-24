@@ -80,6 +80,9 @@ pub enum BlockError {
     /// Booleans put in order with <, ≤, ≥ or >.
     #[error("cannot_order")]
     CannotOrder,
+    /// Lists put in order with <, ≤, ≥ or >.
+    #[error("cannot_order_lists")]
+    CannotOrderLists,
     /// A variable that isn't a number, changed by an amount.
     #[error("change_not_number variable={variable:?} kind={kind}")]
     ChangeNotNumber {
@@ -166,6 +169,9 @@ pub enum BlockError {
     /// A switch on a boolean, which an "if" does better.
     #[error("switch_on_boolean")]
     SwitchOnBoolean,
+    /// A switch on a list, which has no single value to match.
+    #[error("switch_on_list")]
+    SwitchOnList,
     /// A case of a different type from the value its switch checks.
     #[error("case_wrong_type needs={needs} found={found}")]
     CaseWrongType {
@@ -204,6 +210,7 @@ impl zonk_errors::Problem for BlockError {
             Self::NotSentYet { not_yet } => not_yet.code,
             Self::WrongType { .. } => "wrong_type",
             Self::CannotOrder => "cannot_order",
+            Self::CannotOrderLists => "cannot_order_lists",
             Self::ChangeNotNumber { .. } => "change_not_number",
             Self::NotANumber { .. } => "not_a_number",
             Self::AnswerNotANumber { .. } => "answer_not_a_number",
@@ -219,6 +226,7 @@ impl zonk_errors::Problem for BlockError {
             Self::ReturnNeedsValue { .. } => "return_needs_value",
             Self::ReturnHasValue { .. } => "return_has_value",
             Self::SwitchOnBoolean => "switch_on_boolean",
+            Self::SwitchOnList => "switch_on_list",
             Self::CaseWrongType { .. } => "case_wrong_type",
             Self::CaseTwice { .. } => "case_twice",
             Self::TooDeep { .. } => "too_deep",
@@ -259,6 +267,10 @@ impl zonk_errors::Problem for BlockError {
             ),
             Self::CannotOrder => {
                 "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare booleans."
+                    .into()
+            }
+            Self::CannotOrderLists => {
+                "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare lists."
                     .into()
             }
             Self::ChangeNotNumber { variable, kind } => format!(
@@ -309,6 +321,10 @@ impl zonk_errors::Problem for BlockError {
             ),
             Self::SwitchOnBoolean => {
                 "A switch checks a number or a string. To choose between true and false, use an if block."
+                    .into()
+            }
+            Self::SwitchOnList => {
+                "A switch checks a number or a string, not a whole list. Check one of its items instead."
                     .into()
             }
             Self::CaseWrongType { needs, found } => format!(
@@ -367,6 +383,7 @@ pub fn every_error() -> Vec<BlockError> {
             found: Type::Number,
         },
         CannotOrder,
+        CannotOrderLists,
         ChangeNotNumber {
             variable: "my greeting".into(),
             kind: Type::String,
@@ -406,6 +423,7 @@ pub fn every_error() -> Vec<BlockError> {
             function: function(),
         },
         SwitchOnBoolean,
+        SwitchOnList,
         CaseWrongType {
             needs: Type::String,
             found: Type::Number,
@@ -444,6 +462,26 @@ mod tests {
         for error in every_error() {
             assert_eq!(error.kind(), Kind::Mistake, "{error}");
         }
+    }
+
+    #[test]
+    fn a_list_type_reads_well_in_a_message() {
+        let wrong = BlockError::WrongType {
+            needs: Type::List(crate::Item::Number),
+            found: Type::String,
+        };
+        assert_eq!(
+            wrong.message(),
+            "This space needs a list of numbers, but that block gives a string. Swap in a block that gives a list of numbers."
+        );
+        let change = BlockError::ChangeNotNumber {
+            variable: "scores".into(),
+            kind: Type::List(crate::Item::Number),
+        };
+        assert_eq!(
+            change.message(),
+            "scores is a list of numbers, so it can't change by an amount. Use a set block instead."
+        );
     }
 
     #[test]

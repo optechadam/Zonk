@@ -8,6 +8,7 @@ mod compile;
 mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
+mod list;
 mod music;
 mod program;
 mod project;
@@ -31,6 +32,7 @@ pub use error::BlockError;
 pub use error::CHOSEN_NAMES;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
+pub use list::{Full, Item, Items, List, MOST_ITEMS};
 pub use program::{Device, DeviceId, Problem, Program, Scale, Unit};
 pub use run::{Next, Run};
 pub use value::{Type, Value};

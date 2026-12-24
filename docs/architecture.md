@@ -166,7 +166,7 @@ Each instruction keeps its Blockly block ID for highlighting and errors.
 
 ### Values
 
-A value is a number (`f64`), a string or a boolean, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string or false. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design, and [lists.md](lists.md) the design for lists and the "for" loop, which are being built; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
+A value is a number (`f64`), a string, a boolean, or a list of one of those, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string, false or an empty list. A list holds items of one type, at most 1,000 of them, and is copied whenever it is put somewhere, so two variables never share one. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design, and [lists.md](lists.md) the design for lists and the "for" loop, which are being built; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
 
 ### Scheduling
 

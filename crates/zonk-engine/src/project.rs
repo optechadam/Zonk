@@ -98,25 +98,15 @@ pub struct Input {
     pub kind: Type,
 }
 
-/// A type, by the name that Blockly's checks use.
-fn checked_type(name: &str) -> Option<Type> {
-    match name {
-        "Number" => Some(Type::Number),
-        "String" => Some(Type::String),
-        "Boolean" => Some(Type::Boolean),
-        _ => None,
-    }
-}
-
 fn value_type<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Type, D::Error> {
     let name = String::deserialize(saved)?;
-    checked_type(&name).ok_or_else(|| D::Error::custom(format!("input type {name:?}")))
+    Type::checked(&name).ok_or_else(|| D::Error::custom(format!("input type {name:?}")))
 }
 
 fn gives<'de, D: serde::Deserializer<'de>>(saved: D) -> Result<Option<Type>, D::Error> {
     Option::<String>::deserialize(saved)?
         .map(|name| {
-            checked_type(&name).ok_or_else(|| D::Error::custom(format!("function type {name:?}")))
+            Type::checked(&name).ok_or_else(|| D::Error::custom(format!("function type {name:?}")))
         })
         .transpose()
 }
@@ -473,6 +463,34 @@ mod tests {
         let detail =
             unreadable_detail(r#"{"zonk_functions":[{"id":"f","name":"x","gives":"message"}]}"#);
         assert!(detail.contains("function type \"message\""), "{detail}");
+    }
+
+    #[test]
+    fn a_variable_an_input_and_an_answer_can_each_be_a_list() {
+        use crate::Item;
+
+        let project = Project::read(
+            r#"{"variables":[{"name":"scores","id":"v","type":"ListOfNumber"},
+                    {"name":"names","id":"w","type":"ListOfString"},
+                    {"name":"flags","id":"x","type":"ListOfBoolean"}],
+                "zonk_functions":[{"id":"f","name":"longest","inputs":[
+                    {"id":"a","name":"words","type":"ListOfString"}],"gives":"ListOfBoolean"}]}"#,
+        )
+        .unwrap();
+        let kinds: Vec<Type> = project.variables.iter().map(|saved| saved.kind).collect();
+        assert_eq!(kinds, Item::ALL.map(Type::List));
+        let function = &project.functions[0];
+        assert_eq!(function.inputs[0].kind, Type::List(Item::String));
+        assert_eq!(function.gives, Some(Type::List(Item::Boolean)));
+        for odd in ["ListOfList", "ListOfListOfNumber", "List"] {
+            let detail = unreadable_detail(&format!(
+                r#"{{"variables":[{{"name":"scores","id":"v","type":"{odd}"}}]}}"#
+            ));
+            assert!(
+                detail.contains(&format!("variable type \"{odd}\"")),
+                "{detail}"
+            );
+        }
     }
 
     #[test]

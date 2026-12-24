@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use zonk_engine::{Call, Doing, Field, Inside, Places, Reading, Value};
+use zonk_engine::{Call, Doing, Field, Inside, Items, Places, Reading, Value};
 use zonk_wire::{
     CallNow, DoingNow, InsideNow, QuestionNow, Shown, StackNow, ValueNow, VariableNow,
 };
@@ -35,6 +35,8 @@ pub(crate) fn shown(reading: &Reading, fields: &[Field]) -> Vec<Shown> {
             })
             .collect(),
         Value::String(text) => vec![Shown::new(text.clone(), "")],
+        // No driver can declare a reading that is a list, so this is only for completeness.
+        Value::List(list) => vec![Shown::new(list.to_string(), "")],
     })
     .collect()
 }
@@ -44,6 +46,11 @@ fn value_now(value: Value) -> ValueNow {
         Value::Number(number) => ValueNow::Number(number),
         Value::String(text) => ValueNow::String(text),
         Value::Boolean(truth) => ValueNow::Boolean(truth),
+        Value::List(list) => match list.items() {
+            Items::Numbers(items) => ValueNow::ListOfNumbers(items.to_vec()),
+            Items::Strings(items) => ValueNow::ListOfStrings(items.to_vec()),
+            Items::Booleans(items) => ValueNow::ListOfBooleans(items.to_vec()),
+        },
     }
 }
 
@@ -155,6 +162,39 @@ mod tests {
         assert_eq!(
             words(&Reading::number_list(&[-40.0, 0.0]), air),
             ["-40.0°C", "-40.0°F", "humidity 0%"]
+        );
+    }
+
+    #[test]
+    fn a_list_is_sent_with_its_item_type_and_its_items_in_order() {
+        use zonk_engine::{Item, List};
+
+        let list = |item, values: &[Value]| Value::List(List::of(item, values).unwrap());
+        let numbers = list(Item::Number, &[Value::Number(3.0), Value::Number(1.5)]);
+        assert_eq!(
+            value_now(numbers.clone()),
+            ValueNow::ListOfNumbers(vec![3.0, 1.5])
+        );
+        assert_eq!(
+            value_now(list(Item::String, &[Value::String("R".into())])),
+            ValueNow::ListOfStrings(vec!["R".into()])
+        );
+        assert_eq!(
+            value_now(list(
+                Item::Boolean,
+                &[Value::Boolean(true), Value::Boolean(false)]
+            )),
+            ValueNow::ListOfBooleans(vec![true, false])
+        );
+        assert_eq!(
+            value_now(list(Item::Boolean, &[])),
+            ValueNow::ListOfBooleans(Vec::new())
+        );
+        let sent = variable_now(("scores".into(), numbers.clone()));
+        assert_eq!(sent.name, "scores");
+        assert_eq!(
+            words(&Reading::Ready(vec![numbers]), &[]),
+            Vec::<String>::new()
         );
     }
 
