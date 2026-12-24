@@ -17,6 +17,8 @@ pub enum Takes {
     List,
     /// A value of the item type of the block's list.
     Item,
+    /// A variable's block, which names the variable the block sets. It is never read.
+    Variable,
     /// Blocks inside it, such as a loop's.
     Stack,
 }
@@ -569,7 +571,11 @@ impl BuiltIn {
             Self::For => about(
                 "zonk_for",
                 Step,
-                &[("LIST", Takes::List), ("DO", Takes::Stack)],
+                &[
+                    ("VAR", Takes::Variable),
+                    ("LIST", Takes::List),
+                    ("DO", Takes::Stack),
+                ],
                 &[],
             ),
             // The "+ by" button adds a slot `BY`.
@@ -681,6 +687,8 @@ mod tests {
                 let fields = format!(r#""VAR":{{"id":"{}"}}"#, Type::List(item).check());
                 block("variables_get", INNER, &fields, "")
             }
+            // The number variable of these examples, which fits their list of numbers.
+            Takes::Variable => block("variables_get", INNER, r#""VAR":{"id":"n"}"#, ""),
             Takes::Stack => block("zonk_log", INNER, "", &number("TEXT", 1.0)),
         })
     }
@@ -693,7 +701,8 @@ mod tests {
                 fitting(Takes::Value(Type::Number))
             }
             // A list or an item of the wrong type has messages of its own, tried in the compiler.
-            Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item => None,
+            // So has a "for" loop's first space with anything but a variable's block in it.
+            Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item | Takes::Variable => None,
         }
     }
 
@@ -878,6 +887,17 @@ mod tests {
                 match takes {
                     // An empty condition is false, and an empty stack does nothing.
                     Takes::Condition | Takes::Stack => assert!(empty.is_ok(), "{kind} {name}"),
+                    // A "for" loop says which of its two spaces is empty.
+                    Takes::Variable => assert_eq!(
+                        problem(built_in, &without(None)),
+                        (BlockError::ForNeedsVariable, Some(IT.into())),
+                        "{kind} {name}"
+                    ),
+                    Takes::List if built_in == BuiltIn::For => assert_eq!(
+                        problem(built_in, &without(None)),
+                        (BlockError::ForNeedsList, Some(IT.into())),
+                        "{kind} {name}"
+                    ),
                     Takes::Value(_) | Takes::AnyValue | Takes::List | Takes::Item => assert_eq!(
                         problem(built_in, &without(None)),
                         (BlockError::EmptySlot, Some(IT.into())),

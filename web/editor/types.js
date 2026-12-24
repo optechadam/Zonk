@@ -129,7 +129,7 @@ export function retypeSpace(input, type, { fillEmpty = false } = {}) {
   if (wanted && (stale || (!shadow && fillEmpty))) connection.setShadowState(wanted);
   // Blockly pushes out a block that no longer fits. The student is told why.
   if (!opening && type && found && found !== type && connection.targetBlock() !== inside) {
-    say?.(`That space now needs a ${nameOf(type)}, so I moved the ${nameOf(found)} block out of it.`);
+    sayMovedOut(type, found);
   }
 }
 
@@ -191,11 +191,38 @@ extension("zonk_same_type", function () {
   });
 });
 
+/**
+ * The spaces that take only a variable's block, because their block sets that variable. Each has
+ * a way to ask which type the variable must have now, or `null` for any.
+ */
+const variableSpaces = new WeakMap();
+
+/** Makes a space take only a variable's block, of the type `wanted()` gives when it gives one. */
+export function onlyVariables(input, wanted) {
+  variableSpaces.set(input.connection, wanted);
+}
+
+/** Tells the student a block was moved out of a space, because the space needs another type. */
+export function sayMovedOut(type, found) {
+  say?.(`That space now needs a ${nameOf(type)}, so I moved the ${nameOf(found)} block out of it.`);
+}
+
 /** Why a block can't go in a space, in a student's words, or `null` if it can. */
 function whyNot(input, output) {
   const parent = input.getSourceBlock();
   const found = typeOfBlock(output.getSourceBlock());
   const needs = input.getCheck();
+  const wanted = variableSpaces.get(input);
+  if (wanted) {
+    if (output.getSourceBlock().type !== "variables_get") {
+      return "That space takes a variable. Drop a variable's block in it, from the Variables drawer.";
+    }
+    const type = wanted();
+    // Undo puts a variable back before the list that moved it out is gone, so it is let in.
+    if (type && found && found !== type && Blockly.Events.getRecordUndo()) {
+      return `That space needs a ${nameOf(type)} variable, and this one is a ${nameOf(found)}.`;
+    }
+  }
   if (needs && found && !needs.includes(found)) {
     return `That space needs ${namesOf(needs)}, and this block gives a ${nameOf(found)}.`;
   }
@@ -226,7 +253,10 @@ class Checker extends Blockly.ConnectionChecker {
     if (!input || !output) return super.doTypeChecks(a, b);
     const why = whyNot(input, output);
     if (why) {
-      refused = { input, output, why };
+      // A block can be near two spaces that refuse it, as in "for". The closer one is kept.
+      const closer = refused?.output !== output ||
+        output.distanceFrom(input) <= output.distanceFrom(refused.input);
+      if (closer) refused = { input, output, why };
       return false;
     }
     return super.doTypeChecks(a, b);

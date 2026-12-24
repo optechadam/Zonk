@@ -123,9 +123,9 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 6, hardware 15, modules 1, drivers 1, blocks 48, storage 12, running 3, web 17,
+        // Shared 6, hardware 15, modules 1, drivers 1, blocks 50, storage 12, running 3, web 17,
         // program 5.
-        assert_eq!(errors.len(), 108);
+        assert_eq!(errors.len(), 110);
     }
 
     /// The teacher guide's table of list messages says each one as Zonk does.
@@ -148,7 +148,7 @@ mod tests {
             .map(|(_, message)| message)
             .filter(|message| *message != "What Zonk says")
             .collect();
-        assert_eq!(quoted.len(), 7, "{quoted:?}");
+        assert_eq!(quoted.len(), 9, "{quoted:?}");
         for message in quoted {
             assert!(said.iter().any(|real| real == message), "{message}");
         }

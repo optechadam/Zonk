@@ -52,6 +52,8 @@ A project that remembers its last ten distance readings, or the steps of a memor
 | "insert" at a position past the length | scores has 5 items, so a new one can go at 0 to 5, not at 7. |
 | "letter of" at a position the string doesn't reach | The string has 5 letters (0–4), so there's no letter 7. |
 | "letter of" at a position that isn't whole or is negative | There's no letter 1.5. Positions are whole numbers: 0, 1, 2 and so on. |
+| A "for" with no variable's block in its first space, shown before anything runs | This for loop has no variable. Drop a variable block into its first space. |
+| A "for" with nothing in its second space, shown before anything runs | This for loop has no list. Drop a list, or "numbers from", into its second space. |
 | "sort" with a list of booleans, shown before anything runs | A list of booleans has no order, so it can't be sorted. Sort a list of numbers or strings. |
 
 A message names the list when the block names a variable or a function's input. When the list comes from another block, it says "The list", and a list block with a wrong item says "This".
@@ -83,7 +85,7 @@ The blocks that change a list, such as "add" and "delete item", pick a list **va
 **Decided:** there is one new loop, `for (variable) in (list)`, as in Python. There is no separate counting loop.
 
 - The loop runs its blocks once for each item, in order, with the variable set to the item.
-- The variable is an ordinary project variable, made first with "Make a variable". Its type must be the list's item type. The block's menu only offers variables that can fit a list, and a mismatch is a mistake that Zonk shows before anything runs: *count is a number, and this is a list of strings. Pick a string variable for this loop.*
+- The variable is an ordinary project variable, made first with "Make a variable". Its type must be the list's item type. The block comes out of the drawer with two empty spaces, and the student drops the variable's block into the first and a list into the second. The first space takes only a variable's block. Once a list is in, the page lets in only a variable of the type of its items, and moves out one of another type that was there already. A mismatch in a project made some other way is a mistake that Zonk shows before anything runs: *count is a number, and this is a list of strings. Use a string variable in this loop.*
 - The loop walks a **snapshot** of the list taken when it starts. Adding to the list or deleting from it inside the loop changes neither how many times it runs nor the items it sees, so a loop that adds to its own list still ends.
 - As in Python, the variable keeps its last value after the loop, and setting it inside the loop is allowed: the next round sets it again. If the list is empty the loop runs zero times and the variable is left as it was.
 - "stop this loop" leaves it, as it leaves "repeat".

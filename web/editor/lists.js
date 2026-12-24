@@ -6,7 +6,8 @@
 import { growing } from "./grow.js";
 import { LISTS, SHADOWS, TYPES, isList, itemOf, listOf, nameOf } from "./type-list.js";
 import {
-  FieldTypedVariable, extension, isOpening, retypeSpace, typeOfBlock, typeOfVariable, variablesOf,
+  extension, isOpening, onlyVariables, retypeSpace, sayMovedOut, typeOfBlock, typeOfVariable,
+  variablesOf,
 } from "./types.js";
 
 const Blockly = globalThis.Blockly;
@@ -239,38 +240,39 @@ function sameList(only = LISTS.map((list) => list.type)) {
 extension("zonk_list_same", sameList());
 extension("zonk_list_sort", sameList(SORTABLE));
 
-/** The types a "for" block's variable can have: its list's item type, or any that a list holds. */
-function fitting(block) {
-  const type = itemOf(typeOfBlock(realIn(block, "LIST")));
-  return type ? [type] : TYPES.map((found) => found.type);
-}
-
-/** The variable of a "for" block. Its menu only offers variables that fit the list in the block. */
-class FieldLoopVariable extends FieldTypedVariable {
-  constructor(...settings) {
-    super(...settings);
-    const every = this.menuGenerator_;
-    this.menuGenerator_ = function () {
-      const block = this.getSourceBlock();
-      const options = every.call(this);
-      if (!block) return options;
-      const fits = fitting(block);
-      const variables = block.workspace.getVariableMap();
-      return options.filter(([, id]) => {
-        const variable = variables.getVariableById(id);
-        return !variable || fits.includes(typeOfVariable(variable));
-      });
-    };
-  }
-}
-once(Blockly.registry.Type.FIELD, "field_zonk_loop_variable", () =>
-  Blockly.fieldRegistry.register("field_zonk_loop_variable", FieldLoopVariable));
-
+/**
+ * The "for" loop. Its first space takes a variable's block and nothing else, and its second a
+ * list. Once a list is in, the variable has to have the type of the list's items: only one of
+ * that type goes in, and one of another type that is in already is moved out.
+ */
 extension(FOR, function () {
+  const space = this.getInput("VAR");
+  const wanted = () => itemOf(typeOfBlock(realIn(this, "LIST")));
+  onlyVariables(space, wanted);
+  this.setOnChange((event) => {
+    // Undo and a project that opens put back what was there. Only a student's change is checked.
+    if (this.isDeadOrDying() || this.isInFlyout || event.isUiEvent || !event.recordUndo) return;
+    const type = wanted();
+    const inside = realIn(this, "VAR");
+    const found = typeOfBlock(inside);
+    if (isOpening() || !type || !inside || found === type) return;
+    // Moving it out belongs to the change that caused it, so one undo takes both back.
+    const group = Blockly.Events.getGroup();
+    Blockly.Events.setGroup(event.group);
+    try {
+      inside.unplug();
+      inside.outputConnection.bumpAwayFrom(space.connection, true);
+    } finally {
+      Blockly.Events.setGroup(group);
+    }
+    sayMovedOut(type, found);
+  });
   this.setTooltip(() => {
-    const variable = this.getField("VAR")?.getVariable();
+    const variable = realIn(this, "VAR")?.getField("VAR")?.getVariable();
     const what = "Runs the blocks inside once for each item of the list, in order.";
-    return variable ? `${what} Each time, ${variable.getName()} is set to that item.` : what;
+    return variable
+      ? `${what} Each time, ${variable.getName()} is set to that item.`
+      : `${what} Drop a variable in the first space and a list in the second.`;
   });
 });
 
@@ -309,25 +311,6 @@ export function listsDrawer(templates) {
       if (!fits) return [template];
       const reading = { block: { type: "variables_get", fields: { VAR: { id: fits.getId() } } } };
       return [{ ...template, inputs: using(template, fits, { LIST: reading }) }];
-    });
-  };
-}
-
-/**
- * The Control drawer, made each time it opens. "for" names a variable, so it is offered once
- * there is one: with a number variable it starts by counting, and with another it waits for a list.
- */
-export function controlDrawer(templates) {
-  return (workspace) => {
-    const simple = variablesOf(workspace).filter((variable) => !isList(typeOfVariable(variable)));
-    const counter = simple.find((variable) => typeOfVariable(variable) === "Number");
-    const [first] = simple;
-    return templates.map((template) => {
-      if (template.type !== FOR) return template;
-      if (!first) return { kind: "label", text: "To use \"for\", make a variable first." };
-      const using = { ...template, fields: { VAR: { id: (counter ?? first).getId() } } };
-      // The Pi's block counts. Only a number variable can count.
-      return counter ? using : { ...using, inputs: {} };
     });
   };
 }

@@ -17,7 +17,7 @@ Status: second draft, revised after an adversarial review.
 | Control | wait [1] seconds | same |
 | Control | wait until < > | same |
 | Control | repeat [10] | same |
-| Control | for [variable] in (list) | none (**added**). Runs its blocks once for each item, with the variable set to it. The variable is made first, and has the type of the list's items. Count with "numbers from" |
+| Control | for (variable) in (list) | none (**added**). Runs its blocks once for each item, with the variable set to it. Both spaces start empty: a variable's block is dropped in the first and a list in the second. The variable is made first, and has the type of the list's items. Count with "numbers from" |
 | Control | repeat [while, until] < > | repeat until ("while" **added**) |
 | Control | forever | same, but blocks can go under it, for "stop this loop" |
 | Control | if, with + for else if and "+ else" for else | if, if/else ("else if" **added**). "+" adds an "else if" and "−" takes the last one off; "+ else" adds the else, and its own "−" takes it off |
@@ -207,7 +207,7 @@ All of Motion and Looks, clones, "when this sprite clicked", "when backdrop swit
 | Recorded sounds, sound effects, volume | The buzzer can't play them. |
 | Loudness | There is no microphone. |
 | username, online? | Privacy, and Zonk works offline. |
-| for, counting from one number to another, as its own block | "for [variable] in (list)" with "numbers from [0] to [9]" counts, and loops over any other list the same way. One loop, not two. Decided 2026-12-23, replacing the choice of 2026-12-19 to leave "for" out. |
+| for, counting from one number to another, as its own block | "for (variable) in (list)" with "numbers from [0] to [9]" counts, and loops over any other list the same way. One loop, not two. Decided 2026-12-23, replacing the choice of 2026-12-19 to leave "for" out. |
 | next pass (`continue`) | Rarely needed at this age. An "if" around the rest of the loop does the same. |
 
 ## How blocks behave

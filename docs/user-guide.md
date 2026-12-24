@@ -325,7 +325,7 @@ The debugger has two more buttons for functions, **Step over** and **Step out**.
 
 ### Go through numbers
 
-Make a number variable called `i`: press **New variable** in the **Variables** drawer and pick **number**. Then take **for** from the **Control** drawer, and pick `i` on it:
+Make a number variable called `i`: press **New variable** in the **Variables** drawer and pick **number**. Then take **for** from the **Control** drawer. It has two empty spaces. Drag the `i` block from the **Variables** drawer into the first one, and **numbers from** from the **Lists** drawer into the second:
 
 ```zonk
 when started
@@ -337,7 +337,9 @@ This prints 1, 2, 3, 4 and 5. Each time round, "for" puts the next number in `i`
 
 In [Loops and choices](#loops-and-choices), counting took a "set", a "repeat while" and a "change by". "for" does all three, so there's no count to forget to change.
 
-**numbers from** is in the **Lists** drawer. It counts from the first number to the last, and the last number is included.
+**numbers from** counts from the first number to the last, and the last number is included.
+
+The first space takes only a variable's block, because "for" puts each item in it. Once a list is in the second space, the variable has to be the same type as the list's items: a number variable for a list of numbers, a string variable for a list of strings. A variable of another type won't go in, and Zonk says why.
 
 ### Numbers from is a list
 

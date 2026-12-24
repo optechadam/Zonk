@@ -984,7 +984,7 @@ impl<'a> Compiler<'a> {
                 Takes::Value(wanted) => self.value(block, slot, wanted)?,
                 Takes::Condition => self.truth(block, slot)?,
                 // The block's own code reads these, because their types follow its list.
-                Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item => {}
+                Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item | Takes::Variable => {}
             }
         }
         Ok(())
@@ -1105,7 +1105,10 @@ impl<'a> Compiler<'a> {
     /// "numbers from" block right in the loop is counted one number at a time, so the loop can
     /// count further than a list can hold.
     fn for_loop(&mut self, block: &'a Block) -> Outcome {
-        let (variable, kind) = self.variable(block)?;
+        let (variable, kind) = self.loop_variable(block)?;
+        if !block.inputs.contains_key("LIST") {
+            return Err(at(block, BlockError::ForNeedsList));
+        }
         let inside = self.inside_slot(block, "LIST")?;
         let item = if BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Numbers) {
             let first = self.here();
@@ -1136,6 +1139,18 @@ impl<'a> Compiler<'a> {
         self.fix(next, Does::ForNext { variable, end });
         self.leave_to_here(&leaves, true);
         Ok(())
+    }
+
+    /// The variable a "for" loop sets: the one named by the variable block in its first space.
+    /// Nothing else fits there, as the loop puts each item in it.
+    fn loop_variable(&mut self, block: &'a Block) -> Outcome<(usize, Type)> {
+        let needs = || at(block, BlockError::ForNeedsVariable);
+        let inside = *block.inputs.get("VAR").ok_or_else(needs)?;
+        let inside = self.block(inside)?;
+        if BuiltIn::from_kind(&inside.kind) != Some(BuiltIn::GetVariable) {
+            return Err(needs());
+        }
+        self.variable(inside)
     }
 
     /// Adds the steps that leave where a "numbers from" block counts from and to, which
@@ -3467,14 +3482,23 @@ mod tests {
         );
     }
 
-    fn for_in(variable: &str, list: &str) -> String {
+    /// The variable block in a "for" loop's first space.
+    fn loop_variable(variable: &str) -> String {
         let fields = format!(r#""VAR":{{"id":"{variable}"}}"#);
+        block("variables_get", "loop-variable", &fields, "")
+    }
+
+    fn for_in(variable: &str, list: &str) -> String {
         let inside = with("zonk_log", "in", "", &[("TEXT", &num("x", 1.0))]);
         with(
             "zonk_for",
             "for",
-            &fields,
-            &[("LIST", list), ("DO", &inside)],
+            "",
+            &[
+                ("VAR", &loop_variable(variable)),
+                ("LIST", list),
+                ("DO", &inside),
+            ],
         )
     }
 
@@ -3598,26 +3622,49 @@ mod tests {
                 Some("wrong".into())
             )
         );
-        let fields = r#""VAR":{"id":"n"}"#;
-        let empty = with("zonk_for", "for", fields, &[]);
+        let n = loop_variable("n");
+        let no_list = with("zonk_for", "for", "", &[("VAR", &n)]);
         assert_eq!(
-            list_problem(&[empty]),
-            (BlockError::EmptySlot, Some("for".into()))
+            list_problem(&[no_list]),
+            (BlockError::ForNeedsList, Some("for".into()))
         );
         // With nothing inside, it still goes through the list.
-        let hollow = with("zonk_for", "for", fields, &[("LIST", &get("nums"))]);
+        let hollow = [("VAR", n.as_str()), ("LIST", &get("nums"))];
+        let hollow = with("zonk_for", "for", "", &hollow);
         assert!(does(&[hollow]).contains(&Does::NextPass(2)));
     }
 
     #[test]
-    fn stop_this_loop_leaves_a_for_and_forgets_its_place() {
+    fn a_for_needs_a_variable_block_in_its_first_space() {
+        let needs = (BlockError::ForNeedsVariable, Some("for".to_owned()));
+        // As it comes out of the drawer, with both spaces empty.
+        assert_eq!(list_problem(&[with("zonk_for", "for", "", &[])]), needs);
+        let no_variable = with("zonk_for", "for", "", &[("LIST", &get("nums"))]);
+        assert_eq!(list_problem(&[no_variable]), needs);
+        // Only a variable's block names a variable: a number can't be set to each item.
+        let number = [("VAR", num("one", 1.0)), ("LIST", get("nums"))];
+        let number = number
+            .each_ref()
+            .map(|(slot, inside)| (*slot, inside.as_str()));
+        assert_eq!(list_problem(&[with("zonk_for", "for", "", &number)]), needs);
+        // A variable named on the block itself, with no block for it, names nothing.
         let fields = r#""VAR":{"id":"n"}"#;
+        let on_the_block = with("zonk_for", "for", fields, &[("LIST", &get("nums"))]);
+        assert_eq!(list_problem(&[on_the_block]), needs);
+    }
+
+    #[test]
+    fn stop_this_loop_leaves_a_for_and_forgets_its_place() {
         let stop = block("zonk_stop", "stop", r#""WHAT":"loop""#, "");
         let looped = with(
             "zonk_for",
             "for",
-            fields,
-            &[("LIST", &get("nums")), ("DO", &stop)],
+            "",
+            &[
+                ("VAR", &loop_variable("n")),
+                ("LIST", &get("nums")),
+                ("DO", &stop),
+            ],
         );
         let steps = does(&[looped]);
         assert!(
