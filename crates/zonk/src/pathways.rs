@@ -66,7 +66,7 @@ pub fn pathway_files(machine: &Machine) -> (Vec<PathwayFiles>, Vec<ZonkError>) {
 }
 
 /// A pathway's ID: a folder's name, or a zip's name without `.zip`. Other files have none.
-fn pathway_id(name: &str, folder: bool) -> Option<String> {
+pub fn pathway_id(name: &str, folder: bool) -> Option<String> {
     if folder {
         return Some(name.to_owned());
     }

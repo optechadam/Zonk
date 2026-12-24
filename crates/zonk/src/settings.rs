@@ -167,13 +167,18 @@ impl Teacher {
 
 /// The teacher's module files, as name and contents, and the ones that can't be read.
 pub fn module_files(machine: &Machine) -> (Vec<(String, String)>, Vec<ModuleError>) {
-    let folder = machine.teacher_folder.join("modules");
+    module_files_in(&machine.teacher_folder.join("modules"))
+}
+
+/// The module files in a folder, as name and contents, and the ones that can't be read. No
+/// folder is no files.
+pub fn module_files_in(folder: &Path) -> (Vec<(String, String)>, Vec<ModuleError>) {
     let (mut files, mut problems) = (Vec::new(), Vec::new());
     let unreadable = |error: &std::io::Error| ModuleError {
         file: "modules".into(),
         fault: Fault::Unreadable(format!("{}: {error}", folder.display())),
     };
-    let mut paths: Vec<PathBuf> = match fs::read_dir(&folder) {
+    let mut paths: Vec<PathBuf> = match fs::read_dir(folder) {
         Ok(found) => found
             .filter_map(|file| match file {
                 Ok(file) => Some(file.path()),

@@ -2,6 +2,7 @@
 
 mod error;
 mod hardware_test;
+mod lessons;
 mod name;
 mod options;
 mod pathways;
@@ -36,7 +37,7 @@ struct Command {
 }
 
 /// Every command, in the order the help lists them. The first is `zonk` by itself.
-const COMMANDS: [Command; 8] = [
+const COMMANDS: [Command; 9] = [
     Command {
         usage: "",
         about: words::HELP_ABOUT,
@@ -92,6 +93,12 @@ const COMMANDS: [Command; 8] = [
         },
     },
     Command {
+        usage: "lessons check <pathway>",
+        about: words::HELP_LESSONS_CHECK,
+        options: &lessons::FLAGS,
+        run: lessons::run,
+    },
+    Command {
         usage: "help",
         about: words::HELP_HELP,
         options: &[],
@@ -133,7 +140,7 @@ fn main() -> ExitCode {
 }
 
 fn run(words: &[&str]) -> Result<(), ZonkError> {
-    if let ["-h" | "--help"] | [_, "-h" | "--help"] = words {
+    if let [.., "-h" | "--help"] = words {
         return say(&help());
     }
     let (name, rest) = words
@@ -176,7 +183,7 @@ fn about() -> String {
 }
 
 /// Prints a line.
-fn say(text: &str) -> Result<(), ZonkError> {
+pub(crate) fn say(text: &str) -> Result<(), ZonkError> {
     writeln!(io::stdout(), "{text}").map_err(|error| {
         ZonkError::from(ProgramError::PrintFailed {
             detail: error.to_string(),
@@ -203,6 +210,8 @@ mod tests {
             "zonk all-off                  Turn off everything that is plugged in",
             "zonk set-name                 Give the Pi the name in the teacher's settings. Needs root",
             "zonk strip-helper             Light LED strips for the Zonk service. Needs root",
+            "zonk lessons check <pathway>  Check a pathway's zip or folder. Needs no Pi",
+            "  -m, --modules <folder>      Also use the module files in this folder",
             "zonk help                     Show this",
             "",
             "Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.",
@@ -268,6 +277,8 @@ mod tests {
             &["all-off", "now"],
             &["set-name", "pi"],
             &["strip-helper", "now"],
+            &["lessons"],
+            &["lessons", "look", "week.zip"],
         ] {
             assert_eq!(run(words), Err(bad_command()), "{words:?}");
         }
@@ -308,6 +319,8 @@ mod tests {
             &["--help"],
             &["serve", "--help"],
             &["test", "-h"],
+            &["lessons", "check", "-h"],
+            &["lessons", "check", "week.zip", "--help"],
         ] {
             assert_eq!(run(words), Ok(()), "{words:?}");
         }
@@ -321,6 +334,8 @@ mod tests {
             "zonk test",
             "zonk all-off",
             "zonk set-name",
+            "zonk lessons check",
+            "-m, --modules",
             "zonk strip-helper",
             "zonk help",
         ] {

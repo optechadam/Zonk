@@ -82,7 +82,7 @@ A sample that this Pi's blocks can't read, such as one for a module the Pi hasn'
 
 ## Checking a pathway
 
-`zonk lessons check <zip or folder>` reads a pathway on the teacher's own computer, without a Pi, with the same rules and limits, and checks its samples against the built-in modules and any module files given with `--modules <folder>`. It prints each problem with the file and line, says which samples would stay text, and ends with an error if anything is wrong.
+`zonk lessons check <zip or folder>` reads a pathway on the teacher's own computer, without a Pi, with the same rules and limits, and checks its samples against the built-in modules and any module files given with `--modules <folder>`. It prints each problem with the file and line, and says which samples would stay text and why. A module file given with `--modules` that can't be read is a problem too. With nothing wrong it says how many tabs and lessons it found; otherwise it ends with how many problems there are, and fails, so a script can use it.
 
 ## How it's built
 

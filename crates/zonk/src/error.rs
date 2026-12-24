@@ -48,6 +48,12 @@ pub enum ProgramError {
         /// What the system reported.
         detail: String,
     },
+    /// `zonk lessons check` found problems in a pathway, which it showed already.
+    #[error("pathway_problems count={count}")]
+    PathwayProblems {
+        /// How many.
+        count: usize,
+    },
     /// The folder of teachers' pathways is there but can't be looked in.
     #[error("pathways_unreadable folder={folder:?} detail={detail:?}")]
     PathwaysUnreadable {
@@ -69,6 +75,7 @@ impl Problem for ProgramError {
             Self::LeftOn => "left_on",
             Self::PrintFailed { .. } => "print_failed",
             Self::PathwaysUnreadable { .. } => "pathways_unreadable",
+            Self::PathwayProblems { .. } => "pathway_problems",
         }
     }
 
@@ -89,6 +96,14 @@ impl Problem for ProgramError {
             }
             Self::LeftOn => "Something may still be on. Try: zonk all-off".into(),
             Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
+            Self::PathwayProblems { count } => {
+                let problems = if *count == 1 {
+                    "1 problem".to_owned()
+                } else {
+                    format!("{count} problems")
+                };
+                format!("I found {problems} in the pathway. Fix them, then check it again.")
+            }
             Self::PathwaysUnreadable { folder, .. } => {
                 format!(
                     "I can't look in {folder} for pathways. Check the SD card, then restart the Pi."
@@ -99,7 +114,7 @@ impl Problem for ProgramError {
 
     fn kind(&self) -> Kind {
         match self {
-            Self::BadCommand { .. } => Kind::Mistake,
+            Self::BadCommand { .. } | Self::PathwayProblems { .. } => Kind::Mistake,
             Self::BadSettings { .. }
             | Self::BadPiName { .. }
             | Self::CtrlCUnavailable { .. }
@@ -138,6 +153,7 @@ mod tests {
                 folder: "/boot/firmware/zonk/pathways".into(),
                 detail: detail(),
             },
+            PathwayProblems { count: 3 },
         ]
     }
 
@@ -169,8 +185,8 @@ mod tests {
         .concat();
         check_every(&errors, &chosen);
         // Shared 3, hardware 15, modules 1, drivers 1, blocks 48, storage 12, running 3, web 16,
-        // program 8.
-        assert_eq!(errors.len(), 107);
+        // program 9.
+        assert_eq!(errors.len(), 108);
     }
 
     /// The teacher guide's table of list messages says each one as Zonk does.
@@ -206,9 +222,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_command_typed_wrong_is_a_mistake() {
+    fn only_a_command_typed_wrong_or_a_pathway_to_fix_is_a_mistake() {
         for error in every_error() {
-            let mistake = matches!(error, ProgramError::BadCommand { .. });
+            let mistake = matches!(
+                error,
+                ProgramError::BadCommand { .. } | ProgramError::PathwayProblems { .. }
+            );
             assert_eq!(error.kind() == Kind::Mistake, mistake, "{error}");
             assert!(mistake || error.kind() == Kind::PiFailed, "{error}");
         }
