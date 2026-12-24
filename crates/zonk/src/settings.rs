@@ -34,7 +34,8 @@ pub struct Machine {
     pub address: IpAddr,
     /// Where projects are kept.
     pub data_folder: PathBuf,
-    /// The teacher's folder: its `settings.toml`, and module files in `modules`.
+    /// The teacher's folder: its `settings.toml`, module files in `modules`, and pathways in
+    /// `pathways`.
     pub teacher_folder: PathBuf,
 }
 

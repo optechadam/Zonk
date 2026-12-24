@@ -136,6 +136,50 @@ pub enum PathwayFault {
         /// What it says.
         found: String,
     },
+    /// The zip file is too big.
+    #[error("the zip is bigger than {megabytes} MB")]
+    ZipTooBig {
+        /// The most it can be.
+        megabytes: u64,
+    },
+    /// What the zip or folder holds is too big.
+    #[error("what it holds is bigger than {megabytes} MB")]
+    TooMuch {
+        /// The most it can be.
+        megabytes: u64,
+    },
+    /// The zip or folder holds too many files.
+    #[error("it holds more than {most} files")]
+    TooManyFiles {
+        /// The most it can hold.
+        most: usize,
+    },
+    /// A name in the zip starts at the root or climbs out of the vault, such as `../x`.
+    #[error("the name {name} leads out of the pathway")]
+    ClimbsOut {
+        /// The name.
+        name: String,
+    },
+    /// A link to somewhere else, which a pathway can't have.
+    #[error("{name} is a link, and a pathway can't have links in it")]
+    Link {
+        /// Its name in the vault.
+        name: String,
+    },
+    /// The file ends in `.zip` but can't be opened as one.
+    #[error("it isn't a zip that Zonk can open ({detail})")]
+    NotZip {
+        /// What the zip reader said.
+        detail: String,
+    },
+    /// A file or folder of the pathway can't be read.
+    #[error("{file} can't be read ({detail})")]
+    Unreadable {
+        /// Its name in the vault, or the pathway's own name.
+        file: String,
+        /// What the system said.
+        detail: String,
+    },
 }
 
 /// Reads a pathway, with its samples in the words of these modules' blocks. Gives the pathway and
@@ -1270,6 +1314,43 @@ mod tests {
                     what: "x".into(),
                 },
                 "a.md, line 2: x",
+            ),
+            (
+                PathwayFault::ZipTooBig { megabytes: 20 },
+                "the zip is bigger than 20 MB",
+            ),
+            (
+                PathwayFault::TooMuch { megabytes: 50 },
+                "what it holds is bigger than 50 MB",
+            ),
+            (
+                PathwayFault::TooManyFiles { most: 500 },
+                "it holds more than 500 files",
+            ),
+            (
+                PathwayFault::ClimbsOut {
+                    name: "../settings.toml".into(),
+                },
+                "the name ../settings.toml leads out of the pathway",
+            ),
+            (
+                PathwayFault::Link {
+                    name: "Day/x.md".into(),
+                },
+                "Day/x.md is a link, and a pathway can't have links in it",
+            ),
+            (
+                PathwayFault::NotZip {
+                    detail: "no end".into(),
+                },
+                "it isn't a zip that Zonk can open (no end)",
+            ),
+            (
+                PathwayFault::Unreadable {
+                    file: "Day/x.md".into(),
+                    detail: "denied".into(),
+                },
+                "Day/x.md can't be read (denied)",
             ),
         ] {
             assert_eq!(fault.to_string(), text);

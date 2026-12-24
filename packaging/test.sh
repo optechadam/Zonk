@@ -85,5 +85,10 @@ grep -qx 'Group=zonk' "$root/usr/lib/systemd/system/zonk-strip.service" ||
     fail "the zonk group can't reach the strip helper"
 grep -qx 'RuntimeDirectoryMode=0750' "$root/usr/lib/systemd/system/zonk-strip.service" ||
     fail "the strip helper's folder isn't kept to its group"
+# The teacher's folders for module files and pathways are made on the SD card.
+for folder in modules pathways; do
+    grep 'mkdir -p' "$root/DEBIAN/postinst" | grep -qw "/boot/firmware/zonk/$folder" ||
+        fail "zonk/$folder isn't made on the SD card"
+done
 
 echo "The package is fine."
