@@ -166,6 +166,28 @@ fn a_project_runs_to_its_end_and_frees_everything() {
 }
 
 #[test]
+fn a_run_that_has_ended_is_not_listed_as_running_while_its_thread_lets_go() {
+    let bench = bench();
+    let first = bench.start("a", &started(&light("D16"))).unwrap();
+    let second = bench.start("b", &started(&light("D5"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
+    bench.wait_for("b", |live| live.phase == Phase::KeepingOn);
+    // A run's thread says how it ended a moment before it is taken off the list. This holds it
+    // at that moment, for each way of ending.
+    for ended in [Phase::Stopped, Phase::Finished] {
+        let mut state = bench.runner.shared.state();
+        state.runs.get_mut(&first).unwrap().live.phase = ended;
+        drop(state);
+        assert_eq!(bench.runner.live("a").unwrap().phase, ended);
+        let running = bench.runner.running();
+        assert_eq!(running.len(), 1, "{ended:?}");
+        assert_eq!(running[0].run, second);
+    }
+    bench.runner.shut_down().unwrap();
+    assert!(bench.runner.running().is_empty());
+}
+
+#[test]
 fn two_projects_run_at_once_and_each_is_stopped_alone() {
     let bench = bench();
     let first = bench.start("a", &started(&light("D16"))).unwrap();
