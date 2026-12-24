@@ -4,13 +4,13 @@
 use std::sync::Arc;
 
 use serde_json::{Value as Json, json};
-use zonk_board::{Board, HardwareError, MemoryBoard, Output, Place, Wire};
+use zonk_board::{Board, HardwareError, MemoryBoard, Output, Place};
 use zonk_engine::{
     Act, Command, Do, Field, ForATime, Give, Input, InputKind, Morse, NotYet, Param, Past, Pattern,
     Places, Range, Reading, Remembered, Slot, Tune, Type, Undo, Value, Watch, When,
 };
 use zonk_errors::ZonkError;
-use zonk_modules::{DRIVERS, Driver, Fault, Modules, Part, Signal, SocketKind};
+use zonk_modules::{DRIVERS, Driver, Modules, Part, SocketKind, one_pin};
 use zonk_store::Store;
 use zonk_web::{
     Access, router,
@@ -114,7 +114,7 @@ static DIMMER: Driver = Driver {
         ),
     ],
     standard: &[],
-    read: read_dimmer,
+    read: |name, table| one_pin("Dimmer", name, table, connect),
 };
 
 const MODULE: &str = r#"
@@ -169,30 +169,14 @@ text = "flash Morse {code} on dimmer {socket}"
 use = "lamp.morse"
 "#;
 
-fn read_dimmer(name: &str, mut settings: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    match settings.remove("pin") {
-        Some(toml::Value::Integer(1)) if settings.is_empty() => Ok(Box::new(Lamp)),
-        _ => Err(Fault::NotToml(format!("signal {name}: pin must be 1"))),
-    }
-}
-
-#[derive(Debug)]
-struct Lamp;
-
-impl Signal for Lamp {
-    fn wire(&self) -> Wire {
-        Wire::First
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        let output = board.output(place)?;
-        Ok(Box::new(Lit { socket, output }))
-    }
+/// Connects the dimmer. Its only setting is its pin, which Zonk reads for it.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    let output = board.output(place)?;
+    Ok(Box::new(Lit { socket, output }))
 }
 
 struct Lit {

@@ -8,7 +8,9 @@ mod folder;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use drivers::every_error as driver_errors;
-pub use drivers::{DRIVERS, Driver, PART, Part, Signal, StandardBlock, check_part};
+pub use drivers::{
+    Connect, DRIVERS, Driver, PART, Part, Signal, StandardBlock, check_part, one_pin,
+};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
 pub use error::{BlockFault, Fault, ModuleError};

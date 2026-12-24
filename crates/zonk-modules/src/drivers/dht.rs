@@ -1,14 +1,12 @@
 //! A DHT11 temperature and humidity sensor, which sends its readings as pulses on one wire.
 
-use serde::Deserialize;
-use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind, Wire};
+use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
     Act, Change, ChangedBy, Field, Give, Pattern, Places, Reading, Scale, Shown, Slot, Span, Type,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
-use crate::error::Fault;
+use super::{Driver, Part, one_pin, wrong_part};
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "dht",
@@ -78,43 +76,19 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
     ],
     standard: &[],
-    read,
+    read: |name, table| one_pin("Climate", name, table, connect),
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    pin: u8,
-}
-
-#[derive(Debug)]
-struct Climate {
-    wire: Wire,
-}
-
-fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    let file: File = settings(name, table)?;
-    Ok(Box::new(Climate {
-        wire: wire(name, file.pin)?,
+/// Connects it to the board, at this place, called `socket` in messages.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    Ok(Box::new(Connected {
+        sensor: board.climate(place)?,
+        socket,
     }))
-}
-
-impl Signal for Climate {
-    fn wire(&self) -> Wire {
-        self.wire
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        Ok(Box::new(Connected {
-            sensor: board.climate(place)?,
-            socket,
-        }))
-    }
 }
 
 struct Connected {

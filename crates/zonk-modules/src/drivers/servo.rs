@@ -1,14 +1,12 @@
 //! A servo, which turns to an angle when given a steady pulse, in the PWM socket.
 
-use serde::Deserialize;
-use zonk_board::{Board, HardwareError, MOST_DEGREES, Place, Servo, SocketKind, Wire};
+use zonk_board::{Board, HardwareError, MOST_DEGREES, Place, Servo, SocketKind};
 use zonk_engine::{
     Act, Command, Do, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Type, Undo,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, number_input, settings, wire, wrong_part};
-use crate::error::Fault;
+use super::{Driver, Part, number_input, one_pin, wrong_part};
 
 /// An angle, starting in the middle, so the first try shows which way is which.
 const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
@@ -62,7 +60,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
     ],
     standard: &[],
-    read,
+    read: |name, table| one_pin("Arm", name, table, connect),
 };
 
 /// What lets it go limp.
@@ -71,40 +69,16 @@ const RELAX: Option<Undo> = Some(Undo {
     values: &[],
 });
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    pin: u8,
-}
-
-#[derive(Debug)]
-struct Arm {
-    wire: Wire,
-}
-
-fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    let file: File = settings(name, table)?;
-    Ok(Box::new(Arm {
-        wire: wire(name, file.pin)?,
+/// Connects it to the board, at this place, called `socket` in messages.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    Ok(Box::new(Connected {
+        servo: board.servo(place)?,
+        socket,
     }))
-}
-
-impl Signal for Arm {
-    fn wire(&self) -> Wire {
-        self.wire
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        Ok(Box::new(Connected {
-            servo: board.servo(place)?,
-            socket,
-        }))
-    }
 }
 
 struct Connected {

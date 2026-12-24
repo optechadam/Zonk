@@ -1,15 +1,13 @@
 //! An ultrasonic distance sensor, which times an echo to measure centimeters.
 
-use serde::Deserialize;
-use zonk_board::{Board, FURTHEST_CM, HardwareError, Place, Sensor, SocketKind, Wire};
+use zonk_board::{Board, FURTHEST_CM, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
     Act, Change, ChangedBy, Compare, Field, Give, Pattern, Places, Reading, Shown, Slot, Span,
     Type, Unit, Watch, When,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
-use crate::error::Fault;
+use super::{Driver, Part, one_pin, wrong_part};
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "pulse_echo",
@@ -64,43 +62,19 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
     ],
     standard: &[],
-    read,
+    read: |name, table| one_pin("Ranger", name, table, connect),
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    pin: u8,
-}
-
-#[derive(Debug)]
-struct Ranger {
-    wire: Wire,
-}
-
-fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    let file: File = settings(name, table)?;
-    Ok(Box::new(Ranger {
-        wire: wire(name, file.pin)?,
+/// Connects it to the board, at this place, called `socket` in messages.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    Ok(Box::new(Connected {
+        sensor: board.distance(place)?,
+        socket,
     }))
-}
-
-impl Signal for Ranger {
-    fn wire(&self) -> Wire {
-        self.wire
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        Ok(Box::new(Connected {
-            sensor: board.distance(place)?,
-            socket,
-        }))
-    }
 }
 
 struct Connected {
