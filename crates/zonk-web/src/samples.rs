@@ -333,6 +333,8 @@ enum Lists {
     For,
     /// It joins two lists of one type, and gives that type.
     Join,
+    /// It gives a new list of the type of the list in it.
+    Same,
 }
 
 /// The slot of a block's list, and of one item of it.
@@ -407,6 +409,8 @@ impl Template {
             Some(Lists::For)
         } else if extended("zonk_list_join") {
             Some(Lists::Join)
+        } else if extended("zonk_list_same") || extended("zonk_list_sort") {
+            Some(Lists::Same)
         } else {
             None
         };
@@ -1403,6 +1407,9 @@ impl<'a> Reader<'a> {
         if template.lists == Some(Lists::Join) {
             gives = JOINED.iter().find_map(|slot| Self::given(&fills, slot));
         }
+        if template.lists == Some(Lists::Same) {
+            gives = Self::given(&fills, LIST_SLOT);
+        }
         if self.learning && Self::guessed(template, &fills) {
             gives = None;
         }
@@ -1485,6 +1492,7 @@ impl<'a> Reader<'a> {
                     _ => true,
                 }
             }
+            Some(Lists::Same) => true,
             Some(Lists::Join) => {
                 let [first, second] = JOINED.map(|slot| Self::given(fills, slot));
                 first.is_none() || second.is_none() || first == second
@@ -2503,6 +2511,65 @@ when started
         ] {
             assert!(all.iter().any(|found| found == kind), "{kind}: {all:?}");
         }
+    }
+
+    #[test]
+    fn the_number_list_tools_and_sort_and_reverse_are_read_and_run() {
+        let sample = "when started
+  set [scores] to [list of numbers [3] [1] [4]]
+  print (sum of (scores))
+  print (average of (scores))
+  print (smallest of (scores))
+  print (largest of (scores))
+  print (sort (scores) [up])
+  print (sort (scores) [down])
+  print (reverse (scores))
+  set [ordered] to (sort (scores) [up])
+  print (item [0] of (ordered))
+  set [names] to [list of strings [\"pear\"] [\"apple\"]]
+  print (reverse (sort (names) [up]))
+  print (scores)
+";
+        assert_eq!(
+            printed(sample),
+            [
+                "8",
+                "2.6666666666666665",
+                "1",
+                "4",
+                "[1, 3, 4]",
+                "[4, 3, 1]",
+                "[4, 1, 3]",
+                "1",
+                r#"["pear", "apple"]"#,
+                "[3, 1, 4]"
+            ]
+        );
+        let project = read(sample).unwrap();
+        let listed = |name: &str, kind: &str| json!({ "name": name, "id": format!("variable:{name}"), "type": kind });
+        assert_eq!(
+            project["variables"],
+            json!([
+                listed("names", "ListOfString"),
+                listed("ordered", "ListOfNumber"),
+                listed("scores", "ListOfNumber")
+            ])
+        );
+        let all = kinds(&project);
+        for kind in [
+            "zonk_list_sum",
+            "zonk_list_average",
+            "zonk_list_smallest",
+            "zonk_list_largest",
+            "zonk_list_sort",
+            "zonk_list_reverse",
+        ] {
+            assert!(all.iter().any(|found| found == kind), "{kind}: {all:?}");
+        }
+        // A list of strings has no sum.
+        let strings =
+            "when started\n  set [names] to [list of strings [\"a\"]]\n  print (sum of (names))\n";
+        assert!(read(strings).is_err());
     }
 
     #[test]

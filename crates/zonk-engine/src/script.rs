@@ -1,6 +1,6 @@
 //! One script while it runs: where it is, and what it is waiting for.
 
-use std::time::Duration;
+use std::{cmp::Ordering, time::Duration};
 
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
@@ -8,8 +8,8 @@ use crate::{
     BlockError, Wanted,
     catalog::{Change, Command, Places},
     count::Count,
-    list::{Full, List, MOST_ITEMS, Missing},
-    program::{DeviceId, Does, Named, Program, Stop, UNNAMED_LIST},
+    list::{Full, Items, List, MOST_ITEMS, Missing},
+    program::{DeviceId, Does, Named, Program, Stop, Summary, UNNAMED_LIST},
     value::{Type, Value, count_of},
     view::{Call, Doing, Listed, Question, Touched},
     world::{Act, Devices, LONGEST_LINE, Reading, Use, World, wrong_reading},
@@ -711,6 +711,33 @@ impl ScriptRun {
                     list.place(random.between(0.0, last)).unwrap_or(0)
                 })?;
             }
+            Does::Summarize(named, summary) => {
+                let list = self.take()?;
+                let numbers = match list.as_list().map(List::items) {
+                    Some(Items::Numbers(numbers)) => numbers,
+                    _ => &[],
+                };
+                let (wanted, found) = match summary {
+                    Summary::Sum => (Wanted::Average, Some((numbers.iter().sum(), None))),
+                    Summary::Average => (
+                        Wanted::Average,
+                        (!numbers.is_empty()).then(|| {
+                            let sum: f64 = numbers.iter().sum();
+                            (sum / count_of(numbers.len()), None)
+                        }),
+                    ),
+                    Summary::Smallest => (Wanted::Smallest, furthest(numbers, Ordering::Less)),
+                    Summary::Largest => (Wanted::Largest, furthest(numbers, Ordering::Greater)),
+                };
+                let Some((number, place)) = found else {
+                    let list = self.name_of(program, named);
+                    return Err(BlockError::EmptyList { list, wanted }.into());
+                };
+                self.values.push(Value::number(number));
+                if let Some(place) = place {
+                    self.touch(named, place);
+                }
+            }
             Does::Numbers { by } => {
                 let list = self.take_count(by)?.list();
                 let list = list.map_err(|Full| full(UNNAMED_LIST.into()))?;
@@ -1232,6 +1259,19 @@ fn to_places(number: f64, parts: f64) -> f64 {
 fn variable_name(program: &Program, place: usize) -> String {
     let name = program.variable_names.get(place);
     name.map_or_else(|| UNNAMED_LIST.to_owned(), Clone::clone)
+}
+
+/// The number in a list that is furthest one way, less or greater, and where it comes first.
+/// `None` for an empty list.
+fn furthest(numbers: &[f64], way: Ordering) -> Option<(f64, Option<usize>)> {
+    let mut found: Option<(f64, usize)> = None;
+    for (place, &number) in numbers.iter().enumerate() {
+        let further = found.is_none_or(|(best, _)| number.partial_cmp(&best) == Some(way));
+        if further {
+            found = Some((number, place));
+        }
+    }
+    found.map(|(number, place)| (number, Some(place)))
 }
 
 /// A list was given more items than it can hold.

@@ -12,11 +12,23 @@ pub enum Wanted {
     Last,
     /// One of its items, picked at random.
     Random,
+    /// The average of its numbers.
+    Average,
+    /// Its smallest number.
+    Smallest,
+    /// Its largest number.
+    Largest,
 }
 
 impl Wanted {
     /// Every one.
-    pub const ALL: [Self; 2] = [Self::Last, Self::Random];
+    pub const ALL: [Self; 5] = [
+        Self::Last,
+        Self::Random,
+        Self::Average,
+        Self::Smallest,
+        Self::Largest,
+    ];
 
     /// What a message calls it.
     #[must_use]
@@ -24,6 +36,9 @@ impl Wanted {
         match self {
             Self::Last => "last item",
             Self::Random => "random item",
+            Self::Average => "average",
+            Self::Smallest => "smallest item",
+            Self::Largest => "largest item",
         }
     }
 }
@@ -265,6 +280,9 @@ pub enum BlockError {
         /// What the block asked for.
         wanted: Wanted,
     },
+    /// A list of booleans, where a list to sort goes.
+    #[error("cannot_sort_booleans")]
+    CannotSortBooleans,
     /// A list was given more items than Zonk allows.
     #[error("list_full list={list:?} most={most}")]
     ListFull {
@@ -370,6 +388,7 @@ impl zonk_errors::Problem for BlockError {
             Self::NoSuchGap { .. } => "no_such_gap",
             Self::NotInList { .. } => "not_in_list",
             Self::EmptyList { .. } => "empty_list",
+            Self::CannotSortBooleans => "cannot_sort_booleans",
             Self::ListFull { .. } => "list_full",
             Self::ListCantHold { .. } => "list_cant_hold",
             Self::NotAList { .. } => "not_a_list",
@@ -531,6 +550,10 @@ impl zonk_errors::Problem for BlockError {
                 "{list} is empty, so there's no {}. Check with \"is empty?\" first.",
                 wanted.words()
             ),
+            Self::CannotSortBooleans => {
+                "A list of booleans has no order, so it can't be sorted. Sort a list of numbers or strings."
+                    .into()
+            }
             Self::ListFull { list, most } => format!(
                 "{list} can hold {} items at most, so I stopped this stack. Check for a loop that keeps adding to it.",
                 with_commas(*most)
@@ -703,6 +726,7 @@ pub fn every_error() -> Vec<BlockError> {
             list: "scores".into(),
             wanted: Wanted::Last,
         },
+        CannotSortBooleans,
         ListFull {
             list: "scores".into(),
             most: 1_000,
@@ -856,6 +880,13 @@ mod tests {
         }
         assert_eq!(Wanted::Last.words(), "last item");
         assert_eq!(Wanted::Random.words(), "random item");
+        assert_eq!(Wanted::Average.words(), "average");
+        assert_eq!(Wanted::Smallest.words(), "smallest item");
+        assert_eq!(Wanted::Largest.words(), "largest item");
+        assert_eq!(
+            BlockError::CannotSortBooleans.message(),
+            "A list of booleans has no order, so it can't be sorted. Sort a list of numbers or strings."
+        );
         let full = BlockError::ListFull {
             list: "scores".into(),
             most: 1_000,
