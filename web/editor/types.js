@@ -202,6 +202,11 @@ export function onlyVariables(input, wanted) {
   variableSpaces.set(input.connection, wanted);
 }
 
+/** Tells the student something about types, the way a refused block is explained. */
+export function tellStudent(words) {
+  say?.(words);
+}
+
 /** Tells the student a block was moved out of a space, because the space needs another type. */
 export function sayMovedOut(type, found) {
   say?.(`That space now needs a ${nameOf(type)}, so I moved the ${nameOf(found)} block out of it.`);

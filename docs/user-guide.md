@@ -427,7 +427,7 @@ when started
   print [length of [scores]]
 ```
 
-This prints `[7, 3, 9]`, and then 3, because the list has three items. Press **+** on a list block for one more space, and **−** to take the last one off.
+This prints `[7, 3, 9]`, and then 3, because the list has three items. The **list of** block comes out of the drawer with one space. Press **+** on it for one more space, and **−** to take the last one off. Its menu says what it holds: pick **numbers**, **strings** or **booleans**. If you change it, blocks of the old type are moved out, and what you typed comes back if you change it back.
 
 ### Add to it and read from it
 

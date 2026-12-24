@@ -610,33 +610,23 @@ impl Offer {
     }
 }
 
-/// The words on a list block for each item type, and what its spaces start with.
-fn list_builders() -> Vec<Offer> {
-    let number = |value: f64| json!({ "type": "zonk_number", "fields": { "NUM": value } });
-    let string = |value: &str| json!({ "type": "zonk_text", "fields": { "TEXT": value } });
-    let boolean = |value: &str| json!({ "type": "zonk_boolean", "fields": { "BOOL": value } });
-    let starts = [
-        (Item::Number, vec![number(1.0), number(2.0), number(3.0)]),
-        (
-            Item::String,
-            vec![string("red"), string("green"), string("blue")],
-        ),
-        (Item::Boolean, vec![boolean("true"), boolean("false")]),
-    ];
-    let builders = starts.into_iter().map(|(item, values)| {
-        let inputs: Map<String, Json> = values
-            .iter()
-            .enumerate()
-            .map(|(place, value)| (format!("ITEM{place}"), json!({ "shadow": value })))
-            .collect();
-        let settings = json!({
-            "fields": { "TYPE": item.kind().check() },
-            "extraState": { "items": values.len() },
-            "inputs": inputs,
-        });
-        drawn_by_page(BuiltIn::List, Drawer::Lists, settings)
+/// A list of numbers, with a typing box for each of these. The block's menu changes what it
+/// holds.
+fn number_list(values: &[f64]) -> Offer {
+    let inputs: Map<String, Json> = values
+        .iter()
+        .enumerate()
+        .map(|(place, value)| {
+            let typed = json!({ "type": "zonk_number", "fields": { "NUM": value } });
+            (format!("ITEM{place}"), json!({ "shadow": typed }))
+        })
+        .collect();
+    let settings = json!({
+        "fields": { "TYPE": Item::Number.kind().check() },
+        "extraState": { "items": values.len() },
+        "inputs": inputs,
     });
-    builders.collect()
+    drawn_by_page(BuiltIn::List, Drawer::Lists, settings)
 }
 
 /// The Lists drawer. The page's script gives each item's space the type of the list beside it.
@@ -649,18 +639,14 @@ fn lists() -> Vec<Offer> {
     // An item's space starts as a number. The page changes it to fit the list.
     let item = [("ITEM", 0.0)];
     let both = [first, item].concat();
-    let mut offers = list_builders();
-    // The page puts a list variable here instead, once there is one.
-    let example = offers
-        .first()
-        .map(|builder| {
-            let mut block = builder.start.clone();
-            if let Some(block) = block.as_object_mut() {
-                block.remove("kind");
-            }
-            block
-        })
-        .unwrap_or_default();
+    // The list block comes with one space. "+" adds more, and its menu picks what it holds.
+    let mut offers = vec![number_list(&[0.0])];
+    // A block that reads a list starts with this one. The page puts a list variable there
+    // instead, once there is one.
+    let mut example = number_list(&[1.0, 2.0, 3.0]).start;
+    if let Some(block) = example.as_object_mut() {
+        block.remove("kind");
+    }
     let reads = |offer: Offer| offer.starting_with("LIST", &example);
     offers.extend([
         with_numbers(
