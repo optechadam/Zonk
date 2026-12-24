@@ -331,6 +331,94 @@ fn a_list_stops_at_a_thousand_items() {
     assert_eq!(count("n").as_number(), 1_000.0);
 }
 
+/// A "numbers from" block. A number that isn't typed in comes from the variable `n`.
+fn numbers_from(from: &str, to: &str, by: Option<&str>) -> String {
+    let mut slots = vec![("FROM", from), ("TO", to)];
+    slots.extend(by.map(|by| ("BY", by)));
+    with("zonk_numbers", "count", "", &slots)
+}
+
+fn count(from: f64, to: f64, by: Option<f64>) -> String {
+    let by = by.map(num);
+    numbers_from(&num(from), &num(to), by.as_deref())
+}
+
+#[test]
+fn numbers_from_counts_to_its_end_and_includes_it() {
+    assert_eq!(
+        written(&[
+            log_value(&count(0.0, 4.0, None)),
+            log_value(&count(3.0, 1.0, None)),
+            log_value(&count(7.0, 7.0, None)),
+            log_value(&count(0.0, 10.0, Some(5.0))),
+            log_value(&count(0.0, 9.0, Some(4.0))),
+            log_value(&count(10.0, 0.0, Some(-5.0))),
+            log_value(&count(0.0, 1.0, Some(0.25))),
+            log_value(&length_of(&count(0.0, 19.0, None))),
+            log_value(&item_of(2.0, &count(10.0, 1.0, None))),
+        ]),
+        [
+            "[0, 1, 2, 3, 4]",
+            "[3, 2, 1]",
+            "[7]",
+            "[0, 5, 10]",
+            "[0, 4, 8]",
+            "[10, 5, 0]",
+            "[0, 0.25, 0.5, 0.75, 1]",
+            "20",
+            "8"
+        ]
+    );
+}
+
+#[test]
+fn numbers_from_is_a_list_like_any_other() {
+    assert_eq!(
+        written(&[
+            set("a", &count(1.0, 3.0, None)),
+            add("a", &num(9.0)),
+            log_value(&variable("a")),
+            log_value(&contains(&count(1.0, 3.0, None), &num(2.0))),
+        ]),
+        ["[1, 2, 3, 9]", "true"]
+    );
+}
+
+#[test]
+fn a_step_worked_out_while_running_that_points_the_wrong_way_gives_no_numbers() {
+    // `n` starts at 0, then is -1.
+    let down = set("n", &num(-1.0));
+    assert_eq!(
+        written(&[
+            down,
+            log_value(&numbers_from(&num(0.0), &num(10.0), Some(&variable("n")))),
+            log_value(&numbers_from(&num(10.0), &num(0.0), Some(&variable("n")))),
+        ]),
+        ["[]", "[10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]"]
+    );
+}
+
+#[test]
+fn counting_by_zero_while_running_stops_the_stack() {
+    let by_n = numbers_from(&num(0.0), &num(10.0), Some(&variable("n")));
+    assert_eq!(
+        mistake(&[log_value(&by_n)]),
+        "Counting by 0 never gets anywhere. Use a number that isn't 0."
+    );
+}
+
+#[test]
+fn numbers_from_as_a_list_stops_at_a_thousand_numbers() {
+    assert_eq!(
+        written(&[log_value(&length_of(&count(1.0, 1000.0, None)))]),
+        ["1000"]
+    );
+    assert_eq!(
+        mistake(&[log_value(&length_of(&count(0.0, 1000.0, None)))]),
+        "The list can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it."
+    );
+}
+
 #[test]
 fn a_copy_of_a_list_changes_alone() {
     assert_eq!(

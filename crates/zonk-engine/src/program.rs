@@ -239,6 +239,11 @@ pub(crate) enum Does {
     ListDelete(usize),
     /// Takes every item out of a list variable.
     ListClear(usize),
+    /// Takes where to count from and to, and how far apart if `by`, and leaves the numbers as a
+    /// list.
+    Numbers {
+        by: bool,
+    },
     /// Takes the function's inputs, oldest first, and goes into it.
     Call(usize),
     /// Leaves the value of an input of the function it is in.

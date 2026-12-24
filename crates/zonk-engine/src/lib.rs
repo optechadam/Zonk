@@ -5,6 +5,7 @@
 mod built_in;
 mod catalog;
 mod compile;
+mod count;
 mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;

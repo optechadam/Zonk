@@ -12,6 +12,7 @@ use crate::{
         Catalog, Change, ChangedBy, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot,
         Watch, When,
     },
+    count::Count,
     list::Item,
     music::{note_hz, read_morse, read_tune},
     program::{
@@ -602,6 +603,7 @@ impl<'a> Compiler<'a> {
             BuiltIn::WhenStarted
             | BuiltIn::WhenReceived
             | BuiltIn::List
+            | BuiltIn::Numbers
             | BuiltIn::ListItem
             | BuiltIn::ListLength
             | BuiltIn::ListIsEmpty
@@ -805,6 +807,10 @@ impl<'a> Compiler<'a> {
                 }
                 (Does::MakeList { item, count }, Some(Type::List(item)))
             }
+            BuiltIn::Numbers => {
+                let by = self.count(block)?;
+                (Does::Numbers { by }, None)
+            }
             BuiltIn::ListItem => {
                 let (item, named) = self.list(block, "LIST")?;
                 (Does::ItemOf(named), Some(item.kind()))
@@ -1000,6 +1006,37 @@ impl<'a> Compiler<'a> {
             found @ (Type::Number | Type::String | Type::Boolean) => {
                 Err(at(inside, BlockError::NotAList { found }))
             }
+        }
+    }
+
+    /// Adds the steps that leave where a "numbers from" block counts from and to, which
+    /// [`Compiler::fill`] has read already, and how far apart if it has a "by". Returns whether
+    /// it has one. With all three typed in, a "by" of 0 or one that points away from the end is
+    /// found here, before anything runs.
+    fn count(&mut self, block: &'a Block) -> Outcome<bool> {
+        let by = block.inputs.contains_key(COUNT_BY);
+        if !by {
+            return Ok(false);
+        }
+        self.value(block, COUNT_BY, Type::Number)?;
+        let typed = |slot: &str| {
+            let inside = self.inside_slot(block, slot).ok()?;
+            (BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Number))
+                .then(|| number_field(inside, "NUM").ok())
+                .flatten()
+        };
+        match (typed("FROM"), typed("TO"), typed(COUNT_BY)) {
+            (_, _, Some(0.0)) => Err(at(block, BlockError::CountByZero)),
+            (Some(from), Some(to), Some(by)) if Count::wrong_way(from, to, by) => {
+                let written = |number| Value::number(number).to_string();
+                let error = BlockError::CountWrongWay {
+                    from: written(from),
+                    to: written(to),
+                    by: written(by),
+                };
+                Err(at(block, error))
+            }
+            _ => Ok(true),
         }
     }
 
@@ -1274,6 +1311,9 @@ impl<'a> Compiler<'a> {
         }
     }
 }
+
+/// The slot a "numbers from" block has once "+ by" is pressed.
+const COUNT_BY: &str = "BY";
 
 /// The slot of each item of a list block, with a number after it, counting from 0.
 const LIST_ITEM: &str = "ITEM";
@@ -2946,6 +2986,110 @@ mod tests {
             count: 2,
         };
         assert!(program.steps.iter().any(|step| step.does == made));
+    }
+
+    fn numbers_from(from: &str, to: &str, by: Option<&str>) -> String {
+        let mut slots = vec![("FROM", from), ("TO", to)];
+        slots.extend(by.map(|by| ("BY", by)));
+        with("zonk_numbers", "count", "", &slots)
+    }
+
+    #[test]
+    fn numbers_from_gives_a_list_of_numbers_with_or_without_a_step() {
+        let (zero, ten, two) = (num("a", 0.0), num("b", 10.0), num("c", 2.0));
+        let does = |block: &str| {
+            let program = with_variables(LISTS, &[set_to("nums", block)]).unwrap();
+            let steps = program.steps.into_iter().map(|step| step.does);
+            steps
+                .filter(|does| matches!(does, Does::Numbers { .. }))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            does(&numbers_from(&zero, &ten, None)),
+            [Does::Numbers { by: false }]
+        );
+        assert_eq!(
+            does(&numbers_from(&zero, &ten, Some(&two))),
+            [Does::Numbers { by: true }]
+        );
+        assert_eq!(
+            list_problem(&[set_to("strs", &numbers_from(&zero, &ten, None))]).0,
+            wrong(Type::List(Item::String), Type::List(Item::Number))
+        );
+        for (from, to, by) in [
+            (&text("t", "a"), &ten, None),
+            (&zero, &text("t", "z"), None),
+            (&zero, &ten, Some(&text("t", "b"))),
+        ] {
+            assert_eq!(
+                list_problem(&[log_of(&numbers_from(from, to, by.map(String::as_str)))]).0,
+                wrong(Type::Number, Type::String)
+            );
+        }
+        let no_end = with("zonk_numbers", "count", "", &[("FROM", &zero)]);
+        assert_eq!(list_problem(&[log_of(&no_end)]).0, BlockError::EmptySlot);
+    }
+
+    #[test]
+    fn a_step_typed_in_that_is_0_or_points_the_wrong_way_is_found_before_running() {
+        let typed = |from: f64, to: f64, by: f64| {
+            numbers_from(&num("a", from), &num("b", to), Some(&num("c", by)))
+        };
+        let wrong_way = |from: &str, to: &str, by: &str| BlockError::CountWrongWay {
+            from: from.into(),
+            to: to.into(),
+            by: by.into(),
+        };
+        assert_eq!(
+            list_problem(&[log_of(&typed(0.0, 10.0, -1.0))]),
+            (wrong_way("0", "10", "-1"), Some("count".into()))
+        );
+        assert_eq!(
+            list_problem(&[log_of(&typed(10.0, 0.0, 2.5))]).0,
+            wrong_way("10", "0", "2.5")
+        );
+        assert_eq!(
+            list_problem(&[log_of(&typed(0.0, 10.0, 0.0))]),
+            (BlockError::CountByZero, Some("count".into()))
+        );
+        for (from, to, by) in [
+            (0.0, 10.0, 2.0),
+            (10.0, 0.0, -2.0),
+            (5.0, 5.0, -1.0),
+            (5.0, 5.0, 1.0),
+        ] {
+            assert!(with_variables(LISTS, &[log_of(&typed(from, to, by))]).is_ok());
+        }
+        // A number that comes from another block is only known while running.
+        let n = get("n");
+        let zero = num("z", 0.0);
+        assert!(
+            with_variables(
+                LISTS,
+                &[log_of(&numbers_from(
+                    &n,
+                    &num("b", 10.0),
+                    Some(&num("c", -1.0))
+                ))]
+            )
+            .is_ok()
+        );
+        assert!(
+            with_variables(
+                LISTS,
+                &[log_of(&numbers_from(
+                    &num("a", 0.0),
+                    &num("b", 10.0),
+                    Some(&n)
+                ))]
+            )
+            .is_ok()
+        );
+        // A step of 0 that is typed in is wrong wherever it counts from.
+        assert_eq!(
+            list_problem(&[log_of(&numbers_from(&n, &n, Some(&zero)))]).0,
+            BlockError::CountByZero
+        );
     }
 
     #[test]

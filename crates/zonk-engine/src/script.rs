@@ -7,6 +7,7 @@ use zonk_errors::{Internal, Problem as _, ZonkError};
 use crate::{
     BlockError,
     catalog::{Change, Command, Places},
+    count::Count,
     list::{Full, List, MOST_ITEMS, Missing},
     program::{DeviceId, Does, Named, Program, Stop, UNNAMED_LIST},
     value::{Type, Value},
@@ -609,6 +610,11 @@ impl ScriptRun {
                 list.remove(at);
             }
             Does::ListClear(place) => world.list_mut(place)?.clear(),
+            Does::Numbers { by } => {
+                let list = self.take_count(by)?.list();
+                let list = list.map_err(|Full| full(UNNAMED_LIST.into()))?;
+                self.values.push(Value::List(list));
+            }
             Does::Ask { number } => {
                 let question: String = self
                     .take()?
@@ -1003,6 +1009,14 @@ impl ScriptRun {
     fn take_two(&mut self) -> Result<(Value, Value), ZonkError> {
         let right = self.take()?;
         Ok((self.take()?, right))
+    }
+
+    /// Takes where to count from and to, and how far apart if `by`.
+    fn take_count(&mut self, by: bool) -> Result<Count, ZonkError> {
+        let by = by.then(|| self.take()).transpose()?;
+        let (from, to) = self.take_two()?;
+        let by = by.as_ref().map(Value::as_number);
+        Ok(Count::new(from.as_number(), to.as_number(), by)?)
     }
 
     fn take_number(&mut self, least: f64, most: f64) -> Result<f64, ZonkError> {
