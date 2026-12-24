@@ -1,4 +1,4 @@
-//! Types: every value is a number, a string or a boolean, with its own shape.
+//! Types: every value is a number, a string, a boolean or a list of those, with its own shape.
 
 use serde_json::{Value as Json, json};
 use zonk_web::Access;
@@ -401,6 +401,125 @@ fn each_type_has_its_own_shape() {
     }
 }
 
+/// A project with a list variable of each item type, and these loose blocks.
+fn with_lists(loose: &[Json]) -> Json {
+    let mut whole = started(&[
+        json!({ "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "ln" } } }),
+    ]);
+    whole["blocks"]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .extend(loose.iter().cloned());
+    whole["variables"] = json!([
+        { "name": "nums", "id": "ln", "type": "ListOfNumber" },
+        { "name": "strs", "id": "ls", "type": "ListOfString" },
+        { "name": "bools", "id": "lb", "type": "ListOfBoolean" },
+    ]);
+    whole
+}
+
+/// A loose block at a place of its own.
+fn placed(mut block: Json, x: i64, y: i64) -> Json {
+    block["x"] = json!(x);
+    block["y"] = json!(y);
+    block
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_list_has_a_shape_of_its_own_whatever_its_items_are() {
+    let join = json!({ "type": "zonk_join", "id": "join", "inputs": {
+        "A": { "shadow": text("ja", "ice") }, "B": { "shadow": text("jb", "cream") } } });
+    let whole = with_lists(&[
+        placed(variable("nums", "ln"), 400, 40),
+        placed(variable("strs", "ls"), 400, 100),
+        placed(variable("bools", "lb"), 400, 160),
+        placed(
+            json!({ "type": "zonk_number", "id": "n", "fields": { "NUM": 7 } }),
+            400,
+            220,
+        ),
+        placed(
+            json!({ "type": "zonk_boolean", "id": "b", "fields": { "BOOL": "true" } }),
+            400,
+            280,
+        ),
+        placed(join, 400, 340),
+    ]);
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("List shapes", &whole);
+        let found = browser.run(
+            "const ws = Blockly.getMainWorkspace();
+             const constants = ws.getRenderer().getConstants();
+             const names = { [constants.SHAPES.HEXAGONAL]: 'six-sided', [constants.SHAPES.ROUND]: 'round',
+                             [constants.SHAPES.SQUARE]: 'square', [constants.SHAPES.LIST]: 'cut corners' };
+             const shape = (connection) => names[constants.shapeFor(connection).type];
+             const block = (id) => ws.getBlockById(id);
+             const outline = (id) => block(id).pathObject.svgPath.getAttribute('d');
+             const box = (id) => block(id).pathObject.svgPath.getBoundingClientRect();
+             return {
+                lists: ['nums', 'strs', 'bools'].map((id) => shape(block(id).outputConnection)),
+                space: shape(block('set').getInput('VALUE').connection),
+                others: ['n', 'b', 'join'].map((id) => shape(block(id).outputConnection)),
+                kinds: new Set(Object.values(constants.SHAPES)).size === Object.values(constants.SHAPES).length,
+                // A list's outline is all straight lines. The others' have curves or points.
+                curved: ['nums', 'n', 'join'].map((id) => /[aAcCsS]/.test(outline(id))),
+                same: outline('nums') === outline('strs'),
+                differs: [outline('n'), outline('b'), outline('join')].every((other) => other !== outline('nums')),
+                sizes: ['nums', 'set'].map((id) => [box(id).width, box(id).height].every(Number.isFinite)),
+             };",
+        );
+        assert_eq!(
+            found,
+            json!({
+                "lists": ["cut corners", "cut corners", "cut corners"],
+                "space": "cut corners",
+                "others": ["round", "six-sided", "square"],
+                "kinds": true,
+                "curved": [false, true, true],
+                "same": false,
+                "differs": true,
+                "sizes": [true, true],
+            })
+        );
+        browser.take_picture(if dark {
+            "list-shapes-dark"
+        } else {
+            "list-shapes"
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_list_of_other_items_does_not_fit_and_says_why() {
+    let browser = Browser::logged_in();
+    let whole = with_lists(&[
+        placed(variable("strs", "ls"), 400, 160),
+        placed(
+            json!({ "type": "zonk_number", "id": "n", "fields": { "NUM": 7 } }),
+            400,
+            240,
+        ),
+        placed(variable("nums", "ln"), 400, 320),
+    ]);
+    browser.open_project("Wrong list", &whole);
+    drop_into(&browser, "strs", "set", "VALUE");
+    browser.wait_for_words(
+        "That space needs a list of numbers, and this block gives a list of strings.",
+    );
+    browser.take_picture("list-refused");
+    assert_eq!(parent_of(&browser, "strs"), Json::Null);
+    drop_into(&browser, "n", "set", "VALUE");
+    browser.wait_for_words("That space needs a list of numbers, and this block gives a number.");
+    assert_eq!(parent_of(&browser, "n"), Json::Null);
+    drop_into(&browser, "nums", "set", "VALUE");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('nums').getParent()?.id === 'set'",
+    );
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_block_of_the_wrong_type_does_not_fit_and_says_why() {
@@ -557,13 +676,18 @@ fn what_goes_with_each_type_needs_no_blockly() {
     browser.go("/status");
     browser.wait_for_words("Nothing is running.");
     let found = browser.run(
-        r#"const { SHADOWS, TYPES, inOrder, nameOf } = await import('/editor/type-list.js');
+        r#"const { LISTS, SHADOWS, TYPES, inOrder, isList, itemOf, listOf, nameOf, namesOf } = await import('/editor/type-list.js');
            const { noteFor } = await import('/editor/upgrade.js');
            return {
              blockly: typeof globalThis.Blockly,
              types: TYPES.map(({ type }) => [type, nameOf(type), SHADOWS[type].type]),
              order: ['equal', 'not_equal', 'less'].map(inOrder),
              note: noteFor(['String'], 'Boolean'),
+             lists: LISTS.map(({ type }) => [type, nameOf(type), itemOf(type), listOf(itemOf(type)) === type, isList(type), type in SHADOWS]),
+             notLists: [isList('Number'), itemOf('String'), listOf('ListOfNumber')],
+             names: [namesOf(['Number']), namesOf(['Number', 'String']), namesOf(LISTS.map(({ type }) => type)),
+                     namesOf(['ListOfString']), namesOf(['ListOfNumber', 'ListOfString'])],
+             listNote: noteFor(['ListOfNumber'], 'ListOfString'),
            };"#,
     );
     assert_eq!(found["blockly"], "undefined");
@@ -576,6 +700,52 @@ fn what_goes_with_each_type_needs_no_blockly() {
         ])
     );
     assert_eq!(found["order"], json!([false, false, true]));
+    assert_eq!(
+        found["lists"],
+        json!([
+            [
+                "ListOfNumber",
+                "list of numbers",
+                "Number",
+                true,
+                true,
+                false
+            ],
+            [
+                "ListOfString",
+                "list of strings",
+                "String",
+                true,
+                true,
+                false
+            ],
+            [
+                "ListOfBoolean",
+                "list of booleans",
+                "Boolean",
+                true,
+                true,
+                false
+            ],
+        ])
+    );
+    assert_eq!(found["notLists"], json!([false, null, null]));
+    assert_eq!(
+        found["names"],
+        json!([
+            "a number",
+            "a number or a string",
+            "a list",
+            "a list of strings",
+            "a list of numbers or a list of strings",
+        ])
+    );
+    let list_note = found["listNote"].as_str().unwrap();
+    assert!(
+        list_note.contains("gives a list of strings")
+            && list_note.contains("needs a list of numbers"),
+        "{list_note}"
+    );
     let note = found["note"].as_str().unwrap();
     assert!(
         note.contains("gives a boolean") && note.contains("a string"),

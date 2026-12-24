@@ -1,8 +1,8 @@
-// Types: every value is a number, a string or a boolean, and each has its own block shape. A block
-// of the wrong type doesn't snap in, and the editor says why.
+// Types: every value is a number, a string, a boolean or a list of one of those, and each has its
+// own block shape. A block of the wrong type doesn't snap in, and the editor says why.
 
 import { button, dialog, make } from "./page.js";
-import { SHADOWS, TYPES, inOrder, nameOf } from "./type-list.js";
+import { SHADOWS, TYPES, inOrder, isList, nameOf, namesOf } from "./type-list.js";
 
 const Blockly = globalThis.Blockly;
 
@@ -26,16 +26,71 @@ export function whileOpening(on) {
 }
 export const isOpening = () => opening;
 
+/** How far a list's corners are cut, in the renderer's grid units. */
+const LIST_CUT = 2;
+
 /**
  * Zelos draws strings round, like numbers. Here they get square ends, so each type has its own
- * shape: round numbers, square strings and six-sided booleans.
+ * shape: round numbers, square strings and six-sided booleans. A list of any item type is a box
+ * with its corners cut off, a shape Zelos doesn't have.
  */
 class Constants extends Blockly.zelos.ConstantProvider {
+  constructor() {
+    super();
+    const { SQUARE } = this.SHAPES;
+    this.SHAPES = { ...this.SHAPES, LIST: Math.max(...Object.values(this.SHAPES)) + 1 };
+    // A list sits in other shapes, and holds them, with the room a square does.
+    const padding = Object.fromEntries(
+      Object.entries(this.SHAPE_IN_SHAPE_PADDING).map(([outer, inner]) =>
+        [outer, { ...inner, [this.SHAPES.LIST]: inner[SQUARE] }]));
+    padding[this.SHAPES.LIST] = { ...padding[SQUARE] };
+    this.SHAPE_IN_SHAPE_PADDING = padding;
+  }
+
+  init() {
+    super.init();
+    this.LIST = this.makeList();
+  }
+
+  /** A box with its four corners cut off straight. */
+  makeList() {
+    const { lineTo, lineOnAxis } = Blockly.utils.svgPaths;
+    const most = LIST_CUT * this.GRID_UNIT;
+    const cut = (height) => Math.min(most, height / 4);
+    const side = (height, up, right) => {
+      const [across, along] = [right ? 1 : -1, up ? -1 : 1];
+      const size = cut(height);
+      return lineTo(across * size, along * size) +
+        lineOnAxis("v", along * (height - size * 2)) +
+        lineTo(-across * size, along * size);
+    };
+    return {
+      type: this.SHAPES.LIST,
+      isDynamic: true,
+      width: (height) => cut(height),
+      height: (height) => height,
+      connectionOffsetY: (height) => height / 2,
+      connectionOffsetX: (width) => -width,
+      pathDown: (height) => side(height, false, false),
+      pathUp: (height) => side(height, true, false),
+      pathRightDown: (height) => side(height, false, true),
+      pathRightUp: (height) => side(height, false, true),
+    };
+  }
+
+  /** The shape of a type, as this renderer draws it. */
+  shapeOfType(type) {
+    if (isList(type)) return this.LIST;
+    return { Boolean: this.HEXAGONAL, String: this.SQUARED }[type] ?? this.ROUNDED;
+  }
+
   shapeFor(connection) {
     const { INPUT_VALUE, OUTPUT_VALUE } = Blockly.ConnectionType;
     if (connection.type === INPUT_VALUE || connection.type === OUTPUT_VALUE) {
       const checks = connection.getCheck() ?? connection.targetConnection?.getCheck();
       if (checks?.length === 1 && checks[0] === "String") return this.SQUARED;
+      // A space for a list of any item type lists all three.
+      if (checks?.length && checks.every(isList)) return this.LIST;
     }
     return super.shapeFor(connection);
   }
@@ -59,16 +114,17 @@ export function matchShadow(connection, type) {
  * place of one of another type. With `fillEmpty`, a space with no typing box gets one too. The
  * old box comes out first and the new one goes in last: Blockly refuses a box of the old type in
  * a space for the new one, and the new box in a space that still takes the old type. While a
- * project opens, its boxes stay as saved.
+ * project opens, its boxes stay as saved. A space for a list has no typing box.
  */
 export function retypeSpace(input, type, { fillEmpty = false } = {}) {
   const connection = input.connection;
   const shadow = connection.getShadowState(true);
   const wanted = opening || !type ? null : SHADOWS[type];
-  const change = wanted && (shadow ? SHADOW_TYPES[shadow.type] !== type : fillEmpty);
-  if (change && shadow) connection.setShadowState(null);
+  // A list has no typing box, so a box of another type only comes out.
+  const stale = !opening && Boolean(type) && Boolean(shadow) && SHADOW_TYPES[shadow.type] !== type;
+  if (stale) connection.setShadowState(null);
   input.setCheck(type);
-  if (change) connection.setShadowState(wanted);
+  if (wanted && (stale || (!shadow && fillEmpty))) connection.setShadowState(wanted);
 }
 
 /** A variable, which tells its block when it changes so the block can take its shape. */
@@ -133,7 +189,7 @@ function whyNot(input, output) {
   const found = typeOfBlock(output.getSourceBlock());
   const needs = input.getCheck();
   if (needs && found && !needs.includes(found)) {
-    return `That space needs a ${needs.map(nameOf).join(" or a ")}, and this block gives a ${nameOf(found)}.`;
+    return `That space needs ${namesOf(needs)}, and this block gives a ${nameOf(found)}.`;
   }
   if (parent.type !== "zonk_compare" || !found) return null;
   if (found === "Boolean" && inOrder(parent.getFieldValue("OP"))) {

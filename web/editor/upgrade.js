@@ -5,7 +5,7 @@
 // from before "if" could grow an else. Nothing else changes. The engine on the Pi upgrades those blocks the same way.
 
 import { everyBlock } from "./opening.js";
-import { SHADOWS, inOrder, nameOf } from "./type-list.js";
+import { SHADOWS, inOrder, nameOf, namesOf } from "./type-list.js";
 
 /** The ends of the types of blocks Zonk once had, and the choice of the block that took their place. */
 const OLDER_LEVEL_EVENTS = [[":when_above", "above"], [":when_below", "below"]];
@@ -21,7 +21,7 @@ const IF = "zonk_if";
 export function noteFor(needs, found) {
   const space = needs === null
     ? "the other side of that comparison is a different type"
-    : `that space needs ${needs.map((type) => `a ${nameOf(type)}`).join(" or ")}`;
+    : `that space needs ${namesOf(needs)}`;
   return `I moved this block here because it gives a ${nameOf(found)}, and ${space}. ` +
     "Put a block of the right type in that space, then delete this note.";
 }
