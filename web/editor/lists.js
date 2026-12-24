@@ -242,30 +242,38 @@ extension("zonk_list_sort", sameList(SORTABLE));
 
 /**
  * The "for" loop. Its first space takes a variable's block and nothing else, and its second a
- * list. Once a list is in, the variable has to have the type of the list's items: only one of
- * that type goes in, and one of another type that is in already is moved out.
+ * list. Once a list is in, the variable has to have the type of the list's items: the space
+ * takes that type's shape, only a variable of that type goes in, and one of another type that
+ * is in already is moved out.
  */
 extension(FOR, function () {
   const space = this.getInput("VAR");
   const wanted = () => itemOf(typeOfBlock(realIn(this, "LIST")));
   onlyVariables(space, wanted);
+  const simple = TYPES.map((found) => found.type);
   this.setOnChange((event) => {
-    // Undo and a project that opens put back what was there. Only a student's change is checked.
-    if (this.isDeadOrDying() || this.isInFlyout || event.isUiEvent || !event.recordUndo) return;
+    if (this.isDeadOrDying() || this.isInFlyout || event.isUiEvent) return;
     const type = wanted();
     const inside = realIn(this, "VAR");
     const found = typeOfBlock(inside);
-    if (isOpening() || !type || !inside || found === type) return;
-    // Moving it out belongs to the change that caused it, so one undo takes both back.
-    const group = Blockly.Events.getGroup();
-    Blockly.Events.setGroup(event.group);
-    try {
-      inside.unplug();
-      inside.outputConnection.bumpAwayFrom(space.connection, true);
-    } finally {
-      Blockly.Events.setGroup(group);
+    if (type && inside && found !== type) {
+      // Undo and a project that opens put back what was there. Only a student's change moves
+      // a variable out, and until then the space keeps the shape that goes with it.
+      if (isOpening() || !event.recordUndo) return;
+      // Moving it out belongs to the change that caused it, so one undo takes both back.
+      const group = Blockly.Events.getGroup();
+      Blockly.Events.setGroup(event.group);
+      try {
+        inside.unplug();
+        inside.outputConnection.bumpAwayFrom(space.connection, true);
+      } finally {
+        Blockly.Events.setGroup(group);
+      }
+      sayMovedOut(type, found);
     }
-    sayMovedOut(type, found);
+    // The space takes the shape of the variable that fits: the type of the list's items.
+    const check = type ? [type] : simple;
+    if (String(space.connection.getCheck()) !== String(check)) space.setCheck(check);
   });
   this.setTooltip(() => {
     const variable = realIn(this, "VAR")?.getField("VAR")?.getVariable();

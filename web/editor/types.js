@@ -217,11 +217,17 @@ function whyNot(input, output) {
     if (output.getSourceBlock().type !== "variables_get") {
       return "That space takes a variable. Drop a variable's block in it, from the Variables drawer.";
     }
+    // A list's items are never lists, so a list variable never fits.
+    if (isList(found)) {
+      return `That space needs a variable that isn't a list, and this one is a ${nameOf(found)}.`;
+    }
     const type = wanted();
     // Undo puts a variable back before the list that moved it out is gone, so it is let in.
     if (type && found && found !== type && Blockly.Events.getRecordUndo()) {
       return `That space needs a ${nameOf(type)} variable, and this one is a ${nameOf(found)}.`;
     }
+    // The space's own check only gives it its shape, so it isn't asked.
+    return null;
   }
   if (needs && found && !needs.includes(found)) {
     return `That space needs ${namesOf(needs)}, and this block gives a ${nameOf(found)}.`;
@@ -259,7 +265,7 @@ class Checker extends Blockly.ConnectionChecker {
       if (closer) refused = { input, output, why };
       return false;
     }
-    return super.doTypeChecks(a, b);
+    return variableSpaces.has(input) || super.doTypeChecks(a, b);
   }
 }
 once(Blockly.registry.Type.CONNECTION_CHECKER, "zonk", () =>
