@@ -9,6 +9,7 @@ The changes in each version, newest first, in words for the people who use and t
 - **Pathways.** A teacher can add lessons of their own: Markdown notes in a folder, one folder for each tab, such as an Obsidian vault. Copy the folder, or a zip of it, into `zonk/pathways/` on the SD card. Students choose it at the top of the Lessons panel, beside the Zonk guide, and its lessons work like the guide's: block samples are drawn as blocks, bold names ring parts of the editor, and numbered steps go one at a time. Links between lessons and pictures work too.
 - **The lessons page** opens a pathway's lessons as well, and keeps the pathway, tab and lesson in its address.
 - **`zonk lessons check`** reads a pathway with the same rules as the Pi and lists each problem with its file and line, so it can be fixed before it goes on the card.
+- **`zonk-lessons`** does the same on a teacher's own computer. Each release has it for Windows, macOS and Linux, on x86_64 and Arm.
 - **An example pathway**, a club week, in `pathways/example`, and a section on writing your own in the teacher guide.
 
 ### Lists and for loops

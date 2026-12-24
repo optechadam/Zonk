@@ -191,7 +191,15 @@ Zonk's source has an example to copy in [`pathways/example`](../pathways/example
 
 - `[[Doorbell project]]` links to another lesson, and `![[doorbell.png]]` shows a PNG, JPEG or SVG picture from anywhere in the folder. A callout that starts `> [!hint]- Stuck?` stays closed until a student presses it.
 
-**Check it.** `zonk lessons check week.zip`, or the folder's name, reads a pathway with the same rules as the Pi and lists each problem with its file and line, such as a link to a lesson that isn't there or a sample with words no block has. If your samples use module files of your own, add `--modules` and their folder. It needs no parts plugged in. Zonk is only released for the Pi for now, so run it in a terminal on a Pi with Zonk, or build Zonk on your own computer from its source.
+**Check it.** `zonk-lessons` checks a pathway on your own computer, with the same rules as the Pi. Download the one for your computer from [Releases](https://github.com/optechadam/Zonk/releases), such as `zonk-lessons-<version>-windows-x86_64.zip`, and unpack it. Most Windows computers and older Macs are x86_64; Macs from 2020 on, and some newer Windows laptops, are Arm. Open a terminal in that folder (on Windows, right-click the folder and choose **Open in Terminal**; on a Mac, use **Terminal** in Utilities) and run:
+
+```sh
+./zonk-lessons check week.zip
+```
+
+Give the zip or the folder, with its path if it's somewhere else. It lists each problem with its file and line, such as a link to a lesson that isn't there or a sample with words no block has, or says how many tabs and lessons it found. If your samples use module files of your own, add `--modules` and their folder.
+
+A Mac may refuse to open it the first time, because it comes from the internet without Apple's signature. Open **System Settings**, then **Privacy & Security**, and press **Open Anyway** under the message about `zonk-lessons`, then run it again. On a Pi with Zonk, `zonk lessons check week.zip` does the same.
 
 **Load it.** Zip the folder, or use it as it is. Turn the Pi off, put its SD card in any computer, and copy the pathway into `zonk/pathways/`, beside `settings.toml`. Turn the Pi on, and it's in the list at the top of the Lessons panel. A pathway that can't be read isn't in the list, and the **Status** page says why. A zip can be up to 20 MB, with up to 500 files.
 

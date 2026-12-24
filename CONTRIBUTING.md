@@ -49,7 +49,7 @@ Until 1.0, a release with new features raises the middle number, such as 0.3.0 t
    git push origin v0.3.0
    ```
 
-GitHub then checks that the tag is on `main` and matches the version, builds the package for the Pi, tests it, and makes a release with the package and its checksums in `SHA256SUMS`. A tag that fails the check makes no release: delete it, fix the cause, and tag again.
+GitHub then checks that the tag is on `main` and matches the version, builds the package for the Pi and tests it, builds `zonk-lessons` for Windows, macOS and Linux and tries each one on the example pathway, and makes a release with all of them and their checksums in `SHA256SUMS`. `.github/workflows/lessons.yml` also runs by hand, and on a pull request that changes it. A tag that fails the check makes no release: delete it, fix the cause, and tag again.
 
 ## Check your change
 
