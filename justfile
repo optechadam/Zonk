@@ -15,7 +15,7 @@ test:
 # Tests the crates that build on any computer, as CI does on Windows and macOS. The Pi's own
 # crates, zonk-hat and zonk, are left out.
 test-anywhere:
-    cargo nextest run --locked --no-tests=pass -p zonk-board -p zonk-engine -p zonk-errors -p zonk-modules -p zonk-runner -p zonk-store -p zonk-util -p zonk-web -p zonk-wire -p zonk-brand
+    cargo nextest run --locked --no-tests=pass --no-fail-fast -p zonk-board -p zonk-engine -p zonk-errors -p zonk-modules -p zonk-runner -p zonk-store -p zonk-util -p zonk-web -p zonk-wire -p zonk-brand
 
 # Tries the editor in a real browser. Needs Firefox and geckodriver
 test-editor:
