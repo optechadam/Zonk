@@ -331,13 +331,17 @@ enum Lists {
     Items,
     /// Its variable is set to each item of its list in turn.
     For,
+    /// It joins two lists of one type, and gives that type.
+    Join,
 }
 
 /// The slot of a block's list, and of one item of it.
 const LIST_SLOT: &str = "LIST";
 const ITEM_SLOT: &str = "ITEM";
-/// The block that gives an item of its list.
-const ITEM_OF: &str = "zonk_list_item";
+/// The blocks that give an item of their list.
+const ITEM_OF: [&str; 3] = ["zonk_list_item", "zonk_list_last", "zonk_list_random"];
+/// The slots of the two lists a block joins.
+const JOINED: [&str; 2] = ["A", "B"];
 
 impl Template {
     /// Reads a block's definition. A block with a slot that can't be written as text has none.
@@ -401,6 +405,8 @@ impl Template {
             Some(Lists::Items)
         } else if extended("zonk_for") {
             Some(Lists::For)
+        } else if extended("zonk_list_join") {
+            Some(Lists::Join)
         } else {
             None
         };
@@ -1111,7 +1117,13 @@ impl<'a> Reader<'a> {
                     .filter_map(|(stack, end)| stack.filter(|_| end == chunk.len()))
                     .collect()
             };
-            stacks.push(self.only_way(ways, first)?);
+            match self.only_way(ways, first) {
+                Ok(stack) => stacks.push(stack),
+                // A stack that can't be read yet may be clear once a later one has taught the
+                // types of its variables, so learning goes on to the rest.
+                Err(_) if self.learning => {}
+                Err(unreadable) => return Err(unreadable),
+            }
             rest = after;
         }
         Ok(stacks)
@@ -1385,13 +1397,38 @@ impl<'a> Reader<'a> {
         if let Some(name) = &variable {
             gives = self.variable_type(name);
         }
-        if template.kind == ITEM_OF {
+        if ITEM_OF.contains(&template.kind.as_str()) {
             gives = self.list_of(&fills).and_then(Type::item);
+        }
+        if template.lists == Some(Lists::Join) {
+            gives = JOINED.iter().find_map(|slot| Self::given(&fills, slot));
+        }
+        if self.learning && Self::guessed(template, &fills) {
+            gives = None;
         }
         Some(Value {
             shadow: template.shadow(),
             gives,
             built: self.build(template, fills),
+        })
+    }
+
+    /// Whether a block was read by guessing: a slot of it that takes one type holds a block whose
+    /// type isn't known yet. The same words can be two blocks, as `(a) + (b)` adds numbers and
+    /// joins lists, so what a guessed block gives teaches nothing until its own slots are known.
+    fn guessed(template: &Template, fills: &Fills) -> bool {
+        let typed = |name: &str| {
+            let mut parts = template.rows.iter().flat_map(|row| &row.parts);
+            parts.any(|part| match part {
+                Part::Slot { name: found, slot } => {
+                    found == name && matches!(slot, Slot::Value(Some(_)) | Slot::AnyList)
+                }
+                Part::Word(_) => false,
+            })
+        };
+        fills.iter().any(|(name, filled)| match filled {
+            Filled::Input(value) => value.gives.is_none() && typed(name),
+            Filled::Field(..) | Filled::Inside(_) => false,
         })
     }
 
@@ -1447,6 +1484,10 @@ impl<'a> Reader<'a> {
                     (Some(wanted), Some(item)) => wanted == item,
                     _ => true,
                 }
+            }
+            Some(Lists::Join) => {
+                let [first, second] = JOINED.map(|slot| Self::given(fills, slot));
+                first.is_none() || second.is_none() || first == second
             }
             Some(Lists::For) => {
                 // Its variable is the loop's, so its list is only ever in its slot.
@@ -2374,6 +2415,140 @@ when started
             "zonk_list_clear",
         ] {
             assert!(all.iter().any(|found| found == kind), "{kind}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn every_block_that_works_with_lists_is_read_and_runs() {
+        let sample = "when started
+  set [scores] to [list of numbers [3] [1] [3]]
+  set [more] to [list of numbers [7]]
+  set [all] to ((scores) + (more))
+  print (all)
+  remove [3] from [all]
+  print (all)
+  insert [5] at [1] of [all]
+  print (all)
+  print (position of [7] in (all))
+  print (last item of (all))
+  print (random item of (more))
+  print (scores)
+";
+        assert_eq!(
+            printed(sample),
+            [
+                "[3, 1, 3, 7]",
+                "[1, 7]",
+                "[1, 5, 7]",
+                "2",
+                "7",
+                "7",
+                "[3, 1, 3]"
+            ]
+        );
+        let project = read(sample).unwrap();
+        let listed = |name: &str| json!({ "name": name, "id": format!("variable:{name}"), "type": "ListOfNumber" });
+        assert_eq!(
+            project["variables"],
+            json!([listed("all"), listed("more"), listed("scores")])
+        );
+        let all = kinds(&project);
+        for kind in [
+            "zonk_list_join",
+            "zonk_list_remove",
+            "zonk_list_insert",
+            "zonk_list_position",
+            "zonk_list_last",
+            "zonk_list_random",
+        ] {
+            assert!(all.iter().any(|found| found == kind), "{kind}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn the_blocks_between_strings_and_lists_are_read_and_run() {
+        let sample = "when started
+  set [colors] to (split [\"red,green,blue\"] by [\",\"])
+  print (colors)
+  print (join (colors) with [\" and \"])
+  print (letters of [\"hey\"])
+  print (letter [1] of [\"hey\"])
+  print (last item of (colors))
+  print (join (numbers from [1] to [3]) with [\"-\"])
+  print (length of (item [0] of (colors)))
+";
+        assert_eq!(
+            printed(sample),
+            [
+                r#"["red", "green", "blue"]"#,
+                "red and green and blue",
+                r#"["h", "e", "y"]"#,
+                "e",
+                "blue",
+                "1-2-3",
+                "3"
+            ]
+        );
+        let project = read(sample).unwrap();
+        assert_eq!(
+            project["variables"],
+            json!([{ "name": "colors", "id": "variable:colors", "type": "ListOfString" }])
+        );
+        let all = kinds(&project);
+        for kind in [
+            "zonk_split",
+            "zonk_list_to_string",
+            "zonk_letters",
+            "zonk_letter",
+        ] {
+            assert!(all.iter().any(|found| found == kind), "{kind}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn a_plus_between_two_variables_adds_numbers_or_joins_strings_or_lists() {
+        // The words are the same, so the variables' types say which block it is, and a
+        // variable set from the answer gets its type from that block.
+        let sample = "when started
+  set [total] to ((a) + (b))
+  set [both] to ((first) + (second))
+  set [greeting] to ((word) + (word))
+  print (total)
+  print (both)
+  print (greeting)
+
+when started
+  set [a] to [1]
+  set [b] to [2]
+  set [word] to [\"ho\"]
+  add [\"x\"] to [first]
+  add [\"y\"] to [second]
+";
+        let project = read(sample).unwrap();
+        let kind = |name: &str| {
+            let variables = project["variables"].as_array().unwrap();
+            let found = variables.iter().find(|variable| variable["name"] == name);
+            found.unwrap()["type"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(kind("total"), "Number");
+        assert_eq!(kind("both"), "ListOfString");
+        assert_eq!(kind("greeting"), "String");
+        let all = kinds(&project);
+        for kind in ["zonk_math", "zonk_join", "zonk_list_join"] {
+            assert!(all.iter().any(|found| found == kind), "{kind}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn lists_of_two_types_dont_join_and_a_wrong_item_isnt_removed() {
+        for sample in [
+            "when started\n  set [a] to [list of numbers [1]]\n  set [b] to [list of strings [\"x\"]]\n  print ((a) + (b))\n",
+            "when started\n  set [a] to [list of numbers [1]]\n  remove [\"x\"] from [a]\n",
+            "when started\n  set [a] to [list of numbers [1]]\n  insert [\"x\"] at [0] of [a]\n",
+            "when started\n  set [a] to [list of numbers [1]]\n  print (position of [\"x\"] in (a))\n",
+            "when started\n  set [a] to [list of numbers [1]]\n  set [n] to [0]\n  set [n] to (last item of (split [\"a\"] by [\",\"]))\n",
+        ] {
+            assert!(read(sample).is_err(), "{sample}");
         }
     }
 

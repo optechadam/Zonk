@@ -82,7 +82,11 @@ struct Offer {
 }
 
 /// Where a heading goes in a drawer: before the first block of this type.
-const LABELS: [(&str, &str); 1] = [("zonk_join", "Strings")];
+const LABELS: [(&str, &str); 3] = [
+    ("zonk_join", "Strings"),
+    ("zonk_list_join", "More with lists"),
+    ("zonk_split", "Strings and lists"),
+];
 
 /// Everything the editor needs to know about blocks.
 pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
@@ -439,6 +443,19 @@ fn strings() -> Vec<Offer> {
             &[("TEXT", "hello")],
         ),
         with_strings(
+            with_numbers(
+                gives(
+                    BuiltIn::Letter,
+                    "letter %1 of %2",
+                    vec![value("INDEX"), value("TEXT")],
+                    "The letter at this position. Positions count from 0, so the first letter \
+                     is letter 0.",
+                ),
+                &[("INDEX", 0.0)],
+            ),
+            &[("TEXT", "hello")],
+        ),
+        with_strings(
             gives(
                 BuiltIn::Lowercase,
                 "%1 in lowercase",
@@ -719,11 +736,98 @@ fn lists() -> Vec<Offer> {
             &item,
         )),
     ]);
+    // "numbers from" stays with the blocks every list project uses, above the headings.
     let mut numbers = counting(0.0, 9.0);
     if let Some(numbers) = numbers.as_object_mut() {
         numbers.remove("type");
     }
     offers.push(drawn_by_page(BuiltIn::Numbers, Drawer::Lists, numbers));
+    let plain = |kind, words, slots, tip| listed(kind, Some(Drawer::Lists), words, slots, tip);
+    offers.extend([
+        with_extension(
+            plain(
+                BuiltIn::ListJoin,
+                "%1 + %2",
+                vec![value("A"), value("B")],
+                "A new list with the items of the first list, then the items of the second. \
+                 Both lists must hold the same type.",
+            ),
+            "zonk_list_join",
+        )
+        .starting_with("A", &example)
+        .starting_with("B", &example),
+        with_numbers(
+            block(
+                BuiltIn::ListRemove,
+                "remove %1 from %2",
+                vec![value("ITEM"), list_variable()],
+                "Takes every item equal to this out of the list. If there is none, nothing \
+                 changes.",
+            ),
+            &item,
+        ),
+        with_numbers(
+            block(
+                BuiltIn::ListInsert,
+                "insert %1 at %2 of %3",
+                vec![value("ITEM"), value("INDEX"), list_variable()],
+                "Puts this in the list at this position, and moves the items from there on up \
+                 one. Positions count from 0.",
+            ),
+            &both,
+        ),
+        reads(with_numbers(
+            block(
+                BuiltIn::ListPosition,
+                "position of %1 in %2",
+                vec![value("ITEM"), value("LIST")],
+                "Where this comes first in the list, counting from 0. Check with contains \
+                 first, because looking for something that isn't there stops the stack.",
+            ),
+            &item,
+        )),
+        reads(block(
+            BuiltIn::ListLast,
+            "last item of %1",
+            vec![value("LIST")],
+            "The item at the end of the list. The list can't be empty.",
+        )),
+        reads(block(
+            BuiltIn::ListRandom,
+            "random item of %1",
+            vec![value("LIST")],
+            "One item of the list, picked by chance. The list can't be empty.",
+        )),
+        with_strings(
+            plain(
+                BuiltIn::Split,
+                "split %1 by %2",
+                vec![value("TEXT"), value("BY")],
+                "Cuts the string at each place the second string comes, and gives the pieces \
+                 as a list of strings.",
+            ),
+            &[("TEXT", "red,green,blue"), ("BY", ",")],
+        ),
+        with_strings(
+            reads(plain(
+                BuiltIn::ListToString,
+                "join %1 with %2",
+                vec![value("LIST"), value("WITH")],
+                "One string with every item of the list, and the second string between each \
+                 two.",
+            )),
+            &[("WITH", ", ")],
+        ),
+        with_strings(
+            plain(
+                BuiltIn::Letters,
+                "letters of %1",
+                vec![value("TEXT")],
+                "Each letter of the string, as a list of strings.",
+            ),
+            &[("TEXT", "hello")],
+        ),
+    ]);
     offers
 }
 
@@ -1339,21 +1443,6 @@ mod tests {
             .collect()
     }
 
-    /// Blocks the engine runs that the editor doesn't show yet. Each leaves this list in the
-    /// change that draws it, and the tests below then check it like the rest.
-    const NOT_SHOWN_YET: [BuiltIn; 10] = [
-        BuiltIn::ListJoin,
-        BuiltIn::ListRemove,
-        BuiltIn::ListInsert,
-        BuiltIn::ListPosition,
-        BuiltIn::ListLast,
-        BuiltIn::ListRandom,
-        BuiltIn::Split,
-        BuiltIn::ListToString,
-        BuiltIn::Letters,
-        BuiltIn::Letter,
-    ];
-
     #[test]
     fn every_built_in_block_is_drawn_just_as_the_engine_lists_it() {
         let (modules, blocks) = everything();
@@ -1364,10 +1453,6 @@ mod tests {
                 .iter()
                 .filter(|definition| definition["type"] == kind)
                 .collect();
-            if NOT_SHOWN_YET.contains(&built_in) {
-                assert!(found.is_empty(), "{kind} is shown, so take it off the list");
-                continue;
-            }
             if built_in.about().drawn_by_page {
                 assert!(found.is_empty(), "the page draws {kind}");
                 continue;
@@ -1651,6 +1736,34 @@ mod tests {
             .unwrap();
         assert_eq!(math[remainder + 1], "zonk_whole_part");
         assert!(math[label..].contains(&"zonk_as_number".to_owned()));
+        let length = math.iter().position(|item| item == "zonk_length").unwrap();
+        assert_eq!(math[length + 1], "zonk_letter");
+        // The Lists drawer has the blocks every list project uses, then two headings.
+        let lists = drawer("Lists");
+        let heading = |text: &str| {
+            let found = lists
+                .iter()
+                .position(|item| item == &format!("label {text}"));
+            found.unwrap()
+        };
+        let (more, strings) = (heading("More with lists"), heading("Strings and lists"));
+        assert!(lists[..more].iter().all(|item| !item.starts_with("label")));
+        assert_eq!(lists[more - 1], "zonk_numbers");
+        assert_eq!(
+            lists[more + 1..strings],
+            [
+                "zonk_list_join",
+                "zonk_list_remove",
+                "zonk_list_insert",
+                "zonk_list_position",
+                "zonk_list_last",
+                "zonk_list_random"
+            ]
+        );
+        assert_eq!(
+            lists[strings + 1..],
+            ["zonk_split", "zonk_list_to_string", "zonk_letters"]
+        );
         for moved in ["zonk_contains", "zonk_is_number"] {
             assert!(!math.contains(&moved.to_owned()), "{moved}");
         }
