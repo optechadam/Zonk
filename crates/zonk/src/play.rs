@@ -132,6 +132,7 @@ mod tests {
 
     use zonk_board::{HardwareError, MemoryBoard};
     use zonk_engine::{BlockError, fixtures::started};
+    use zonk_errors::CommandError;
 
     use super::*;
 
@@ -182,7 +183,7 @@ mod tests {
         let board = MemoryBoard::new();
         let (_sender, stopped) = channel();
         let broken = || {
-            ZonkError::from(ProgramError::PrintFailed {
+            ZonkError::from(CommandError::PrintFailed {
                 detail: "closed".into(),
             })
         };

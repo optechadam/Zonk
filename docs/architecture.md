@@ -48,7 +48,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 
 | Crate | Contents | Must not depend on |
 |---|---|---|
-| `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns | Any other Zonk crate |
+| `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns, such as a command typed wrong | Any other Zonk crate |
 | `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
 | `zonk-modules` | Reads and checks module files; produces block definitions; one driver for each type of signal, which reads its settings, says what its blocks can do, and connects the part through the board's traits | GPIO, the web, the runner |
@@ -57,11 +57,14 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
 | `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; holding a project's connected parts while it runs | GPIO, the web |
 | `zonk-wire` | What a running project is doing now, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
-| `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
+| `zonk-web` | Web server, class code, editing by one page at a time, editor files, reading and checking pathways | GPIO |
 | `zonk` | Startup, settings, command line | |
+| `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
 
 A crate is created at the milestone that needs it. Editor files live in `web/`, Blockly in `web/vendor/blockly/` and built-in modules in `modules/`. All are embedded in the program.
+
+Every crate but `zonk-hat` and `zonk` builds and passes its tests on Windows and macOS too, checked in CI with `just test-anywhere`.
 
 ## Errors
 
@@ -108,9 +111,9 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 | Blocks | `BlockError` | `zonk-engine` | 28: empty slots, types, functions, tunes, dividing by zero. It holds the engine's own `Type` |
 | Storage | `StoreError` | `zonk-store` | 12: missing projects and checkpoints, names, a full or failing card, with the `io::Error` as its cause |
 | Running | `RunError` | `zonk-runner` | 3: leased sockets, too many running, a run that broke, with why as its cause |
-| Web | `WebError` | `zonk-web` | 11: logging in, the class code, requests the editor would never send, the editor's port, one page at a time, starting with the Pi |
-| Program | `ProgramError` | `zonk` | 7: the command line, settings, the Pi's name, the terminal, an output left on after `zonk run` |
-| Shared | `ProjectError` and `Internal` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, and a mistake in Zonk itself |
+| Web | `WebError` | `zonk-web` | 17: logging in, the class code, requests the editor would never send, the editor's port, one page at a time, starting with the Pi, and pathways that can't be read |
+| Program | `ProgramError` | `zonk` | 5: settings, the Pi's name, Ctrl+C, asking for a password, an output left on after `zonk run` |
+| Shared | `ProjectError`, `Internal` and `CommandError` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, a mistake in Zonk itself, and what `zonk` and `zonk-lessons` share: a command typed wrong, a terminal that can't be written to, and a pathway with problems |
 
 **Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, checkpoints and the log `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server, the command line, the store's calls that also read projects, and `Screen::show`, which can also find a mistake inside Zonk in the line it is given.
 

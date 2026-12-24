@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
 };
 
-use zonk_errors::{ZonkError, words};
+use zonk_errors::{CommandError, ZonkError, words};
 
 use crate::error::ProgramError;
 
@@ -140,7 +140,7 @@ pub fn ask_password(
 }
 
 fn wrong(hint: String) -> ZonkError {
-    ZonkError::from(ProgramError::BadCommand { hint })
+    ZonkError::from(CommandError::BadCommand { hint })
 }
 
 #[cfg(test)]

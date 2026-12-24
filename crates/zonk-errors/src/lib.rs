@@ -3,8 +3,8 @@
 //! [`ZonkError::message`] is for the kid. The `Display` text is for the log.
 //!
 //! Each area has its own error type, in the crate that owns it. Each implements [`Problem`] and
-//! travels inside a [`ZonkError`]. The errors no one area owns are here: [`ProjectError`] and
-//! [`Internal`].
+//! travels inside a [`ZonkError`]. The errors no one area owns are here: [`ProjectError`],
+//! [`Internal`], and [`CommandError`] for the programs typed in a terminal.
 //!
 //! The other sentences people read are in [`words`].
 
@@ -12,9 +12,12 @@ use std::{fmt, sync::Arc};
 
 use thiserror::Error;
 
+mod command;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
 pub mod words;
+
+pub use command::CommandError;
 
 /// What kind of failure an error is. The web server gives each kind its own status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +195,14 @@ pub fn every_error() -> Vec<ZonkError> {
     ];
     let mut errors: Vec<ZonkError> = projects.into_iter().map(ZonkError::from).collect();
     errors.push(Internal { detail: detail() }.into());
+    let commands = crate::every![CommandError:
+        BadCommand {
+            hint: "Try: zonk test sockets".into(),
+        },
+        PrintFailed { detail: detail() },
+        PathwayProblems { count: 3 },
+    ];
+    errors.extend(commands.into_iter().map(ZonkError::from));
     errors
 }
 
