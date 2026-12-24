@@ -36,7 +36,7 @@ The palette is Arcade: cabinet yellow, blaze orange and near-black.
 - `night` is the ink on yellow, and the dark half of a banner.
 - `blaze` is for the Run button and the dot of the !. In the block palette it also marks lights. Use it small.
 - Set text in `ink` on `surface` or `surface-tint`. Use `ink-muted` for captions only.
-- Bright fills (`yellow`, `blaze`, `cat-events`, `cat-control`, `cat-logic`, `cat-lights`, `cat-sensors`, `cat-screen`) take `on-bright` words. Deep fills (`cat-sound`, `cat-motion`, `cat-math`, `cat-variables`, `cat-hood`) take `on-deep` words. Never swap them.
+- Bright fills (`yellow`, `blaze`, `cat-events`, `cat-control`, `cat-logic`, `cat-lights`, `cat-sensors`, `cat-screen`) take `on-bright` words. Deep fills (`cat-sound`, `cat-motion`, `cat-math`, `cat-variables`, `cat-lists`, `cat-functions`, `cat-hood`) take `on-deep` words. Never swap them.
 - Every block says what it does in words. Never ask a kid to tell blocks apart by color alone.
 - Stop is never red and Run is never green. They differ by word, shape and lightness, so color-blind kids can use them.
 - No pink or purple anywhere in the brand.
@@ -48,7 +48,7 @@ Blocks are grouped by what they do, not by which wire they use. There are eleven
 
 | Tier | Categories |
 |---|---|
-| Coding | `cat-events`, `cat-control`, `cat-math`, `cat-logic`, `cat-variables`, `cat-functions` |
+| Coding | `cat-events`, `cat-control`, `cat-math`, `cat-logic`, `cat-variables`, `cat-lists`, `cat-functions` |
 | Devices | `cat-lights`, `cat-sound`, `cat-sensors`, `cat-motion`, `cat-screen` |
 | Under the hood | `cat-hood`: raw pins, PWM, analog, I2C and UART |
 
@@ -111,6 +111,7 @@ Each block drawer has an icon, so a drawer can be told apart by more than its co
 | Operators | + − × = |
 | Logic | Switch |
 | Variables | Box |
+| Lists | Three dots, each with a line |
 | Functions | Braces |
 
 Each block for a part starts with that part's icon, then a thin line, then the words. The icon and the line take the words' color: `on-bright` on bright blocks and `on-deep` on deep ones. Blocks that share a drawer's color are told apart this way, and kids can match a block to the part in their hand. A new part gets no new color: it joins the drawer it fits and picks the icon it is most like.

@@ -17,8 +17,8 @@ const fn styles(drawer: Drawer) -> &'static [&'static str] {
             "variables_blocks",
             "variable_blocks",
             "variable_dynamic_blocks",
-            "list_blocks",
         ],
+        Drawer::Lists => &["lists_blocks", "list_blocks"],
         Drawer::Lights => &["lights_blocks"],
         Drawer::Sound => &["sound_blocks"],
         Drawer::Sensors => &["sensors_blocks"],
@@ -44,6 +44,7 @@ const fn is_bright(drawer: Drawer) -> bool {
         | Drawer::Motion
         | Drawer::Operators
         | Drawer::Variables
+        | Drawer::Lists
         | Drawer::Functions => false,
     }
 }

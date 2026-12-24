@@ -397,13 +397,15 @@ pub enum Drawer {
     Logic,
     /// Variables.
     Variables,
+    /// Lists.
+    Lists,
     /// Functions.
     Functions,
 }
 
 impl Drawer {
     /// Every drawer, in the order the editor shows them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Events,
         Self::Control,
         Self::Lights,
@@ -414,6 +416,7 @@ impl Drawer {
         Self::Operators,
         Self::Logic,
         Self::Variables,
+        Self::Lists,
         Self::Functions,
     ];
 
@@ -431,6 +434,7 @@ impl Drawer {
             Self::Operators => "math",
             Self::Logic => "logic",
             Self::Variables => "variables",
+            Self::Lists => "lists",
             Self::Functions => "functions",
         }
     }
@@ -449,6 +453,7 @@ impl Drawer {
             Self::Operators => "Operators",
             Self::Logic => "Logic",
             Self::Variables => "Variables",
+            Self::Lists => "Lists",
             Self::Functions => "Functions",
         }
     }
@@ -463,9 +468,12 @@ impl Drawer {
             | Self::Sensors
             | Self::Motion
             | Self::Screen => true,
-            Self::Control | Self::Operators | Self::Logic | Self::Variables | Self::Functions => {
-                false
-            }
+            Self::Control
+            | Self::Operators
+            | Self::Logic
+            | Self::Variables
+            | Self::Lists
+            | Self::Functions => false,
         }
     }
 
@@ -482,7 +490,8 @@ impl Drawer {
             | Self::Screen
             | Self::Operators
             | Self::Logic
-            | Self::Variables => false,
+            | Self::Variables
+            | Self::Lists => false,
         }
     }
 

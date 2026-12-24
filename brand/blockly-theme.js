@@ -86,10 +86,15 @@ const blockStyles = {
     "colourSecondary": "#cf896a",
     "colourTertiary": "#7f3412"
   },
+  "lists_blocks": {
+    "colourPrimary": "#2a6f97",
+    "colourSecondary": "#75a1bb",
+    "colourTertiary": "#1d4e6a"
+  },
   "list_blocks": {
-    "colourPrimary": "#b54a1a",
-    "colourSecondary": "#cf896a",
-    "colourTertiary": "#7f3412"
+    "colourPrimary": "#2a6f97",
+    "colourSecondary": "#75a1bb",
+    "colourTertiary": "#1d4e6a"
   },
   "functions_blocks": {
     "colourPrimary": "#7a5200",
@@ -134,6 +139,9 @@ const categoryStyles = {
   },
   "variables_category": {
     "colour": "#b54a1a"
+  },
+  "lists_category": {
+    "colour": "#2a6f97"
   },
   "functions_category": {
     "colour": "#7a5200"
