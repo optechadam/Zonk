@@ -4,7 +4,7 @@
 // "+ by" adds the step. A space for an item takes the type of the list beside it.
 
 import { growing } from "./grow.js";
-import { SHADOWS, TYPES, isList, itemOf, listOf, nameOf } from "./type-list.js";
+import { LISTS, SHADOWS, TYPES, isList, itemOf, listOf, nameOf } from "./type-list.js";
 import {
   FieldTypedVariable, extension, isOpening, retypeSpace, typeOfBlock, typeOfVariable, variablesOf,
 } from "./types.js";
@@ -14,9 +14,18 @@ const Blockly = globalThis.Blockly;
 const STYLE = "lists_blocks";
 export const FOR = "zonk_for";
 /** The blocks that change a list, so they name a list variable. */
-const CHANGES_A_LIST = ["zonk_list_add", "zonk_list_replace", "zonk_list_delete", "zonk_list_clear"];
-/** The block that gives one item, so it takes the type of the list's items. */
-const GIVES_AN_ITEM = "zonk_list_item";
+const CHANGES_A_LIST = [
+  "zonk_list_add",
+  "zonk_list_replace",
+  "zonk_list_delete",
+  "zonk_list_clear",
+  "zonk_list_remove",
+  "zonk_list_insert",
+];
+/** The blocks that give one item, so they take the type of the list's items. */
+const GIVES_AN_ITEM = ["zonk_list_item", "zonk_list_last", "zonk_list_random"];
+/** The spaces of the block that joins two lists. */
+const JOINED = ["A", "B"];
 
 /** Registers something with Blockly once, even if this file is run again. */
 function once(type, name, register) {
@@ -158,19 +167,44 @@ extension("zonk_list_items", function () {
     last = type;
     const space = this.getInput("ITEM");
     if (space) retypeSpace(space, type, { fillEmpty: true });
-    if (this.type === GIVES_AN_ITEM) this.setOutput(true, type);
+    if (GIVES_AN_ITEM.includes(this.type)) this.setOutput(true, type);
   };
-  this.setOnChange((event) => {
-    if (this.isDeadOrDying() || event.isUiEvent) return;
+  followOnChange(this);
+});
+
+/** Runs a block's `zonkFollowType` after each change, as part of that change. */
+function followOnChange(block) {
+  block.setOnChange((event) => {
+    if (block.isDeadOrDying() || event.isUiEvent) return;
     // What it does belongs to the change that caused it, so one undo takes both back.
     const group = Blockly.Events.getGroup();
     Blockly.Events.setGroup(event.group);
     try {
-      this.zonkFollowType();
+      block.zonkFollowType();
     } finally {
       Blockly.Events.setGroup(group);
     }
   });
+}
+
+/**
+ * The block that joins two lists: it gives the type of the lists in it, and once one space has a
+ * list, the other takes only that type.
+ */
+extension("zonk_list_join", function () {
+  const any = LISTS.map((list) => list.type);
+  let last;
+  this.zonkFollowType = () => {
+    const types = JOINED.map((name) => typeOfBlock(realIn(this, name)));
+    const type = types.find(isList) ?? null;
+    if (type === last) return;
+    last = type;
+    const check = type ? [type] : any;
+    for (const name of JOINED) this.getInput(name)?.setCheck(check);
+    this.setOutput(true, check);
+  };
+  this.zonkFollowType();
+  followOnChange(this);
 });
 
 /** The types a "for" block's variable can have: its list's item type, or any that a list holds. */
