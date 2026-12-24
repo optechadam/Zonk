@@ -3,7 +3,7 @@
 use serde_json::{Map, Value as Json, json};
 use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, Sockets};
 use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type};
-use zonk_modules::{BlockText, Module, Modules, Part};
+use zonk_modules::{BlockText, Module, Modules, Piece};
 
 /// The drawers that start with a button, and its words and what it does in the editor.
 const BUTTONS: [(Drawer, &str, &str); 2] = [
@@ -621,11 +621,11 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let mut fields = Map::new();
     for part in &block.parts {
         let slot = match part {
-            Part::Words(text) => {
+            Piece::Words(text) => {
                 words.push_str(&escape(text));
                 continue;
             }
-            Part::Slot(slot) => *slot,
+            Piece::Slot(slot) => *slot,
         };
         slots.push(match slot {
             Slot::Socket => {

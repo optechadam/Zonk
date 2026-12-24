@@ -51,11 +51,11 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns | Any other Zonk crate |
 | `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
-| `zonk-modules` | Reads and checks module files; produces block definitions and says which wire of a socket each part uses, in the board's terms | GPIO, the web, the runner |
+| `zonk-modules` | Reads and checks module files; produces block definitions; one driver for each type of signal, which reads its settings, says what its blocks can do, and connects the part through the board's traits | GPIO, the web, the runner |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
 | `zonk-hat` | Base HAT drivers | The web, the engine |
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
-| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; connecting a project's parts to the board while it runs | GPIO, the web |
+| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; holding a project's connected parts while it runs | GPIO, the web |
 | `zonk-wire` | What a running project is doing now, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
 | `zonk` | Startup, settings, command line | |
@@ -431,7 +431,7 @@ The editor's debugger pauses a running project, steps through it one block at a 
 
 ## Modules
 
-A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do. A plan to describe each type once, in one driver, is in [drivers.md](drivers.md).
+A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do: one driver for each, in `crates/zonk-modules/src/drivers/`, listed once in `DRIVERS`. The plan to describe everything about a type in its driver is in [drivers.md](drivers.md).
 
 ```toml
 schema = 1
@@ -577,7 +577,7 @@ A strip, stick or ring of WS2813 LEDs goes in the PWM socket. Its colors cross a
  │ engine: "set LED strip LED"  │                │ Helper (strip/helper.rs)                 │
  │   │                          │                │   one project at a time                  │
  │   ▼                          │  Unix socket   │   │                                      │
- │ runner (connect.rs):         │  /run/zonk-    │   ▼                                      │
+ │ driver (led_strip.rs):       │  /run/zonk-    │   ▼                                      │
  │   keeps every LED's color,   │  strip/socket  │ PwmDma (strip/pwm_dma.rs)                │
  │   sends the whole list       │  (zonk group)  │   colors ─▶ PWM bits (strip/signal.rs)   │
  │   │                          │                │   DMA keeps the PWM's queue full         │
@@ -595,7 +595,7 @@ A strip, stick or ring of WS2813 LEDs goes in the PWM socket. Its colors cross a
 | Part | File | Job | Tested with |
 |---|---|---|---|
 | Module | `modules/led_strip.toml` | Three blocks: set one LED, set all, off. `leds = 255`, so one module works for any length; an LED past the end of a shorter strip lights nothing, as on the hardware | Module tests |
-| Runner | `zonk-runner/src/connect.rs` | Keeps the color of every LED for the run, changes the ones a block sets, and sends the whole list each time. An LED number that isn't a whole number from 0 to `leds` − 1 is an error a kid can read. Stop, an error or the end of a run sends all dark | The in-memory board |
+| Driver | `zonk-modules/src/drivers/led_strip.rs` | Keeps the color of every LED for the run, changes the ones a block sets, and sends the whole list each time. An LED number that isn't a whole number from 0 to `leds` − 1 is an error a kid can read. Stop, an error or the end of a run sends all dark | The in-memory board |
 | Board trait | `zonk-board`: `Strip::show` | Shows a list of colors in place of what was there, and returns once they are lit | The in-memory board |
 | Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends | A helper on a test socket |
 | Messages | `zonk-hat/src/strip/message.rs` | Colors out: the number of LEDs, then red, green and blue bytes. Answer back: one byte for shown, or failed with a sentence for the log | Round trips, and damaged or cut-off messages |

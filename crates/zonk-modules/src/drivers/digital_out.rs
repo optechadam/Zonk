@@ -1,0 +1,107 @@
+//! Something on or off, such as a light or a relay.
+
+use serde::Deserialize;
+use zonk_board::{Board, HardwareError, Output, Place, SocketKind, Wire};
+use zonk_engine::{Act, Action, Reading, Slot};
+use zonk_errors::ZonkError;
+
+use super::{Driver, Part, Signal, settings, wire, wrong_part};
+use crate::error::Fault;
+
+pub(crate) const DRIVER: Driver = Driver {
+    kind: "digital_out",
+    socket: SocketKind::Digital,
+    actions: &[
+        ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
+        ("morse", Action::FlashMorse, &[Slot::Code, Slot::Socket]),
+        ("is_on", Action::IsOn, &[Slot::Socket]),
+    ],
+    read,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    pin: u8,
+}
+
+#[derive(Debug)]
+struct DigitalOut {
+    wire: Wire,
+}
+
+fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
+    let file: File = settings(name, table)?;
+    Ok(Box::new(DigitalOut {
+        wire: wire(name, file.pin)?,
+    }))
+}
+
+impl Signal for DigitalOut {
+    fn wire(&self) -> Wire {
+        self.wire
+    }
+
+    fn connect(
+        &self,
+        board: &dyn Board,
+        place: &Place,
+        socket: String,
+    ) -> Result<Box<dyn Part>, HardwareError> {
+        Ok(Box::new(Connected {
+            output: board.output(place)?,
+            socket,
+        }))
+    }
+}
+
+struct Connected {
+    output: Box<dyn Output>,
+    socket: String,
+}
+
+impl Part for Connected {
+    fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    fn act(&mut self, act: Act) -> Result<(), ZonkError> {
+        match act {
+            Act::Light(on) => Ok(self.output.set(on)?),
+            _ => Err(wrong_part(&self.socket)),
+        }
+    }
+
+    /// Reads its pin back, so it says whether the pin is on, not whether a light is plugged in.
+    fn read(&mut self) -> Result<Reading, ZonkError> {
+        Ok(Reading::On(self.output.is_on()?))
+    }
+
+    fn make_safe(&mut self) -> Result<(), HardwareError> {
+        self.output.set(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_board::MemoryBoard;
+
+    use super::*;
+    use crate::drivers::testing::connect;
+
+    #[test]
+    fn it_turns_on_and_off_reads_its_pin_back_and_goes_off_when_made_safe() {
+        let board = MemoryBoard::new();
+        let mut light = connect(&board, "D16", "type = \"digital_out\"\npin = 1");
+        assert_eq!(light.read(), Ok(Reading::On(false)));
+        light.act(Act::Light(true)).unwrap();
+        assert_eq!(light.read(), Ok(Reading::On(true)));
+        assert!(
+            !light.is_sensor(),
+            "an output isn't a sensor, though it reads back"
+        );
+        assert_eq!(light.act(Act::Tone(440.0)), Err(wrong_part("D16")));
+        light.make_safe().unwrap();
+        assert_eq!(board.told(), ["D16 on", "D16 off"]);
+    }
+}
