@@ -4,7 +4,7 @@
 // ID, so renaming one changes nothing else in the saved file.
 
 import { button, confirmWith, dialog, make } from "./page.js";
-import { SHADOWS, TYPES, nameOf } from "./type-list.js";
+import { EVERY_TYPE, SHADOWS, nameOf } from "./type-list.js";
 import { isOpening, retypeSpace, suggestName } from "./types.js";
 
 const Blockly = globalThis.Blockly;
@@ -15,7 +15,7 @@ export const DEFINE = "zonk_function";
 const CALLS = ["zonk_call", "zonk_call_value"];
 /** Blocks that name one of a function's inputs. */
 const INPUT_BLOCKS = ["zonk_input", "zonk_set_input", "zonk_change_input"];
-const GIVES = [{ type: null, name: "nothing" }, ...TYPES.map(({ type, name }) => ({ type, name }))];
+const GIVES = [{ type: null, name: "nothing" }, ...EVERY_TYPE.map(({ type, name }) => ({ type, name }))];
 
 const lists = new WeakMap();
 
@@ -381,7 +381,7 @@ function askFunction(workspace, found = null) {
       box.value = input?.name ?? suggestName(row.type, taken());
       row.box = box;
       // An input that exists keeps its type, so nothing changes shape under the blocks.
-      const choices = TYPES.filter((type) => !input || type.type === input.type).map((type) =>
+      const choices = EVERY_TYPE.filter((type) => !input || type.type === input.type).map((type) =>
         make("label", { class: "type-choice" },
           make("input", {
             type: "radio", name: `input-type-${number}`, value: type.type, checked: type.type === row.type, disabled: Boolean(input),
@@ -557,6 +557,9 @@ function forgetDeleted(workspace, event) {
  * the blocks that only work inside it. Its function block is there too while it isn't in the
  * project, such as after its use was copied from another project.
  */
+/** What a space of this type starts with in the drawer. A list has no typing box. */
+const space = (type) => (SHADOWS[type] ? { shadow: SHADOWS[type] } : {});
+
 function drawer(newFunction) {
   return (workspace) => {
     const items = [newFunction];
@@ -565,7 +568,7 @@ function drawer(newFunction) {
       const fields = { FUNCTION: found.id };
       items.push({ kind: "label", text: found.name });
       if (!definitionOf(workspace.targetWorkspace ?? workspace, found.id)) items.push({ kind: "block", type: DEFINE, fields });
-      const inputs = Object.fromEntries(found.inputs.map((input) => [`IN_${input.id}`, { shadow: SHADOWS[input.type] }]));
+      const inputs = Object.fromEntries(found.inputs.map((input) => [`IN_${input.id}`, space(input.type)]));
       // A function that gives something back can also be called in a stack, ignoring its answer.
       if (found.gives) items.push({ kind: "block", type: "zonk_call_value", fields, inputs });
       items.push({ kind: "block", type: "zonk_call", fields, inputs });
@@ -573,14 +576,14 @@ function drawer(newFunction) {
       for (const input of found.inputs) items.push({ kind: "block", type: "zonk_input", fields: { INPUT: input.id } });
       const [first] = found.inputs;
       if (first) {
-        items.push({ kind: "block", type: "zonk_set_input", fields: { INPUT: first.id }, inputs: { VALUE: { shadow: SHADOWS[first.type] } } });
+        items.push({ kind: "block", type: "zonk_set_input", fields: { INPUT: first.id }, inputs: { VALUE: space(first.type) } });
       }
       const number = found.inputs.find((input) => input.type === "Number");
       if (number) {
         items.push({ kind: "block", type: "zonk_change_input", fields: { INPUT: number.id }, inputs: { DELTA: { shadow: { type: "zonk_number", fields: { NUM: 1 } } } } });
       }
       items.push(found.gives
-        ? { kind: "block", type: "zonk_return_value", inputs: { VALUE: { shadow: SHADOWS[found.gives] } } }
+        ? { kind: "block", type: "zonk_return_value", inputs: { VALUE: space(found.gives) } }
         : { kind: "block", type: "zonk_return" });
     }
     return items;

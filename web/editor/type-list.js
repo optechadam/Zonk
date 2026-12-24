@@ -18,6 +18,9 @@ export const LISTS = [
   { type: "ListOfBoolean", item: "Boolean", name: "list of booleans", short: "bools", example: "Trues and falses in order, such as [true, false]." },
 ];
 
+/** Every type a variable, a function's input or a function's answer can have. */
+export const EVERY_TYPE = [...TYPES, ...LISTS];
+
 /** Whether a type is one of the list types. */
 export const isList = (type) => LISTS.some((found) => found.type === type);
 
@@ -28,7 +31,7 @@ export const itemOf = (type) => LISTS.find((found) => found.type === type)?.item
 export const listOf = (item) => LISTS.find((found) => found.item === item)?.type ?? null;
 
 /** A type as students see it, such as "number" or "list of numbers". */
-export const nameOf = (type) => [...TYPES, ...LISTS].find((found) => found.type === type)?.name ?? "number";
+export const nameOf = (type) => EVERY_TYPE.find((found) => found.type === type)?.name ?? "number";
 
 /** The types a space takes, as students see them: "a number or a string", or "a list" for any list. */
 export function namesOf(types) {

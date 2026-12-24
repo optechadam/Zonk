@@ -69,6 +69,7 @@ summary{min-height:44px;padding:var(--space-2) 0;cursor:pointer;font-weight:600}
 .type-choice input[value=String]+span::before{border-radius:2px}
 .type-choice input[value=Boolean]+span::before{border-radius:0;clip-path:polygon(25% 0,75% 0,100% 50%,75% 100%,25% 100%,0 50%)}
 /* Giving back nothing has no shape. */
+.type-choice input[value^=ListOf]+span::before{border-radius:0;clip-path:polygon(19% 0,81% 0,100% 30%,100% 70%,81% 100%,19% 100%,0 70%,0 30%)}
 .type-choice input[value=nothing]+span::before{display:none}
 .hint{margin:0;color:var(--ink-muted)}
 #variable-name{width:100%}
