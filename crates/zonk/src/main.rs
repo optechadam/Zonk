@@ -20,10 +20,10 @@ use std::{
     process::ExitCode,
 };
 
-use zonk_errors::{ZonkError, words};
+use zonk_errors::{CommandError, ZonkError, words};
 use zonk_hat::Hat;
 
-use crate::{error::ProgramError, options::Options};
+use crate::options::Options;
 
 /// Something that can follow `zonk`. The help is made from these, so the two can't drift apart.
 struct Command {
@@ -153,7 +153,7 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
 }
 
 fn bad_command() -> ZonkError {
-    ZonkError::from(ProgramError::BadCommand {
+    ZonkError::from(CommandError::BadCommand {
         hint: words::TRY_HELP.into(),
     })
 }
@@ -164,7 +164,7 @@ fn read_words(words: impl Iterator<Item = OsString>) -> Result<Vec<String>, Zonk
     words
         .map(|word| {
             word.into_string().map_err(|_not_text| {
-                ZonkError::from(ProgramError::BadCommand {
+                ZonkError::from(CommandError::BadCommand {
                     hint: words::WORD_NOT_TEXT.into(),
                 })
             })
@@ -185,7 +185,7 @@ fn about() -> String {
 /// Prints a line.
 pub(crate) fn say(text: &str) -> Result<(), ZonkError> {
     writeln!(io::stdout(), "{text}").map_err(|error| {
-        ZonkError::from(ProgramError::PrintFailed {
+        ZonkError::from(CommandError::PrintFailed {
             detail: error.to_string(),
         })
     })
@@ -250,7 +250,7 @@ mod tests {
         let error = read_words(broken.into_iter()).unwrap_err();
         assert!(matches!(
             error.downcast_ref(),
-            Some(ProgramError::BadCommand { .. })
+            Some(CommandError::BadCommand { .. })
         ));
     }
 
@@ -258,14 +258,14 @@ mod tests {
     fn unknown_commands_explain_themselves() {
         assert_eq!(
             run(&["dance"]),
-            Err(ZonkError::from(ProgramError::BadCommand {
+            Err(ZonkError::from(CommandError::BadCommand {
                 hint: "Try: zonk help".into()
             }))
         );
         let error = run(&["serve", "--port", "80"]).unwrap_err();
         assert!(matches!(
             error.downcast_ref(),
-            Some(ProgramError::BadCommand { .. })
+            Some(CommandError::BadCommand { .. })
         ));
     }
 

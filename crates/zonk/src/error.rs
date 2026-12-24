@@ -1,4 +1,5 @@
-//! What can go wrong in the program itself: the command line, the terminal and the settings.
+//! What can go wrong in the program itself: Ctrl+C, asking for a password and the settings.
+//! A command typed wrong is a [`zonk_errors::CommandError`].
 
 use thiserror::Error;
 use zonk_errors::{Kind, Problem};
@@ -20,12 +21,6 @@ pub enum ProgramError {
         /// The name.
         name: String,
     },
-    /// A typed command wasn't understood.
-    #[error("bad_command hint={hint:?}")]
-    BadCommand {
-        /// What to type instead, shown as it is. Never what the system said.
-        hint: String,
-    },
     /// Ctrl+C couldn't be set up to stop Zonk safely.
     #[error("ctrl_c_unavailable detail={detail:?}")]
     CtrlCUnavailable {
@@ -42,18 +37,6 @@ pub enum ProgramError {
     /// couldn't be turned off was shown already.
     #[error("left_on")]
     LeftOn,
-    /// Text couldn't be shown.
-    #[error("print_failed detail={detail:?}")]
-    PrintFailed {
-        /// What the system reported.
-        detail: String,
-    },
-    /// `zonk lessons check` found problems in a pathway, which it showed already.
-    #[error("pathway_problems count={count}")]
-    PathwayProblems {
-        /// How many.
-        count: usize,
-    },
 }
 
 impl Problem for ProgramError {
@@ -61,12 +44,9 @@ impl Problem for ProgramError {
         match self {
             Self::BadSettings { .. } => "bad_settings",
             Self::BadPiName { .. } => "bad_pi_name",
-            Self::BadCommand { .. } => "bad_command",
             Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
             Self::NoPasswordPrompt { .. } => "no_password_prompt",
             Self::LeftOn => "left_on",
-            Self::PrintFailed { .. } => "print_failed",
-            Self::PathwayProblems { .. } => "pathway_problems",
         }
     }
 
@@ -78,7 +58,6 @@ impl Problem for ProgramError {
             Self::BadPiName { name } => format!(
                 "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
             ),
-            Self::BadCommand { hint } => format!("I don't understand that. {hint}"),
             Self::CtrlCUnavailable { .. } => {
                 "I couldn't set up Ctrl+C to stop me safely. Try the command again.".into()
             }
@@ -86,28 +65,12 @@ impl Problem for ProgramError {
                 "I can't ask for a password here. Put class_code in settings.toml instead.".into()
             }
             Self::LeftOn => "Something may still be on. Try: zonk all-off".into(),
-            Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
-            Self::PathwayProblems { count } => {
-                let problems = if *count == 1 {
-                    "1 problem".to_owned()
-                } else {
-                    format!("{count} problems")
-                };
-                format!("I found {problems} in the pathway. Fix them, then check it again.")
-            }
         }
     }
 
+    /// Each is something on the Pi to fix, not in what was typed.
     fn kind(&self) -> Kind {
-        match self {
-            Self::BadCommand { .. } | Self::PathwayProblems { .. } => Kind::Mistake,
-            Self::BadSettings { .. }
-            | Self::BadPiName { .. }
-            | Self::CtrlCUnavailable { .. }
-            | Self::NoPasswordPrompt { .. }
-            | Self::LeftOn
-            | Self::PrintFailed { .. } => Kind::PiFailed,
-        }
+        Kind::PiFailed
     }
 }
 
@@ -127,14 +90,9 @@ mod tests {
             BadPiName {
                 name: "Ms. Lee's Pi".into(),
             },
-            BadCommand {
-                hint: "Try: zonk test sockets".into(),
-            },
             CtrlCUnavailable { detail: detail() },
             NoPasswordPrompt { detail: detail() },
         LeftOn,
-            PrintFailed { detail: detail() },
-            PathwayProblems { count: 3 },
         ]
     }
 
@@ -165,8 +123,8 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 3, hardware 15, modules 1, drivers 1, blocks 48, storage 12, running 3, web 17,
-        // program 8.
+        // Shared 6, hardware 15, modules 1, drivers 1, blocks 48, storage 12, running 3, web 17,
+        // program 5.
         assert_eq!(errors.len(), 108);
     }
 
@@ -203,14 +161,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_command_typed_wrong_or_a_pathway_to_fix_is_a_mistake() {
+    fn every_program_error_is_a_failure_on_the_pi() {
         for error in every_error() {
-            let mistake = matches!(
-                error,
-                ProgramError::BadCommand { .. } | ProgramError::PathwayProblems { .. }
-            );
-            assert_eq!(error.kind() == Kind::Mistake, mistake, "{error}");
-            assert!(mistake || error.kind() == Kind::PiFailed, "{error}");
+            assert_eq!(error.kind(), Kind::PiFailed, "{error}");
         }
     }
 }

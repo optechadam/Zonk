@@ -3,12 +3,12 @@
 
 use std::path::Path;
 
-use zonk_errors::{ZonkError, words};
+use zonk_errors::{CommandError, ZonkError, words};
 use zonk_hat::Hat;
 use zonk_modules::module_files_in;
 use zonk_web::check_pathway;
 
-use crate::{error::ProgramError, options::Flag, say};
+use crate::{options::Flag, say};
 
 /// The options of `zonk lessons check`.
 pub const FLAGS: [Flag; 1] = [Flag {
@@ -28,13 +28,13 @@ pub fn run(typed: &[&str]) -> Result<(), ZonkError> {
     if problems == 0 {
         Ok(())
     } else {
-        Err(ProgramError::PathwayProblems { count: problems }.into())
+        Err(CommandError::PathwayProblems { count: problems }.into())
     }
 }
 
 /// The pathway and the modules folder typed after `zonk lessons`.
 fn read_typed<'a>(typed: &[&'a str]) -> Result<(&'a str, Option<&'a str>), ZonkError> {
-    let wrong = |hint: String| ZonkError::from(ProgramError::BadCommand { hint });
+    let wrong = |hint: String| ZonkError::from(CommandError::BadCommand { hint });
     let Some((&"check", rest)) = typed.split_first() else {
         return Err(wrong(words::TRY_HELP.into()));
     };
@@ -61,7 +61,7 @@ fn read_typed<'a>(typed: &[&'a str]) -> Result<(&'a str, Option<&'a str>), ZonkE
 fn check(path: &Path, modules: Option<&Path>) -> Result<(Vec<String>, usize), ZonkError> {
     let (files, unreadable) = modules.map(module_files_in).unwrap_or_default();
     check_pathway(path, &files, &unreadable, &Hat::all_sockets()).ok_or_else(|| {
-        ProgramError::BadCommand {
+        CommandError::BadCommand {
             hint: words::NOT_A_PATHWAY.into(),
         }
         .into()
@@ -140,7 +140,7 @@ mod tests {
         let error = run(&["check", path.to_str().unwrap()]).unwrap_err();
         assert_eq!(
             error,
-            ZonkError::from(ProgramError::PathwayProblems { count: 2 })
+            ZonkError::from(CommandError::PathwayProblems { count: 2 })
         );
         assert_eq!(
             error.message(),
@@ -211,7 +211,7 @@ use = "ring.turned_on"
         let folder = tempfile::tempdir().unwrap();
         let readme = folder.path().join("readme.txt");
         fs::write(&readme, "Not a pathway.").unwrap();
-        let not_a_pathway = Err(ZonkError::from(ProgramError::BadCommand {
+        let not_a_pathway = Err(ZonkError::from(CommandError::BadCommand {
             hint: words::NOT_A_PATHWAY.into(),
         }));
         assert_eq!(check(&readme, None), not_a_pathway);
@@ -241,7 +241,7 @@ use = "ring.turned_on"
             );
         }
         let hint = |hint: &str| {
-            Err(ZonkError::from(ProgramError::BadCommand {
+            Err(ZonkError::from(CommandError::BadCommand {
                 hint: hint.into(),
             }))
         };

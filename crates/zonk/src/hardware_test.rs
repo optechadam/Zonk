@@ -9,10 +9,10 @@ use std::{
 use zonk_board::{
     Board, InputSettings, Output, Place, Pull, Rgb, ScreenSettings, SocketId, Tone, Wire,
 };
-use zonk_errors::{Problem, ZonkError};
+use zonk_errors::{CommandError, Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
-use crate::{error::ProgramError, say};
+use crate::say;
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
                      analog A0, air D5, servo PWM, strip PWM 20, screen, color screen or bus";
@@ -89,7 +89,7 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
-        _ => Err(ZonkError::from(ProgramError::BadCommand {
+        _ => Err(ZonkError::from(CommandError::BadCommand {
             hint: USAGE.into(),
         })),
     }
@@ -97,7 +97,7 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
 
 fn number(text: &str) -> Result<f64, ZonkError> {
     f64::from_str(text).map_err(|_not_a_number| {
-        ZonkError::from(ProgramError::BadCommand {
+        ZonkError::from(CommandError::BadCommand {
             hint: format!("{text} is not a number."),
         })
     })
@@ -166,7 +166,7 @@ fn servo(socket: &str) -> Result<(), ZonkError> {
 /// strip helper, as a project does, so it needs root or the zonk group.
 fn strip(socket: &str, leds: &str) -> Result<(), ZonkError> {
     let leds: u8 = leds.parse().map_err(|_not_a_count| {
-        ZonkError::from(ProgramError::BadCommand {
+        ZonkError::from(CommandError::BadCommand {
             hint: format!("{leds} is not a number of LEDs from 1 to 255."),
         })
     })?;

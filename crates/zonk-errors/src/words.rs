@@ -63,6 +63,12 @@ sentences! {
     PASSWORD_BY_ITSELF = "Type --password by itself, and I'll ask you for it.";
     /// `zonk lessons check` without a zip or folder, or with something else.
     NOT_A_PATHWAY = "Give the pathway's zip or folder. Try: zonk lessons check week.zip";
+    /// Anything typed after `zonk-lessons`, on a teacher's computer, that isn't a command.
+    LESSONS_TRY_HELP = "Try: zonk-lessons help";
+    /// A word after `zonk-lessons` that isn't text the system can give.
+    LESSONS_WORD_NOT_TEXT = "One of the words isn't text I can read. Try: zonk-lessons help";
+    /// `zonk-lessons check` without a zip or folder, or with something else.
+    LESSONS_NOT_A_PATHWAY = "Give the pathway's zip or folder. Try: zonk-lessons check week.zip";
 
     // Asking for a password. These run on into what is typed, so they end in a space.
 
@@ -95,6 +101,8 @@ sentences! {
     HELP_STRIP_HELPER = "Light LED strips for the Zonk service. Needs root";
     /// `zonk lessons check`.
     HELP_LESSONS_CHECK = "Check a pathway's zip or folder. Needs no Pi";
+    /// `zonk-lessons check`, on a teacher's computer.
+    LESSONS_HELP_CHECK = "Check a pathway's zip or folder";
     /// `--modules`.
     HELP_MODULES = "Also use the module files in this folder";
     /// `zonk help`.
@@ -133,6 +141,12 @@ pub fn cant_use_yet(option: &str) -> String {
 #[must_use]
 pub fn unknown_option(option: &str) -> String {
     format!("I don't know {option}. {TRY_HELP}")
+}
+
+/// Something that looks like an option after `zonk-lessons`, which it doesn't know.
+#[must_use]
+pub fn lessons_unknown_option(option: &str) -> String {
+    format!("I don't know {option}. {LESSONS_TRY_HELP}")
 }
 
 /// A word on its own after `zonk serve`, which may be a settings file.
@@ -185,6 +199,7 @@ fn every() -> (Vec<String>, Vec<&'static str>) {
         type_after(samples[1]),
         cant_use_yet(samples[2]),
         unknown_option(samples[1]),
+        lessons_unknown_option(samples[1]),
         maybe_a_settings_file(samples[3]),
         not_an_address(samples[3]),
         pathway_fine(2, 5),
