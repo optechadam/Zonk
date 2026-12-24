@@ -54,6 +54,7 @@ pub(crate) const DRIVER: Driver = Driver {
             }),
         },
     ],
+    commands: &[],
     actions: &[
         (
             "temperature",
@@ -148,7 +149,7 @@ mod tests {
     use zonk_board::MemoryBoard;
 
     use super::*;
-    use crate::drivers::testing::connect;
+    use crate::drivers::testing::{connect, set};
 
     #[test]
     fn it_is_not_ready_until_it_has_both_readings_and_can_be_told_nothing() {
@@ -162,7 +163,7 @@ mod tests {
         };
         board.set_air("D18", Ok(Some(reading)));
         assert_eq!(air.read(), Ok(Reading::number_list(&[19.5, 52.0])));
-        assert_eq!(air.act(Act::Light(true)), Err(wrong_part("D18")));
+        assert_eq!(air.act(set(true)), Err(wrong_part("D18")));
         air.make_safe().unwrap();
         assert_eq!(board.told(), Vec::<String>::new());
     }

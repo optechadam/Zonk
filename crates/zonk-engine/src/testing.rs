@@ -4,19 +4,19 @@
 
 use std::{collections::BTreeMap, time::Duration};
 
-use zonk_board::{HardwareError, Rgb};
+use zonk_board::{HIGHEST_HZ, HardwareError, LOWEST_HZ, MOST_DEGREES};
 use zonk_errors::ZonkError;
 
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
     BlockError,
     catalog::{
-        Action, Catalog, ChangedBy, Compare, Field, Give, ModuleBlock, NotYet, Places, Remembered,
-        Span, Watch, When,
+        Action, Catalog, ChangedBy, Command, Compare, Do, Field, Give, ModuleBlock, NotYet, Param,
+        Past, Places, Range, Remembered, Slot, Span, Undo, Watch, When,
     },
     program::{DeviceId, Program},
     run::{Next, Run},
-    value::Type,
+    value::{Type, Value},
     world::{Act, Devices, Reading, Report},
 };
 
@@ -165,176 +165,374 @@ pub const WARMER: When = When {
 pub const ANGLE: Remembered = Remembered {
     sent_by: "turn",
     gives: Type::Number,
+    places: Places::Tenths,
     not_yet: NotYet {
         code: "servo_angle_unknown",
         says: "I don't know which way the servo points yet. Turn it to an angle first, then ask.",
     },
 };
 
-/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
-/// sensor, a screen on I2C and a servo.
-pub fn catalog() -> Catalog {
-    let blocks = [
-        (
-            "led_button",
-            "LED button",
-            "light",
-            "set_light",
-            Action::Set,
-        ),
-        (
-            "led_button",
-            "LED button",
-            "light",
-            "flash_morse",
-            Action::FlashMorse,
-        ),
-        (
-            "led_button",
-            "LED button",
-            "button",
-            "is_pressed",
-            Action::Give(IS_ON),
-        ),
-        (
-            "led_button",
-            "LED button",
-            "button",
-            "when_pressed",
-            Action::When(PRESSED),
-        ),
-        ("buzzer", "buzzer", "sound", "play_note", Action::PlayNote),
-        ("buzzer", "buzzer", "sound", "start", Action::StartTone),
-        ("buzzer", "buzzer", "sound", "stop", Action::StopTone),
-        ("buzzer", "buzzer", "sound", "play_tune", Action::PlayTune),
-        ("buzzer", "buzzer", "sound", "play_morse", Action::PlayMorse),
-        (
-            "ranger",
-            "distance sensor",
-            "echo",
-            "distance",
-            Action::Give(DISTANCE),
-        ),
-        (
-            "ranger",
-            "distance sensor",
-            "echo",
-            "when_closer",
-            Action::When(CLOSER),
-        ),
-    ];
-    blocks
-        .into_iter()
-        .map(|(module, name, signal, id, action)| {
-            let block = ModuleBlock {
-                module: module.into(),
-                name: name.into(),
-                signal: signal.into(),
-                action,
-                readings: match signal {
-                    "button" => BUTTON_READS,
-                    "echo" => RANGER_READS,
-                    _ => &[],
-                },
-                sockets: ["D5", "D16", "D18", "D22"].map(String::from).to_vec(),
-            };
-            (format!("mod:{module}:{id}"), block)
-        })
-        .chain(
-            [
-                ("level", Action::Give(LEVEL)),
-                ("when_level", Action::When(LEVEL_PASSES)),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "light".into(),
-                    name: "light sensor".into(),
-                    signal: "light".into(),
-                    action,
-                    readings: LEVEL_READS,
-                    sockets: ["A0", "A2"].map(String::from).to_vec(),
-                };
-                (format!("mod:light:{id}"), block)
+/// A light's commands: on or off, and off undoes it.
+pub const LIGHT_COMMANDS: &[Command] = &[Command {
+    name: "set",
+    takes: &[Param {
+        kind: Type::Boolean,
+        range: None,
+        places: Places::Exact,
+    }],
+    undo: Some(Undo {
+        command: "set",
+        values: &[Value::Boolean(false)],
+    }),
+}];
+/// Undoes a buzzer.
+const QUIET: Option<Undo> = Some(Undo {
+    command: "quiet",
+    values: &[],
+});
+/// A buzzer's commands: a tone from 20 to 5,000 hertz, or quiet.
+pub const TONE_COMMANDS: &[Command] = &[
+    Command {
+        name: "tone",
+        takes: &[Param {
+            kind: Type::Number,
+            range: Some(Range {
+                least: LOWEST_HZ,
+                most: HIGHEST_HZ,
+                past: Past::Quietly,
             }),
-        )
-        .chain(
-            [
-                ("temperature", Action::Give(TEMPERATURE)),
-                ("humidity", Action::Give(HUMIDITY)),
-                ("when_humid", Action::When(HUMID)),
-                ("when_warmer", Action::When(WARMER)),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "air".into(),
-                    name: "temperature and humidity sensor".into(),
-                    signal: "air".into(),
-                    action,
-                    readings: AIR_READS,
-                    sockets: ["D5", "D16"].map(String::from).to_vec(),
-                };
-                (format!("mod:air:{id}"), block)
+            places: Places::Exact,
+        }],
+        undo: QUIET,
+    },
+    Command {
+        name: "quiet",
+        takes: &[],
+        undo: QUIET,
+    },
+];
+/// One part of a color, a whole number from 0 to 255.
+const COLOR_PART: Param = Param {
+    kind: Type::Number,
+    range: Some(Range {
+        least: 0.0,
+        most: 255.0,
+        past: Past::Quietly,
+    }),
+    places: Places::Whole,
+};
+/// Undoes a screen.
+const CLEAR: Option<Undo> = Some(Undo {
+    command: "clear",
+    values: &[],
+});
+/// A screen's commands: show text on a line, set the backlight's color, or clear it.
+pub const SCREEN_COMMANDS: &[Command] = &[
+    Command {
+        name: "show",
+        takes: &[
+            Param {
+                kind: Type::Number,
+                range: None,
+                places: Places::Exact,
+            },
+            Param {
+                kind: Type::String,
+                range: None,
+                places: Places::Exact,
+            },
+        ],
+        undo: CLEAR,
+    },
+    Command {
+        name: "color",
+        takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+        undo: CLEAR,
+    },
+    Command {
+        name: "clear",
+        takes: &[],
+        undo: CLEAR,
+    },
+];
+/// Undoes a servo.
+const RELAX: Option<Undo> = Some(Undo {
+    command: "relax",
+    values: &[],
+});
+/// A servo's commands: turn from 0 to 180 degrees, saying so past an end, or go limp.
+pub const SERVO_COMMANDS: &[Command] = &[
+    Command {
+        name: "turn",
+        takes: &[Param {
+            kind: Type::Number,
+            range: Some(Range {
+                least: 0.0,
+                most: MOST_DEGREES,
+                past: Past::Says(
+                    "The servo turns from 0 to 180 degrees, so it went to {went} instead of \
+                     {asked}.",
+                ),
             }),
-        )
-        .chain(
-            [
-                ("show", Action::Show),
-                ("clear", Action::ClearScreen),
-                ("color", Action::ScreenColor),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "screen".into(),
-                    name: "screen".into(),
-                    signal: "text".into(),
-                    action,
-                    readings: &[],
-                    sockets: vec!["I2C".into()],
-                };
-                (format!("mod:screen:{id}"), block)
-            }),
-        )
-        .chain(
-            [
-                ("turn", Action::TurnServo),
-                ("angle", Action::Remembered(ANGLE)),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "servo".into(),
-                    name: "servo".into(),
-                    signal: "arm".into(),
-                    action,
-                    readings: &[],
-                    sockets: vec!["PWM".into()],
-                };
-                (format!("mod:servo:{id}"), block)
-            }),
-        )
-        .chain(
-            [
-                ("set_led", Action::SetLed),
-                ("set_all", Action::SetAllLeds),
-                ("off", Action::LedsOff),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "ring".into(),
-                    name: "LED ring".into(),
-                    signal: "lights".into(),
-                    action,
-                    readings: &[],
-                    sockets: vec!["PWM".into()],
-                };
-                (format!("mod:ring:{id}"), block)
-            }),
-        )
-        .collect()
+            places: Places::Exact,
+        }],
+        undo: RELAX,
+    },
+    Command {
+        name: "relax",
+        takes: &[],
+        undo: RELAX,
+    },
+];
+/// Undoes a strip.
+const LEDS_OFF: Option<Undo> = Some(Undo {
+    command: "off",
+    values: &[],
+});
+/// A strip's commands: set one LED, as the blocks numbered it, or all of them, to a color, or
+/// turn them all off.
+pub const RING_COMMANDS: &[Command] = &[
+    Command {
+        name: "set_led",
+        takes: &[
+            Param {
+                kind: Type::Number,
+                range: None,
+                places: Places::Exact,
+            },
+            COLOR_PART,
+            COLOR_PART,
+            COLOR_PART,
+        ],
+        undo: LEDS_OFF,
+    },
+    Command {
+        name: "set_all",
+        takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+        undo: LEDS_OFF,
+    },
+    Command {
+        name: "off",
+        takes: &[],
+        undo: LEDS_OFF,
+    },
+];
+
+/// The blocks of one part of a module.
+struct Part {
+    module: &'static str,
+    name: &'static str,
+    signal: &'static str,
+    sockets: &'static [&'static str],
+    readings: &'static [Field],
+    commands: &'static [Command],
+    blocks: &'static [(&'static str, Action, &'static [Slot])],
 }
 
-/// A color as its three numbers.
-fn rgb(Rgb { red, green, blue }: Rgb) -> String {
-    format!("{red} {green} {blue}")
+const DIGITAL: &[&str] = &["D5", "D16", "D18", "D22"];
+
+/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
+/// sensor, a screen on I2C, a servo and a ring of LEDs.
+pub fn catalog() -> Catalog {
+    let parts = [
+        Part {
+            module: "led_button",
+            name: "LED button",
+            signal: "light",
+            sockets: DIGITAL,
+            readings: &[],
+            commands: LIGHT_COMMANDS,
+            blocks: &[
+                (
+                    "set_light",
+                    Action::Do(Do { command: "set" }),
+                    &[Slot::Socket, Slot::OnOff],
+                ),
+                (
+                    "flash_morse",
+                    Action::FlashMorse,
+                    &[Slot::Socket, Slot::Code],
+                ),
+            ],
+        },
+        Part {
+            module: "led_button",
+            name: "LED button",
+            signal: "button",
+            sockets: DIGITAL,
+            readings: BUTTON_READS,
+            commands: &[],
+            blocks: &[
+                ("is_pressed", Action::Give(IS_ON), &[Slot::Socket]),
+                ("when_pressed", Action::When(PRESSED), &[Slot::Socket]),
+            ],
+        },
+        Part {
+            module: "buzzer",
+            name: "buzzer",
+            signal: "sound",
+            sockets: DIGITAL,
+            readings: &[],
+            commands: TONE_COMMANDS,
+            blocks: &[
+                (
+                    "play_note",
+                    Action::PlayNote,
+                    &[Slot::Socket, Slot::Note, Slot::Seconds],
+                ),
+                (
+                    "start",
+                    Action::Do(Do { command: "tone" }),
+                    &[Slot::Socket, Slot::Hz],
+                ),
+                ("stop", Action::Do(Do { command: "quiet" }), &[Slot::Socket]),
+                ("play_tune", Action::PlayTune, &[Slot::Socket, Slot::Tune]),
+                ("play_morse", Action::PlayMorse, &[Slot::Socket, Slot::Code]),
+            ],
+        },
+        Part {
+            module: "ranger",
+            name: "distance sensor",
+            signal: "echo",
+            sockets: DIGITAL,
+            readings: RANGER_READS,
+            commands: &[],
+            blocks: &[
+                (
+                    "distance",
+                    Action::Give(DISTANCE),
+                    &[Slot::Socket, Slot::Unit],
+                ),
+                (
+                    "when_closer",
+                    Action::When(CLOSER),
+                    &[Slot::Socket, Slot::Limit, Slot::Unit],
+                ),
+            ],
+        },
+        Part {
+            module: "light",
+            name: "light sensor",
+            signal: "light",
+            sockets: &["A0", "A2"],
+            readings: LEVEL_READS,
+            commands: &[],
+            blocks: &[
+                ("level", Action::Give(LEVEL), &[Slot::Socket]),
+                (
+                    "when_level",
+                    Action::When(LEVEL_PASSES),
+                    &[Slot::Socket, Slot::Compare, Slot::Limit],
+                ),
+            ],
+        },
+        Part {
+            module: "air",
+            name: "temperature and humidity sensor",
+            signal: "air",
+            sockets: &["D5", "D16"],
+            readings: AIR_READS,
+            commands: &[],
+            blocks: &[
+                (
+                    "temperature",
+                    Action::Give(TEMPERATURE),
+                    &[Slot::Socket, Slot::Scale],
+                ),
+                ("humidity", Action::Give(HUMIDITY), &[Slot::Socket]),
+                (
+                    "when_humid",
+                    Action::When(HUMID),
+                    &[Slot::Socket, Slot::Limit],
+                ),
+                (
+                    "when_warmer",
+                    Action::When(WARMER),
+                    &[Slot::Socket, Slot::Limit, Slot::Scale],
+                ),
+            ],
+        },
+        Part {
+            module: "screen",
+            name: "screen",
+            signal: "text",
+            sockets: &["I2C"],
+            readings: &[],
+            commands: SCREEN_COMMANDS,
+            blocks: &[
+                (
+                    "show",
+                    Action::Do(Do { command: "show" }),
+                    &[Slot::Socket, Slot::Line, Slot::Text],
+                ),
+                (
+                    "clear",
+                    Action::Do(Do { command: "clear" }),
+                    &[Slot::Socket],
+                ),
+                (
+                    "color",
+                    Action::Do(Do { command: "color" }),
+                    &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+                ),
+            ],
+        },
+        Part {
+            module: "servo",
+            name: "servo",
+            signal: "arm",
+            sockets: &["PWM"],
+            readings: &[],
+            commands: SERVO_COMMANDS,
+            blocks: &[
+                (
+                    "turn",
+                    Action::Do(Do { command: "turn" }),
+                    &[Slot::Socket, Slot::Degrees],
+                ),
+                ("angle", Action::Remembered(ANGLE), &[Slot::Socket]),
+            ],
+        },
+        Part {
+            module: "ring",
+            name: "LED ring",
+            signal: "lights",
+            sockets: &["PWM"],
+            readings: &[],
+            commands: RING_COMMANDS,
+            blocks: &[
+                (
+                    "set_led",
+                    Action::Do(Do { command: "set_led" }),
+                    &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
+                ),
+                (
+                    "set_all",
+                    Action::Do(Do { command: "set_all" }),
+                    &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+                ),
+                ("off", Action::Do(Do { command: "off" }), &[Slot::Socket]),
+            ],
+        },
+    ];
+    parts
+        .iter()
+        .flat_map(|part| {
+            part.blocks.iter().map(move |&(id, action, slots)| {
+                let block = ModuleBlock {
+                    module: part.module.into(),
+                    name: part.name.into(),
+                    signal: part.signal.into(),
+                    action,
+                    readings: part.readings,
+                    commands: part.commands,
+                    slots,
+                    sockets: part.sockets.iter().map(|&socket| socket.into()).collect(),
+                };
+                (format!("mod:{}:{id}", part.module), block)
+            })
+        })
+        .collect()
 }
 
 /// Pretend devices that remember what they were told, and when.
@@ -369,19 +567,20 @@ impl Devices for Pretend {
             let detail = "broken".into();
             return Err(HardwareError::PinFailed { socket, detail }.into());
         }
-        let what = match act {
-            Act::Light(true) => "on".into(),
-            Act::Light(false) => "off".into(),
-            Act::Tone(hz) => format!("{hz:.0}"),
-            Act::Silence => "quiet".into(),
-            Act::Show { line, text } => format!("line {line} {text}"),
-            Act::ScreenColor(red, green, blue) => format!("color {red} {green} {blue}"),
-            Act::ClearScreen => "clear".into(),
-            Act::Angle(degrees) => format!("{degrees:.1} degrees"),
-            Act::Relax => "relaxed".into(),
-            Act::Led { led, color } => format!("led {led} {}", rgb(color)),
-            Act::AllLeds(color) => format!("all {}", rgb(color)),
-            Act::LedsOff => "ring off".into(),
+        let what = match (act.command, act.values.as_slice()) {
+            ("set", [Value::Boolean(true)]) => "on".into(),
+            ("set", [Value::Boolean(false)]) => "off".into(),
+            ("tone", [Value::Number(hz)]) => format!("{hz:.0}"),
+            ("quiet", []) => "quiet".into(),
+            ("show", [line, text]) => format!("line {line} {text}"),
+            ("color", [red, green, blue]) => format!("color {red} {green} {blue}"),
+            ("clear", []) => "clear".into(),
+            ("turn", [Value::Number(degrees)]) => format!("{degrees:.1} degrees"),
+            ("relax", []) => "relaxed".into(),
+            ("set_led", [led, red, green, blue]) => format!("led {led} {red} {green} {blue}"),
+            ("set_all", [red, green, blue]) => format!("all {red} {green} {blue}"),
+            ("off", []) => "ring off".into(),
+            (command, values) => format!("{command} {values:?}"),
         };
         self.told
             .push(format!("{} {socket} {what}", self.now.as_millis()));

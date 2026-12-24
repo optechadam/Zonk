@@ -2,31 +2,70 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Screen, ScreenSettings, SocketKind, Wire};
-use zonk_engine::{Act, Action, Slot};
+use zonk_engine::{Act, Action, Command, Do, Param, Places, Slot, Type, Undo};
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wrong_part};
+use super::{COLOR_PART, Driver, Part, Signal, settings, wrong_part};
 use crate::error::Fault;
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "text_screen",
     socket: SocketKind::I2c,
     readings: &[],
+    commands: &[
+        Command {
+            name: "show",
+            // The line, counted from 1, and the text.
+            takes: &[
+                Param {
+                    kind: Type::Number,
+                    range: None,
+                    places: Places::Exact,
+                },
+                Param {
+                    kind: Type::String,
+                    range: None,
+                    places: Places::Exact,
+                },
+            ],
+            undo: CLEAR,
+        },
+        Command {
+            name: "color",
+            takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+            undo: CLEAR,
+        },
+        Command {
+            name: "clear",
+            takes: &[],
+            undo: CLEAR,
+        },
+    ],
     actions: &[
         (
             "show",
-            Action::Show,
-            &[Slot::Text, Slot::Socket, Slot::Line],
+            Action::Do(Do { command: "show" }),
+            &[Slot::Socket, Slot::Line, Slot::Text],
         ),
-        ("clear", Action::ClearScreen, &[Slot::Socket]),
+        (
+            "clear",
+            Action::Do(Do { command: "clear" }),
+            &[Slot::Socket],
+        ),
         (
             "color",
-            Action::ScreenColor,
+            Action::Do(Do { command: "color" }),
             &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
         ),
     ],
     read,
 };
+
+/// What clears it, and turns a color backlight off.
+const CLEAR: Option<Undo> = Some(Undo {
+    command: "clear",
+    values: &[],
+});
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,10 +124,13 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act {
-            Act::Show { line, text } => self.screen.show(line, &text),
-            Act::ScreenColor(red, green, blue) => Ok(self.screen.color(red, green, blue)?),
-            Act::ClearScreen => Ok(self.screen.clear()?),
+        match act.command {
+            "show" => self.screen.show(act.byte(0)?, act.text(1)?),
+            "color" => {
+                let color = act.color(0)?;
+                Ok(self.screen.color(color.red, color.green, color.blue)?)
+            }
+            "clear" => Ok(self.screen.clear()?),
             _ => Err(wrong_part(&self.socket)),
         }
     }
@@ -103,19 +145,25 @@ mod tests {
     use zonk_board::MemoryBoard;
 
     use super::*;
-    use crate::drivers::{testing::connect, wrong_part};
+    use crate::drivers::{
+        testing::{connect, numbers, set},
+        wrong_part,
+    };
 
     #[test]
     fn a_screen_shows_text_sets_its_color_and_clears_when_made_safe() {
         let board = MemoryBoard::new();
         let mut plain = connect(&board, "I2C", "type = \"text_screen\"");
-        let hello = Act::Show {
-            line: 2,
-            text: "hello".into(),
-        };
+        let hello = Act::new(
+            "show",
+            vec![
+                zonk_engine::Value::number(2.0),
+                zonk_engine::Value::String("hello".into()),
+            ],
+        );
         plain.act(hello).unwrap();
         assert_eq!(
-            plain.act(Act::ScreenColor(1, 2, 3)),
+            plain.act(numbers("color", &[1.0, 2.0, 3.0])),
             Err(HardwareError::NoBacklight {
                 socket: "I2C".into()
             }
@@ -126,9 +174,9 @@ mod tests {
         plain.make_safe().unwrap();
         drop(plain);
         let mut colored = connect(&board, "I2C", "type = \"text_screen\"\nbacklight = true");
-        colored.act(Act::ScreenColor(1, 2, 3)).unwrap();
-        colored.act(Act::ClearScreen).unwrap();
-        assert_eq!(colored.act(Act::Light(true)), Err(wrong_part("I2C")));
+        colored.act(numbers("color", &[1.0, 2.0, 3.0])).unwrap();
+        colored.act(numbers("clear", &[])).unwrap();
+        assert_eq!(colored.act(set(true)), Err(wrong_part("I2C")));
         assert_eq!(
             board.told(),
             [
@@ -149,7 +197,7 @@ mod tests {
         assert!(DRIVER.action(&*plain, "color").is_none());
         assert_eq!(
             DRIVER.action(&*colored, "color").map(|(action, _)| action),
-            Some(Action::ScreenColor)
+            Some(Action::Do(Do { command: "color" }))
         );
         assert_eq!(colored.wire(), Wire::First, "it is found by its address");
     }

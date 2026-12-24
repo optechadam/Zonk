@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
-use zonk_engine::{Act, Action, Field, Reading, Slot};
+use zonk_engine::{Act, Action, Command, Field, Param, Past, Places, Range, Reading, Slot, Type};
 use zonk_errors::ZonkError;
 
 use crate::error::Fault;
@@ -47,8 +47,11 @@ pub struct Driver {
     /// What its parts read, in the order [`Part::read`] gives them. A part that reads nothing has
     /// none.
     pub readings: &'static [Field],
+    /// What its parts can be told, by [`Part::act`].
+    pub commands: &'static [Command],
     /// What a block can `use` it for: the name after the dot, what it does, and the slots its
-    /// words must have.
+    /// words must have. A block that sends a command fills its values from the slots after the
+    /// socket, in this order.
     pub actions: &'static [(&'static str, Action, &'static [Slot])],
     /// Reads a signal's settings, as its module file gives them without `type`, with the
     /// signal's name for faults.
@@ -68,6 +71,17 @@ impl Driver {
             .map(|&(_, action, slots)| (action, slots))
     }
 }
+
+/// One part of a color, a whole number from 0 to 255. A number past either end goes to it quietly.
+pub(crate) const COLOR_PART: Param = Param {
+    kind: Type::Number,
+    range: Some(Range {
+        least: 0.0,
+        most: 255.0,
+        past: Past::Quietly,
+    }),
+    places: Places::Whole,
+};
 
 /// One signal of a module, read from its file and ready to connect.
 pub trait Signal: fmt::Debug + Send + Sync {
@@ -98,7 +112,8 @@ pub trait Part: Send {
     /// Its socket, for messages.
     fn socket(&self) -> &str;
 
-    /// Does what a block asks.
+    /// Does one of its driver's commands, with the values the engine checked against what the
+    /// command takes.
     ///
     /// # Errors
     ///
@@ -202,8 +217,8 @@ pub(crate) fn wrong_part(socket: &str) -> ZonkError {
 }
 
 /// What is wrong with the list of drivers, if anything: two with the same `type`, a driver that
-/// offers one action twice, or an action that doesn't fit the driver's readings, slots or other
-/// actions.
+/// offers one action or command twice, a command that doesn't fit what undoes it or its range, or
+/// an action that doesn't fit the driver's readings, commands or slots.
 #[cfg(test)]
 pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
     use std::collections::BTreeSet;
@@ -212,6 +227,14 @@ pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
     for driver in drivers {
         if !kinds.insert(driver.kind) {
             return Err(format!("two drivers are for {}", driver.kind));
+        }
+        let mut commands = BTreeSet::new();
+        for command in driver.commands {
+            if !commands.insert(command.name) {
+                return Err(format!("{} has two {} commands", driver.kind, command.name));
+            }
+            check_command(driver, command)
+                .map_err(|why| format!("{} {}: {why}", driver.kind, command.name))?;
         }
         let mut actions = BTreeSet::new();
         for &(name, action, slots) in driver.actions {
@@ -225,10 +248,80 @@ pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
     Ok(())
 }
 
+/// What is wrong with one of a driver's commands, if anything.
+#[cfg(test)]
+fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
+    use zonk_engine::Value;
+
+    for param in command.takes {
+        let Some(range) = param.range else {
+            continue;
+        };
+        if param.kind != Type::Number || range.least > range.most {
+            return Err(format!("{range:?} isn't a range of numbers"));
+        }
+        if let Past::Says(words) = range.past
+            && (!words.contains("{went}") || !words.contains("{asked}"))
+        {
+            return Err(format!("\"{words}\" doesn't say where it went instead"));
+        }
+    }
+    let Some(undo) = command.undo else {
+        return Ok(());
+    };
+    let undone_by = driver
+        .commands
+        .iter()
+        .find(|found| found.name == undo.command);
+    let Some(undone_by) = undone_by else {
+        return Err(format!("there is no {} command to undo it", undo.command));
+    };
+    let fits = undo.values.len() == undone_by.takes.len()
+        && undo
+            .values
+            .iter()
+            .zip(undone_by.takes)
+            .all(|(value, param)| value.kind() == param.kind);
+    if !fits {
+        let values: Vec<String> = undo.values.iter().map(Value::to_string).collect();
+        return Err(format!(
+            "{} doesn't take [{}] to undo it",
+            undo.command,
+            values.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// The type of the value a slot gives a command, if it gives one.
+#[cfg(test)]
+const fn gives(slot: Slot) -> Option<Type> {
+    match slot {
+        Slot::OnOff => Some(Type::Boolean),
+        Slot::Text => Some(Type::String),
+        Slot::Line
+        | Slot::Hz
+        | Slot::Degrees
+        | Slot::Led
+        | Slot::Red
+        | Slot::Green
+        | Slot::Blue => Some(Type::Number),
+        Slot::Socket
+        | Slot::Code
+        | Slot::Note
+        | Slot::Seconds
+        | Slot::Tune
+        | Slot::Unit
+        | Slot::Limit
+        | Slot::Compare
+        | Slot::Scale => None,
+    }
+}
+
 /// What is wrong with one of a driver's actions, if anything.
 #[cfg(test)]
 fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), String> {
-    use zonk_engine::{ChangedBy, Type, Watch, When};
+    use zonk_engine::{ChangedBy, Watch, When};
 
     let reading = |field: usize| driver.readings.get(field).map(|field| field.kind);
     let needs = |slot: Slot, why: &str| {
@@ -267,11 +360,49 @@ fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), S
         }
         Action::Remembered(remembered) => {
             let sent_by = driver
-                .actions
+                .commands
                 .iter()
-                .find(|(name, _, _)| *name == remembered.sent_by);
-            if sent_by.is_none() {
-                return Err(format!("there is no {} action", remembered.sent_by));
+                .find(|command| command.name == remembered.sent_by);
+            let Some(sent_by) = sent_by else {
+                return Err(format!("there is no {} command", remembered.sent_by));
+            };
+            if !matches!(sent_by.takes, [param] if param.kind == remembered.gives) {
+                return Err(format!(
+                    "{} doesn't take one {}",
+                    remembered.sent_by, remembered.gives
+                ));
+            }
+        }
+        Action::Do(what) => {
+            let command = driver
+                .commands
+                .iter()
+                .find(|found| found.name == what.command);
+            let Some(command) = command else {
+                return Err(format!("there is no {} command", what.command));
+            };
+            let values: Vec<Slot> = slots
+                .iter()
+                .copied()
+                .filter(|&slot| slot != Slot::Socket)
+                .collect();
+            if values.len() != command.takes.len() {
+                return Err(format!(
+                    "its slots give {} values and {} takes {}",
+                    values.len(),
+                    command.name,
+                    command.takes.len()
+                ));
+            }
+            for (slot, param) in values.into_iter().zip(command.takes) {
+                if gives(slot) != Some(param.kind) {
+                    return Err(format!(
+                        "its {} slot doesn't give the {} that {} takes",
+                        slot.name(),
+                        param.kind,
+                        command.name
+                    ));
+                }
             }
         }
         Action::When(when) => match when.watch {
@@ -328,8 +459,22 @@ pub(crate) mod testing {
     //! Connecting one part straight from its settings, for the drivers' tests.
 
     use zonk_board::{MemoryBoard, SocketId};
+    use zonk_engine::{Act, Value};
 
     use super::{Part, read_signal};
+
+    /// A command whose values are these numbers.
+    pub(crate) fn numbers(command: &'static str, numbers: &[f64]) -> Act {
+        Act::new(
+            command,
+            numbers.iter().copied().map(Value::number).collect(),
+        )
+    }
+
+    /// A light or relay told to turn on or off.
+    pub(crate) fn set(on: bool) -> Act {
+        Act::new("set", vec![Value::Boolean(on)])
+    }
 
     /// Connects a part, written as a module file writes its signal, to a socket of the board.
     pub(crate) fn connect(board: &MemoryBoard, socket: &str, signal: &str) -> Box<dyn Part> {
@@ -345,6 +490,8 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
+    const SET: Action = Action::Do(zonk_engine::Do { command: "set" });
+
     #[test]
     fn every_driver_has_its_own_type_and_offers_each_action_once() {
         assert_eq!(check(&DRIVERS), Ok(()));
@@ -352,8 +499,8 @@ mod tests {
         assert_eq!(check(&twice), Err("two drivers are for digital_out".into()));
         let doubled = Driver {
             actions: &[
-                ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
-                ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
+                ("set", SET, &[Slot::Socket, Slot::OnOff]),
+                ("set", SET, &[Slot::Socket, Slot::OnOff]),
             ],
             ..digital_out::DRIVER
         };
@@ -418,26 +565,167 @@ mod tests {
     }
 
     #[test]
-    fn a_remembered_value_must_be_sent_by_an_action_the_driver_has() {
-        use zonk_engine::{NotYet, Remembered, Type};
+    fn a_remembered_value_must_be_sent_by_a_command_that_takes_one_of_its_type() {
+        use zonk_engine::{NotYet, Remembered};
 
         let remembered = Remembered {
             sent_by: "spin",
             gives: Type::Number,
+            places: Places::Tenths,
             not_yet: NotYet {
                 code: "spin_unknown",
                 says: "Spin it first.",
             },
         };
+        let servo = |remembered| Driver {
+            actions: Box::leak(Box::new([(
+                "where",
+                Action::Remembered(remembered),
+                &[Slot::Socket][..],
+            )])),
+            ..servo::DRIVER
+        };
         assert_eq!(
-            with_only(Action::Remembered(remembered), &[Slot::Socket]),
-            Err("pulse_echo try: there is no spin action".into())
+            check(&[&servo(remembered)]),
+            Err("servo where: there is no spin command".into())
         );
-        let own = Remembered {
-            sent_by: "try",
+        for sent_by in ["relax", "turn"] {
+            let wrong = Remembered {
+                sent_by,
+                gives: if sent_by == "turn" {
+                    Type::String
+                } else {
+                    Type::Number
+                },
+                ..remembered
+            };
+            assert_eq!(
+                check(&[&servo(wrong)]),
+                Err(format!(
+                    "servo where: {sent_by} doesn't take one {}",
+                    wrong.gives
+                ))
+            );
+        }
+        let turned = Remembered {
+            sent_by: "turn",
             ..remembered
         };
-        assert_eq!(with_only(Action::Remembered(own), &[Slot::Socket]), Ok(()));
+        assert_eq!(check(&[&servo(turned)]), Ok(()));
+    }
+
+    #[test]
+    fn a_step_block_fills_its_command_s_values_with_slots_of_their_types() {
+        let light = |action, slots: &'static [Slot]| Driver {
+            actions: Box::leak(Box::new([("try", action, slots)])),
+            ..digital_out::DRIVER
+        };
+        assert_eq!(check(&[&light(SET, &[Slot::Socket, Slot::OnOff])]), Ok(()));
+        let blink = Action::Do(zonk_engine::Do { command: "blink" });
+        assert_eq!(
+            check(&[&light(blink, &[Slot::Socket])]),
+            Err("digital_out try: there is no blink command".into())
+        );
+        assert_eq!(
+            check(&[&light(SET, &[Slot::Socket])]),
+            Err("digital_out try: its slots give 0 values and set takes 1".into())
+        );
+        assert_eq!(
+            check(&[&light(SET, &[Slot::Socket, Slot::Degrees])]),
+            Err("digital_out try: its degrees slot doesn't give the boolean that set takes".into())
+        );
+        assert_eq!(
+            check(&[&light(SET, &[Slot::Socket, Slot::Seconds])]),
+            Err("digital_out try: its seconds slot doesn't give the boolean that set takes".into())
+        );
+    }
+
+    #[test]
+    fn a_command_is_undone_by_one_the_driver_has_and_its_range_says_where_it_went() {
+        use zonk_engine::{Undo, Value};
+
+        let with = |commands: &[Command]| Driver {
+            commands: Box::leak(commands.to_vec().into_boxed_slice()),
+            actions: &[],
+            ..digital_out::DRIVER
+        };
+        let set = digital_out::DRIVER.commands[0];
+        assert_eq!(
+            check(&[&with(&[set, set])]),
+            Err("digital_out has two set commands".into())
+        );
+        let undone = |command: &'static str, values: &'static [Value]| Command {
+            undo: Some(Undo { command, values }),
+            ..set
+        };
+        assert_eq!(
+            check(&[&with(&[undone("off", &[])])]),
+            Err("digital_out set: there is no off command to undo it".into())
+        );
+        for (values, says) in [
+            (&[][..], ""),
+            (&[Value::Number(0.0)][..], "0"),
+            (
+                &[Value::Boolean(false), Value::Boolean(false)][..],
+                "false, false",
+            ),
+        ] {
+            assert_eq!(
+                check(&[&with(&[undone("set", values)])]),
+                Err(format!(
+                    "digital_out set: set doesn't take [{says}] to undo it"
+                ))
+            );
+        }
+        let nothing = Command { undo: None, ..set };
+        assert_eq!(check(&[&with(&[nothing])]), Ok(()));
+
+        let degrees = servo::DRIVER.commands[0];
+        let range = degrees.takes[0].range.unwrap();
+        let turn = |param: Param| Command {
+            takes: Box::leak(Box::new([param])),
+            ..degrees
+        };
+        let backwards = Param {
+            range: Some(Range {
+                least: 180.0,
+                most: 0.0,
+                ..range
+            }),
+            ..degrees.takes[0]
+        };
+        let named = Param {
+            kind: Type::String,
+            ..degrees.takes[0]
+        };
+        for (param, wrong) in [(backwards, backwards.range), (named, named.range)] {
+            assert_eq!(
+                check(&[&Driver {
+                    commands: Box::leak(Box::new([turn(param), servo::DRIVER.commands[1]])),
+                    actions: &[],
+                    ..servo::DRIVER
+                }]),
+                Err(format!(
+                    "servo turn: {:?} isn't a range of numbers",
+                    wrong.unwrap()
+                ))
+            );
+        }
+        let vague = Param {
+            range: Some(Range {
+                past: Past::Says("It went somewhere."),
+                ..range
+            }),
+            ..degrees.takes[0]
+        };
+        assert_eq!(
+            check(&[&Driver {
+                commands: Box::leak(Box::new([turn(vague), servo::DRIVER.commands[1]])),
+                actions: &[],
+                ..servo::DRIVER
+            }]),
+            Err("servo turn: \"It went somewhere.\" doesn't say where it went instead".into())
+        );
     }
 
     #[test]
@@ -620,7 +908,7 @@ mod tests {
             }
         }
         let mut quiet = Quiet;
-        quiet.act(Act::Silence).unwrap();
+        quiet.act(testing::numbers("quiet", &[])).unwrap();
         assert_eq!(quiet.read(), Err(wrong_part("D5")));
         assert!(!quiet.is_sensor());
         assert_eq!(quiet.make_safe(), Ok(()));

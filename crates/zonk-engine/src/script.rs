@@ -2,12 +2,11 @@
 
 use std::time::Duration;
 
-use zonk_board::{HIGHEST_HZ, LOWEST_HZ, MOST_DEGREES, Rgb};
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
     BlockError,
-    catalog::{Change, Places},
+    catalog::{Change, Command, Places},
     program::{DeviceId, Does, Program, Stop},
     value::{Type, Value},
     view::{Call, Doing, Question},
@@ -29,9 +28,8 @@ const FASTEST_TEMPO: f64 = 500.0;
 /// too slow to read.
 const SHORTEST_DOT: f64 = 0.05;
 const LONGEST_DOT: f64 = 1.0;
-/// The timer gives hundredths of a second, and a servo's angle tenths of a degree.
+/// The timer gives hundredths of a second.
 const HUNDREDTHS: f64 = 100.0;
-const TENTHS: f64 = 10.0;
 /// The most functions that can run inside each other in one stack.
 pub(crate) const DEEPEST: usize = 100;
 
@@ -667,60 +665,39 @@ impl ScriptRun {
                 self.step = to;
             }
 
-            Does::SetLight(device, true) => {
-                world.turn_on(devices, device, Act::Light(true))?;
-            }
-            Does::SetLight(device, false) => {
-                world.turn_off(devices, device, Act::Light(false))?;
-            }
-            Does::StartTone(device) => {
-                let hz = self.take_number(LOWEST_HZ, HIGHEST_HZ)?;
-                world.turn_on(devices, device, Act::Tone(hz))?;
-            }
-            Does::StopTone(device) => world.turn_off(devices, device, Act::Silence)?,
-            Does::Show(device, line) => {
-                let text = self.take()?.to_string();
-                world.turn_on(devices, device, Act::Show { line, text })?;
-            }
-            Does::ClearScreen(device) => world.turn_off(devices, device, Act::ClearScreen)?,
-            Does::ScreenColor(device) => {
-                let Rgb { red, green, blue } = self.take_rgb()?;
-                world.turn_on(devices, device, Act::ScreenColor(red, green, blue))?;
-            }
-            Does::TurnServo(device) => {
-                let asked = self.take()?.as_number();
-                let degrees = asked.clamp(0.0, MOST_DEGREES);
-                // Said once for each block in a run, so a loop doesn't fill the console.
-                let place = self.step.saturating_sub(1);
-                if (asked < 0.0 || asked > MOST_DEGREES) && world.first_past_end(place) {
-                    world.print(&past_the_end(asked, degrees));
+            Does::Send {
+                device,
+                command,
+                ref fixed,
+            } => {
+                let act = self.act(command, fixed, world)?;
+                if let [value] = act.values.as_slice() {
+                    world.sent(device, command.name, value.clone());
                 }
-                world.turn_on(devices, device, Act::Angle(degrees))?;
-                // The servo driver's "angle" block gives what its "turn" action sent, to tenths.
-                world.sent(device, "turn", Value::number(to_places(degrees, TENTHS)));
+                match command.undo {
+                    Some(undo) if undo.command == act.command && *undo.values == *act.values => {
+                        world.turn_off(devices, device, act)?;
+                    }
+                    Some(undo) => {
+                        let off = Act::new(undo.command, undo.values.to_vec());
+                        world.turn_on(devices, device, act, off)?;
+                    }
+                    None => devices.act(device, act)?,
+                }
             }
-            Does::SetLed(device) => {
-                let color = self.take_rgb()?;
-                let led = self.take()?.as_number();
-                world.turn_on(devices, device, Act::Led { led, color })?;
-            }
-            Does::SetAllLeds(device) => {
-                let color = self.take_rgb()?;
-                world.turn_on(devices, device, Act::AllLeds(color))?;
-            }
-            Does::LedsOff(device) => world.turn_off(devices, device, Act::LedsOff)?,
             Does::LastSent {
                 device,
-                action,
+                command,
+                places,
                 not_yet,
             } => {
-                let sent = world.last_sent(device, action).cloned();
-                self.values
-                    .push(sent.ok_or(BlockError::NotSentYet { not_yet })?);
+                let sent = world.last_sent(device, command).cloned();
+                let sent = sent.ok_or(BlockError::NotSentYet { not_yet })?;
+                self.values.push(places.value(sent));
             }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE)?;
-                let note = Some((device, Act::Tone(hz)));
+                let note = Some((device, tone(hz)));
                 self.sound(note, seconds, gap(seconds), world, devices)?;
             }
             Does::PlayTune(device, tune) => self.playing = Some((Playing::Tune(device, tune), 0)),
@@ -804,14 +781,14 @@ impl ScriptRun {
                 let note = program.tunes.get(tune).and_then(|notes| notes.get(place));
                 note.map(|note| {
                     let seconds = world.beats_last(note.beats);
-                    let sound = note.hz.map(|hz| (device, Act::Tone(hz)));
+                    let sound = note.hz.map(|hz| (device, tone(hz)));
                     (sound, seconds, gap(seconds))
                 })
             }
             Playing::SoundMorse(device, code) | Playing::LightMorse(device, code) => {
                 let act = match playing {
-                    Playing::LightMorse(..) => Act::Light(true),
-                    _ => Act::Tone(MORSE_HZ),
+                    Playing::LightMorse(..) => light(),
+                    _ => tone(MORSE_HZ),
                 };
                 let step = program.morse.get(code).and_then(|steps| steps.get(place));
                 step.map(|step| {
@@ -832,7 +809,7 @@ impl ScriptRun {
     /// Turns something on for a while, or rests if there is nothing to turn on.
     fn sound(
         &mut self,
-        what: Option<(DeviceId, Act)>,
+        what: Option<(DeviceId, (Act, Act))>,
         seconds: f64,
         gap: f64,
         world: &mut World,
@@ -840,7 +817,9 @@ impl ScriptRun {
     ) -> Result<(), ZonkError> {
         let due = self.next_due(seconds, world);
         let used = match what {
-            Some((device, act)) if seconds > 0.0 => Some(world.turn_on(devices, device, act)?),
+            Some((device, (act, off))) if seconds > 0.0 => {
+                Some(world.turn_on(devices, device, act, off)?)
+            }
             _ => None,
         };
         self.waiting = Waiting::Sound {
@@ -928,25 +907,52 @@ impl ScriptRun {
         Ok(self.take()?.as_number().clamp(least, most))
     }
 
-    /// Three numbers, red, green and blue, each from 0 to 255.
-    fn take_rgb(&mut self) -> Result<Rgb, ZonkError> {
-        let blue = self.take_color()?;
-        let green = self.take_color()?;
-        let red = self.take_color()?;
-        Ok(Rgb::new(red, green, blue))
-    }
-
-    /// A number from 0 to 255, for one part of a color.
-    fn take_color(&mut self) -> Result<u8, ZonkError> {
-        let number = self.take_number(0.0, 255.0)?.round();
-        // The workspace allows no `as` casts, and there are only 256 to try.
-        Ok((0..=255_u8)
-            .find(|whole| f64::from(*whole) >= number)
-            .unwrap_or(u8::MAX))
+    /// A command's values: each one from `fixed`, or taken from those left by the steps before.
+    /// A number is kept in its range and rounded, saying so if the driver asks, and a string
+    /// takes any value, written as the console would.
+    fn act(
+        &mut self,
+        command: &'static Command,
+        fixed: &[Option<Value>],
+        world: &mut World,
+    ) -> Result<Act, ZonkError> {
+        // From the last, as the newest value left is the last one taken.
+        let mut given = Vec::with_capacity(fixed.len());
+        for value in fixed.iter().rev() {
+            given.push(match value {
+                Some(value) => value.clone(),
+                None => self.take()?,
+            });
+        }
+        given.reverse();
+        let mut values = Vec::with_capacity(given.len());
+        for (value, param) in given.into_iter().zip(command.takes) {
+            values.push(match param.kind {
+                Type::Number => {
+                    let asked = value.as_number();
+                    let went = param.range.map_or(asked, |range| {
+                        let went = asked.clamp(range.least, range.most);
+                        // Said once for each block in a run, so a loop doesn't fill the console.
+                        let place = self.step.saturating_sub(1);
+                        let past = asked < range.least || asked > range.most;
+                        if past
+                            && let Some(words) = range.past.words(asked, went)
+                            && world.first_past_end(place)
+                        {
+                            world.print(&words);
+                        }
+                        went
+                    });
+                    Value::number(param.places.round(went))
+                }
+                Type::String => Value::String(value.to_string()),
+                Type::Boolean => value,
+            });
+        }
+        Ok(Act::new(command.name, values))
     }
 }
 
-/// Says that a servo was told an angle it can't reach, and where it went instead.
 /// Which reading a step gives, and how.
 struct Read {
     field: usize,
@@ -955,12 +961,7 @@ struct Read {
     places: Places,
 }
 
-fn past_the_end(asked: f64, went: f64) -> String {
-    let (asked, went) = (Value::Number(asked), Value::Number(went));
-    format!("The servo turns from 0 to 180 degrees, so it went to {went} instead of {asked}.")
-}
-
-/// Rounds to tenths or hundredths, as closer than that is only noise to a kid.
+/// Rounds to hundredths, as closer than that is only noise to a kid.
 fn to_places(number: f64, parts: f64) -> f64 {
     (number * parts).round() / parts
 }
@@ -968,6 +969,23 @@ fn to_places(number: f64, parts: f64) -> f64 {
 /// Something the compiler promised isn't there.
 fn internal(detail: String) -> ZonkError {
     Internal { detail }.into()
+}
+
+/// A buzzer's tone, and the command that makes it quiet again. Until notes, tunes and Morse follow
+/// patterns their drivers declare, these name the tone driver's commands.
+fn tone(hz: f64) -> (Act, Act) {
+    (
+        Act::new("tone", vec![Value::number(hz)]),
+        Act::new("quiet", Vec::new()),
+    )
+}
+
+/// A light turned on, and the command that turns it off again, for Morse code.
+fn light() -> (Act, Act) {
+    (
+        Act::new("set", vec![Value::Boolean(true)]),
+        Act::new("set", vec![Value::Boolean(false)]),
+    )
 }
 
 /// The silence at the end of a note, so repeated notes sound separate.

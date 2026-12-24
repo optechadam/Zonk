@@ -79,6 +79,7 @@ fn wrong_part(socket: &str) -> ZonkError {
 #[cfg(test)]
 mod tests {
     use zonk_board::{Air, MemoryBoard};
+    use zonk_engine::Value;
     use zonk_util::log::logged;
 
     use super::*;
@@ -119,10 +120,16 @@ mod tests {
         let board = MemoryBoard::new();
         let mut connected = connect(&board).unwrap();
         assert_eq!(connected.read(LIGHT), Ok(Reading::truth(false)));
-        connected.act(LIGHT, Act::Light(true)).unwrap();
+        connected
+            .act(LIGHT, Act::new("set", vec![Value::Boolean(true)]))
+            .unwrap();
         assert_eq!(connected.read(LIGHT), Ok(Reading::truth(true)));
-        connected.act(BUZZER, Act::Tone(440.0)).unwrap();
-        connected.act(BUZZER, Act::Silence).unwrap();
+        connected
+            .act(BUZZER, Act::new("tone", vec![Value::number(440.0)]))
+            .unwrap();
+        connected
+            .act(BUZZER, Act::new("quiet", Vec::new()))
+            .unwrap();
         assert_eq!(board.told(), ["D16 on", "D5 440", "D5 quiet"]);
         assert_eq!(connected.read(BUTTON), Ok(Reading::truth(false)));
         assert_eq!(connected.read(RANGER), Ok(Reading::NotReady));
@@ -137,7 +144,11 @@ mod tests {
         };
         board.set_air("D18", Ok(Some(air)));
         assert_eq!(connected.read(AIR), Ok(Reading::number_list(&[19.5, 52.0])));
-        assert!(connected.act(AIR, Act::Light(true)).is_err());
+        assert!(
+            connected
+                .act(AIR, Act::new("set", vec![Value::Boolean(true)]))
+                .is_err()
+        );
         let names = |device| {
             connected
                 .fields(device)
@@ -153,7 +164,11 @@ mod tests {
         assert_eq!(connected.read(BUTTON), Ok(Reading::truth(true)));
         assert_eq!(connected.read(RANGER), Ok(Reading::number(42.0)));
         assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::number(63.0)));
-        assert!(connected.act(LIGHT_SENSOR, Act::Light(true)).is_err());
+        assert!(
+            connected
+                .act(LIGHT_SENSOR, Act::new("set", vec![Value::Boolean(true)]))
+                .is_err()
+        );
         let sensors = (0..9)
             .map(DeviceId::new)
             .filter(|device| connected.is_sensor(*device));
@@ -163,8 +178,16 @@ mod tests {
     #[test]
     fn a_part_refuses_what_it_cannot_do() {
         let mut connected = connect(&MemoryBoard::new()).unwrap();
-        assert!(connected.act(LIGHT, Act::Tone(440.0)).is_err());
-        assert!(connected.act(RANGER, Act::Light(true)).is_err());
+        assert!(
+            connected
+                .act(LIGHT, Act::new("tone", vec![Value::number(440.0)]))
+                .is_err()
+        );
+        assert!(
+            connected
+                .act(RANGER, Act::new("set", vec![Value::Boolean(true)]))
+                .is_err()
+        );
         assert!(connected.read(BUZZER).is_err());
         assert!(connected.read(SERVO).is_err());
         assert!(!connected.is_sensor(SERVO));

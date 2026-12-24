@@ -38,6 +38,7 @@ pub(crate) const DRIVER: Driver = Driver {
             rearm: 2,
         }),
     }],
+    commands: &[],
     actions: &[
         (
             "distance",
@@ -130,7 +131,7 @@ mod tests {
     use zonk_board::MemoryBoard;
 
     use super::*;
-    use crate::drivers::testing::connect;
+    use crate::drivers::testing::{connect, set};
 
     #[test]
     fn it_is_not_ready_until_it_has_a_reading_and_can_be_told_nothing() {
@@ -140,7 +141,7 @@ mod tests {
         assert_eq!(sensor.read(), Ok(Reading::NotReady));
         board.set_distance("D22", Ok(Some(42.0)));
         assert_eq!(sensor.read(), Ok(Reading::number(42.0)));
-        assert_eq!(sensor.act(Act::Light(true)), Err(wrong_part("D22")));
+        assert_eq!(sensor.act(set(true)), Err(wrong_part("D22")));
         sensor.make_safe().unwrap();
         assert_eq!(board.told(), Vec::<String>::new());
     }

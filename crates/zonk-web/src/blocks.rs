@@ -1697,6 +1697,8 @@ mod tests {
             signal: "lux".into(),
             action,
             readings: READINGS,
+            commands: &[],
+            slots: &[Slot::Socket, Slot::Limit],
         };
         let bright = When {
             field: 0,
@@ -1717,7 +1719,7 @@ mod tests {
             "a reading it hasn't has no range to keep inside"
         );
         assert_eq!(
-            limit(&text(Action::Set)),
+            limit(&text(Action::Do(zonk_engine::Do { command: "set" }))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
         );
     }

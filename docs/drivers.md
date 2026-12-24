@@ -2,7 +2,7 @@
 
 How each kind of part is described once, so a new kind needs one Rust file and a module file instead of edits across six crates. How Zonk is built is in [architecture.md](architecture.md), and module files are under [Modules](architecture.md#modules).
 
-Status: agreed, and being built one issue at a time; see [Work items](#work-items). Items 1 to 4 are built. Each kind of part has its driver file in `crates/zonk-modules/src/drivers/`, which reads its settings, lists the actions its blocks may use and connects it. Each driver declares its readings, with how the live view shows them and, for a number, its range. Its value blocks follow the Give and Remembered patterns and its event blocks the When pattern, so the engine has no value step or event for any one kind of part. The rest of the design, below, comes in the later items.
+Status: agreed, and being built one issue at a time; see [Work items](#work-items). Items 1 to 5 are built. Each kind of part has its driver file in `crates/zonk-modules/src/drivers/`, which reads its settings, lists the actions its blocks may use and connects it. Each driver declares its readings, with how the live view shows them and, for a number, its range, and its commands, with the values each takes, the range of each number and the command that undoes it. Its value blocks follow the Give and Remembered patterns, its event blocks the When pattern and its step blocks the Do pattern, so the engine has no value step, event or step for any one kind of part. Notes, tunes and Morse code still have their own steps until item 6. For now a number's range is part of the command it is sent with; item 7 may move it to the block's inputs. The rest of the design, below, comes in the later items.
 
 ## Why
 

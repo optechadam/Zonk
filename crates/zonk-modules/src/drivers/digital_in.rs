@@ -17,6 +17,7 @@ pub(crate) const DRIVER: Driver = Driver {
         shown: &[],
         range: None,
     }],
+    commands: &[],
     actions: &[
         (
             "is_on",
@@ -131,7 +132,7 @@ mod tests {
     use zonk_board::MemoryBoard;
 
     use super::*;
-    use crate::drivers::testing::connect;
+    use crate::drivers::testing::{connect, set};
 
     #[test]
     fn it_reads_whether_it_is_on_and_can_be_told_nothing() {
@@ -142,7 +143,7 @@ mod tests {
         assert_eq!(button.read(), Ok(Reading::truth(false)));
         board.press("D16", true);
         assert_eq!(button.read(), Ok(Reading::truth(true)));
-        assert_eq!(button.act(Act::Light(true)), Err(wrong_part("D16")));
+        assert_eq!(button.act(set(true)), Err(wrong_part("D16")));
         button.make_safe().unwrap();
         assert_eq!(board.told(), Vec::<String>::new());
     }

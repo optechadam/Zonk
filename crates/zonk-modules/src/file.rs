@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde::Deserialize;
 use zonk_board::{SocketKind, Sockets, Wire};
-use zonk_engine::{Action, Catalog, Drawer, Field, ModuleBlock, Slot};
+use zonk_engine::{Action, Catalog, Command, Drawer, Field, ModuleBlock, Slot};
 
 use crate::{
     drivers::{self, Driver, Signal},
@@ -138,7 +138,7 @@ struct Wired {
 }
 
 /// How a block looks in the editor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlockText {
     /// The block's type in saved projects, such as `mod:buzzer:stop`.
     pub kind: String,
@@ -152,6 +152,10 @@ pub struct BlockText {
     pub action: Action,
     /// What that part reads, as its driver declares it.
     pub readings: &'static [Field],
+    /// What that part can be told, as its driver declares it.
+    pub commands: &'static [Command],
+    /// Its slots, in the order its driver lists them.
+    pub slots: &'static [Slot],
 }
 
 /// A piece of a module block's words: words to show, or a slot such as `{socket}`.
@@ -300,6 +304,8 @@ impl Modules {
                     signal: block.signal.clone(),
                     action: block.action,
                     readings: block.readings,
+                    commands: block.commands,
+                    slots: block.slots,
                     sockets: module.sockets.names(sockets).to_vec(),
                 };
                 (block.kind.clone(), found)
@@ -404,7 +410,7 @@ fn read_block(
     let found = signals.get(signal).ok_or_else(|| BlockFault::NoSignal {
         signal: signal.to_owned(),
     })?;
-    let readings = found.driver.readings;
+    let (readings, commands) = (found.driver.readings, found.driver.commands);
     let found = found.driver.action(&*found.signal, action);
     let (action, slots) = found.ok_or_else(|| BlockFault::CantDo {
         signal: signal.to_owned(),
@@ -421,6 +427,8 @@ fn read_block(
         signal: signal.to_owned(),
         action,
         readings,
+        commands,
+        slots,
     })
 }
 
@@ -547,6 +555,10 @@ use = "bulb.set"
 "#;
 
     /// What the driver for signals of this type offers for an action.
+    fn sends(command: &'static str) -> Action {
+        Action::Do(zonk_engine::Do { command })
+    }
+
     fn offered(kind: &str, action: &str) -> Action {
         let driver = drivers::driver(kind).unwrap();
         let found = driver.actions.iter().find(|(name, _, _)| *name == action);
@@ -614,9 +626,9 @@ use = "bulb.set"
         assert_eq!(catalog.len(), 43);
         assert_eq!(catalog["mod:servo:angle"].action, offered("servo", "angle"));
         for (kind, action) in [
-            ("mod:led_strip:set_led", Action::SetLed),
-            ("mod:led_strip:set_all", Action::SetAllLeds),
-            ("mod:led_strip:off", Action::LedsOff),
+            ("mod:led_strip:set_led", sends("set_led")),
+            ("mod:led_strip:set_all", sends("set_all")),
+            ("mod:led_strip:off", sends("off")),
         ] {
             assert_eq!(
                 (catalog[kind].action, catalog[kind].sockets.as_slice()),
@@ -661,12 +673,12 @@ use = "bulb.set"
         let servo = &catalog["mod:servo:turn"];
         assert_eq!(
             (servo.action, servo.sockets.as_slice()),
-            (Action::TurnServo, ["PWM".to_owned()].as_slice())
+            (sends("turn"), ["PWM".to_owned()].as_slice())
         );
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
             (light.signal.as_str(), light.action),
-            ("light", Action::Set)
+            ("light", sends("set"))
         );
         assert_eq!(
             signal_of(&found, "led_button", "button"),
@@ -780,8 +792,8 @@ use = "bulb.set"
                 "mod:touch_sensor:is_touched",
                 offered("digital_in", "is_on"),
             ),
-            ("mod:relay:set_relay", Action::Set),
-            ("mod:led:set_led", Action::Set),
+            ("mod:relay:set_relay", sends("set")),
+            ("mod:led:set_led", sends("set")),
             ("mod:led:flash_morse", Action::FlashMorse),
         ];
         for (kind, action) in actions {
@@ -877,11 +889,11 @@ use = "bulb.set"
         );
         let catalog = found.catalog(&Sockets::base_hat());
         for (kind, action) in [
-            ("mod:lcd:show", Action::Show),
-            ("mod:lcd:clear", Action::ClearScreen),
-            ("mod:lcd_rgb:show", Action::Show),
-            ("mod:lcd_rgb:color", Action::ScreenColor),
-            ("mod:lcd_rgb:clear", Action::ClearScreen),
+            ("mod:lcd:show", sends("show")),
+            ("mod:lcd:clear", sends("clear")),
+            ("mod:lcd_rgb:show", sends("show")),
+            ("mod:lcd_rgb:color", sends("color")),
+            ("mod:lcd_rgb:clear", sends("clear")),
         ] {
             assert_eq!(catalog[kind].action, action, "{kind}");
             assert_eq!(catalog[kind].sockets, ["I2C"], "{kind}");
@@ -953,7 +965,7 @@ use = "lights.off"
             Some("LedStrip { wire: First, leds: 10 }".into())
         );
         let catalog = found.catalog(&Sockets::base_hat());
-        assert_eq!(catalog["mod:lamp:set_led"].action, Action::SetLed);
+        assert_eq!(catalog["mod:lamp:set_led"].action, sends("set_led"));
         assert_eq!(catalog["mod:lamp:off"].sockets, ["PWM"]);
     }
 

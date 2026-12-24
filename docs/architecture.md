@@ -199,11 +199,12 @@ Counting instructions instead of time makes tests repeatable.
 
 ### Devices
 
-The engine sees named actions, never pins:
+The engine sees named commands, never pins:
 
 ```rust
 pub trait Devices {
-    /// Changes an output: a light on or off, a tone, or silence. Never waits.
+    /// Sends an output one of the commands its driver declares, such as `set` with `true` or
+    /// `tone` with 440. Never waits.
     fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError>;
     /// The newest reading. Never waits.
     fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
@@ -212,7 +213,7 @@ pub trait Devices {
 }
 ```
 
-The engine itself remembers which note or flash is the newest on each output, so an old one's end can't cut off a newer one.
+The engine itself remembers which note or flash is the newest on each output, so an old one's end can't cut off a newer one. It undoes an output with the command its driver names for that, such as `quiet` for a buzzer or `relax` for a servo, so it needs no list of kinds of part.
 
 The caller also says what time it is, and so is the network (see [Network messages](#network-messages-later-revision)). A stage for sprites would be another set of actions.
 
