@@ -414,14 +414,48 @@ fn a_list_variable_of_each_type_is_made_and_kept() {
         let id = browser.open_project("Lists", &json!({}));
         for (place, (kind, name, example)) in lists.into_iter().enumerate() {
             press_new_variable(&browser);
-            // The three types come first, then the three lists.
+            // "list" is one choice after the three types. What it holds is asked once it is
+            // picked, in a row that isn't there before, with numbers picked.
+            let rows = "const words = (name) => [...document.querySelectorAll(`input[name=${name}]`)]
+                    .map((choice) => choice.closest('label').textContent);
+                 const items = document.querySelector('#list-items');
+                 return [words('variable-type'), words('list-item'), items.getClientRects().length > 0,
+                         document.querySelector('input[name=list-item]:checked').value,
+                         document.querySelector('#variable-name').value];";
+            let choices = json!(["number", "string", "boolean", "list"]);
+            let holds = json!(["numbers", "strings", "booleans"]);
             if place == 0 {
                 assert_eq!(
-                    browser.run("return [...document.querySelectorAll('input[name=variable-type]')].map((choice) => choice.value)"),
-                    json!(["Number", "String", "Boolean", "ListOfNumber", "ListOfString", "ListOfBoolean"])
+                    browser.run(rows),
+                    json!([choices, holds, false, "ListOfNumber", "num"])
                 );
             }
-            browser.click(&format!("input[value={kind}]"));
+            browser.click("input[name=variable-type][value=List]");
+            if place == 0 {
+                assert_eq!(
+                    browser.run(rows),
+                    json!([choices, holds, true, "ListOfNumber", "nums"])
+                );
+                let tall = browser.run(
+                    "return [...document.querySelectorAll('#list-items .type-choice')]
+                        .every((choice) => choice.getBoundingClientRect().height >= 44);",
+                );
+                assert_eq!(tall, json!(true), "each choice is a big enough target");
+                // Going back to a type that isn't a list puts the row away, and the choice in it
+                // is kept for next time.
+                browser.click("input[name=list-item][value=ListOfString]");
+                browser.click("input[name=variable-type][value=Boolean]");
+                assert_eq!(
+                    browser.run(rows),
+                    json!([choices, holds, false, "ListOfString", "bool"])
+                );
+                browser.click("input[name=variable-type][value=List]");
+                assert_eq!(
+                    browser.run(rows),
+                    json!([choices, holds, true, "ListOfString", "strs"])
+                );
+            }
+            browser.click(&format!("input[name=list-item][value={kind}]"));
             browser.wait_for(&format!(
                 "return document.querySelector('#variable-name').value === {}",
                 json!(name)

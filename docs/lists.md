@@ -69,7 +69,7 @@ A message names the list when the block names a variable or a function's input. 
 
 ## Variables and functions
 
-- **Make a variable** offers the three list types after number, string and boolean. The starting names are `nums`, `strs` and `bools`.
+- **Make a variable** offers one choice, "list", after number, string and boolean. Picking it opens a second row, "A list of", with numbers, strings and booleans, and numbers picked. The starting names are `nums`, `strs` and `bools`.
 - A list variable starts empty each time the project runs.
 - "set (list variable) to" takes a list of its type. "change by" isn't offered for a list.
 - A function's input can be a list, and a function can give one back. Both are copies, as every input is.
