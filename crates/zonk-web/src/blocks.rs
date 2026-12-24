@@ -732,9 +732,7 @@ fn lists() -> Vec<Offer> {
                  Both lists must hold the same type.",
             ),
             "zonk_list_join",
-        )
-        .starting_with("A", &example)
-        .starting_with("B", &example),
+        ),
         with_numbers(
             block(
                 BuiltIn::ListRemove,
@@ -1382,6 +1380,13 @@ mod tests {
                 let said = read.map(|_| ()).map_err(|problem| problem.error.message());
                 let needs =
                     "This for loop has no variable. Drop a variable block into its first space.";
+                assert_eq!(said, Err(needs.to_owned()));
+                continue;
+            }
+            // "list + list" comes with two empty spaces too, so the block stays short.
+            if block["type"] == "zonk_list_join" {
+                let said = read.map(|_| ()).map_err(|problem| problem.error.message());
+                let needs = "This block has an empty space. Fill it in, then try again.";
                 assert_eq!(said, Err(needs.to_owned()));
                 continue;
             }

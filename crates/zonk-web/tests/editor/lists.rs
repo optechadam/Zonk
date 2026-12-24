@@ -325,7 +325,7 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
                     "nums is empty?",
                     "nums contains 0 ?",
                     "numbers from 0 to 9",
-                    "list of numbers 1 2 3 + list of numbers 1 2 3",
+                    "? + ?",
                     "remove 0 from nums",
                     "insert 0 at 0 of nums",
                     "position of 0 in nums",
@@ -1208,6 +1208,23 @@ fn is_in(browser: &Browser, block: &str, space: &str) -> Json {
         json!(block),
         json!(space)
     ))
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_lists_drawer_offers_list_plus_list_with_two_empty_spaces() {
+    const SPACES: &str = "
+        const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+        const block = flyout.getAllBlocks(false).find((block) => block.type === 'zonk_list_join');
+        return ['A', 'B'].map((name) => block.getInputTargetBlock(name)?.type ?? null);";
+    let browser = Browser::logged_in();
+    // With no list variable, and with some: the block is short either way.
+    browser.open_project("No variables", &started(&[]));
+    browser.open_drawer("Lists");
+    assert_eq!(browser.run(SPACES), json!([null, null]));
+    browser.open_project("Lists", &with_variables(started(&[])));
+    browser.open_drawer("Lists");
+    assert_eq!(browser.run(SPACES), json!([null, null]));
 }
 
 #[test]
