@@ -38,7 +38,7 @@ A lesson can show PNG, JPEG and SVG pictures. `![[doorbell.png]]` finds the pict
 | Written | In Zonk |
 |---|---|
 | Markdown, as in `docs/user-guide.md`: headings, lists, **bold**, *italics*, tables, quotes and `code` | The same, as in the guide's lessons |
-| A ```` ```text ```` block sample, written as in the guide | Blocks, in this Pi's words. A sample this Pi can't read stays text |
+| A ```` ```zonk ```` block sample, written as in the guide | Blocks, in this Pi's words. A sample this Pi can't read stays text. A ```` ```text ```` block stays an ordinary code block |
 | The bold name of a part of the editor, such as **ZONK!** | A button that rings that part |
 | A numbered list | Steps with **Show me step by step** |
 | `[[Loops]]`, `[[Loops\|the loops lesson]]` or `[[Loops#Repeat]]` | A link that opens that lesson. A link to a note that isn't a lesson is shown as its words |

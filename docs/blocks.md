@@ -101,7 +101,7 @@ Functions are Scratch's "My Blocks" under their real name. Each input has a type
 
 A tune is a named section of a song, such as `verse` or `chorus`. Kids draw it on a grid: up is higher, right is later, and a longer bar is a longer note. Empty squares are rests. A Play button plays it on the Pi while they edit.
 
-```text
+```zonk
 when started
   set tempo to [120] beats per minute
   play tune [intro] on [D5]

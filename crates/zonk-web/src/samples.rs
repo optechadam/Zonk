@@ -1627,7 +1627,7 @@ mod tests {
         let mut sample: Option<String> = None;
         for line in GUIDE.lines() {
             match (&mut sample, line.trim()) {
-                (None, "```text") => sample = Some(String::new()),
+                (None, "```zonk") => sample = Some(String::new()),
                 (Some(_), "```") => found.extend(sample.take()),
                 (Some(text), _) => {
                     text.push_str(line);

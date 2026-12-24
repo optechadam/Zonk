@@ -98,9 +98,9 @@ Read [brand/README.md](brand/README.md) before changing anything people see. The
 
 ### Block samples in the user guide
 
-The lessons show each ```` ```text ```` sample in `docs/user-guide.md` as real blocks, so write it with the blocks' own words:
+The lessons show each ```` ```zonk ```` sample in `docs/user-guide.md` as real blocks, so write it with the blocks' own words. A ```` ```text ```` block stays an ordinary code block:
 
-```text
+```zonk
 when started
   forever
     if distance [D22] in [cm] < [20] then

@@ -28,7 +28,7 @@ The first version is for a Raspberry Pi 4 with a Grove Base HAT and Grove parts 
 
 A doorbell takes three blocks:
 
-```text
+```zonk
 when button [D16] pressed
   play note [E5] for [0.3] seconds on [D5]
   play note [C5] for [0.5] seconds on [D5]

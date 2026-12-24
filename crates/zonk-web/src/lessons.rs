@@ -12,7 +12,7 @@ const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 /// Where links to the other documents go. They need the internet.
 const DOCUMENTS: &str = "https://github.com/optechadam/Zonk/blob/main/docs/";
 /// A code block in the guide with this language is a block sample.
-const SAMPLE: &str = "text";
+const SAMPLE: &str = "zonk";
 
 /// The user guide, cut into lessons.
 #[derive(Debug)]
@@ -428,7 +428,7 @@ mod tests {
     #[test]
     fn a_sample_carries_its_blocks_and_keeps_its_text() {
         let lessons = read(
-            "## One\n\n```text\nwhen started\n  print [\"a < b & c\"]\n```\n",
+            "## One\n\n```zonk\nwhen started\n  print [\"a < b & c\"]\n```\n",
             &samples(),
         );
         let html = &lessons.lessons[0].html;
@@ -459,14 +459,14 @@ mod tests {
     #[test]
     fn a_sample_that_cant_be_blocks_stays_text() {
         let lessons = read(
-            "## One\n\n```text\nwhen started\n  dance\n```\n\n```json\n{}\n```\n",
+            "## One\n\n```zonk\nwhen started\n  dance\n```\n\n```json\n{}\n```\n",
             &samples(),
         );
         let html = &lessons.lessons[0].html;
         assert!(!html.contains("figure"), "{html}");
         assert!(
             html.contains(
-                "<pre><code class=\"language-text\">when started\n  dance\n</code></pre>"
+                "<pre><code class=\"language-zonk\">when started\n  dance\n</code></pre>"
             ),
             "{html}"
         );
@@ -474,8 +474,17 @@ mod tests {
     }
 
     #[test]
+    fn a_text_block_is_an_ordinary_code_block_even_when_it_reads_as_blocks() {
+        let lessons = read("## One\n\n```text\nwhen started\n```\n", &samples());
+        assert_eq!(
+            lessons.lessons[0].html,
+            "<pre><code class=\"language-text\">when started\n</code></pre>\n"
+        );
+    }
+
+    #[test]
     fn an_unfinished_sample_at_the_end_stays_text() {
-        let lessons = read("## One\n\n```text\nwhen started\n", &samples());
+        let lessons = read("## One\n\n```zonk\nwhen started\n", &samples());
         assert!(
             lessons.lessons[0].html.contains("when started"),
             "{}",
@@ -488,7 +497,7 @@ mod tests {
         let lessons = read(GUIDE, &samples());
         let samples = GUIDE
             .lines()
-            .filter(|line| line.trim() == "```text")
+            .filter(|line| line.trim() == "```zonk")
             .count();
         let figures: usize = lessons
             .lessons
@@ -501,7 +510,7 @@ mod tests {
             })
             .sum();
         assert_eq!(figures, samples);
-        assert!(samples >= 8);
+        assert!(samples >= 52, "{samples}");
     }
 
     #[test]
@@ -509,7 +518,7 @@ mod tests {
         let json: Json = serde_json::from_str(&lessons_json(&serde_json::json!({}))).unwrap();
         let first = json["lessons"][0]["html"].as_str().unwrap();
         assert!(
-            first.contains("<code class=\"language-text\">when started"),
+            first.contains("<code class=\"language-zonk\">when started"),
             "{first}"
         );
     }
