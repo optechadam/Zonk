@@ -6,7 +6,7 @@ use std::{cmp::Ordering, fmt};
 
 use crate::{
     BlockError,
-    list::{Full, Item, List, MOST_ITEMS},
+    list::{Full, Item, List, MOST_ITEMS, whole},
     program::UNNAMED_LIST,
 };
 
@@ -282,6 +282,67 @@ impl Value {
         Ok(Self::List(joined))
     }
 
+    /// The parts of this string between each place a separator comes, as a list of strings. A
+    /// separator at either end leaves an empty string there, so joining the parts with the
+    /// separator gives the string back. An empty separator gives each letter. `ListFull` if
+    /// there are too many parts.
+    pub fn split_by(&self, separator: &Self) -> Result<Self, BlockError> {
+        let (text, separator) = (self.as_str(), separator.as_str());
+        if separator.is_empty() {
+            return self.letters();
+        }
+        strings(text.split(separator).map(str::to_owned))
+    }
+
+    /// Each letter of this string, as a list of strings. `ListFull` if there are too many.
+    pub fn letters(&self) -> Result<Self, BlockError> {
+        strings(self.as_str().chars().map(String::from))
+    }
+
+    /// The letter of this string at a position, counting from 0. A position that isn't a whole
+    /// number from 0, or that the string doesn't reach, is a mistake.
+    pub fn letter_at(&self, position: &Self) -> Result<Self, BlockError> {
+        let text = self.as_str();
+        let Some(place) = whole(position.as_number()) else {
+            let position = position.to_string();
+            return Err(BlockError::BadLetterPosition { position });
+        };
+        let letter = text
+            .chars()
+            .nth(place)
+            .ok_or_else(|| BlockError::NoSuchLetter {
+                length: text.chars().count(),
+                position: position.to_string(),
+            })?;
+        Ok(Self::String(letter.into()))
+    }
+
+    /// This list's items written one after the other, with a string between them. Each item is
+    /// written as "print" writes it alone, so a string has no quotes. `StringTooLong` if the
+    /// answer would be too long.
+    pub fn list_to_string(&self, between: &Self) -> Result<Self, BlockError> {
+        let Some(list) = self.as_list() else {
+            return Ok(Self::String(String::new()));
+        };
+        let between = between.as_str();
+        let mut joined = String::new();
+        let mut letters = 0_usize;
+        for position in 0..list.len() {
+            let item = list.get(position).map(|item| item.to_string());
+            let item = item.unwrap_or_default();
+            let gap = if position > 0 { between } else { "" };
+            letters = letters
+                .saturating_add(gap.chars().count())
+                .saturating_add(item.chars().count());
+            if letters > LONGEST_STRING {
+                return Err(too_long());
+            }
+            joined.push_str(gap);
+            joined.push_str(&item);
+        }
+        Ok(Self::String(joined))
+    }
+
     /// This value as a message shows it: a string in quotes, cut short if it is long.
     #[must_use]
     pub fn shown(&self) -> String {
@@ -447,6 +508,15 @@ pub(crate) fn count_of(letters: usize) -> f64 {
     u32::try_from(letters).map_or(f64::MAX, f64::from)
 }
 
+/// A list of these strings, or `ListFull` if there are too many.
+fn strings(items: impl IntoIterator<Item = String>) -> Result<Value, BlockError> {
+    let list = List::strings(items).map_err(|Full| BlockError::ListFull {
+        list: UNNAMED_LIST.to_owned(),
+        most: MOST_ITEMS,
+    })?;
+    Ok(Value::List(list))
+}
+
 fn too_long() -> BlockError {
     BlockError::StringTooLong {
         most: LONGEST_STRING,
@@ -536,6 +606,90 @@ mod tests {
             long.ends_with("…\"") && long.chars().count() < 100,
             "{long}"
         );
+    }
+
+    fn words(items: &[&str]) -> Value {
+        Value::List(List::strings(items.iter().map(|&item| item.to_owned())).unwrap())
+    }
+
+    #[test]
+    fn a_string_splits_at_each_separator() {
+        let split = |text: &str, by: &str| string(text).split_by(&string(by));
+        assert_eq!(split("a,b,c", ","), Ok(words(&["a", "b", "c"])));
+        assert_eq!(split("a, b", ", "), Ok(words(&["a", "b"])));
+        assert_eq!(split("no commas", ","), Ok(words(&["no commas"])));
+        assert_eq!(split(",a,", ","), Ok(words(&["", "a", ""])));
+        assert_eq!(split("a,,b", ","), Ok(words(&["a", "", "b"])));
+        assert_eq!(split("", ","), Ok(words(&[""])));
+        assert_eq!(split("añb", "ñ"), Ok(words(&["a", "b"])));
+        // An empty separator gives each letter.
+        assert_eq!(split("añ", ""), Ok(words(&["a", "ñ"])));
+        assert_eq!(split("", ""), Ok(words(&[])));
+        let thousand = "a,".repeat(crate::MOST_ITEMS - 1);
+        let parts = split(&thousand, ",").unwrap();
+        assert_eq!(parts.as_list().map(List::len), Some(crate::MOST_ITEMS));
+        let full = split(&"a,".repeat(crate::MOST_ITEMS), ",").unwrap_err();
+        assert!(zonk_errors::Problem::message(&full).starts_with("The list can hold 1,000 items"));
+    }
+
+    #[test]
+    fn a_string_gives_its_letters_one_or_all() {
+        assert_eq!(string("añ🙂").letters(), Ok(words(&["a", "ñ", "🙂"])));
+        assert_eq!(string("").letters(), Ok(words(&[])));
+        assert!(string(&"a".repeat(crate::MOST_ITEMS)).letters().is_ok());
+        assert!(matches!(
+            string(&"a".repeat(crate::MOST_ITEMS + 1)).letters(),
+            Err(BlockError::ListFull { .. })
+        ));
+        let letter = |text: &str, position: f64| string(text).letter_at(&number(position));
+        assert_eq!(letter("añ🙂", 0.0), Ok(string("a")));
+        assert_eq!(letter("añ🙂", 1.0), Ok(string("ñ")));
+        assert_eq!(letter("añ🙂", 2.0), Ok(string("🙂")));
+        assert_eq!(
+            letter("añ🙂", 3.0),
+            Err(BlockError::NoSuchLetter {
+                length: 3,
+                position: "3".into()
+            })
+        );
+        assert_eq!(
+            letter("", 0.0),
+            Err(BlockError::NoSuchLetter {
+                length: 0,
+                position: "0".into()
+            })
+        );
+        for (odd, written) in [(-1.0, "-1"), (1.5, "1.5")] {
+            assert_eq!(
+                letter("abc", odd),
+                Err(BlockError::BadLetterPosition {
+                    position: written.into()
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_s_items_are_written_as_one_string() {
+        let join = |list: &Value, with: &str| list.list_to_string(&string(with));
+        assert_eq!(join(&words(&["a", "b", "c"]), ", "), Ok(string("a, b, c")));
+        assert_eq!(join(&words(&["a", "b"]), ""), Ok(string("ab")));
+        assert_eq!(join(&words(&["only"]), ", "), Ok(string("only")));
+        assert_eq!(join(&words(&[]), ", "), Ok(string("")));
+        assert_eq!(join(&list(&[1.0, 2.5, -3.0]), "-"), Ok(string("1-2.5--3")));
+        let flags = [Value::Boolean(true), Value::Boolean(false)];
+        let flags = Value::List(List::of(Item::Boolean, &flags).unwrap());
+        assert_eq!(join(&flags, " "), Ok(string("true false")));
+        assert_eq!(join(&number(1.0), ","), Ok(string("")));
+        // Splitting a string and joining its parts with the same separator gives it back.
+        for text in ["a,b,c", ",a,", "", "plain", "a,,b"] {
+            let parts = string(text).split_by(&string(",")).unwrap();
+            assert_eq!(join(&parts, ","), Ok(string(text)), "{text:?}");
+        }
+        let half = "a".repeat(LONGEST_STRING / 2);
+        assert!(join(&words(&[&half, &half]), "").is_ok());
+        assert_eq!(join(&words(&[&half, &half]), "-"), Err(too_long()));
+        assert_eq!(join(&words(&[&half, &half, "a"]), ""), Err(too_long()));
     }
 
     fn list(items: &[f64]) -> Value {

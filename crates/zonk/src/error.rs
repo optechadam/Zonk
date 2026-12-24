@@ -151,7 +151,7 @@ mod tests {
         check_every(&errors, &chosen);
         // Shared 3, hardware 15, modules 1, drivers 1, blocks 42, storage 12, running 3, web 11,
         // program 7.
-        assert_eq!(errors.len(), 98);
+        assert_eq!(errors.len(), 100);
     }
 
     #[test]

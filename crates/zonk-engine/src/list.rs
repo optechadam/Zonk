@@ -101,6 +101,18 @@ impl List {
         Ok(list)
     }
 
+    /// A list of these strings, in order. [`Full`] if there are more than [`MOST_ITEMS`].
+    pub fn strings(items: impl IntoIterator<Item = String>) -> Result<Self, Full> {
+        let mut kept = Vec::new();
+        for item in items {
+            if kept.len() >= MOST_ITEMS {
+                return Err(Full);
+            }
+            kept.push(item);
+        }
+        Ok(Self(Kept::Strings(kept)))
+    }
+
     /// The type of its items.
     #[must_use]
     pub const fn item(&self) -> Item {
@@ -281,7 +293,7 @@ impl List {
 
 /// The position as a place in a list, if it is a whole number from 0. One too big to hold
 /// becomes the biggest place there is, which is past the end of any list.
-fn whole(position: f64) -> Option<usize> {
+pub(crate) fn whole(position: f64) -> Option<usize> {
     (position >= 0.0 && position.fract() == 0.0).then_some(position as usize)
 }
 
@@ -450,6 +462,16 @@ mod tests {
         assert!(numbers(&[1.0, 2.5]).contains(&Value::Number(2.5)));
         assert!(!numbers(&[]).contains(&Value::Number(0.0)));
         assert!(booleans(&[false]).contains(&Value::Boolean(false)));
+    }
+
+    #[test]
+    fn a_list_is_made_from_strings_up_to_the_most_it_can_hold() {
+        let made = List::strings(["R".to_owned(), "G".to_owned()]);
+        assert_eq!(made, Ok(strings(&["R", "G"])));
+        assert_eq!(List::strings([]), Ok(List::empty(Item::String)));
+        let many = |count| List::strings(std::iter::repeat_n(String::new(), count));
+        assert_eq!(many(MOST_ITEMS).map(|list| list.len()), Ok(MOST_ITEMS));
+        assert_eq!(many(MOST_ITEMS + 1), Err(Full));
     }
 
     #[test]
