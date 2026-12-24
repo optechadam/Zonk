@@ -13,6 +13,10 @@ pub enum Takes {
     Condition,
     /// A value of any type, or of the type of what the block names, such as its variable.
     AnyValue,
+    /// A list, of any item type.
+    List,
+    /// A value of the item type of the block's list.
+    Item,
     /// Blocks inside it, such as a loop's.
     Stack,
 }
@@ -143,6 +147,25 @@ pub enum BuiltIn {
     Return,
     /// Leaves a function, giving back a value.
     ReturnValue,
+    /// A list of the values in its slots `ITEM0`, `ITEM1` and so on, of the item type its field
+    /// `TYPE` names. With no slots, the empty list.
+    List,
+    /// Adds a value at the end of a list variable.
+    ListAdd,
+    /// The item at a position in a list.
+    ListItem,
+    /// Puts a value in place of an item of a list variable.
+    ListReplace,
+    /// Takes an item out of a list variable.
+    ListDelete,
+    /// Takes every item out of a list variable.
+    ListClear,
+    /// How many items a list has.
+    ListLength,
+    /// Whether a list has no items.
+    ListIsEmpty,
+    /// Whether a value is one of a list's items.
+    ListContains,
 }
 
 const NUMBERS: [&str; 2] = ["A", "B"];
@@ -164,10 +187,11 @@ const ANY_TEXT: [(&str, Takes); 1] = [("TEXT", Takes::AnyValue)];
 const ANY_VALUE: [(&str, Takes); 1] = [("VALUE", Takes::AnyValue)];
 const DELTA: [(&str, Takes); 1] = [("DELTA", Takes::Value(Type::Number))];
 const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
+const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 62] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -221,6 +245,15 @@ impl BuiltIn {
         Self::ChangeInput,
         Self::Return,
         Self::ReturnValue,
+        Self::List,
+        Self::ListAdd,
+        Self::ListItem,
+        Self::ListReplace,
+        Self::ListDelete,
+        Self::ListClear,
+        Self::ListLength,
+        Self::ListIsEmpty,
+        Self::ListContains,
     ];
 
     /// Everything about the block.
@@ -389,6 +422,36 @@ impl BuiltIn {
             Self::ChangeInput => by_page("zonk_change_input", Step, &DELTA),
             Self::Return => by_page("zonk_return", Step, &[]),
             Self::ReturnValue => by_page("zonk_return_value", Step, &ANY_VALUE),
+            // Each item adds a slot `ITEMn`, counting from 0.
+            Self::List => by_page("zonk_list", GivesNamed, &[]),
+            Self::ListAdd => about("zonk_list_add", Step, &[("ITEM", Takes::Item)], &[]),
+            Self::ListItem => about(
+                "zonk_list_item",
+                GivesNamed,
+                &[("INDEX", Takes::Value(Number)), ("LIST", Takes::List)],
+                &[],
+            ),
+            Self::ListReplace => about(
+                "zonk_list_replace",
+                Step,
+                &[("INDEX", Takes::Value(Number)), ("ITEM", Takes::Item)],
+                &[],
+            ),
+            Self::ListDelete => about(
+                "zonk_list_delete",
+                Step,
+                &[("INDEX", Takes::Value(Number))],
+                &[],
+            ),
+            Self::ListClear => about("zonk_list_clear", Step, &[], &[]),
+            Self::ListLength => about("zonk_list_length", Gives(Number), &ONE_LIST, &[]),
+            Self::ListIsEmpty => about("zonk_list_is_empty", Gives(Boolean), &ONE_LIST, &[]),
+            Self::ListContains => about(
+                "zonk_list_contains",
+                Gives(Boolean),
+                &[("LIST", Takes::List), ("ITEM", Takes::Item)],
+                &[],
+            ),
         }
     }
 
@@ -467,7 +530,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        BlockError,
+        BlockError, Item,
         program::{Problem, Program},
         testing::{block, block_error, catalog, number, project, slot, when_started, with_next},
     };
@@ -479,9 +542,11 @@ mod tests {
     /// A block that fits a slot.
     fn fitting(takes: Takes) -> Option<String> {
         Some(match takes {
-            Takes::Value(Type::Number) | Takes::AnyValue => {
+            // The list in these examples is always a list of numbers.
+            Takes::Value(Type::Number) | Takes::AnyValue | Takes::Item => {
                 block("zonk_number", INNER, r#""NUM":1"#, "")
             }
+            Takes::List => return fitting(Takes::Value(Type::List(Item::Number))),
             Takes::Value(Type::String) => block("zonk_text", INNER, r#""TEXT":"hi""#, ""),
             Takes::Value(Type::Boolean) | Takes::Condition => {
                 block("zonk_boolean", INNER, r#""BOOL":"true""#, "")
@@ -501,7 +566,8 @@ mod tests {
             Takes::Value(Type::String | Type::Boolean | Type::List(_)) | Takes::Condition => {
                 fitting(Takes::Value(Type::Number))
             }
-            Takes::AnyValue | Takes::Stack => None,
+            // A list or an item of the wrong type has messages of its own, tried in the compiler.
+            Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item => None,
         }
     }
 
@@ -512,8 +578,14 @@ mod tests {
         pick: Option<&str>,
         fill: impl Fn(&str, Takes) -> Option<String>,
     ) -> String {
+        let changes_list = matches!(
+            built_in,
+            BuiltIn::ListAdd | BuiltIn::ListReplace | BuiltIn::ListDelete | BuiltIn::ListClear
+        );
+        let variable = if changes_list { "ListOfNumber" } else { "n" };
         let mut fields = vec![
-            r#""VAR":{"id":"n"}"#.to_owned(),
+            format!(r#""VAR":{{"id":"{variable}"}}"#),
+            r#""TYPE":"Number""#.to_owned(),
             r#""MESSAGE":{"id":"go"}"#.to_owned(),
             r#""FUNCTION":"f""#.to_owned(),
             r#""INPUT":"x""#.to_owned(),
@@ -675,7 +747,7 @@ mod tests {
                 match takes {
                     // An empty condition is false, and an empty stack does nothing.
                     Takes::Condition | Takes::Stack => assert!(empty.is_ok(), "{kind} {name}"),
-                    Takes::Value(_) | Takes::AnyValue => assert_eq!(
+                    Takes::Value(_) | Takes::AnyValue | Takes::List | Takes::Item => assert_eq!(
                         problem(built_in, &without(None)),
                         (BlockError::EmptySlot, Some(IT.into())),
                         "{kind} {name}"

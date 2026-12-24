@@ -11,6 +11,7 @@ use zonk_errors::{Internal, ZonkError};
 
 use crate::{
     catalog::Field,
+    list::List,
     program::{DeviceId, Problem},
     random::Random,
     value::Value,
@@ -368,6 +369,15 @@ impl World {
         let variable = self.variables.get_mut(place);
         *variable.ok_or_else(|| no_variable(place))? = value;
         Ok(())
+    }
+
+    /// A variable's own list, to change in place. The compiler only lets a block that changes a
+    /// list name a list variable.
+    pub(crate) fn list_mut(&mut self, place: usize) -> Result<&mut List, ZonkError> {
+        match self.variables.get_mut(place) {
+            Some(Value::List(list)) => Ok(list),
+            Some(_) | None => Err(no_variable(place)),
+        }
     }
 
     /// Adds to a variable, the way the "change by" block does.

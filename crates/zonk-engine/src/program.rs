@@ -7,6 +7,7 @@ use zonk_errors::ZonkError;
 use crate::{
     BlockError,
     catalog::{Change, Command, NotYet, Places},
+    list::{Item, List},
     music::{MorseStep, TuneNote},
     random::Random,
     value::{Type, Value},
@@ -223,6 +224,21 @@ pub(crate) enum Does {
     },
     /// Takes a value and does nothing with it.
     Forget,
+    /// Takes this many values, oldest first, and leaves a list of them.
+    MakeList {
+        item: Item,
+        count: usize,
+    },
+    /// Takes a value, and adds it at the end of a list variable.
+    ListAdd(usize),
+    /// Takes a position and a list, and leaves the item there.
+    ItemOf(Named),
+    /// Takes a position and a value, and puts the value there in a list variable.
+    ListReplace(usize),
+    /// Takes a position, and takes the item there out of a list variable.
+    ListDelete(usize),
+    /// Takes every item out of a list variable.
+    ListClear(usize),
     /// Takes the function's inputs, oldest first, and goes into it.
     Call(usize),
     /// Leaves the value of an input of the function it is in.
@@ -290,6 +306,20 @@ pub(crate) enum Does {
     End,
 }
 
+/// What names the list a step works on, for a message about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// One of the project's variables.
+    Variable(usize),
+    /// An input of the function the step is in.
+    Input(usize),
+    /// Another block made it, so it has no name.
+    Nothing,
+}
+
+/// What a message calls a list that has no name.
+pub(crate) const UNNAMED_LIST: &str = "The list";
+
 /// A unit of distance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -356,6 +386,10 @@ pub(crate) enum UnaryOp {
     IsNumber,
     /// A value written as a string.
     Written,
+    /// How many items a list has.
+    ListLength,
+    /// Whether a list has no items.
+    ListIsEmpty,
 }
 
 impl UnaryOp {
@@ -369,6 +403,8 @@ impl UnaryOp {
             Self::ToNumber => value.to_number()?,
             Self::IsNumber => value.is_number(),
             Self::Written => value.written(),
+            Self::ListLength => value.list_length(),
+            Self::ListIsEmpty => Value::Boolean(value.as_list().is_none_or(List::is_empty)),
         })
     }
 }
@@ -392,6 +428,8 @@ pub(crate) enum BinaryOp {
     Contains,
     /// A number written with that many decimal places.
     Format,
+    /// Whether the second value is one of the first's items.
+    ListContains,
 }
 
 impl BinaryOp {
@@ -419,6 +457,9 @@ impl BinaryOp {
             Self::RepeatString => left.repeated(right)?,
             Self::Contains => left.contains(right),
             Self::Format => left.formatted(right),
+            Self::ListContains => {
+                Value::Boolean(left.as_list().is_some_and(|list| list.contains(right)))
+            }
         })
     }
 }

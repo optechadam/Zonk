@@ -197,6 +197,11 @@ pub(crate) fn with(kind: &str, id: &str, fields: &str, slots: &[(&str, &str)]) -
     block(kind, id, fields, &slots.join(","))
 }
 
+/// Adds 1 to the variable `n`.
+pub(crate) fn change_n() -> String {
+    zonk_engine::fixtures::change("n", 1.0)
+}
+
 /// A number block.
 pub(crate) fn num(value: f64) -> String {
     block("zonk_number", "n", &format!(r#""NUM":{value}"#), "")

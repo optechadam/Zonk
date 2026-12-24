@@ -49,6 +49,15 @@ impl Item {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Full;
 
+/// Why a list has no item at a position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Missing {
+    /// The position isn't one of 0, 1, 2 and so on.
+    NotWhole,
+    /// The list is shorter than that.
+    PastEnd,
+}
+
 /// A list's items, borrowed, for code that needs them by type.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Items<'a> {
@@ -138,6 +147,62 @@ impl List {
         }
     }
 
+    /// Where the item at a position is, counting from 0. [`Missing`] if the position isn't a
+    /// whole number from 0, or the list is shorter than that.
+    pub fn place(&self, position: f64) -> Result<usize, Missing> {
+        let place = whole(position).ok_or(Missing::NotWhole)?;
+        if place < self.len() {
+            Ok(place)
+        } else {
+            Err(Missing::PastEnd)
+        }
+    }
+
+    /// Puts a value in place of the item at a position. False if there is no such item.
+    pub fn set(&mut self, position: usize, value: &Value) -> bool {
+        match &mut self.0 {
+            Kept::Numbers(items) => items
+                .get_mut(position)
+                .map(|item| *item = value.as_number()),
+            Kept::Strings(items) => items
+                .get_mut(position)
+                .map(|item| value.as_str().clone_into(item)),
+            Kept::Booleans(items) => items
+                .get_mut(position)
+                .map(|item| *item = value.as_boolean()),
+        }
+        .is_some()
+    }
+
+    /// Takes out the item at a position, and moves the ones after it down. False if there is no
+    /// such item.
+    pub fn remove(&mut self, position: usize) -> bool {
+        if position >= self.len() {
+            return false;
+        }
+        match &mut self.0 {
+            Kept::Numbers(items) => drop(items.remove(position)),
+            Kept::Strings(items) => drop(items.remove(position)),
+            Kept::Booleans(items) => drop(items.remove(position)),
+        }
+        true
+    }
+
+    /// Takes out every item.
+    pub fn clear(&mut self) {
+        match &mut self.0 {
+            Kept::Numbers(items) => items.clear(),
+            Kept::Strings(items) => items.clear(),
+            Kept::Booleans(items) => items.clear(),
+        }
+    }
+
+    /// Whether one of its items is equal to this value. Capitals count.
+    #[must_use]
+    pub fn contains(&self, value: &Value) -> bool {
+        (0..self.len()).any(|position| self.get(position).as_ref() == Some(value))
+    }
+
     /// Adds a value at the end. [`Full`] if the list already has [`MOST_ITEMS`]. Checking types
     /// before a project runs means the value always has the item type; one of another type counts
     /// as 0, an empty string or false, as everywhere else.
@@ -152,6 +217,12 @@ impl List {
         }
         Ok(())
     }
+}
+
+/// The position as a place in a list, if it is a whole number from 0. One too big to hold
+/// becomes the biggest place there is, which is past the end of any list.
+fn whole(position: f64) -> Option<usize> {
+    (position >= 0.0 && position.fract() == 0.0).then_some(position as usize)
 }
 
 /// Written as `[1, 2, 3]`, with each string in quotes so that `["1", "2"]` can be told from a
@@ -264,6 +335,61 @@ mod tests {
         assert_eq!(list.len(), MOST_ITEMS);
         let too_many = vec![Value::Boolean(true); MOST_ITEMS + 1];
         assert_eq!(List::of(Item::Boolean, &too_many), Err(Full));
+    }
+
+    #[test]
+    fn a_position_is_a_whole_number_that_the_list_reaches() {
+        let list = numbers(&[3.0, 1.0, 4.0]);
+        assert_eq!(list.place(0.0), Ok(0));
+        assert_eq!(list.place(2.0), Ok(2));
+        assert_eq!(list.place(-0.0), Ok(0));
+        for past in [3.0, 7.0, 1000.0, 1001.0, 1e300, f64::MAX] {
+            assert_eq!(list.place(past), Err(Missing::PastEnd), "{past}");
+        }
+        for odd in [-1.0, 1.5, -0.5, f64::NAN] {
+            assert_eq!(list.place(odd), Err(Missing::NotWhole), "{odd}");
+        }
+        let empty = List::empty(Item::String);
+        assert_eq!(empty.place(0.0), Err(Missing::PastEnd));
+        assert_eq!(empty.place(-1.0), Err(Missing::NotWhole));
+    }
+
+    #[test]
+    fn items_are_replaced_and_taken_out_by_position() {
+        let mut list = numbers(&[3.0, 1.0, 4.0]);
+        assert!(list.set(1, &Value::Number(9.0)));
+        assert!(!list.set(3, &Value::Number(9.0)));
+        assert_eq!(list, numbers(&[3.0, 9.0, 4.0]));
+        assert!(list.remove(0));
+        assert!(!list.remove(2));
+        assert_eq!(list, numbers(&[9.0, 4.0]));
+        list.clear();
+        assert_eq!(list, List::empty(Item::Number));
+
+        let mut words = strings(&["R", "G"]);
+        assert!(words.set(0, &Value::String("B".into())) && words.remove(1));
+        assert!(!words.set(1, &Value::String("B".into())));
+        assert_eq!(words, strings(&["B"]));
+        words.clear();
+        assert!(words.is_empty());
+
+        let mut flags = booleans(&[true, false]);
+        assert!(flags.set(1, &Value::Boolean(true)) && flags.remove(0));
+        assert!(!flags.set(1, &Value::Boolean(true)));
+        assert_eq!(flags, booleans(&[true]));
+        flags.clear();
+        assert!(flags.is_empty());
+    }
+
+    #[test]
+    fn a_list_contains_a_value_equal_to_one_of_its_items() {
+        let list = strings(&["R", "G"]);
+        assert!(list.contains(&Value::String("G".into())));
+        assert!(!list.contains(&Value::String("g".into())));
+        assert!(!list.contains(&Value::Number(0.0)));
+        assert!(numbers(&[1.0, 2.5]).contains(&Value::Number(2.5)));
+        assert!(!numbers(&[]).contains(&Value::Number(0.0)));
+        assert!(booleans(&[false]).contains(&Value::Boolean(false)));
     }
 
     #[test]

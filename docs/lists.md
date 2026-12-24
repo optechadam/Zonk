@@ -11,7 +11,7 @@ A project that remembers its last ten distance readings, or the steps of a memor
 ## The list type
 
 - **Decided:** the type is called a **list**, never an "array". It is always shown with its item type: `list of numbers`, `list of strings`, `list of booleans`.
-- **Decided:** every list has one item type. Putting another type in is a mistake that Zonk shows before anything runs: *scores is a list of numbers, so it can't hold "hello".*
+- **Decided:** every list has one item type. Putting another type in is a mistake that Zonk shows before anything runs: *scores is a list of numbers, so it can't hold "hello". Put a number there instead.*
 - **Decided:** no lists of lists in this version.
 - An empty list takes its type from the variable or space it goes into.
 - The check that a variable is used as one type covers the item type too: a `list of numbers` variable never takes a `list of strings`.
@@ -46,9 +46,11 @@ A project that remembers its last ten distance readings, or the steps of a memor
 | "position of" finds nothing | scores doesn't contain 9. Check with contains first. |
 | "last item of", "random item of", "average of", "smallest of" or "largest of" an empty list | The list is empty, so there's no last item. Check with "is empty?" first. |
 | More than 1,000 items | scores can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it. |
+| A block that isn't a list, where a list goes | This space needs a list, but that block gives a number. Swap in a list. |
+| A variable that isn't a list, on a block that changes a list | count is a number, not a list. Pick a list variable on this block. |
 | A `by` of 0 | Counting by 0 never gets anywhere. Use a number that isn't 0. |
 
-A message names the list when the block names a variable. When the list comes from another block, it says "the list".
+A message names the list when the block names a variable or a function's input. When the list comes from another block, it says "The list", and a list block with a wrong item says "This".
 
 ### The size cap
 
