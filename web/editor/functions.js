@@ -4,8 +4,8 @@
 // ID, so renaming one changes nothing else in the saved file.
 
 import { button, confirmWith, dialog, make } from "./page.js";
-import { EVERY_TYPE, SHADOWS, nameOf } from "./type-list.js";
-import { isOpening, retypeSpace, suggestName } from "./types.js";
+import { SHADOWS, nameOf } from "./type-list.js";
+import { isOpening, retypeSpace, suggestName, typeChoices } from "./types.js";
 
 const Blockly = globalThis.Blockly;
 const STYLE = "functions_blocks";
@@ -15,7 +15,6 @@ export const DEFINE = "zonk_function";
 const CALLS = ["zonk_call", "zonk_call_value"];
 /** Blocks that name one of a function's inputs. */
 const INPUT_BLOCKS = ["zonk_input", "zonk_set_input", "zonk_change_input"];
-const GIVES = [{ type: null, name: "nothing" }, ...EVERY_TYPE.map(({ type, name }) => ({ type, name }))];
 
 const lists = new WeakMap();
 
@@ -380,20 +379,23 @@ function askFunction(workspace, found = null) {
       const taken = () => inputs.filter((other) => other !== row).map((other) => other.box.value.trim());
       box.value = input?.name ?? suggestName(row.type, taken());
       row.box = box;
-      // An input that exists keeps its type, so nothing changes shape under the blocks.
-      const choices = EVERY_TYPE.filter((type) => !input || type.type === input.type).map((type) =>
+      // An input that exists keeps its type, so nothing changes shape under the blocks: it shows
+      // that one type, which can't be changed.
+      const kept = () => [make("fieldset", { class: "types" },
+        make("legend", { class: "z-unseen" }, `Type of input ${number}`),
         make("label", { class: "type-choice" },
-          make("input", {
-            type: "radio", name: `input-type-${number}`, value: type.type, checked: type.type === row.type, disabled: Boolean(input),
-            onchange() {
-              if (box.value === suggestName(row.type, taken())) box.value = suggestName(type.type, taken());
-              row.type = type.type;
-            },
-          }),
-          make("span", {}, type.name)));
+          make("input", { type: "radio", name: `input-type-${number}`, value: input.type, checked: true, disabled: true }),
+          make("span", {}, nameOf(input.type))))];
+      const choices = input ? kept() : typeChoices({
+        name: `input-type-${number}`, itemName: `input-list-item-${number}`, legend: `Type of input ${number}`, unseen: true, picked: row.type,
+        onpick(type) {
+          if (box.value === suggestName(row.type, taken())) box.value = suggestName(type, taken());
+          row.type = type;
+        },
+      });
       const element = make("li", { class: "function-input" },
         box,
-        make("fieldset", { class: "types" }, make("legend", { class: "z-unseen" }, `Type of input ${number}`), ...choices),
+        ...choices,
         button("Remove", () => {
           inputs.splice(inputs.indexOf(row), 1);
           element.remove();
@@ -407,15 +409,12 @@ function askFunction(workspace, found = null) {
     let gives = found?.gives ?? null;
     const givesPart = found
       ? make("p", { class: "hint" }, `${found.name} gives back ${found.gives ? `a ${nameOf(found.gives)}` : "nothing"}. That can't change.`)
-      : make("fieldset", { class: "types" }, make("legend", {}, "Gives back"),
-        ...GIVES.map((choice) => make("label", { class: "type-choice" },
-          make("input", {
-            type: "radio", name: "function-gives", value: choice.type ?? "nothing", checked: choice.type === gives,
-            onchange() {
-              gives = choice.type;
-            },
-          }),
-          make("span", {}, choice.name))));
+      : make("div", { class: "function-gives" }, ...typeChoices({
+        name: "function-gives", itemName: "function-gives-item", legend: "Gives back", picked: gives, nothing: true,
+        onpick(type) {
+          gives = type;
+        },
+      }));
     return make(
       "form",
       {

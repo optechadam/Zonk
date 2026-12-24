@@ -19,7 +19,7 @@ The changes in each version, newest first, in words for the people who use and t
 - **Blocks for lists:** add, item, replace, delete, delete all, length, is empty? and contains. Under "More with lists": join two lists, remove, insert, position of, last item and random item. Under "Strings and lists": split, join with and letters of, with "letter of" beside the string blocks in Operators. Under "Number lists and order": sum, average, smallest, largest, sort and reverse.
 - **Positions count from 0,** as the LEDs on the ring do. A position that isn't there, a value that isn't found or a list past 1,000 items stops that stack with a message that says what happened and what to try.
 - **A copy is a copy.** Setting one list variable to another, or giving a list to a function, makes a copy. Changing one never changes the other.
-- **Functions** can take a list as an input and give one back.
+- **Functions** can take a list as an input and give one back. Pick "list" for the type, then what it holds, as for a variable.
 - **The debugger** shows every list with its items and their positions, and marks the item a block just read or changed.
 - **Two new lessons** in the user guide, "Count with for" and "Keep a list", and a section on lists in the teacher guide.
 

@@ -950,8 +950,8 @@ To make both blink slower, you'd have to change four waits, and it's easy to mis
 
 1. Open the **Functions** drawer and press **Make a function**.
 2. Type a name, such as `blink`.
-3. Add any **inputs** the function needs, such as a number called `times`. Each input has a name and a type. A function can have no inputs at all.
-4. Pick what it **gives back**: nothing, a number, a string or a boolean. Most functions give back nothing.
+3. Add any **inputs** the function needs, such as a number called `times`. Each input has a name and a type. For a list, pick "list", then what the list holds. A function can have no inputs at all.
+4. Pick what it **gives back**: nothing, a number, a string, a boolean or a list. Most functions give back nothing.
 5. Press **Make it**. A **function blink** block appears, with a round **times** piece on it. Build the function's blocks under it.
 
 Each input is drawn on the function block in the shape of its type: round for a number, square for a string and six-sided for a boolean. What a function gives back comes after **gives**, in the same way. The samples here write the function block as text, with each input and its type in brackets, such as `function blink (times: number)`.
