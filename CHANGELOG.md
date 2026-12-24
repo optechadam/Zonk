@@ -1,0 +1,22 @@
+# What's new in Zonk
+
+The changes in each version, newest first, in words for the people who use and teach with Zonk.
+
+## Not released yet
+
+### Lists and for loops
+
+- **Lists.** A variable can now hold a list of numbers, a list of strings or a list of booleans. Make one with **New variable**, and find the list blocks in the new **Lists** drawer. A block that gives a list has its own shape, with cut corners.
+- **The for loop.** "for [variable] in (list)" runs its blocks once for each item, with the variable set to that item. "numbers from 0 to 19" counts, with the last number included, and "+ by" counts in steps. It replaces counting with "set", "repeat while" and "change by".
+- **Blocks for lists:** add, item, replace, delete, delete all, length, is empty? and contains. Under "More with lists": join two lists, remove, insert, position of, last item and random item. Under "Strings and lists": split, join with and letters of, with "letter of" beside the string blocks in Operators. Under "Number lists and order": sum, average, smallest, largest, sort and reverse.
+- **Positions count from 0,** as the LEDs on the ring do. A position that isn't there, a value that isn't found or a list past 1,000 items stops that stack with a message that says what happened and what to try.
+- **A copy is a copy.** Setting one list variable to another, or giving a list to a function, makes a copy. Changing one never changes the other.
+- **Functions** can take a list as an input and give one back.
+- **The debugger** shows every list with its items and their positions, and marks the item a block just read or changed.
+- **Two new lessons** in the user guide, "Count with for" and "Keep a list", and a section on lists in the teacher guide.
+
+A project that uses lists or "for" can't be opened by an older Zonk, which says the project was made with a newer one. Projects without them open as before. Update every Pi before a class shares projects.
+
+## Earlier versions
+
+Versions up to 0.4.0 have their notes on the [releases page](https://github.com/optechadam/Zonk/releases).

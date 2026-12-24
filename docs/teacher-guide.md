@@ -103,6 +103,32 @@ Two things may surprise students. `"Yes" = "yes"` is false; "in lowercase" fixes
 
 Projects made before Zonk had types still open. A block that no longer fits is moved beside its old place with a note, and the project runs again once the empty spaces are filled. Projects with the older "if else" block open as the "if" with an else, with the same blocks inside.
 
+### Lists and for loops
+
+A list holds several values of one type, in order, and a "for" loop goes through one. The user guide teaches them in two lessons, "Count with for" and "Keep a list". Python and JavaScript have both, under the same names. Five things are worth knowing before you teach them.
+
+- **A list holds one type.** There are lists of numbers, lists of strings and lists of booleans, and never a mix. A list block has its own shape, with cut corners, and a value of the wrong type doesn't fit its spaces.
+- **Positions count from 0.** The first item is item 0, the same as the first LED on the ring, and the last item of a list of five is item 4. Nearly every language counts this way, so students meet it here with a list they can see.
+- **The end of "numbers from" is included.** "numbers from 1 to 5" is 1, 2, 3, 4 and 5, the way a student would say it. Python's `range(1, 5)` stops at 4, which trips up beginners. If your students move on to Python, tell them about the difference then.
+- **A copy is a copy.** "set backup to scores" makes a second list, and changing one leaves the other alone. A list given to a function is a copy too. In Python and JavaScript both names would point at one list, and a change through one shows through the other. That surprises people for years, so Zonk starts with the simple rule.
+- **The loop's variable is an ordinary variable.** Students make it first, with the type of the list's items, and it keeps the last item when the loop ends. Two stacks that run at the same time and share one would change each other's count, so give each loop its own.
+
+A mistake with a list stops that stack with a message. Zonk never makes up a value or wraps around to the other end. These are the ones students meet most:
+
+| What happened | What Zonk says |
+|---|---|
+| A position past the end of the list | scores has 5 items (0–4), so there's no item 7. |
+| A position that isn't a whole number from 0 | There's no item 1.5. Positions are whole numbers: 0, 1, 2 and so on. |
+| "position of" a value that isn't in the list | scores doesn't contain 9. Check with contains first. |
+| "last item of" an empty list | scores is empty, so there's no last item. Check with "is empty?" first. |
+| A loop that keeps adding, past 1,000 items | scores can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it. |
+| A value of the wrong type for the list | scores is a list of numbers, so it can't hold "hello". Put a number there instead. |
+| A loop variable of the wrong type | scores is a number, and this is a list of strings. Pick a string variable for this loop. |
+
+Each message starts with the name of the student's own variable. The last two show before anything runs, with the block marked. The debugger shows every list with its items and their positions, and marks the item a block just read or changed, so stepping through a loop shows the list being walked.
+
+A project with lists can't be opened by an older Zonk, which says the project was made with a newer one. Update every Pi before a class shares projects.
+
 ## Lesson ideas
 
 Each one builds on the last. Times are up to you and your group.
@@ -119,6 +145,8 @@ Each one builds on the last. Times are up to you and your group.
 | Our song | A song made from an intro, verse and chorus | Breaking a problem into parts |
 | Siren with a function | A siren made into a "siren" function, used by two buttons | Functions, inputs, not repeating yourself |
 | Reaction game | Press the button as soon as the light turns on | The timer, random numbers, variables |
+| Ring chase | A light that runs around the LED ring, then backwards, then two at a time | The for loop, counting from 0, counting in steps |
+| Steady sensor | The average of the last ten distance readings, so one odd reading doesn't set off the alarm | Lists, adding and deleting items, going through a list |
 | Guess my number | Zonk picks a number, and students type guesses in the console until they get it, with "too high" or "too low" each time | Asking for input, repeat until, comparing |
 | Room alarm | An alarm that starts with the Pi | Planning, testing, running without a computer |
 
@@ -127,6 +155,8 @@ Each one builds on the last. Times are up to you and your group.
 **Breakpoints and stepping** are what programmers use in real tools such as Visual Studio Code. Students meet them straight after their first loops, in a lesson with a bug planted in it: a loop meant to add up 1 to 10 prints 45, because its counter starts at 0. Ask the class to guess the answer before anyone runs it. Then let them find the bug with slow motion and a breakpoint before you show them. An off-by-one mistake like this one is among the most common bugs in real programs.
 
 **Teach functions by finding copies.** Start from a project where students built the same blocks twice, such as a siren under two buttons. Ask what they'd have to do to make both sirens faster. Then make a "siren" function, move one copy of the blocks under it, and replace both copies with the siren block. Change the siren once and both buttons change. Next, give it a number input called `times`, and show that the input is a copy: changing `times` inside the function doesn't change the variable that was put in. A function that gives back a value, such as `average`, fits in a space like any number block. Step into a function with the debugger to see its inputs in the call stack, and use Step over to run it all at once.
+
+**Teach lists with something to count.** Start "Keep a list" by asking how many variables a game would need to remember ten scores, and what the blocks would look like for a hundred. Then make one list. Before students run "item 3 of" on a list of three, ask which item they expect: the off-by-one answer is the lesson. Plant the same bug in a ring chase, with "numbers from 1 to 20", and let them find why LED 0 stays dark and nothing lights at the end.
 
 **Measure in cm or inches.** The distance blocks do both, so use whichever fits your math lessons. Comparing the sensor with a ruler makes a good activity on measuring and error.
 

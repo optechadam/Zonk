@@ -68,8 +68,9 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 - **Sensor events:** "when light level > 50" starts a stack when a level crosses your number, with a choice of `>` or `<`. A level that wobbles near the line doesn't start it over and over.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
 - **Choices:** an "if" that grows "else if" and "else" parts with + and −, and a switch that picks a case by a number or a string.
-- **Loops you can leave:** "repeat", "repeat while", "repeat until" and "forever", and "stop this loop" to get out of the closest one.
-- **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
+- **Loops you can leave:** "repeat", "repeat while", "repeat until", "for" and "forever", and "stop this loop" to get out of the closest one.
+- **Lists and for loops:** lists of numbers, strings or booleans, with their own block shape. "for" goes through a list with a variable set to each item, and "numbers from 0 to 19" counts. Positions count from 0, and a mistake such as an item that isn't there stops the stack with a message that says why.
+- **Real types:** numbers, strings, booleans and lists each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
 - **Functions:** name a group of blocks and use it like one block, with typed inputs and a value it can give back.
 - **A real debugger:** add breakpoints from a block's menu, then pause, step one block at a time, step into, over and out of functions, and watch every variable, stack and call stack. Slow motion grays every block but the one running, and leaves a fading trail behind.
 - **Music and Morse code:** draw a tune on a grid, or work out the dots and dashes while Zonk handles the timing.
@@ -114,6 +115,7 @@ The lessons can also open in a tab of their own. Samples there are real blocks t
 - [User guide](docs/user-guide.md), for the kids who use Zonk. It's also in the editor, under **Lessons**
 - [Teacher guide](docs/teacher-guide.md), for setting up and running lessons
 - [Starter kit](docs/starter-kit.md), the Pi and Grove parts to buy, with prices
+- [What's new](CHANGELOG.md), the changes in each version
 - [Architecture](docs/architecture.md) and [blocks](docs/blocks.md), for people working on Zonk
 
 ## Working on Zonk
