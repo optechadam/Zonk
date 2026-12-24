@@ -244,6 +244,15 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
             "zonk_list_is_empty",
             "zonk_list_contains",
             "zonk_numbers",
+            "More with lists",
+            "zonk_list_join",
+            "zonk_list_position",
+            "zonk_list_last",
+            "zonk_list_random",
+            "Strings and lists",
+            "zonk_split",
+            "zonk_list_to_string",
+            "zonk_letters",
         ]);
         assert_eq!(drawer(&browser), json!(without));
         browser.take_picture(&format!("lists-drawer-empty-{look}"));
@@ -260,6 +269,17 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
             "zonk_list_is_empty",
             "zonk_list_contains",
             "zonk_numbers",
+            "More with lists",
+            "zonk_list_join",
+            "zonk_list_remove",
+            "zonk_list_insert",
+            "zonk_list_position",
+            "zonk_list_last",
+            "zonk_list_random",
+            "Strings and lists",
+            "zonk_split",
+            "zonk_list_to_string",
+            "zonk_letters",
         ]);
         assert_eq!(drawer(&browser), json!(with));
         let found = browser.run(&format!(
@@ -292,6 +312,15 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
                     "nums is empty?",
                     "nums contains 0 ?",
                     "numbers from 0 to 9",
+                    "list of numbers 1 2 3 + list of numbers 1 2 3",
+                    "remove 0 from nums",
+                    "insert 0 at 0 of nums",
+                    "position of 0 in nums",
+                    "last item of nums",
+                    "random item of nums",
+                    "split red,green,blue by ,",
+                    "join nums with ,",
+                    "letters of hello",
                 ],
                 "style": true,
                 "builders": [
@@ -300,7 +329,7 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
                     [["ListOfBoolean"], true],
                 ],
                 "add": ["Number"],
-                "tips": [true, true, true],
+                "tips": [true, true, true, true],
             })
         );
         browser.take_picture(&format!("lists-drawer-{look}"));
@@ -452,6 +481,201 @@ fn every_list_block_runs_and_opens_again_as_it_was() {
     assert_eq!(is_damaged(&browser), json!(false));
     assert_eq!(browser.run(count), before);
     assert_eq!(browser.saved(&id), saved, "opening it changes nothing");
+}
+
+/// A block with typing boxes or blocks in its spaces.
+fn value(kind: &str, id: &str, inputs: &Json) -> Json {
+    json!({ "type": kind, "id": id, "inputs": inputs })
+}
+
+/// The blocks that work with lists and that go between strings and lists, in one stack that
+/// prints as it goes.
+fn every_block_that_works_with_lists() -> Json {
+    let (nums, strs) = ("ln", "ls");
+    let more = list("more", "Number", &[number(7.0)]);
+    let joined = value(
+        "zonk_list_join",
+        "join",
+        &json!({ "A": block(&variable(nums)), "B": block(&more) }),
+    );
+    let split = value(
+        "zonk_split",
+        "split",
+        &json!({ "TEXT": text("red,green,blue"), "BY": text(",") }),
+    );
+    with_variables(started(&[
+        set(
+            nums,
+            &list("made", "Number", &[number(3.0), number(1.0), number(3.0)]),
+        ),
+        set(nums, &joined),
+        print("p1", &variable(nums)),
+        change(
+            "zonk_list_remove",
+            "remove",
+            nums,
+            &json!({ "ITEM": number(3.0) }),
+        ),
+        change(
+            "zonk_list_insert",
+            "insert",
+            nums,
+            &json!({ "ITEM": number(5.0), "INDEX": number(1.0) }),
+        ),
+        print("p2", &variable(nums)),
+        print(
+            "p3",
+            &read("zonk_list_position", nums, json!({ "ITEM": number(7.0) })),
+        ),
+        print("p4", &read("zonk_list_last", nums, json!({}))),
+        set(strs, &split),
+        print("p5", &variable(strs)),
+        print(
+            "p6",
+            &read(
+                "zonk_list_to_string",
+                strs,
+                json!({ "WITH": text(" and ") }),
+            ),
+        ),
+        print(
+            "p7",
+            &value("zonk_letters", "letters", &json!({ "TEXT": text("hey") })),
+        ),
+        print(
+            "p8",
+            &value(
+                "zonk_letter",
+                "letter",
+                &json!({ "INDEX": number(1.0), "TEXT": text("hey") }),
+            ),
+        ),
+        print("p9", &read("zonk_list_random", nums, json!({}))),
+    ]))
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn every_block_that_works_with_lists_runs_and_opens_again_as_it_was() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Working with lists", &every_block_that_works_with_lists());
+    assert_eq!(is_damaged(&browser), json!(false));
+    // Each block takes and gives the type of its list's items, and joining gives a list.
+    let types = browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         await new Promise((done) => setTimeout(done, 50));
+         const constants = ws.getRenderer().getConstants();
+         const first = (type) => ws.getAllBlocks(false).find((block) => block.type === type);
+         const gives = (type) => first(type).outputConnection.getCheck();
+         const item = (type) => first(type).getInput('ITEM').connection.getCheck();
+         const list = (type) => constants.shapeFor(first(type).outputConnection).type === constants.SHAPES.LIST;
+         return {
+            items: ['zonk_list_remove', 'zonk_list_insert', 'zonk_list_position'].map(item),
+            gives: ['zonk_list_join', 'zonk_list_position', 'zonk_list_last', 'zonk_list_random',
+                    'zonk_split', 'zonk_list_to_string', 'zonk_letters', 'zonk_letter'].map(gives),
+            lists: ['zonk_list_join', 'zonk_split', 'zonk_letters'].map(list),
+         };",
+    );
+    assert_eq!(
+        types,
+        json!({
+            "items": [["Number"], ["Number"], ["Number"]],
+            "gives": [["ListOfNumber"], ["Number"], ["Number"], ["Number"],
+                      ["ListOfString"], ["String"], ["ListOfString"], ["String"]],
+            "lists": [true, true, true],
+        })
+    );
+    browser.click("#run");
+    browser.until("the console has every line", || {
+        console(&browser).as_array().unwrap().len() >= 9
+    });
+    let printed = console(&browser);
+    assert_eq!(
+        printed.as_array().unwrap()[..8],
+        json!([
+            "[3, 1, 3, 7]",
+            "[1, 5, 7]",
+            "2",
+            "7",
+            r#"["red", "green", "blue"]"#,
+            "red and green and blue",
+            r#"["h", "e", "y"]"#,
+            "e"
+        ])
+        .as_array()
+        .unwrap()[..]
+    );
+    let picked = printed[8].as_str().unwrap();
+    assert!(["1", "5", "7"].contains(&picked), "a random item: {picked}");
+    browser.take_picture("lists-working");
+    let count = "return Blockly.getMainWorkspace().getAllBlocks(false).length;";
+    let before = browser.run(count);
+    let saved = browser.saved(&id);
+    browser.reopen(&id);
+    assert_eq!(is_damaged(&browser), json!(false));
+    assert_eq!(browser.run(count), before);
+    assert_eq!(browser.saved(&id), saved, "opening it changes nothing");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn joining_lists_takes_two_of_one_type_and_gives_that_type() {
+    let browser = Browser::logged_in();
+    let mut join = json!({ "type": "zonk_list_join", "id": "join", "x": 300, "y": 120 });
+    join["inputs"] = json!({});
+    let loose = |id: &str, var: &str, y: i64| json!({ "type": "variables_get", "id": id, "x": 300, "y": y, "fields": { "VAR": { "id": var } } });
+    let mut project = with_variables(started(&[]));
+    project["blocks"]["blocks"].as_array_mut().unwrap().extend([
+        join,
+        loose("numbers", "ln", 200),
+        loose("strings", "ls", 260),
+        loose("count", "n", 320),
+    ]);
+    browser.open_project("Join", &project);
+    let checks = "const ws = Blockly.getMainWorkspace();
+         await new Promise((done) => setTimeout(done, 50));
+         const join = ws.getBlockById('join');
+         const constants = ws.getRenderer().getConstants();
+         return [join.getInput('A').connection.getCheck(), join.getInput('B').connection.getCheck(),
+                 join.outputConnection.getCheck(),
+                 constants.shapeFor(join.outputConnection).type === constants.SHAPES.LIST];";
+    let any = json!(["ListOfNumber", "ListOfString", "ListOfBoolean"]);
+    assert_eq!(browser.run(checks), json!([any, any, any, true]));
+    // With a list of numbers in one space, the other takes only a list of numbers.
+    let plug = |block: &str, space: &str| {
+        browser.run(&format!(
+            "const ws = Blockly.getMainWorkspace();
+             const space = ws.getBlockById('join').getInput({}).connection;
+             const output = ws.getBlockById({}).outputConnection;
+             const fits = ws.connectionChecker.canConnect(space, output, false);
+             if (fits) space.connect(output);
+             return fits;",
+            json!(space),
+            json!(block)
+        ))
+    };
+    assert_eq!(plug("count", "A"), json!(false), "a number is no list");
+    assert_eq!(plug("numbers", "B"), json!(true));
+    let numbers = json!(["ListOfNumber"]);
+    assert_eq!(
+        browser.run(checks),
+        json!([numbers, numbers, numbers, true])
+    );
+    assert_eq!(
+        plug("strings", "A"),
+        json!(false),
+        "two list types don't join"
+    );
+    browser.take_picture("list-join");
+    // Taking the list out lets it take any list again.
+    browser.run("Blockly.getMainWorkspace().getBlockById('numbers').unplug();");
+    assert_eq!(browser.run(checks), json!([any, any, any, true]));
+    assert_eq!(plug("strings", "A"), json!(true));
+    let strings = json!(["ListOfString"]);
+    assert_eq!(
+        browser.run(checks),
+        json!([strings, strings, strings, true])
+    );
 }
 
 #[test]

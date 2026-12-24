@@ -71,6 +71,15 @@ Status: second draft, revised after an adversarial review.
 | Lists | (list) is empty? | none (**added**) |
 | Lists | (list) contains [ ]? | list contains |
 | Lists | numbers from [0] to [9], with "+ by" for the step | none (**added**). The last number is included |
+| Lists, under "More with lists" | (list) + (list) | none (**added**). A new list. Both lists hold the same type |
+| Lists, under "More with lists" | remove [ ] from [list variable] | none (**added**). Takes out every match, and no match is fine |
+| Lists, under "More with lists" | insert [ ] at [0] of [list variable] | insert at of list (**changed**: positions count from 0). The position can be the length, which adds at the end |
+| Lists, under "More with lists" | position of [ ] in (list) | item # of in list (**changed**: counts from 0, and stops the stack when the value isn't there, so check with "contains" first) |
+| Lists, under "More with lists" | last item of (list), random item of (list) | item (last) of, item (random) of. An empty list stops the stack |
+| Lists, under "Strings and lists" | split [red,green,blue] by [,] | none (**added**). Gives a list of strings. An empty separator gives each letter |
+| Lists, under "Strings and lists" | join (list) with [, ] | none (**added**). Gives one string, with any list type |
+| Lists, under "Strings and lists" | letters of [hello] | none (**added**). Gives a list of strings |
+| Operators, under "Strings" | letter [0] of [hello] | letter of (**changed**: positions count from 0). A position the string doesn't reach stops the stack |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, remainder and round cover "every third time" and whole-number readings, and whole part shares things out evenly. "else if" and the switch choose between many things without nesting one "if" inside another. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
 
