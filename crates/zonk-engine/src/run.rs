@@ -225,6 +225,7 @@ impl Run {
                     doing,
                     block,
                     calls,
+                    touched: run.touched(),
                 }
             })
             .collect();

@@ -168,6 +168,10 @@ pub struct VariableNow {
     /// Its type and value.
     #[serde(flatten)]
     pub value: ValueNow,
+    /// The position of the item of this list that the last block read or changed, counting from
+    /// 0. Left out when it touched none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touched: Option<usize>,
 }
 
 /// A value and its type.
@@ -407,6 +411,7 @@ mod tests {
         let variable = |name: &str, value| VariableNow {
             name: name.into(),
             value,
+            touched: None,
         };
         live.inside = Some(InsideNow {
             paused: true,
@@ -461,6 +466,7 @@ mod tests {
             let variable = VariableNow {
                 name: "it".into(),
                 value,
+                touched: None,
             };
             let json = serde_json::to_value(&variable).unwrap();
             assert_eq!(json, wanted);
@@ -469,6 +475,31 @@ mod tests {
                 variable
             );
         }
+    }
+
+    #[test]
+    fn a_list_says_which_item_the_last_block_touched() {
+        let variable = VariableNow {
+            name: "scores".into(),
+            value: ValueNow::ListOfNumbers(vec![3.0, 1.0, 4.0]),
+            touched: Some(2),
+        };
+        let json = serde_json::to_value(&variable).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "name": "scores", "type": "list_of_numbers", "value": [3.0, 1.0, 4.0], "touched": 2
+            })
+        );
+        assert_eq!(
+            serde_json::from_value::<VariableNow>(json).unwrap(),
+            variable
+        );
+        // A value that touched nothing has no such key, and reads back that way.
+        let plain = serde_json::json!({"name": "count", "type": "number", "value": 1.0});
+        let read: VariableNow = serde_json::from_value(plain.clone()).unwrap();
+        assert_eq!(read.touched, None);
+        assert_eq!(serde_json::to_value(&read).unwrap(), plain);
     }
 
     #[test]
