@@ -1,6 +1,6 @@
 # Pathways
 
-Status: proposed, waiting to be agreed (#306). Nothing here is built yet. The work is split into the issues in the Pathways milestone, tracked in #316.
+Status: agreed on 2026-12-24 (#306). Nothing here is built yet. The work is split into the issues in the Pathways milestone, tracked in #316.
 
 A pathway is a teacher's own set of lessons, in tabs, such as one tab for each day of a club. Students choose it in the Lessons panel beside the Zonk guide, the user guide's lessons that come with Zonk. Its lessons work the way the guide's do: block samples show as blocks, bold names of parts put a ring around them, and numbered steps can be gone through one at a time.
 
@@ -29,6 +29,10 @@ My club week.zip
 - **A tab's own words.** A note with the same name as its folder, as Obsidian's folder notes do, such as `1 Day one/Day one.md`, isn't a lesson: its text is shown at the top of the tab, such as what the day is about.
 - **The zip.** Zipping the vault's folder puts the vault inside one folder in the zip. When everything in a zip is inside one folder, that folder is the vault.
 
+### Pictures
+
+A lesson can show PNG, JPEG and SVG pictures. `![[doorbell.png]]` finds the picture by its name anywhere in the vault, as Obsidian does, so Obsidian's setting for where attachments go doesn't matter; if two pictures have that name, the one nearest the note wins, as in Obsidian. `![...](path)` takes a path from the note's folder. A picture is shown as wide as the lesson at most. An SVG is only ever shown as an image, never put in the page, so it can't run anything. A picture that isn't in the vault is a problem, with its file and line.
+
 ### What a lesson can use
 
 | Written | In Zonk |
@@ -40,10 +44,11 @@ My club week.zip
 | `[[Loops]]`, `[[Loops\|the loops lesson]]` or `[[Loops#Repeat]]` | A link that opens that lesson. A link to a note that isn't a lesson is shown as its words |
 | A callout, such as `> [!tip] Remember` | A box with its title |
 | A folded callout, `> [!hint]- Stuck?` | A hint that stays closed until pressed, so a student gets a nudge before the answer |
+| `![[doorbell.png]]`, or `![A doorbell](attachments/doorbell.png)` | The picture. Words in the brackets, or after a `\|` in `![[doorbell.png\|A doorbell]]`, describe it for screen readers |
 | `[words](https://example.org)` | A link that says it needs the internet |
 | Properties, such as `tags` | Not shown, and only the ones above mean anything |
 
-Pictures with `![[doorbell.png]]` and a **Start from this project** button come later, in #314 and #315; until then a picture is shown as its name. Anything else Obsidian or its plugins add, such as Dataview queries, canvases and embedded notes, is shown as text, the way HTML is. Nothing in a pathway can run a script.
+A **Start from this project** button comes later, in #315. Anything else Obsidian or its plugins add, such as Dataview queries, canvases and embedded notes, is shown as text, the way HTML is. Nothing in a pathway can run a script.
 
 ## Loading a pathway
 
@@ -54,7 +59,7 @@ Pictures with `![[doorbell.png]]` and a **Start from this project** button come 
 ## Limits
 
 - A zip is at most 20 MB, and what it holds at most 50 MB, in at most 500 files. A folder has the same limits.
-- Only `.md` notes are read, and later `.png`, `.jpg`, `.jpeg`, `.svg` and `.json` files. Everything else is left out, including `.obsidian/`, `.trash/` and `.canvas` files.
+- Only `.md` notes and `.png`, `.jpg`, `.jpeg` and `.svg` pictures are read, and `.json` starter projects later. Everything else is left out, including `.obsidian/`, `.trash/` and `.canvas` files.
 - A zip is read in memory and never unpacked onto the card. A name that climbs out of the vault, such as `../settings.toml`, or starts at the root, and links in a folder, are refused.
 
 ## Problems
@@ -81,19 +86,21 @@ A sample that this Pi's blocks can't read, such as one for a module the Pi hasn'
 
 ## How it's built
 
-- `zonk` reads the SD card, opens zips and applies the limits, then gives each pathway to the web server as a list of notes, by path and text. The zip reader is a Rust crate that reads deflated zips only, checked with `just deny`.
-- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`. Properties are read with a small YAML reader, chosen in #307.
+- `zonk` reads the SD card, opens zips and applies the limits, then gives each pathway to the web server as its notes, by path and text, and its pictures, by path and bytes. The zip reader is a Rust crate that reads deflated zips only, checked with `just deny`.
+- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`, and each picture at an address of the pathway's own. Properties are read with a small YAML reader, chosen in #307.
 - The pages show the list and tabs. They need no change for a new kind of lesson content, because the server sends each lesson as HTML, as it does for the guide.
 
 ## Later
 
-- Pictures, #314, and starter projects, #315.
+- Starter projects, #315.
 - Marking a lesson as a concept or a project, with `kind: project`, and checking a project against the teacher's solution with **Check my work**.
 - Loading a pathway from the status page as well as the SD card.
 - Sending a pathway to every Pi in a class from the class server.
 
-## To decide
+## Decided
 
-- Can a pathway come before the Zonk guide in the list, or hide it? Suggestion: neither for now; the guide is always first.
-- Do tabs open in order, one day at a time, or is the order only a suggestion? Suggestion: only a suggestion. Kids skip ahead, and that's fine.
-- Should the example pathway, #313, be CC BY-SA 4.0 like the guides? Suggestion: yes.
+- Pathways live in `zonk/pathways/` on the boot partition, `/boot/firmware/zonk/pathways/` on the Pi, beside `settings.toml` and the teacher's module files, not in `/etc/zonk`. A teacher adds one from any computer with a card reader, or with `sudo cp` on the Pi.
+- The Zonk guide is always first in the list, and a pathway can't hide it.
+- A pathway's tabs are in order, but the order is only a suggestion: every tab is open from the start. Kids skip ahead, and that's fine.
+- Pictures are in the first version that students see, #314, before the list and tabs in the editor.
+- The example pathway, #313, is CC BY-SA 4.0, like the guides.
