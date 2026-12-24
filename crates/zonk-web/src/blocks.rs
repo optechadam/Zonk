@@ -1081,8 +1081,11 @@ mod tests {
             json!([{ "kind": "button", "text": "Make a function", "callbackkey": "zonk_new_function" }])
         );
         assert_eq!(functions.unwrap()["categorystyle"], "functions_category");
+        // The Lists drawer has no blocks yet, so it isn't shown.
+        let shown = |drawer: &Drawer| *drawer != Drawer::Lists;
+        assert!(!names(&blocks).contains(&Drawer::Lists.title().to_owned()));
         // Each drawer shows its own icon, beside Blockly's own class for it.
-        for drawer in Drawer::ALL {
+        for drawer in Drawer::ALL.into_iter().filter(shown) {
             let found = drawers
                 .iter()
                 .find(|found| found["name"] == drawer.title())
