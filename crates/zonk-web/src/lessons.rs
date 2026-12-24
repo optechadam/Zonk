@@ -38,19 +38,26 @@ pub struct Lesson {
 /// The lessons, as `/api/lessons` gives them, with samples shown as the blocks in `blocks`, the
 /// editor's list. A sample that this Pi's blocks can't show stays text.
 pub(crate) fn lessons_json(blocks: &Json) -> String {
+    read(GUIDE, &samples_of(blocks)).to_json().to_string()
+}
+
+/// The words of the blocks in `blocks`, the editor's list, for reading samples.
+pub(crate) fn samples_of(blocks: &Json) -> Samples {
     let definitions = blocks.get("blocks").and_then(Json::as_array);
-    let samples = Samples::new(definitions.map(Vec::as_slice).unwrap_or_default());
-    read(GUIDE, &samples).to_json().to_string()
+    Samples::new(definitions.map(Vec::as_slice).unwrap_or_default())
+}
+
+impl Lesson {
+    /// The lesson as `/api/lessons` gives it.
+    pub(crate) fn to_json(&self) -> Json {
+        json!({"slug": self.slug, "title": self.title, "html": self.html})
+    }
 }
 
 impl Lessons {
     /// Built by hand, as turning plain text into JSON can't fail, so there is no error to lose.
     fn to_json(&self) -> Json {
-        let lessons: Vec<Json> = self
-            .lessons
-            .iter()
-            .map(|lesson| json!({"slug": lesson.slug, "title": lesson.title, "html": lesson.html}))
-            .collect();
+        let lessons: Vec<Json> = self.lessons.iter().map(Lesson::to_json).collect();
         json!({"intro": self.intro, "lessons": lessons, "footer": self.footer})
     }
 }

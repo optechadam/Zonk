@@ -23,6 +23,7 @@ use crate::{
     blocks::editor_blocks,
     class_code::{Access, ClassCode, read_secret},
     lessons::lessons_json,
+    pathways::{PathwayFiles, Served},
 };
 
 /// How the page that starts a run wants it: where it pauses, and how slowly it goes. A project
@@ -66,6 +67,8 @@ pub struct Setup {
     pub runner: Runner,
     /// Problems found while starting, for the status page.
     pub problems: Vec<ZonkError>,
+    /// Teachers' pathways, as their files.
+    pub pathways: Vec<PathwayFiles>,
 }
 
 /// The web server's parts, shared by every request.
@@ -79,6 +82,8 @@ pub struct App {
     pub(crate) blocks: String,
     /// The answer to `/api/lessons`, with block samples in this Pi's blocks.
     pub(crate) lessons: String,
+    /// Teachers' pathways, with block samples in this Pi's blocks.
+    pub(crate) pathways: Served,
     problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
     /// Counts changes to what pages see of `pages`.
@@ -136,11 +141,14 @@ impl App {
         problems.extend(modules.problems().iter().cloned().map(ZonkError::from));
         problems.extend(setup.store.problems());
         let blocks = editor_blocks(modules, &setup.sockets);
+        let (pathways, troubles) = Served::read(setup.pathways, &blocks, modules);
+        problems.extend(troubles.into_iter().map(ZonkError::from));
         Ok(Self {
             name: setup.name,
             class_code: ClassCode::new(setup.access, read_secret(folder)?),
             on_network: setup.on_network,
             lessons: lessons_json(&blocks),
+            pathways,
             blocks: blocks.to_string(),
             store: setup.store,
             runner: setup.runner,

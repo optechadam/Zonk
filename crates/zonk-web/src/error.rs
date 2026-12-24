@@ -3,6 +3,8 @@
 use thiserror::Error;
 use zonk_errors::{Kind, Problem, ZonkError};
 
+use crate::pathways::{Note, PathwayFault};
+
 /// Why the web server refused or failed.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum WebError {
@@ -73,6 +75,44 @@ pub enum WebError {
         /// The socket.
         socket: String,
     },
+    /// A teacher's pathway can't be read, so it was left out.
+    #[error("pathway_unreadable pathway={pathway:?} reason=[{fault}]")]
+    PathwayUnreadable {
+        /// Its file or folder name.
+        pathway: String,
+        /// Why not.
+        #[source]
+        fault: PathwayFault,
+    },
+    /// Something in a pathway was read, but not as it was meant to be.
+    #[error("pathway_note pathway={pathway:?} at=[{note}]")]
+    PathwayNote {
+        /// Its file or folder name.
+        pathway: String,
+        /// What, and where.
+        note: Note,
+    },
+    /// Two pathways have the same name in lesson addresses, so the second was left out.
+    #[error("pathway_same_name pathway={pathway:?} other={other:?}")]
+    PathwaySameName {
+        /// The one left out.
+        pathway: String,
+        /// The one read first.
+        other: String,
+    },
+    /// A page asked for a pathway that this Pi hasn't got.
+    #[error("no_pathway id={id:?}")]
+    NoPathway {
+        /// What it asked for.
+        id: String,
+    },
+}
+
+/// Words that end a message, with a full stop if they haven't one. Their first letter stays as
+/// it is, because it may start a file name.
+fn ended(text: &str) -> String {
+    let ending = if text.ends_with('.') { "" } else { "." };
+    format!("{text}{ending}")
 }
 
 impl Problem for WebError {
@@ -89,6 +129,10 @@ impl Problem for WebError {
             Self::StartsSkipped { .. } => "starts_skipped",
             Self::StartClash { .. } => "start_clash",
             Self::StartBlocked { .. } => "start_blocked",
+            Self::PathwayUnreadable { .. } => "pathway_unreadable",
+            Self::PathwayNote { .. } => "pathway_note",
+            Self::PathwaySameName { .. } => "pathway_same_name",
+            Self::NoPathway { .. } => "no_pathway",
         }
     }
 
@@ -130,6 +174,21 @@ impl Problem for WebError {
             } => format!(
                 "{project} also starts with the Pi and needs the {module} on {socket}, so it won't start."
             ),
+            Self::PathwayUnreadable { pathway, fault } => format!(
+                "I left out the pathway {pathway}: {}",
+                ended(&fault.to_string())
+            ),
+            Self::PathwayNote { pathway, note } => {
+                format!("In the pathway {pathway}, {}", ended(&note.to_string()))
+            }
+            Self::PathwaySameName { pathway, other } => format!(
+                "I left out the pathway {pathway}, because {other} makes the same lesson addresses. Rename one of them."
+            ),
+            Self::NoPathway { id } => {
+                format!(
+                    "This Pi has no pathway called {id}. Refresh the page to see the ones it has."
+                )
+            }
         }
     }
 
@@ -144,7 +203,11 @@ impl Problem for WebError {
             // A project that couldn't start with the Pi failed for the same reason as its cause.
             Self::NotStarted { reason, .. } => reason.kind(),
             Self::WebUnavailable { .. } | Self::StartsSkipped { .. } => Kind::PiFailed,
-            Self::BadRequest { .. } => Kind::Mistake,
+            Self::BadRequest { .. } | Self::PathwayUnreadable { .. } | Self::PathwayNote { .. } => {
+                Kind::Mistake
+            }
+            Self::PathwaySameName { .. } => Kind::Clash,
+            Self::NoPathway { .. } => Kind::Missing,
         }
     }
 }
@@ -183,6 +246,25 @@ pub fn every_error() -> Vec<WebError> {
             project: "doorbell".into(),
             module: "buzzer".into(),
             socket: socket(),
+        },
+        PathwayUnreadable {
+            pathway: "Club week".into(),
+            fault: PathwayFault::EmptyTab { tab: "1 Day one".into() },
+        },
+        PathwayNote {
+            pathway: "Club week".into(),
+            note: Note {
+                file: "1 Day one/2 Buttons.md".into(),
+                line: 12,
+                what: "the link [[Loop]] goes to no lesson".into(),
+            },
+        },
+        PathwaySameName {
+            pathway: "club-week".into(),
+            other: "Club week".into(),
+        },
+        NoPathway {
+            id: "Club week".into(),
         },
     ]
 }
@@ -246,9 +328,85 @@ mod tests {
                 Kind::Clash,
             ),
             (not_started(StoreError::NeverRun.into()), Kind::Mistake),
+            (
+                WebError::PathwayUnreadable {
+                    pathway: "Week".into(),
+                    fault: PathwayFault::NoTabs,
+                },
+                Kind::Mistake,
+            ),
+            (
+                WebError::PathwayNote {
+                    pathway: "Week".into(),
+                    note: Note {
+                        file: "a.md".into(),
+                        line: 1,
+                        what: "x".into(),
+                    },
+                },
+                Kind::Mistake,
+            ),
+            (
+                WebError::PathwaySameName {
+                    pathway: "week".into(),
+                    other: "Week".into(),
+                },
+                Kind::Clash,
+            ),
+            (WebError::NoPathway { id: "Week".into() }, Kind::Missing),
         ] {
             assert_eq!(error.kind(), kind, "{error}");
         }
+    }
+
+    #[test]
+    fn a_pathway_problem_names_the_pathway_and_keeps_the_teacher_s_file_names() {
+        let unreadable = |fault| WebError::PathwayUnreadable {
+            pathway: "Club week".into(),
+            fault,
+        };
+        let note = |what: &str| WebError::PathwayNote {
+            pathway: "Club week".into(),
+            note: Note {
+                file: "day one/buttons.md".into(),
+                line: 12,
+                what: what.into(),
+            },
+        };
+        for (error, message) in [
+            (
+                unreadable(PathwayFault::EmptyTab {
+                    tab: "day one".into(),
+                }),
+                "I left out the pathway Club week: the tab day one has no lessons.",
+            ),
+            (
+                unreadable(PathwayFault::Properties {
+                    file: "day one/buttons.md".into(),
+                    line: 2,
+                    what: "a property is written as name: value".into(),
+                }),
+                "I left out the pathway Club week: day one/buttons.md, line 2: a property is written as name: value.",
+            ),
+            (
+                note("the link [[Loop]] goes to no lesson"),
+                "In the pathway Club week, day one/buttons.md, line 12: the link [[Loop]] goes to no lesson.",
+            ),
+            (
+                note("it ends."),
+                "In the pathway Club week, day one/buttons.md, line 12: it ends.",
+            ),
+        ] {
+            assert_eq!(error.message(), message);
+        }
+        assert_eq!(
+            unreadable(PathwayFault::NoTabs).to_string(),
+            "pathway_unreadable pathway=\"Club week\" reason=[there are no tabs: put each tab's lessons in a folder at the top of the pathway]"
+        );
+        assert_eq!(
+            note("x").to_string(),
+            "pathway_note pathway=\"Club week\" at=[day one/buttons.md, line 12: x]"
+        );
     }
 
     #[test]

@@ -35,6 +35,8 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/login", post(log_in))
         .route("/api/blocks", get(blocks))
         .route("/api/lessons", get(lessons))
+        .route("/api/pathways", get(pathways))
+        .route("/api/pathways/{id}", get(pathway))
         .route("/api/status", get(status))
         .route("/api/live", get(live::connect))
         .route("/api/projects", get(list).post(create))
@@ -108,6 +110,20 @@ async fn blocks(State(app): Shared) -> Answer {
 async fn lessons(State(app): Shared) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
     Ok((json, app.lessons.clone()).into_response())
+}
+
+async fn pathways(State(app): Shared) -> Answer {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, app.pathways.list.clone()).into_response())
+}
+
+async fn pathway(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    let found = app
+        .pathways
+        .get(&id)
+        .ok_or(WebError::NoPathway { id: id.clone() })?;
+    Ok((json, found.to_owned()).into_response())
 }
 
 async fn status(State(app): Shared) -> Answer {

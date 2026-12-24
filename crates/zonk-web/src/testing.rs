@@ -12,7 +12,7 @@ use zonk_modules::Modules;
 use zonk_runner::{Recorder, Runner, record};
 use zonk_store::{ProjectId, Store};
 
-use crate::{Access, App, Setup};
+use crate::{Access, App, PathwayFiles, Setup};
 
 /// The Pi's name in tests.
 pub const NAME: &str = "zonk-07";
@@ -46,6 +46,33 @@ pub fn app_with(
     access: Access,
     modules: Modules,
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
+    build(board, store, folder, access, modules, Vec::new())
+}
+
+/// [`app_on`] with no extra module files, and these pathways.
+///
+/// # Errors
+///
+/// What [`record`] or [`App::new`] gives.
+pub fn app_with_pathways(
+    board: &MemoryBoard,
+    store: &Arc<Store>,
+    folder: &Path,
+    access: Access,
+    pathways: Vec<PathwayFiles>,
+) -> Result<(Arc<App>, Recorder), ZonkError> {
+    let modules = Modules::read(&[], &board.sockets());
+    build(board, store, folder, access, modules, pathways)
+}
+
+fn build(
+    board: &MemoryBoard,
+    store: &Arc<Store>,
+    folder: &Path,
+    access: Access,
+    modules: Modules,
+    pathways: Vec<PathwayFiles>,
+) -> Result<(Arc<App>, Recorder), ZonkError> {
     let sockets = board.sockets();
     let (sender, events) = channel();
     let recorder = record(events, Arc::clone(store), || {})?;
@@ -57,6 +84,7 @@ pub fn app_with(
         sockets,
         store: Arc::clone(store),
         problems: Vec::new(),
+        pathways,
     };
     let app = App::new(setup, folder)?;
     Ok((Arc::new(app), recorder))
