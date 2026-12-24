@@ -277,7 +277,21 @@ pub(crate) enum Does {
     Repeat(usize),
     /// Counts one pass, and goes back to this step if there are more.
     RepeatAgain(usize),
-    /// Leaves a loop for the step after it, and forgets the count if the loop is a repeat.
+    /// Takes a list, and begins going through a copy of it as it is now.
+    ForList,
+    /// Takes where to count from and to, and how far apart if `by`, and begins going through
+    /// those numbers one at a time, without making a list of them.
+    ForCount {
+        by: bool,
+    },
+    /// Puts the next item of the list or the count in a variable, or goes to this step if there
+    /// are no more.
+    ForNext {
+        variable: usize,
+        end: usize,
+    },
+    /// Leaves a loop for the step after it, and forgets where the loop was if it keeps count: a
+    /// repeat or a for.
     LeaveLoop {
         to: usize,
         repeat: bool,
