@@ -70,6 +70,7 @@ just deny
 - Test the normal case, the edges and the failures.
 - Tests must pass without a Raspberry Pi. Keep logic apart from the code that touches the pins.
 - `just test-editor` tries the editor in a real browser. It needs Firefox and [geckodriver](https://github.com/mozilla/geckodriver/releases). To look at the pages it opens, set `ZONK_PICTURES` to a folder. The pictures are saved there as base64 text, so decode them with `base64 -d`.
+- `crates/zonk-web/stored/` keeps a copy of every built-in module block, as the editor defines it, and of what it does when it runs. `just test` fails if either changes, because saved projects and lessons depend on them. If a change is meant, such as new words for a block, run `just store` and check the difference with `git diff` before committing it.
 - If you changed a driver, try it on a real Pi with `zonk test` and say what you saw. If you couldn't, say so.
 - Tests must run at least 90% of the lines. `just coverage` checks that and shows what's missing. It leaves out the two files that only work on a real Pi. Don't add empty tests to raise the number.
 - Don't delete, skip or loosen a test to make the checks pass.
