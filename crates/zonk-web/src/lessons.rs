@@ -6,7 +6,7 @@
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use serde_json::{Value as Json, json};
 
-use crate::samples::Samples;
+use crate::samples::{Samples, Unreadable};
 
 const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 /// Where links to the other documents go. They need the internet.
@@ -24,13 +24,15 @@ pub(crate) struct Lessons {
     pub(crate) footer: String,
 }
 
-/// One section of the guide.
-#[derive(Debug)]
-pub(crate) struct Lesson {
+/// One section of the guide, or one note of a pathway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lesson {
     /// Its name in links, made from its title.
-    pub(crate) slug: String,
-    pub(crate) title: String,
-    pub(crate) html: String,
+    pub slug: String,
+    /// Its title, as the list shows it.
+    pub title: String,
+    /// What it says, as HTML.
+    pub html: String,
 }
 
 /// The lessons, as `/api/lessons` gives them, with samples shown as the blocks in `blocks`, the
@@ -102,7 +104,7 @@ fn read(markdown: &str, samples: &Samples) -> Lessons {
 }
 
 /// A title as a link name: small letters and digits, with a dash between words.
-fn slug(title: &str) -> String {
+pub(crate) fn slug(title: &str) -> String {
     // The way GitHub names a heading, so a link in the guide works there and here.
     title
         .trim()
@@ -160,7 +162,7 @@ fn own_event(event: Event<'_>) -> Event<'_> {
     }
 }
 
-fn starts_sample(event: &Event<'_>) -> bool {
+pub(crate) fn starts_sample(event: &Event<'_>) -> bool {
     matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) if language.as_ref() == SAMPLE)
 }
 
@@ -174,15 +176,8 @@ fn as_blocks<'a>(kept: &mut Vec<Event<'a>>, samples: &Samples) -> Vec<Event<'a>>
             _ => None,
         })
         .collect();
-    match samples.read(&text) {
-        Ok(project) => {
-            let figure = format!(
-                "<figure class=\"lesson-blocks\" data-blocks=\"{}\"><pre><code>{}</code></pre></figure>\n",
-                escape(&project.to_string()),
-                escape(&text),
-            );
-            vec![Event::Html(figure.into())]
-        }
+    match sample_figure(&text, samples) {
+        Ok(figure) => vec![Event::Html(figure.into())],
         Err(why) => {
             tracing::warn!("a block sample in the lessons stays text, {why}: {text}");
             std::mem::take(kept)
@@ -190,8 +185,19 @@ fn as_blocks<'a>(kept: &mut Vec<Event<'a>>, samples: &Samples) -> Vec<Event<'a>>
     }
 }
 
+/// A sample's text as a figure with its blocks and its text, or why this Pi's blocks can't show
+/// it.
+pub(crate) fn sample_figure(text: &str, samples: &Samples) -> Result<String, Unreadable> {
+    let project = samples.read(text)?;
+    Ok(format!(
+        "<figure class=\"lesson-blocks\" data-blocks=\"{}\"><pre><code>{}</code></pre></figure>\n",
+        escape(&project.to_string()),
+        escape(text),
+    ))
+}
+
 /// Text that is safe in HTML, in an element or an attribute in double quotes.
-fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")

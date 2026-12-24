@@ -10,6 +10,7 @@ mod files;
 mod guard;
 mod lessons;
 mod live;
+mod pathways;
 mod samples;
 mod server;
 #[cfg(test)]
@@ -24,4 +25,6 @@ pub use error::CHOSEN_NAMES;
 pub use error::WebError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
+pub use lessons::Lesson;
+pub use pathways::{Note, Pathway, PathwayFault, PathwayFiles, Tab, read_pathway};
 pub use server::{router, serve};
