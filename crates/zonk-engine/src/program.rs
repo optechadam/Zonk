@@ -266,11 +266,26 @@ pub(crate) enum Does {
         wait: bool,
     },
     Stop(Stop),
-    /// Takes seconds, and plays this tone for that long.
-    PlayNote(DeviceId, f64),
-    PlayTune(DeviceId, usize),
-    PlayMorse(DeviceId, usize),
-    FlashMorse(DeviceId, usize),
+    /// Takes seconds, then sends a device one of its commands, as [`Does::Send`] does, and undoes
+    /// it after that long.
+    ForATime {
+        device: DeviceId,
+        command: &'static Command,
+        fixed: Vec<Option<Value>>,
+    },
+    /// Plays one of the project's tunes with a command that takes a pitch.
+    Tune {
+        device: DeviceId,
+        command: &'static Command,
+        tune: usize,
+    },
+    /// Sends one of the project's Morse codes with a command and these values for "on".
+    Morse {
+        device: DeviceId,
+        command: &'static Command,
+        on: &'static [Value],
+        code: usize,
+    },
     /// The stack is finished.
     End,
 }

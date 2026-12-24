@@ -9,7 +9,8 @@ use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
     catalog::{
-        Action, Catalog, Change, ChangedBy, Compare, Do, ModuleBlock, Shape, Slot, Watch, When,
+        Catalog, Change, ChangedBy, Command, Compare, ModuleBlock, Pattern, Shape, Slot, Watch,
+        When,
     },
     music::{note_hz, read_morse, read_tune},
     program::{
@@ -69,7 +70,7 @@ fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
             let newer = format!("{module}{LEVEL_EVENT}");
             if catalog
                 .get(&newer)
-                .is_some_and(|found| chooses_above_or_below(found.action))
+                .is_some_and(|found| chooses_above_or_below(found.pattern))
             {
                 block.kind = newer;
                 block
@@ -392,10 +393,10 @@ impl<'a> Compiler<'a> {
             None => match self
                 .catalog
                 .get(&block.kind)
-                .filter(|found| found.action.shape() == Shape::Event)
-                .map(|found| (found, found.action))
+                .filter(|found| found.pattern.shape() == Shape::Event)
+                .map(|found| (found, found.pattern))
             {
-                Some((found, Action::When(when))) => Event::Reading {
+                Some((found, Pattern::When(when))) => Event::Reading {
                     device: self.device(block, found)?,
                     field: when.field,
                     trigger: trigger(block, found, when)?,
@@ -611,30 +612,44 @@ impl<'a> Compiler<'a> {
 
     fn module_statement(&mut self, block: &'a Block) -> Outcome {
         let found = self.catalog.get(&block.kind);
-        let Some(found) = found.filter(|found| found.action.shape() == Shape::Step) else {
+        let Some(found) = found.filter(|found| found.pattern.shape() == Shape::Step) else {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
-        let does = match found.action {
-            Action::Do(what) => self.send(block, found, device, what)?,
-            Action::FlashMorse | Action::PlayMorse => {
+        let does = match found.pattern {
+            Pattern::Do(what) => Does::Send {
+                device,
+                command: command(block, found, what.command)?,
+                fixed: self.command_values(block, found)?,
+            },
+            Pattern::ForATime(what) => {
+                let command = command(block, found, what.command)?;
+                let fixed = self.command_values(block, found)?;
+                let does = Does::ForATime {
+                    device,
+                    command,
+                    fixed,
+                };
+                return self.with_number(block, "SECONDS", does);
+            }
+            Pattern::Tune(what) => Does::Tune {
+                device,
+                command: command(block, found, what.command)?,
+                tune: self.tune(block)?,
+            },
+            Pattern::Morse(what) => {
+                let command = command(block, found, what.command)?;
                 let steps = read_morse(choice(block, "CODE")?).map_err(|error| at(block, error))?;
                 self.program.morse.push(steps);
-                let code = self.program.morse.len().saturating_sub(1);
-                if found.action == Action::PlayMorse {
-                    Does::PlayMorse(device, code)
-                } else {
-                    Does::FlashMorse(device, code)
+                Does::Morse {
+                    device,
+                    command,
+                    on: what.values,
+                    code: self.program.morse.len().saturating_sub(1),
                 }
             }
-            Action::PlayNote => {
-                let name = choice(block, "NOTE")?;
-                let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
-                return self.with_number(block, "SECONDS", Does::PlayNote(device, hz));
-            }
-            Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
             // Their shape isn't a step, so they never get here.
-            Action::When(_) | Action::Give(_) | Action::Remembered(_) => {
+            Pattern::When(_) | Pattern::Give(_) | Pattern::Remembered(_) => {
                 return Err(unknown_block(block));
             }
         };
@@ -785,32 +800,31 @@ impl<'a> Compiler<'a> {
     /// The step a module's block that gives a value adds last, and the type of that value.
     fn module_value(&mut self, block: &'a Block) -> Outcome<(Does, Type)> {
         let found = self.catalog.get(&block.kind);
-        let Some((found, gives)) = found.and_then(|found| Some((found, found.action.gives()?)))
+        let Some((found, gives)) = found.and_then(|found| Some((found, found.pattern.gives()?)))
         else {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
-        let does = match found.action {
-            Action::Give(give) => Does::Read {
+        let does = match found.pattern {
+            Pattern::Give(give) => Does::Read {
                 device,
                 field: give.field,
                 gives: give.gives,
                 change: change(block, give.changed_by)?,
                 places: give.places,
             },
-            Action::Remembered(remembered) => Does::LastSent {
+            Pattern::Remembered(remembered) => Does::LastSent {
                 device,
                 command: remembered.sent_by,
                 places: remembered.places,
                 not_yet: remembered.not_yet,
             },
             // Their shape isn't a value, so they never get here.
-            Action::Do(_)
-            | Action::FlashMorse
-            | Action::When(_)
-            | Action::PlayNote
-            | Action::PlayTune
-            | Action::PlayMorse => return Err(unknown_block(block)),
+            Pattern::Do(_)
+            | Pattern::When(_)
+            | Pattern::ForATime(_)
+            | Pattern::Tune(_)
+            | Pattern::Morse(_) => return Err(unknown_block(block)),
         };
         Ok((does, gives))
     }
@@ -828,25 +842,16 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// The step that sends a block's command. Each slot after the socket gives one of its values,
-    /// in order: a list's choice now, or a value worked out by the steps added here.
-    fn send(
+    /// The values a block's command takes. Each slot after the socket, but for how many seconds,
+    /// gives one, in order: a list's choice now, or a value worked out by the steps added here.
+    fn command_values(
         &mut self,
         block: &'a Block,
         found: &ModuleBlock,
-        device: DeviceId,
-        what: Do,
-    ) -> Outcome<Does> {
-        let command = found
-            .commands
-            .iter()
-            .find(|command| command.name == what.command);
-        let Some(command) = command else {
-            let detail = format!("{} has no {} command", block.kind, what.command);
-            return Err(at(block, Internal { detail }));
-        };
+    ) -> Outcome<Vec<Option<Value>>> {
         let mut fixed = Vec::new();
-        for &slot in found.slots.iter().filter(|&&slot| slot != Slot::Socket) {
+        let slots = found.slots.iter().copied();
+        for slot in slots.filter(|&slot| slot != Slot::Socket && slot != Slot::Seconds) {
             fixed.push(match slot {
                 Slot::OnOff => match choice(block, "STATE")? {
                     "on" => Some(Value::Boolean(true)),
@@ -858,6 +863,11 @@ impl<'a> Compiler<'a> {
                     "2" => Some(Value::number(2.0)),
                     other => return Err(unknown_choice(block, other)),
                 },
+                Slot::Note => {
+                    let name = choice(block, "NOTE")?;
+                    let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
+                    Some(Value::number(hz))
+                }
                 Slot::Text => {
                     self.any_value(block, "TEXT")?;
                     None
@@ -872,11 +882,7 @@ impl<'a> Compiler<'a> {
                 }
             });
         }
-        Ok(Does::Send {
-            device,
-            command,
-            fixed,
-        })
+        Ok(fixed)
     }
 
     /// Fills a module block's number slot, then adds a step.
@@ -1249,12 +1255,22 @@ fn at(block: &Block, error: impl Into<ZonkError>) -> Problem {
     }
 }
 
+/// The command of a block's part that it sends, by its name. Not having it is a mistake in the
+/// part's driver.
+fn command(block: &Block, found: &ModuleBlock, name: &str) -> Outcome<&'static Command> {
+    let command = found.commands.iter().find(|command| command.name == name);
+    command.ok_or_else(|| {
+        let detail = format!("{} has no {name} command", block.kind);
+        at(block, Internal { detail })
+    })
+}
+
 /// Whether a block waits for a number to go past a limit, above or below as its own choice says,
 /// as the older "goes above" and "goes below" blocks became.
-fn chooses_above_or_below(action: Action) -> bool {
+fn chooses_above_or_below(action: Pattern) -> bool {
     matches!(
         action,
-        Action::When(When {
+        Pattern::When(When {
             watch: Watch::Passes { compare: None, .. },
             ..
         })
@@ -1371,8 +1387,8 @@ mod tests {
     use super::*;
     use crate::catalog::{Command, Places};
     use crate::testing::{
-        LIGHT_COMMANDS, RING_COMMANDS, SCREEN_COMMANDS, SERVO_COMMANDS, block, block_error,
-        catalog, number, project, slot, when_started, with_next,
+        LIGHT_COMMANDS, RING_COMMANDS, SCREEN_COMMANDS, SERVO_COMMANDS, TONE_COMMANDS, block,
+        block_error, catalog, number, project, slot, when_started, with_next,
     };
 
     /// The step that sends the first device this command.
@@ -1899,7 +1915,7 @@ mod tests {
         );
         let mut odd = catalog();
         if let Some(found) = odd.get_mut("mod:ring:off") {
-            found.slots = &[Slot::Socket, Slot::Seconds];
+            found.slots = &[Slot::Socket, Slot::Code];
         }
         let problem = Program::read(&text, &odd).unwrap_err();
         assert_eq!(
@@ -1907,7 +1923,7 @@ mod tests {
                 .error
                 .downcast_ref::<Internal>()
                 .map(|found| found.detail.as_str()),
-            Some("mod:ring:off can't send a seconds slot")
+            Some("mod:ring:off can't send a code slot")
         );
     }
 
@@ -2072,7 +2088,14 @@ mod tests {
         };
         let program = Program::read(&with("A4:1"), &catalog()).unwrap();
         assert_eq!(program.tunes.len(), 1);
-        assert_eq!(program.steps[1].does, Does::PlayTune(DeviceId::new(0), 0));
+        assert_eq!(
+            program.steps[1].does,
+            Does::Tune {
+                device: DeviceId::new(0),
+                command: &TONE_COMMANDS[0],
+                tune: 0
+            }
+        );
         let damaged = Program::read(&with("A4"), &catalog()).unwrap_err();
         assert!(matches!(
             block_error(&damaged.error),
@@ -2108,8 +2131,18 @@ mod tests {
         assert_eq!(
             steps(&[flash, play]),
             [
-                Does::FlashMorse(DeviceId::new(0), 0),
-                Does::PlayMorse(DeviceId::new(1), 1),
+                Does::Morse {
+                    device: DeviceId::new(0),
+                    command: &LIGHT_COMMANDS[0],
+                    on: &[Value::Boolean(true)],
+                    code: 0
+                },
+                Does::Morse {
+                    device: DeviceId::new(1),
+                    command: &TONE_COMMANDS[0],
+                    on: &[Value::Number(600.0)],
+                    code: 1
+                },
                 Does::End
             ]
         );

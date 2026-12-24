@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Input, InputSettings, Place, Pull, SocketKind, Wire};
-use zonk_engine::{Act, Action, Field, Give, Places, Reading, Slot, Type, Watch, When};
+use zonk_engine::{Act, Field, Give, Pattern, Places, Reading, Slot, Type, Watch, When};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -21,7 +21,7 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "is_on",
-            Action::Give(Give {
+            Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
                 changed_by: None,
@@ -31,7 +31,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         (
             "turned_on",
-            Action::When(When {
+            Pattern::When(When {
                 field: 0,
                 watch: Watch::TurnsTrue,
             }),
