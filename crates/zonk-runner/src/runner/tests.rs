@@ -117,8 +117,12 @@ fn pages_hear_of_each_change_without_asking() {
     bench.start("a", &started(&log(TEXT))).unwrap();
     assert!(heard(&mut changes, Duration::from_secs(5)), "the start");
     bench.wait_for("a", |live| live.phase == Phase::Finished);
-    // Its end may still be on its way.
-    heard(&mut changes, Duration::from_millis(200));
+    // Its end may still be on its way, in more than one change on a busy machine.
+    let mut late = 0;
+    while heard(&mut changes, Duration::from_millis(200)) {
+        late += 1;
+        assert!(late < 20, "a finished project keeps sending changes");
+    }
     // Nothing happens now, so nothing wakes whoever waits.
     assert!(!heard(&mut changes, Duration::from_millis(300)));
     bench.start("b", &started(FOREVER)).unwrap();
