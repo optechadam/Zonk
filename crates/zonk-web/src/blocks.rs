@@ -786,11 +786,18 @@ fn listed(
         match takes.map(|&(_, takes)| takes) {
             Some(Takes::Value(kind)) => set(slot, "check", Kind::from(kind).check()),
             Some(Takes::Condition) => set(slot, "check", Kind::Boolean.check()),
-            Some(Takes::AnyValue | Takes::Stack) | None => {}
+            Some(Takes::List) => set(slot, "check", any_list()),
+            // The page's script gives an item's space the type of the list beside it.
+            Some(Takes::AnyValue | Takes::Stack | Takes::Item) | None => {}
         }
     }
     let shape = Shape::from(built_in.shape());
     offer(built_in.kind(), drawer, shape, words, slots, tip)
+}
+
+/// The check of a slot that takes a list of any item type.
+fn any_list() -> Json {
+    Json::from(Item::ALL.map(|item| Kind::List(item).check()).to_vec())
 }
 
 /// What each choice of a block's list is saved as.
@@ -1114,6 +1121,20 @@ mod tests {
             .collect()
     }
 
+    /// Blocks the engine runs that the editor doesn't show yet. Each leaves this list in the
+    /// change that draws it, and the tests below then check it like the rest.
+    const NOT_SHOWN_YET: [BuiltIn; 9] = [
+        BuiltIn::List,
+        BuiltIn::ListAdd,
+        BuiltIn::ListItem,
+        BuiltIn::ListReplace,
+        BuiltIn::ListDelete,
+        BuiltIn::ListClear,
+        BuiltIn::ListLength,
+        BuiltIn::ListIsEmpty,
+        BuiltIn::ListContains,
+    ];
+
     #[test]
     fn every_built_in_block_is_drawn_just_as_the_engine_lists_it() {
         let (modules, blocks) = everything();
@@ -1124,6 +1145,10 @@ mod tests {
                 .iter()
                 .filter(|definition| definition["type"] == kind)
                 .collect();
+            if NOT_SHOWN_YET.contains(&built_in) {
+                assert!(found.is_empty(), "{kind} is shown, so take it off the list");
+                continue;
+            }
             if built_in.about().drawn_by_page {
                 assert!(found.is_empty(), "the page draws {kind}");
                 continue;
@@ -1150,7 +1175,8 @@ mod tests {
                     let (shape, check) = match takes {
                         Takes::Value(kind) => ("input_value", Kind::from(kind).check()),
                         Takes::Condition => ("input_value", Kind::Boolean.check()),
-                        Takes::AnyValue => ("input_value", Json::Null),
+                        Takes::List => ("input_value", any_list()),
+                        Takes::AnyValue | Takes::Item => ("input_value", Json::Null),
                         Takes::Stack => ("input_statement", Json::Null),
                     };
                     (name, json!({ "type": shape, "check": check }))
@@ -1236,6 +1262,7 @@ mod tests {
         let listed: BTreeSet<&str> = BuiltIn::ALL
             .into_iter()
             .filter(|built_in| built_in.about().drawn_by_page)
+            .filter(|built_in| !NOT_SHOWN_YET.contains(built_in))
             .map(BuiltIn::kind)
             .collect();
         assert_eq!(
@@ -1244,7 +1271,7 @@ mod tests {
         );
         for built_in in BuiltIn::ALL {
             let about = built_in.about();
-            if !about.drawn_by_page {
+            if !about.drawn_by_page || NOT_SHOWN_YET.contains(&built_in) {
                 continue;
             }
             let own = drawn[about.kind];

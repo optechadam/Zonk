@@ -3,7 +3,7 @@
 use thiserror::Error;
 use zonk_errors::Kind;
 
-use crate::{NotYet, Type};
+use crate::{Item, NotYet, Type};
 
 /// A mistake in the blocks, or something a block can't do with the values it was given.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -186,6 +186,54 @@ pub enum BlockError {
         /// The value, or the start of it.
         case: String,
     },
+    /// A list has no item at a position.
+    #[error("no_such_item list={list:?} length={length} position={position}")]
+    NoSuchItem {
+        /// The list's name, or words for a list with no name.
+        list: String,
+        /// How many items it has.
+        length: usize,
+        /// The position that was asked for, as it is written.
+        position: String,
+    },
+    /// A position that isn't a whole number from 0.
+    #[error("bad_position position={position}")]
+    BadPosition {
+        /// The position that was asked for, as it is written.
+        position: String,
+    },
+    /// A list was given more items than Zonk allows.
+    #[error("list_full list={list:?} most={most}")]
+    ListFull {
+        /// The list's name, or words for a list with no name.
+        list: String,
+        /// The most items a list can have.
+        most: usize,
+    },
+    /// A value of another type than a list's items, where an item goes.
+    #[error("list_cant_hold list={list:?} item={} found={found:?}", item.kind())]
+    ListCantHold {
+        /// The list's name, or words for a list with no name.
+        list: String,
+        /// The type of the list's items.
+        item: Item,
+        /// What was put there: a value as it is written, or words for a block of some type.
+        found: String,
+    },
+    /// A block that doesn't give a list, where a list goes.
+    #[error("not_a_list found={found}")]
+    NotAList {
+        /// The type of the block in the space.
+        found: Type,
+    },
+    /// A block that changes a list, with a variable picked that isn't a list.
+    #[error("not_a_list_variable variable={variable:?} kind={kind}")]
+    NotAListVariable {
+        /// The variable's name.
+        variable: String,
+        /// Its type.
+        kind: Type,
+    },
     /// Functions running inside each other, deeper than Zonk allows.
     #[error("too_deep most={most}")]
     TooDeep {
@@ -229,6 +277,12 @@ impl zonk_errors::Problem for BlockError {
             Self::SwitchOnList => "switch_on_list",
             Self::CaseWrongType { .. } => "case_wrong_type",
             Self::CaseTwice { .. } => "case_twice",
+            Self::NoSuchItem { .. } => "no_such_item",
+            Self::BadPosition { .. } => "bad_position",
+            Self::ListFull { .. } => "list_full",
+            Self::ListCantHold { .. } => "list_cant_hold",
+            Self::NotAList { .. } => "not_a_list",
+            Self::NotAListVariable { .. } => "not_a_list_variable",
             Self::TooDeep { .. } => "too_deep",
         }
     }
@@ -333,6 +387,37 @@ impl zonk_errors::Problem for BlockError {
             Self::CaseTwice { case } => {
                 format!("Two cases in this switch both check {case}. Change one of them.")
             }
+            Self::NoSuchItem {
+                list,
+                length,
+                position,
+            } => match length.checked_sub(1) {
+                None => format!(
+                    "{list} is empty, so there's no item {position}. Add something to it first."
+                ),
+                Some(0) => format!("{list} has 1 item (0), so there's no item {position}."),
+                Some(last) => format!(
+                    "{list} has {length} items (0–{last}), so there's no item {position}."
+                ),
+            },
+            Self::BadPosition { position } => format!(
+                "There's no item {position}. Positions are whole numbers: 0, 1, 2 and so on."
+            ),
+            Self::ListFull { list, most } => format!(
+                "{list} can hold {} items at most, so I stopped this stack. Check for a loop that keeps adding to it.",
+                with_commas(*most)
+            ),
+            Self::ListCantHold { list, item, found } => format!(
+                "{list} is a {}, so it can't hold {found}. Put a {} there instead.",
+                Type::List(*item),
+                item.kind()
+            ),
+            Self::NotAList { found } => format!(
+                "This space needs a list, but that block gives a {found}. Swap in a list."
+            ),
+            Self::NotAListVariable { variable, kind } => format!(
+                "{variable} is a {kind}, not a list. Pick a list variable on this block."
+            ),
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
@@ -343,6 +428,19 @@ impl zonk_errors::Problem for BlockError {
         // Each one is something to change in the blocks, or in the values they were given.
         Kind::Mistake
     }
+}
+
+/// A count written with a comma before each three digits, such as 1,000.
+fn with_commas(count: usize) -> String {
+    let digits = count.to_string();
+    let mut written = String::new();
+    for (place, digit) in digits.chars().enumerate() {
+        if place > 0 && digits.len().saturating_sub(place).is_multiple_of(3) {
+            written.push(',');
+        }
+        written.push(digit);
+    }
+    written
 }
 
 /// Every error of this area, one of each, for the tests that check them all.
@@ -431,17 +529,42 @@ pub fn every_error() -> Vec<BlockError> {
         CaseTwice {
             case: "\"twenty letters long…\"".into(),
         },
+        NoSuchItem {
+            list: "scores".into(),
+            length: 5,
+            position: "7".into(),
+        },
+        BadPosition {
+            position: "1.5".into(),
+        },
+        ListFull {
+            list: "scores".into(),
+            most: 1_000,
+        },
+        ListCantHold {
+            list: "scores".into(),
+            item: Item::Number,
+            found: "\"hello\"".into(),
+        },
+        NotAList {
+            found: Type::Number,
+        },
+        NotAListVariable {
+            variable: "scores".into(),
+            kind: Type::Number,
+        },
         TooDeep { most: 100 },
     ]
 }
 
 /// Names a kid or teacher chose, which can start a message as they wrote them.
 #[cfg(any(test, feature = "test-fixtures"))]
-pub const CHOSEN_NAMES: [&str; 5] = [
+pub const CHOSEN_NAMES: [&str; 6] = [
     "average of two numbers",
     "blink the light",
     "chorus",
     "my greeting",
+    "scores",
     "times",
 ];
 
@@ -461,6 +584,56 @@ mod tests {
     fn each_error_is_something_to_change_in_the_blocks() {
         for error in every_error() {
             assert_eq!(error.kind(), Kind::Mistake, "{error}");
+        }
+    }
+
+    #[test]
+    fn a_list_s_mistakes_say_what_the_design_says() {
+        let no_item = |length, position: &str| BlockError::NoSuchItem {
+            list: "scores".into(),
+            length,
+            position: position.into(),
+        };
+        assert_eq!(
+            no_item(5, "7").message(),
+            "scores has 5 items (0–4), so there's no item 7."
+        );
+        assert_eq!(
+            no_item(1, "1").message(),
+            "scores has 1 item (0), so there's no item 1."
+        );
+        assert_eq!(
+            no_item(0, "0").message(),
+            "scores is empty, so there's no item 0. Add something to it first."
+        );
+        let cant_hold = BlockError::ListCantHold {
+            list: "scores".into(),
+            item: Item::Number,
+            found: "\"hello\"".into(),
+        };
+        assert_eq!(
+            cant_hold.message(),
+            "scores is a list of numbers, so it can't hold \"hello\". Put a number there instead."
+        );
+        assert_eq!(
+            cant_hold.to_string(),
+            "list_cant_hold list=\"scores\" item=number found=\"\\\"hello\\\"\""
+        );
+        let full = BlockError::ListFull {
+            list: "scores".into(),
+            most: 1_000,
+        };
+        assert!(
+            full.message()
+                .starts_with("scores can hold 1,000 items at most")
+        );
+        for (count, written) in [
+            (0, "0"),
+            (999, "999"),
+            (1_000, "1,000"),
+            (1_234_567, "1,234,567"),
+        ] {
+            assert_eq!(with_commas(count), written);
         }
     }
 

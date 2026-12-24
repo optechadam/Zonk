@@ -7,7 +7,8 @@ use zonk_errors::{Internal, Problem as _, ZonkError};
 use crate::{
     BlockError,
     catalog::{Change, Command, Places},
-    program::{DeviceId, Does, Program, Stop},
+    list::{Full, List, MOST_ITEMS, Missing},
+    program::{DeviceId, Does, Named, Program, Stop, UNNAMED_LIST},
     value::{Type, Value},
     view::{Call, Doing, Question},
     world::{Act, Devices, LONGEST_LINE, Reading, Use, World, wrong_reading},
@@ -570,6 +571,44 @@ impl ScriptRun {
             Does::Forget => {
                 self.take()?;
             }
+            Does::MakeList { item, count } => {
+                let first = self.values.len().saturating_sub(count);
+                let items = self.values.split_off(first);
+                let list = List::of(item, &items).map_err(|Full| full(UNNAMED_LIST.into()))?;
+                self.values.push(Value::List(list));
+            }
+            Does::ListAdd(place) => {
+                let item = self.take()?;
+                let added = world.list_mut(place)?.push(&item);
+                added.map_err(|Full| full(variable_name(program, place)))?;
+            }
+            Does::ItemOf(named) => {
+                let (position, list) = self.take_two()?;
+                let list = list.as_list().ok_or_else(|| internal("no list".into()))?;
+                let place = list.place(position.as_number()).map_err(|missing| {
+                    no_item(missing, self.name_of(program, named), list, &position)
+                })?;
+                let item = list.get(place);
+                self.values
+                    .push(item.ok_or_else(|| internal(format!("no item {place}")))?);
+            }
+            Does::ListReplace(place) => {
+                let (position, item) = self.take_two()?;
+                let list = world.list_mut(place)?;
+                let at = list.place(position.as_number()).map_err(|missing| {
+                    no_item(missing, variable_name(program, place), list, &position)
+                })?;
+                list.set(at, &item);
+            }
+            Does::ListDelete(place) => {
+                let position = self.take()?;
+                let list = world.list_mut(place)?;
+                let at = list.place(position.as_number()).map_err(|missing| {
+                    no_item(missing, variable_name(program, place), list, &position)
+                })?;
+                list.remove(at);
+            }
+            Does::ListClear(place) => world.list_mut(place)?.clear(),
             Does::Ask { number } => {
                 let question: String = self
                     .take()?
@@ -768,6 +807,20 @@ impl ScriptRun {
         self.values.push(value);
         self.waiting = Waiting::No;
         true
+    }
+
+    /// What a message calls a list.
+    fn name_of(&self, program: &Program, named: Named) -> String {
+        match named {
+            Named::Variable(place) => variable_name(program, place),
+            Named::Input(place) => {
+                let function = self.frames.last().map(|frame| frame.function);
+                let function = function.and_then(|function| program.functions.get(function));
+                let name = function.and_then(|function| function.inputs.get(place));
+                name.map_or_else(|| UNNAMED_LIST.to_owned(), Clone::clone)
+            }
+            Named::Nothing => UNNAMED_LIST.to_owned(),
+        }
     }
 
     /// Goes into a function, with its inputs. `TooDeep` if too many are running inside each other.
@@ -1017,6 +1070,31 @@ fn to_places(number: f64, parts: f64) -> f64 {
 }
 
 /// Something the compiler promised isn't there.
+/// A variable's name, as the kid wrote it.
+fn variable_name(program: &Program, place: usize) -> String {
+    let name = program.variable_names.get(place);
+    name.map_or_else(|| UNNAMED_LIST.to_owned(), Clone::clone)
+}
+
+/// A list was given more items than it can hold.
+fn full(list: String) -> BlockError {
+    let most = MOST_ITEMS;
+    BlockError::ListFull { list, most }
+}
+
+/// A list has no item at the position a block asked for.
+fn no_item(missing: Missing, list: String, found: &List, position: &Value) -> BlockError {
+    let position = position.to_string();
+    match missing {
+        Missing::NotWhole => BlockError::BadPosition { position },
+        Missing::PastEnd => BlockError::NoSuchItem {
+            list,
+            length: found.len(),
+            position,
+        },
+    }
+}
+
 fn internal(detail: String) -> ZonkError {
     Internal { detail }.into()
 }

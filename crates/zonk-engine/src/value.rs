@@ -167,6 +167,15 @@ impl Value {
         }
     }
 
+    /// The list. `None` for any other value.
+    #[must_use]
+    pub const fn as_list(&self) -> Option<&List> {
+        match self {
+            Self::List(list) => Some(list),
+            Self::Number(_) | Self::String(_) | Self::Boolean(_) => None,
+        }
+    }
+
     /// Adds two numbers.
     #[must_use]
     pub fn plus(&self, other: &Self) -> Self {
@@ -251,6 +260,12 @@ impl Value {
     #[must_use]
     pub fn length(&self) -> Self {
         Self::Number(count(self.as_str()))
+    }
+
+    /// How many items the list has.
+    #[must_use]
+    pub fn list_length(&self) -> Self {
+        Self::Number(count_of(self.as_list().map_or(0, List::len)))
     }
 
     /// The string with every capital made small. `StringTooLong` in the rare case that this
@@ -500,6 +515,8 @@ mod tests {
         assert_eq!(number(numbers.as_number()), number(0.0));
         assert!(!numbers.as_boolean());
         assert_eq!(numbers.as_str(), "");
+        assert_eq!(numbers.as_list().map(List::len), Some(2));
+        assert_eq!(number(1.0).as_list(), None);
     }
 
     #[test]

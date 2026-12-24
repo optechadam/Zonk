@@ -12,10 +12,11 @@ use crate::{
         Catalog, Change, ChangedBy, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot,
         Watch, When,
     },
+    list::Item,
     music::{note_hz, read_morse, read_tune},
     program::{
-        BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
-        Scale, Script, Step, Stop, SwitchCode, Trigger, UnaryOp, Unit,
+        BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Named, Problem,
+        Program, Scale, Script, Step, Stop, SwitchCode, Trigger, UNNAMED_LIST, UnaryOp, Unit,
     },
     project::{Block, Field, Function, Project, with_room},
     value::{Type, Value, start_of},
@@ -575,9 +576,36 @@ impl<'a> Compiler<'a> {
                 }
                 self.fill_then(block, built_in, Does::ChangeInput(input.place))
             }
+            BuiltIn::ListAdd => {
+                let (variable, item, name) = self.list_variable(block)?;
+                self.item(block, "ITEM", item, &name)?;
+                self.step(block, Does::ListAdd(variable));
+                Ok(())
+            }
+            BuiltIn::ListReplace => {
+                let (variable, item, name) = self.list_variable(block)?;
+                self.fill(block, built_in)?;
+                self.item(block, "ITEM", item, &name)?;
+                self.step(block, Does::ListReplace(variable));
+                Ok(())
+            }
+            BuiltIn::ListDelete => {
+                let (variable, ..) = self.list_variable(block)?;
+                self.fill_then(block, built_in, Does::ListDelete(variable))
+            }
+            BuiltIn::ListClear => {
+                let (variable, ..) = self.list_variable(block)?;
+                self.step(block, Does::ListClear(variable));
+                Ok(())
+            }
             // Their shape isn't a step, so they never get here.
             BuiltIn::WhenStarted
             | BuiltIn::WhenReceived
+            | BuiltIn::List
+            | BuiltIn::ListItem
+            | BuiltIn::ListLength
+            | BuiltIn::ListIsEmpty
+            | BuiltIn::ListContains
             | BuiltIn::Math
             | BuiltIn::Remainder
             | BuiltIn::WholePart
@@ -768,6 +796,33 @@ impl<'a> Compiler<'a> {
             BuiltIn::Format => (Does::Binary(BinaryOp::Format), None),
             BuiltIn::Ask => (Does::Ask { number: false }, None),
             BuiltIn::AskNumber => (Does::Ask { number: true }, None),
+            BuiltIn::List => {
+                let item = list_item_type(block)?;
+                // A project has fewer blocks than a list has room for, so this always fits.
+                let count = item_count(block);
+                for number in 0..count {
+                    self.item(block, &format!("{LIST_ITEM}{number}"), item, "This")?;
+                }
+                (Does::MakeList { item, count }, Some(Type::List(item)))
+            }
+            BuiltIn::ListItem => {
+                let (item, named) = self.list(block, "LIST")?;
+                (Does::ItemOf(named), Some(item.kind()))
+            }
+            BuiltIn::ListLength => {
+                self.list(block, "LIST")?;
+                (Does::Unary(UnaryOp::ListLength), None)
+            }
+            BuiltIn::ListIsEmpty => {
+                self.list(block, "LIST")?;
+                (Does::Unary(UnaryOp::ListIsEmpty), None)
+            }
+            BuiltIn::ListContains => {
+                let (item, named) = self.list(block, "LIST")?;
+                let name = self.name_of(named);
+                self.item(block, "ITEM", item, &name)?;
+                (Does::Binary(BinaryOp::ListContains), None)
+            }
             // Their shape isn't a value, so they never get here.
             BuiltIn::WhenStarted
             | BuiltIn::WhenReceived
@@ -793,7 +848,11 @@ impl<'a> Compiler<'a> {
             | BuiltIn::SetInput
             | BuiltIn::ChangeInput
             | BuiltIn::Return
-            | BuiltIn::ReturnValue => return Err(unknown_block(block)),
+            | BuiltIn::ReturnValue
+            | BuiltIn::ListAdd
+            | BuiltIn::ListReplace
+            | BuiltIn::ListDelete
+            | BuiltIn::ListClear => return Err(unknown_block(block)),
         };
         match listed.or(named) {
             Some(gives) => Ok((does, gives)),
@@ -840,7 +899,8 @@ impl<'a> Compiler<'a> {
             match takes {
                 Takes::Value(wanted) => self.value(block, slot, wanted)?,
                 Takes::Condition => self.truth(block, slot)?,
-                Takes::AnyValue | Takes::Stack => {}
+                // The block's own code reads these, because their types follow its list.
+                Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item => {}
             }
         }
         Ok(())
@@ -925,6 +985,62 @@ impl<'a> Compiler<'a> {
             };
             Err(at(inside, error))
         }
+    }
+
+    /// A slot that must hold a list. Returns the type of its items, and what names it.
+    fn list(&mut self, block: &'a Block, slot: &str) -> Outcome<(Item, Named)> {
+        let inside = self.inside_slot(block, slot)?;
+        let named = match BuiltIn::from_kind(&inside.kind) {
+            Some(BuiltIn::GetVariable) => Named::Variable(self.variable(inside)?.0),
+            Some(BuiltIn::Input) => Named::Input(self.input(inside)?.place),
+            _ => Named::Nothing,
+        };
+        match self.expression(inside)? {
+            Type::List(item) => Ok((item, named)),
+            found @ (Type::Number | Type::String | Type::Boolean) => {
+                Err(at(inside, BlockError::NotAList { found }))
+            }
+        }
+    }
+
+    /// The list variable that a block which changes a list names: its number, the type of its
+    /// items and its name.
+    fn list_variable(&mut self, block: &Block) -> Outcome<(usize, Item, String)> {
+        let (place, kind) = self.variable(block)?;
+        let name = self.name_of(Named::Variable(place));
+        match kind {
+            Type::List(item) => Ok((place, item, name)),
+            Type::Number | Type::String | Type::Boolean => {
+                let variable = name;
+                Err(at(block, BlockError::NotAListVariable { variable, kind }))
+            }
+        }
+    }
+
+    /// What a message calls a list.
+    fn name_of(&self, named: Named) -> String {
+        let name = match named {
+            Named::Variable(place) => self.program.variable_names.get(place),
+            Named::Input(place) => self
+                .current
+                .and_then(|(_, function)| function.inputs.get(place))
+                .map(|input| &input.name),
+            Named::Nothing => None,
+        };
+        name.map_or_else(|| UNNAMED_LIST.to_owned(), Clone::clone)
+    }
+
+    /// A slot that must hold a value of the type of a list's items. `list` is what a message
+    /// calls the list.
+    fn item(&mut self, block: &'a Block, slot: &str, item: Item, list: &str) -> Outcome {
+        let inside = self.inside_slot(block, slot)?;
+        let found = self.expression(inside)?;
+        if found == item.kind() {
+            return Ok(());
+        }
+        let found = typed_in(inside).unwrap_or_else(|| format!("a {found}"));
+        let list = list.to_owned();
+        Err(at(inside, BlockError::ListCantHold { list, item, found }))
     }
 
     /// A slot that must hold a value of any type. Returns the type.
@@ -1156,6 +1272,34 @@ impl<'a> Compiler<'a> {
         if let Some(step) = self.program.steps.get_mut(place) {
             step.does = does;
         }
+    }
+}
+
+/// The slot of each item of a list block, with a number after it, counting from 0.
+const LIST_ITEM: &str = "ITEM";
+
+/// The type of a list block's items, from the field that never changes once it is placed.
+fn list_item_type(block: &Block) -> Outcome<Item> {
+    let name = choice(block, "TYPE")?;
+    let kind = Type::checked(name).and_then(Item::of);
+    kind.ok_or_else(|| unknown_choice(block, name))
+}
+
+/// How many items a list block has: one for each slot `ITEM0`, `ITEM1` and so on, up to the
+/// last one that holds something. One left empty before that is found when it is read.
+fn item_count(block: &Block) -> usize {
+    let numbered = |name: &String| name.strip_prefix(LIST_ITEM)?.parse::<usize>().ok();
+    let last = block.inputs.keys().filter_map(numbered).max();
+    last.map_or(0, |last| last.saturating_add(1))
+}
+
+/// What was typed into a number, string or true-or-false block, as a message shows it.
+fn typed_in(block: &Block) -> Option<String> {
+    match BuiltIn::from_kind(&block.kind)? {
+        BuiltIn::Number => Some(Value::number(number_field(block, "NUM").ok()?).to_string()),
+        BuiltIn::Text => Some(format!("\"{}\"", start_of(choice(block, "TEXT").ok()?))),
+        BuiltIn::Boolean => Some(choice(block, "BOOL").ok()?.to_owned()),
+        _ => None,
     }
 }
 
@@ -2549,6 +2693,259 @@ mod tests {
             list_problem(&[log_of(&length)]).0,
             wrong(Type::String, Type::List(Item::String))
         );
+    }
+
+    fn list_block(kind: &str, items: &[&str]) -> String {
+        let slots: Vec<(String, &str)> = items
+            .iter()
+            .enumerate()
+            .map(|(place, item)| (format!("ITEM{place}"), *item))
+            .collect();
+        let slots: Vec<(&str, &str)> = slots
+            .iter()
+            .map(|(name, item)| (name.as_str(), *item))
+            .collect();
+        with("zonk_list", "list", &format!(r#""TYPE":"{kind}""#), &slots)
+    }
+
+    fn changes(kind: &str, list: &str, slots: &[(&str, &str)]) -> String {
+        with(kind, "it", &format!(r#""VAR":{{"id":"{list}"}}"#), slots)
+    }
+
+    fn cant_hold(list: &str, item: Item, found: &str) -> BlockError {
+        BlockError::ListCantHold {
+            list: list.into(),
+            item,
+            found: found.into(),
+        }
+    }
+
+    #[test]
+    fn a_list_only_holds_items_of_its_own_type() {
+        let hello = text("wrong", "hello");
+        let seven = num("wrong", 7.0);
+        let yes = boolean("wrong", "true");
+        let as_string = with(
+            "zonk_number_as_string",
+            "wrong",
+            "",
+            &[("NUMBER", &num("n", 1.0))],
+        );
+        let wrong = Some("wrong".to_owned());
+        // The list block has no name, so it is "This".
+        for (kind, item, inside, found) in [
+            ("Number", Item::Number, &hello, "\"hello\""),
+            ("Number", Item::Number, &yes, "true"),
+            ("String", Item::String, &seven, "7"),
+            ("Boolean", Item::Boolean, &seven, "7"),
+            ("Number", Item::Number, &as_string, "a string"),
+        ] {
+            // A wrong item after a right one is found too.
+            let ok = num("ok", 1.0);
+            let list = if kind == "Number" {
+                list_block(kind, &[&ok, inside])
+            } else {
+                list_block(kind, &[inside])
+            };
+            assert_eq!(
+                list_problem(&[log_of(&list)]),
+                (cant_hold("This", item, found), wrong.clone()),
+                "{kind} {found}"
+            );
+        }
+        // A block that changes a list names its variable.
+        let index = num("i", 0.0);
+        for block in [
+            changes("zonk_list_add", "nums", &[("ITEM", &hello)]),
+            changes(
+                "zonk_list_replace",
+                "nums",
+                &[("INDEX", &index), ("ITEM", &hello)],
+            ),
+            log_of(&with(
+                "zonk_list_contains",
+                "has",
+                "",
+                &[("LIST", &get("nums")), ("ITEM", &hello)],
+            )),
+        ] {
+            assert_eq!(
+                list_problem(&[block]),
+                (
+                    cant_hold("scores", Item::Number, "\"hello\""),
+                    wrong.clone()
+                )
+            );
+        }
+        let unnamed = list_block("String", &[]);
+        let has = with(
+            "zonk_list_contains",
+            "has",
+            "",
+            &[("LIST", &unnamed), ("ITEM", &seven)],
+        );
+        assert_eq!(
+            list_problem(&[log_of(&has)]).0,
+            cant_hold("The list", Item::String, "7")
+        );
+        let long = text("wrong", &"x".repeat(30));
+        let BlockError::ListCantHold { found, .. } =
+            list_problem(&[changes("zonk_list_add", "nums", &[("ITEM", &long)])]).0
+        else {
+            panic!("a string in a list of numbers is a mistake");
+        };
+        assert_eq!(found, format!("\"{}…\"", "x".repeat(20)));
+    }
+
+    #[test]
+    fn what_an_item_block_gives_follows_its_list() {
+        let item = |list: &str| {
+            with(
+                "zonk_list_item",
+                "item",
+                "",
+                &[("INDEX", &num("i", 0.0)), ("LIST", list)],
+            )
+        };
+        let length = |value: &str| log_of(&with("zonk_length", "len", "", &[("TEXT", value)]));
+        assert!(with_variables(LISTS, &[length(&item(&get("strs")))]).is_ok());
+        assert_eq!(
+            list_problem(&[length(&item(&get("nums")))]).0,
+            wrong(Type::String, Type::Number)
+        );
+        assert_eq!(
+            list_problem(&[length(&item(&get("bools")))]).0,
+            wrong(Type::String, Type::Boolean)
+        );
+        let program = with_variables(
+            LISTS,
+            &[
+                log_of(&item(&get("nums"))),
+                log_of(&item(&list_block("Number", &[]))),
+            ],
+        )
+        .unwrap();
+        let named: Vec<&Does> = program
+            .steps
+            .iter()
+            .map(|step| &step.does)
+            .filter(|does| matches!(does, Does::ItemOf(_)))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                &Does::ItemOf(Named::Variable(0)),
+                &Does::ItemOf(Named::Nothing)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_list_s_spaces_need_a_list_and_its_blocks_a_list_variable() {
+        let seven = num("wrong", 7.0);
+        for kind in ["zonk_list_length", "zonk_list_is_empty"] {
+            let block = with(kind, "it", "", &[("LIST", &seven)]);
+            assert_eq!(
+                list_problem(&[log_of(&block)]),
+                (
+                    BlockError::NotAList {
+                        found: Type::Number
+                    },
+                    Some("wrong".into())
+                )
+            );
+        }
+        let item = with(
+            "zonk_list_item",
+            "it",
+            "",
+            &[("INDEX", &num("i", 0.0)), ("LIST", &text("wrong", "abc"))],
+        );
+        assert_eq!(
+            list_problem(&[log_of(&item)]).0,
+            BlockError::NotAList {
+                found: Type::String
+            }
+        );
+        let has = with(
+            "zonk_list_contains",
+            "it",
+            "",
+            &[("LIST", &seven), ("ITEM", &seven)],
+        );
+        assert_eq!(
+            list_problem(&[log_of(&has)]).0,
+            BlockError::NotAList {
+                found: Type::Number
+            }
+        );
+        let index = num("i", 0.0);
+        for block in [
+            changes("zonk_list_add", "n", &[("ITEM", &seven)]),
+            changes(
+                "zonk_list_replace",
+                "n",
+                &[("INDEX", &index), ("ITEM", &seven)],
+            ),
+            changes("zonk_list_delete", "n", &[("INDEX", &index)]),
+            changes("zonk_list_clear", "n", &[]),
+        ] {
+            assert_eq!(
+                list_problem(&[block]),
+                (
+                    BlockError::NotAListVariable {
+                        variable: "n".into(),
+                        kind: Type::Number
+                    },
+                    Some("it".into())
+                )
+            );
+        }
+        // A position is a number.
+        let delete = changes(
+            "zonk_list_delete",
+            "nums",
+            &[("INDEX", &text("wrong", "first"))],
+        );
+        assert_eq!(list_problem(&[delete]).0, wrong(Type::Number, Type::String));
+    }
+
+    #[test]
+    fn a_list_block_needs_every_item_filled_in_and_a_type_it_knows() {
+        let gap = with(
+            "zonk_list",
+            "list",
+            r#""TYPE":"Number""#,
+            &[("ITEM0", &num("a", 1.0)), ("ITEM2", &num("c", 3.0))],
+        );
+        assert_eq!(
+            list_problem(&[log_of(&gap)]),
+            (BlockError::EmptySlot, Some("list".into()))
+        );
+        for odd in ["Colour", "ListOfNumber", "number"] {
+            assert_eq!(
+                list_problem(&[log_of(&list_block(odd, &[]))]),
+                (
+                    BlockError::UnknownChoice { choice: odd.into() },
+                    Some("list".into())
+                )
+            );
+        }
+        let untyped = block("zonk_list", "list", "", "");
+        assert!(with_variables(LISTS, &[log_of(&untyped)]).is_err());
+        let program = with_variables(
+            LISTS,
+            &[log_of(&list_block(
+                "String",
+                &[&text("a", "R"), &text("b", "G")],
+            ))],
+        )
+        .unwrap();
+        let made = Does::MakeList {
+            item: Item::String,
+            count: 2,
+        };
+        assert!(program.steps.iter().any(|step| step.does == made));
     }
 
     #[test]
