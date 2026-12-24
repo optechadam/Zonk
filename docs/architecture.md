@@ -492,6 +492,16 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 - A bad file is skipped. The status page shows the file, the line and what to fix.
 - Built-in modules are embedded. Extra ones are read at startup from `zonk/modules` on the SD card's boot partition, which any computer can open.
 
+### Adding a new kind of part
+
+A new module of a kind Zonk already has, such as another analog sensor, needs only step 4. A new kind of part needs these, in order. Each step names what catches it if it is missed. `crates/zonk-web/tests/api/new_part.rs` is a worked example of steps 2 to 4: a dimmer that only that test knows.
+
+1. **A board method, only if the hardware is new.** A part that no method of `Board` in `crates/zonk-board/src/lib.rs` can drive gets one, written for the real board in `zonk-hat` and for the in-memory board in `crates/zonk-board/src/memory.rs`, and a `zonk test` command to try it on the Pi. The compiler catches a board that lacks the method. Only a person at the Pi catches a driver that is wrong on the pins, so the result goes under [Tried on a Pi](#tried-on-a-pi).
+2. **The driver file,** in `crates/zonk-modules/src/drivers/`. It has a `Driver`, with the type's name, its kind of socket, its readings, its commands and the actions blocks may use, and a `Part` that does the commands. A part whose only setting is its pin reads it with `one_pin`. `every_driver_has_its_own_type_and_offers_each_action_once` catches a driver that doesn't agree with itself, and `every_built_in_driver_does_each_command_it_declares` catches a command its part doesn't do.
+3. **Its line in `DRIVERS`,** in `crates/zonk-modules/src/drivers.rs`. Without it the compiler warns that the driver is never used, and `the_built_in_modules_are_good` fails, because the module file in step 4 names a type nobody knows.
+4. **The module file,** in `modules/`, with its signals, its blocks and an `icon`. `the_built_in_modules_are_good` catches a file that is refused, and `every_built_in_module_names_the_icon_of_its_part` one without its icon. The stored copies of what every block is and does, in `every_module_block_is_defined_as_the_stored_copy_says` and `every_module_block_does_what_the_stored_copy_says`, fail until `just store` adds the new blocks. Look at what it stored: nothing but the new blocks should change.
+5. **Its row in the table of signal types,** above, and the block list in [blocks.md](blocks.md). `the_docs_name_every_driver_and_every_action_it_offers` catches a missing row or action.
+
 ### How universal is it?
 
 **Analog: one driver fits all.** Every analog sensor gives a voltage, which the driver turns into a level from 0 to 100, so each needs only a short file. This is the built-in light sensor, without its event blocks:
