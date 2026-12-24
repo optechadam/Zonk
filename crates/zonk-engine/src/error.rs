@@ -247,6 +247,16 @@ pub enum BlockError {
         /// How far apart the numbers are.
         by: String,
     },
+    /// A "for" loop whose variable can't hold the items of its list.
+    #[error("for_wrong_variable variable={variable:?} kind={kind} item={}", item.kind())]
+    ForWrongVariable {
+        /// The variable's name.
+        variable: String,
+        /// Its type.
+        kind: Type,
+        /// The type of the list's items.
+        item: Item,
+    },
     /// Functions running inside each other, deeper than Zonk allows.
     #[error("too_deep most={most}")]
     TooDeep {
@@ -298,6 +308,7 @@ impl zonk_errors::Problem for BlockError {
             Self::NotAListVariable { .. } => "not_a_list_variable",
             Self::CountByZero => "count_by_zero",
             Self::CountWrongWay { .. } => "count_wrong_way",
+            Self::ForWrongVariable { .. } => "for_wrong_variable",
             Self::TooDeep { .. } => "too_deep",
         }
     }
@@ -442,6 +453,15 @@ impl zonk_errors::Problem for BlockError {
                     "Counting from {from} to {to} by {by} never gets there. Use a number {way} 0, or take \"by\" off."
                 )
             }
+            Self::ForWrongVariable {
+                variable,
+                kind,
+                item,
+            } => format!(
+                "{variable} is a {kind}, and this is a {}. Pick a {} variable for this loop.",
+                Type::List(*item),
+                item.kind()
+            ),
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
@@ -583,6 +603,11 @@ pub fn every_error() -> Vec<BlockError> {
             to: "10".into(),
             by: "-1".into(),
         },
+        ForWrongVariable {
+            variable: "scores".into(),
+            kind: Type::Number,
+            item: Item::String,
+        },
         TooDeep { most: 100 },
     ]
 }
@@ -681,6 +706,23 @@ mod tests {
         assert_eq!(
             wrong("10", "0", "2.5").message(),
             "Counting from 10 to 0 by 2.5 never gets there. Use a number below 0, or take \"by\" off."
+        );
+    }
+
+    #[test]
+    fn a_for_loop_s_variable_must_fit_the_items() {
+        let wrong = BlockError::ForWrongVariable {
+            variable: "scores".into(),
+            kind: Type::Number,
+            item: Item::String,
+        };
+        assert_eq!(
+            wrong.message(),
+            "scores is a number, and this is a list of strings. Pick a string variable for this loop."
+        );
+        assert_eq!(
+            wrong.to_string(),
+            "for_wrong_variable variable=\"scores\" kind=number item=string"
         );
     }
 

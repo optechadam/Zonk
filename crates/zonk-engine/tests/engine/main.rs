@@ -8,6 +8,7 @@ mod asking;
 mod blocks;
 mod breakpoints;
 mod console;
+mod for_loop;
 mod functions;
 mod if_chain;
 mod language;
