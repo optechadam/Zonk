@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Output, Place, SocketKind, Wire};
-use zonk_engine::{Act, Action, Reading, Slot};
+use zonk_engine::{Act, Action, Field, Give, Places, Reading, Slot, Type};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -11,10 +11,24 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "digital_out",
     socket: SocketKind::Digital,
+    readings: &[Field {
+        name: "on",
+        kind: Type::Boolean,
+        shown: &[],
+    }],
     actions: &[
         ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
         ("morse", Action::FlashMorse, &[Slot::Code, Slot::Socket]),
-        ("is_on", Action::IsOn, &[Slot::Socket]),
+        (
+            "is_on",
+            Action::Give(Give {
+                field: 0,
+                gives: Type::Boolean,
+                changed_by: None,
+                places: Places::Exact,
+            }),
+            &[Slot::Socket],
+        ),
     ],
     read,
 };
@@ -74,7 +88,7 @@ impl Part for Connected {
 
     /// Reads its pin back, so it says whether the pin is on, not whether a light is plugged in.
     fn read(&mut self) -> Result<Reading, ZonkError> {
-        Ok(Reading::On(self.output.is_on()?))
+        Ok(Reading::truth(self.output.is_on()?))
     }
 
     fn make_safe(&mut self) -> Result<(), HardwareError> {
@@ -93,9 +107,9 @@ mod tests {
     fn it_turns_on_and_off_reads_its_pin_back_and_goes_off_when_made_safe() {
         let board = MemoryBoard::new();
         let mut light = connect(&board, "D16", "type = \"digital_out\"\npin = 1");
-        assert_eq!(light.read(), Ok(Reading::On(false)));
+        assert_eq!(light.read(), Ok(Reading::truth(false)));
         light.act(Act::Light(true)).unwrap();
-        assert_eq!(light.read(), Ok(Reading::On(true)));
+        assert_eq!(light.read(), Ok(Reading::truth(true)));
         assert!(
             !light.is_sensor(),
             "an output isn't a sensor, though it reads back"

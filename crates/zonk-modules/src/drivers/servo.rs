@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Servo, SocketKind, Wire};
-use zonk_engine::{Act, Action, Slot};
+use zonk_engine::{Act, Action, NotYet, Remembered, Slot, Type};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -11,9 +11,22 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "servo",
     socket: SocketKind::Pwm,
+    readings: &[],
     actions: &[
         ("turn", Action::TurnServo, &[Slot::Socket, Slot::Degrees]),
-        ("angle", Action::ServoAngle, &[Slot::Socket]),
+        (
+            "angle",
+            Action::Remembered(Remembered {
+                sent_by: "turn",
+                gives: Type::Number,
+                not_yet: NotYet {
+                    code: "servo_angle_unknown",
+                    says: "I don't know which way the servo points yet. Turn it to an angle first, \
+                           then ask.",
+                },
+            }),
+            &[Slot::Socket],
+        ),
     ],
     read,
 };

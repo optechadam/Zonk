@@ -25,4 +25,5 @@ zonk-errors.workspace = true
 
 [dev-dependencies]
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }

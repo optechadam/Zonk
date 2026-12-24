@@ -11,6 +11,7 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "text_screen",
     socket: SocketKind::I2c,
+    readings: &[],
     actions: &[
         (
             "show",

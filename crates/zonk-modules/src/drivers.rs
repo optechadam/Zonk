@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
-use zonk_engine::{Act, Action, Reading, Slot};
+use zonk_engine::{Act, Action, Field, Reading, Slot};
 use zonk_errors::ZonkError;
 
 use crate::error::Fault;
@@ -44,6 +44,9 @@ pub struct Driver {
     pub kind: &'static str,
     /// The kind of socket it goes in.
     pub socket: SocketKind,
+    /// What its parts read, in the order [`Part::read`] gives them. A part that reads nothing has
+    /// none.
+    pub readings: &'static [Field],
     /// What a block can `use` it for: the name after the dot, what it does, and the slots its
     /// words must have.
     pub actions: &'static [(&'static str, Action, &'static [Slot])],
@@ -198,8 +201,9 @@ pub(crate) fn wrong_part(socket: &str) -> ZonkError {
     .into()
 }
 
-/// What is wrong with the list of drivers, if anything: two with the same `type`, or a driver
-/// that offers one action twice.
+/// What is wrong with the list of drivers, if anything: two with the same `type`, a driver that
+/// offers one action twice, or an action that doesn't fit the driver's readings, slots or other
+/// actions.
 #[cfg(test)]
 pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
     use std::collections::BTreeSet;
@@ -210,13 +214,72 @@ pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
             return Err(format!("two drivers are for {}", driver.kind));
         }
         let mut actions = BTreeSet::new();
-        for (action, _, _) in driver.actions {
-            if !actions.insert(action) {
-                return Err(format!("{} offers {action} twice", driver.kind));
+        for &(name, action, slots) in driver.actions {
+            if !actions.insert(name) {
+                return Err(format!("{} offers {name} twice", driver.kind));
             }
+            check_action(driver, action, slots)
+                .map_err(|why| format!("{} {name}: {why}", driver.kind))?;
         }
     }
     Ok(())
+}
+
+/// What is wrong with one of a driver's actions, if anything.
+#[cfg(test)]
+fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), String> {
+    use zonk_engine::{ChangedBy, Type};
+
+    let reading = |field: usize| driver.readings.get(field).map(|field| field.kind);
+    match action {
+        Action::Give(give) => {
+            if reading(give.field) != Some(give.gives) {
+                return Err(format!("reading {} isn't a {}", give.field, give.gives));
+            }
+            let needs = match give.changed_by {
+                None => None,
+                Some(ChangedBy::Unit) => Some(Slot::Unit),
+                Some(ChangedBy::Scale) => Some(Slot::Scale),
+            };
+            if let Some(slot) = needs.filter(|slot| !slots.contains(slot)) {
+                return Err(format!("it is changed by a {} slot it hasn't", slot.name()));
+            }
+        }
+        Action::Remembered(remembered) => {
+            let sent_by = driver
+                .actions
+                .iter()
+                .find(|(name, _, _)| *name == remembered.sent_by);
+            if sent_by.is_none() {
+                return Err(format!("there is no {} action", remembered.sent_by));
+            }
+        }
+        // Until each event names its reading, it watches the first.
+        Action::TurnedOn if reading(0) != Some(Type::Boolean) => {
+            return Err("its first reading isn't a boolean".into());
+        }
+        Action::CloserThan | Action::Passes if reading(0) != Some(Type::Number) => {
+            return Err("its first reading isn't a number".into());
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// What the drivers' blocks say when they ask for a value that hasn't been sent yet, for the test
+/// that checks every area's errors together.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<zonk_engine::BlockError> {
+    let actions = DRIVERS.iter().flat_map(|driver| driver.actions);
+    actions
+        .filter_map(|(_, action, _)| match action {
+            Action::Remembered(remembered) => Some(zonk_engine::BlockError::NotSentYet {
+                not_yet: remembered.not_yet,
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -248,15 +311,121 @@ mod tests {
         assert_eq!(check(&twice), Err("two drivers are for digital_out".into()));
         let doubled = Driver {
             actions: &[
-                ("is_on", Action::IsOn, &[Slot::Socket]),
-                ("is_on", Action::IsOn, &[Slot::Socket]),
+                ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
+                ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
             ],
             ..digital_out::DRIVER
         };
         assert_eq!(
             check(&[&doubled]),
-            Err("digital_out offers is_on twice".into())
+            Err("digital_out offers set twice".into())
         );
+    }
+
+    /// Checks a pretend distance sensor that offers only this action, with these slots.
+    fn with_only(action: Action, slots: &'static [Slot]) -> Result<(), String> {
+        let actions: &'static [(&'static str, Action, &'static [Slot])] =
+            Box::leak(Box::new([("try", action, slots)]));
+        check(&[&Driver {
+            actions,
+            ..pulse_echo::DRIVER
+        }])
+    }
+
+    #[test]
+    fn a_value_block_must_give_a_reading_the_driver_has_changed_by_a_slot_it_has() {
+        use zonk_engine::{ChangedBy, Give, Places, Type};
+
+        let give = Give {
+            field: 0,
+            gives: Type::Number,
+            changed_by: None,
+            places: Places::Exact,
+        };
+        assert_eq!(with_only(Action::Give(give), &[Slot::Socket]), Ok(()));
+        let second = Give { field: 1, ..give };
+        assert_eq!(
+            with_only(Action::Give(second), &[Slot::Socket]),
+            Err("pulse_echo try: reading 1 isn't a number".into())
+        );
+        let truth = Give {
+            gives: Type::Boolean,
+            ..give
+        };
+        assert_eq!(
+            with_only(Action::Give(truth), &[Slot::Socket]),
+            Err("pulse_echo try: reading 0 isn't a boolean".into())
+        );
+        for (changed_by, slot) in [
+            (ChangedBy::Unit, Slot::Unit),
+            (ChangedBy::Scale, Slot::Scale),
+        ] {
+            let changed = Give {
+                changed_by: Some(changed_by),
+                ..give
+            };
+            assert_eq!(
+                with_only(Action::Give(changed), &[Slot::Socket]),
+                Err(format!(
+                    "pulse_echo try: it is changed by a {} slot it hasn't",
+                    slot.name()
+                ))
+            );
+            let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
+            assert_eq!(with_only(Action::Give(changed), slots), Ok(()));
+        }
+    }
+
+    #[test]
+    fn a_remembered_value_must_be_sent_by_an_action_the_driver_has() {
+        use zonk_engine::{NotYet, Remembered, Type};
+
+        let remembered = Remembered {
+            sent_by: "spin",
+            gives: Type::Number,
+            not_yet: NotYet {
+                code: "spin_unknown",
+                says: "Spin it first.",
+            },
+        };
+        assert_eq!(
+            with_only(Action::Remembered(remembered), &[Slot::Socket]),
+            Err("pulse_echo try: there is no spin action".into())
+        );
+        let own = Remembered {
+            sent_by: "try",
+            ..remembered
+        };
+        assert_eq!(with_only(Action::Remembered(own), &[Slot::Socket]), Ok(()));
+    }
+
+    #[test]
+    fn an_event_watches_a_first_reading_of_its_type() {
+        assert_eq!(
+            with_only(Action::TurnedOn, &[Slot::Socket]),
+            Err("pulse_echo try: its first reading isn't a boolean".into())
+        );
+        assert_eq!(with_only(Action::CloserThan, &[Slot::Socket]), Ok(()));
+        let switch = Driver {
+            actions: &[("when", Action::Passes, &[Slot::Socket])],
+            ..digital_in::DRIVER
+        };
+        assert_eq!(
+            check(&[&switch]),
+            Err("digital_in when: its first reading isn't a number".into())
+        );
+    }
+
+    #[test]
+    fn what_a_driver_s_blocks_say_before_anything_is_sent_is_short_and_plain() {
+        let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
+        assert_eq!(errors.len(), 1, "the servo's angle");
+        assert_eq!(errors[0].code(), "servo_angle_unknown");
+        assert_eq!(
+            errors[0].message(),
+            "I don't know which way the servo points yet. Turn it to an angle first, then ask."
+        );
+        zonk_errors::testing::check_every(&errors, &zonk_engine::CHOSEN_NAMES);
     }
 
     #[test]

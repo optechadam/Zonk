@@ -135,6 +135,7 @@ mod tests {
             .into_iter()
             .chain(shared(zonk_board::every_error()))
             .chain(shared(zonk_modules::every_error()))
+            .chain(shared(zonk_modules::driver_errors()))
             .chain(shared(zonk_engine::every_error()))
             .chain(shared(zonk_store::every_error()))
             .chain(shared(zonk_runner::every_error()))
@@ -148,8 +149,9 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 3, hardware 15, modules 1, blocks 31, storage 12, running 3, web 11, program 7.
-        assert_eq!(errors.len(), 83);
+        // Shared 3, hardware 15, modules 1, drivers 1, blocks 31, storage 12, running 3, web 11,
+        // program 7.
+        assert_eq!(errors.len(), 84);
     }
 
     #[test]

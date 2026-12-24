@@ -10,9 +10,10 @@ use zonk_errors::ZonkError;
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
     BlockError,
-    catalog::{Action, Catalog, ModuleBlock},
+    catalog::{Action, Catalog, ChangedBy, Give, ModuleBlock, NotYet, Places, Remembered},
     program::{DeviceId, Program},
     run::{Next, Run},
+    value::Type,
     world::{Act, Devices, Reading, Report},
 };
 
@@ -24,6 +25,51 @@ pub fn block_error(error: &ZonkError) -> BlockError {
         .cloned()
         .unwrap_or_else(|| panic!("not a block error: {error}"))
 }
+
+/// Whether a button is pressed, as its driver gives it.
+pub const IS_ON: Give = Give {
+    field: 0,
+    gives: Type::Boolean,
+    changed_by: None,
+    places: Places::Exact,
+};
+/// A distance, in the block's unit, to a tenth.
+pub const DISTANCE: Give = Give {
+    field: 0,
+    gives: Type::Number,
+    changed_by: Some(ChangedBy::Unit),
+    places: Places::Tenths,
+};
+/// A level, to a whole number.
+pub const LEVEL: Give = Give {
+    field: 0,
+    gives: Type::Number,
+    changed_by: None,
+    places: Places::Whole,
+};
+/// A temperature, the first of two readings, in the block's scale, to a tenth.
+pub const TEMPERATURE: Give = Give {
+    field: 0,
+    gives: Type::Number,
+    changed_by: Some(ChangedBy::Scale),
+    places: Places::Tenths,
+};
+/// A humidity, the second of two readings, to a whole number.
+pub const HUMIDITY: Give = Give {
+    field: 1,
+    gives: Type::Number,
+    changed_by: None,
+    places: Places::Whole,
+};
+/// The angle a servo's "turn" block last sent it.
+pub const ANGLE: Remembered = Remembered {
+    sent_by: "turn",
+    gives: Type::Number,
+    not_yet: NotYet {
+        code: "servo_angle_unknown",
+        says: "I don't know which way the servo points yet. Turn it to an angle first, then ask.",
+    },
+};
 
 /// The first three modules, a light sensor in the analog sockets, a temperature and humidity
 /// sensor, a screen on I2C and a servo.
@@ -48,7 +94,7 @@ pub fn catalog() -> Catalog {
             "LED button",
             "button",
             "is_pressed",
-            Action::IsOn,
+            Action::Give(IS_ON),
         ),
         (
             "led_button",
@@ -67,7 +113,7 @@ pub fn catalog() -> Catalog {
             "distance sensor",
             "echo",
             "distance",
-            Action::Distance,
+            Action::Give(DISTANCE),
         ),
         (
             "ranger",
@@ -90,7 +136,11 @@ pub fn catalog() -> Catalog {
             (format!("mod:{module}:{id}"), block)
         })
         .chain(
-            [("level", Action::Level), ("when_level", Action::Passes)].map(|(id, action)| {
+            [
+                ("level", Action::Give(LEVEL)),
+                ("when_level", Action::Passes),
+            ]
+            .map(|(id, action)| {
                 let block = ModuleBlock {
                     module: "light".into(),
                     name: "light sensor".into(),
@@ -103,8 +153,8 @@ pub fn catalog() -> Catalog {
         )
         .chain(
             [
-                ("temperature", Action::Temperature),
-                ("humidity", Action::Humidity),
+                ("temperature", Action::Give(TEMPERATURE)),
+                ("humidity", Action::Give(HUMIDITY)),
             ]
             .map(|(id, action)| {
                 let block = ModuleBlock {
@@ -135,7 +185,11 @@ pub fn catalog() -> Catalog {
             }),
         )
         .chain(
-            [("turn", Action::TurnServo), ("angle", Action::ServoAngle)].map(|(id, action)| {
+            [
+                ("turn", Action::TurnServo),
+                ("angle", Action::Remembered(ANGLE)),
+            ]
+            .map(|(id, action)| {
                 let block = ModuleBlock {
                     module: "servo".into(),
                     name: "servo".into(),

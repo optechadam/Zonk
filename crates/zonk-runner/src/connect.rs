@@ -1,13 +1,13 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
 use zonk_board::{Board, HardwareError, Place, SocketId};
-use zonk_engine::{Act, Device, DeviceId, Devices, Reading};
+use zonk_engine::{Act, Device, DeviceId, Devices, Field, Reading};
 use zonk_errors::ZonkError;
 use zonk_modules::{Modules, Part};
 
 /// A project's devices, ready to use, each connected by its driver. Dropping it turns them off and
 /// frees their sockets.
-pub struct Connected(Vec<Box<dyn Part>>);
+pub struct Connected(Vec<(Box<dyn Part>, &'static [Field])>);
 
 impl Connected {
     /// Takes everything the project uses. If one thing can't be taken, none are kept.
@@ -17,20 +17,20 @@ impl Connected {
         board: &dyn Board,
     ) -> Result<Self, ZonkError> {
         let parts = devices.iter().map(|device| {
-            let signal = modules
+            let (driver, signal) = modules
                 .signal(&device.module, &device.signal)
                 .ok_or_else(|| wrong_part(&device.socket))?;
             let socket: SocketId = device.socket.parse()?;
             let place = Place::new(socket, signal.wire());
-            Ok(signal.connect(board, &place, device.socket.clone())?)
+            let part = signal.connect(board, &place, device.socket.clone())?;
+            Ok((part, driver.readings))
         });
         parts.collect::<Result<_, ZonkError>>().map(Self)
     }
 
     fn part(&mut self, device: DeviceId) -> Result<&mut Box<dyn Part>, ZonkError> {
-        self.0
-            .get_mut(device.index())
-            .ok_or_else(|| wrong_part("?"))
+        let found = self.0.get_mut(device.index());
+        found.map(|(part, _)| part).ok_or_else(|| wrong_part("?"))
     }
 }
 
@@ -45,12 +45,16 @@ impl Devices for Connected {
 
     fn is_sensor(&self, device: DeviceId) -> bool {
         let part = self.0.get(device.index());
-        part.is_some_and(|part| part.is_sensor())
+        part.is_some_and(|(part, _)| part.is_sensor())
+    }
+
+    fn fields(&self, device: DeviceId) -> &'static [Field] {
+        self.0.get(device.index()).map_or(&[], |(_, fields)| fields)
     }
 
     fn all_safe(&mut self) -> Result<(), ZonkError> {
         let mut result = Ok(());
-        for part in &mut self.0 {
+        for (part, _) in &mut self.0 {
             let done = part.make_safe();
             let socket = part.socket();
             result = result.and(done.map_err(|cause| {
@@ -114,13 +118,13 @@ mod tests {
     fn each_part_does_its_own_job() {
         let board = MemoryBoard::new();
         let mut connected = connect(&board).unwrap();
-        assert_eq!(connected.read(LIGHT), Ok(Reading::On(false)));
+        assert_eq!(connected.read(LIGHT), Ok(Reading::truth(false)));
         connected.act(LIGHT, Act::Light(true)).unwrap();
-        assert_eq!(connected.read(LIGHT), Ok(Reading::On(true)));
+        assert_eq!(connected.read(LIGHT), Ok(Reading::truth(true)));
         connected.act(BUZZER, Act::Tone(440.0)).unwrap();
         connected.act(BUZZER, Act::Silence).unwrap();
         assert_eq!(board.told(), ["D16 on", "D5 440", "D5 quiet"]);
-        assert_eq!(connected.read(BUTTON), Ok(Reading::On(false)));
+        assert_eq!(connected.read(BUTTON), Ok(Reading::truth(false)));
         assert_eq!(connected.read(RANGER), Ok(Reading::NotReady));
         assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::NotReady));
         assert_eq!(connected.read(AIR), Ok(Reading::NotReady));
@@ -132,17 +136,23 @@ mod tests {
             humidity: 52.0,
         };
         board.set_air("D18", Ok(Some(air)));
-        assert_eq!(
-            connected.read(AIR),
-            Ok(Reading::Air {
-                celsius: 19.5,
-                humidity: 52.0
-            })
-        );
+        assert_eq!(connected.read(AIR), Ok(Reading::number_list(&[19.5, 52.0])));
         assert!(connected.act(AIR, Act::Light(true)).is_err());
-        assert_eq!(connected.read(BUTTON), Ok(Reading::On(true)));
-        assert_eq!(connected.read(RANGER), Ok(Reading::Distance(42.0)));
-        assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::Level(63.0)));
+        let names = |device| {
+            connected
+                .fields(device)
+                .iter()
+                .map(|field| field.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(AIR), ["celsius", "humidity"]);
+        assert_eq!(names(RANGER), ["centimeters"]);
+        assert_eq!(names(BUTTON), ["on"]);
+        assert!(names(SERVO).is_empty(), "a servo reads nothing");
+        assert!(names(DeviceId::new(9)).is_empty(), "no such device");
+        assert_eq!(connected.read(BUTTON), Ok(Reading::truth(true)));
+        assert_eq!(connected.read(RANGER), Ok(Reading::number(42.0)));
+        assert_eq!(connected.read(LIGHT_SENSOR), Ok(Reading::number(63.0)));
         assert!(connected.act(LIGHT_SENSOR, Act::Light(true)).is_err());
         let sensors = (0..9)
             .map(DeviceId::new)

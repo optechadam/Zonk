@@ -21,13 +21,16 @@ mod view;
 mod world;
 
 pub use built_in::{About, BuiltIn, Takes};
-pub use catalog::{Action, Catalog, Drawer, ModuleBlock, Shape, Slot};
+pub use catalog::{
+    Action, Catalog, Change, ChangedBy, Drawer, Field, Give, ModuleBlock, NotYet, Places,
+    Remembered, Shape, Shown, Slot,
+};
 pub use error::BlockError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::CHOSEN_NAMES;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
-pub use program::{Device, DeviceId, Problem, Program};
+pub use program::{Device, DeviceId, Problem, Program, Scale, Unit};
 pub use run::{Next, Run};
 pub use value::{Type, Value};
 pub use view::{Call, Doing, Inside, Question, Stack};

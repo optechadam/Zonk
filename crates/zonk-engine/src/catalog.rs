@@ -3,7 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::value::Type;
+use crate::{
+    program::{Scale, Unit},
+    value::Type,
+};
 
 /// A block that a module file describes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,8 +30,6 @@ pub enum Action {
     Set,
     /// Flashes Morse code.
     FlashMorse,
-    /// Says whether something is on or pressed.
-    IsOn,
     /// Starts a stack when something turns on.
     TurnedOn,
     /// Plays a note for a time.
@@ -41,16 +42,8 @@ pub enum Action {
     PlayTune,
     /// Plays Morse code.
     PlayMorse,
-    /// Measures distance.
-    Distance,
     /// Starts a stack when something comes closer.
     CloserThan,
-    /// Gives a level from 0 to 100.
-    Level,
-    /// Gives the temperature.
-    Temperature,
-    /// Gives the humidity.
-    Humidity,
     /// Starts a stack when a level goes above or below a number, as the block's choice says.
     Passes,
     /// Shows text on a screen's line.
@@ -61,14 +54,16 @@ pub enum Action {
     ScreenColor,
     /// Turns a servo to an angle.
     TurnServo,
-    /// Gives the angle a servo was last told.
-    ServoAngle,
     /// Sets one LED of a strip or ring to a color.
     SetLed,
     /// Sets every LED of a strip or ring to a color.
     SetAllLeds,
     /// Turns every LED of a strip or ring off.
     LedsOff,
+    /// Gives one of its part's readings.
+    Give(Give),
+    /// Gives the last value this run sent its part with a command.
+    Remembered(Remembered),
 }
 
 /// Where a block goes in a stack.
@@ -86,44 +81,13 @@ pub enum Shape {
 }
 
 impl Action {
-    /// Every action, for checking each one.
-    pub const ALL: [Self; 23] = [
-        Self::Set,
-        Self::FlashMorse,
-        Self::IsOn,
-        Self::TurnedOn,
-        Self::PlayNote,
-        Self::StartTone,
-        Self::StopTone,
-        Self::PlayTune,
-        Self::PlayMorse,
-        Self::Distance,
-        Self::CloserThan,
-        Self::Level,
-        Self::Temperature,
-        Self::Humidity,
-        Self::Passes,
-        Self::Show,
-        Self::ClearScreen,
-        Self::ScreenColor,
-        Self::TurnServo,
-        Self::ServoAngle,
-        Self::SetLed,
-        Self::SetAllLeds,
-        Self::LedsOff,
-    ];
-
     /// Where a block with this action goes. The compiler and the drawers both ask this.
     #[must_use]
     pub const fn shape(self) -> Shape {
         match self {
             Self::TurnedOn | Self::CloserThan | Self::Passes => Shape::Event,
-            Self::IsOn => Shape::Gives(Type::Boolean),
-            Self::Distance
-            | Self::Level
-            | Self::Temperature
-            | Self::Humidity
-            | Self::ServoAngle => Shape::Gives(Type::Number),
+            Self::Give(give) => Shape::Gives(give.gives),
+            Self::Remembered(remembered) => Shape::Gives(remembered.gives),
             Self::Set
             | Self::FlashMorse
             | Self::PlayNote
@@ -149,6 +113,118 @@ impl Action {
             Shape::Event | Shape::Step | Shape::GivesNamed => None,
         }
     }
+}
+
+/// One thing a part reads, such as a distance in centimeters, as its driver declares it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Field {
+    /// Its name, such as `centimeters`.
+    pub name: &'static str,
+    /// The type of its value.
+    pub kind: Type,
+    /// How a number is shown live, once for each unit it is shown in. A boolean is shown as on or
+    /// off.
+    pub shown: &'static [Shown],
+}
+
+/// One way a reading is shown live, such as a distance in inches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    /// What it is changed into first, if anything.
+    pub change: Option<Change>,
+    /// How closely it is shown.
+    pub places: Places,
+    /// The unit written after it, such as `cm`.
+    pub unit: &'static str,
+    /// The word written before it, such as `level`, if any.
+    pub label: Option<&'static str>,
+}
+
+/// What a reading is changed into: a distance in centimeters into another unit, or a temperature
+/// in degrees Celsius into another scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// A distance in centimeters, in this unit.
+    Length(Unit),
+    /// A temperature in degrees Celsius, in this scale.
+    Heat(Scale),
+}
+
+impl Change {
+    /// The reading, changed.
+    #[must_use]
+    pub fn of(self, number: f64) -> f64 {
+        match self {
+            Self::Length(unit) => number / unit.centimeters(),
+            Self::Heat(scale) => scale.degrees(number),
+        }
+    }
+}
+
+/// How closely a number is given or shown, as closer than that is only noise to a kid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Places {
+    /// As it is.
+    Exact,
+    /// The nearest whole number.
+    Whole,
+    /// The nearest tenth.
+    Tenths,
+}
+
+impl Places {
+    /// The number, rounded.
+    #[must_use]
+    pub fn round(self, number: f64) -> f64 {
+        match self {
+            Self::Exact => number,
+            Self::Whole => number.round(),
+            Self::Tenths => (number * 10.0).round() / 10.0,
+        }
+    }
+}
+
+/// A block that gives one of its part's readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Give {
+    /// Which reading, counted from 0 in the order its driver declares them.
+    pub field: usize,
+    /// Its type.
+    pub gives: Type,
+    /// Which of the block's slots changes it, if any.
+    pub changed_by: Option<ChangedBy>,
+    /// How closely it is given.
+    pub places: Places,
+}
+
+/// A slot that changes a reading before a block gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangedBy {
+    /// The `unit` slot: centimeters or inches.
+    Unit,
+    /// The `scale` slot: degrees Celsius or Fahrenheit.
+    Scale,
+}
+
+/// A block that gives the last value this run sent its part with a command, as for a part that
+/// can't be read, such as a servo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Remembered {
+    /// The action whose value it gives, by its name after the dot in `use`.
+    pub sent_by: &'static str,
+    /// Its type.
+    pub gives: Type,
+    /// The mistake before anything was sent: a code for the log and a sentence for the kid.
+    pub not_yet: NotYet,
+}
+
+/// What a block says when it asks for a value that hasn't been sent yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotYet {
+    /// The code in the log, such as `servo_angle_unknown`.
+    pub code: &'static str,
+    /// What happened and what to try, in a kid's words.
+    pub says: &'static str,
 }
 
 /// A drawer of blocks in the editor, in the order they are shown.
@@ -374,36 +450,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_action_is_listed_once() {
-        for action in Action::ALL {
-            // A new action makes this match fail to compile until it is added to ALL too.
-            let listed = match action {
-                Action::Set
-                | Action::FlashMorse
-                | Action::IsOn
-                | Action::TurnedOn
-                | Action::PlayNote
-                | Action::StartTone
-                | Action::StopTone
-                | Action::PlayTune
-                | Action::PlayMorse
-                | Action::Distance
-                | Action::CloserThan
-                | Action::Level
-                | Action::Temperature
-                | Action::Humidity
-                | Action::Passes
-                | Action::Show
-                | Action::ClearScreen
-                | Action::ScreenColor
-                | Action::TurnServo
-                | Action::ServoAngle
-                | Action::SetLed
-                | Action::SetAllLeds
-                | Action::LedsOff => Action::ALL.iter().filter(|other| **other == action).count(),
-            };
-            assert_eq!(listed, 1, "{action:?}");
-        }
+    fn a_block_that_gives_a_reading_or_what_was_sent_gives_its_type() {
+        let give = Give {
+            field: 1,
+            gives: Type::Number,
+            changed_by: None,
+            places: Places::Whole,
+        };
+        assert_eq!(Action::Give(give).shape(), Shape::Gives(Type::Number));
+        let on = Give {
+            gives: Type::Boolean,
+            ..give
+        };
+        assert_eq!(Action::Give(on).gives(), Some(Type::Boolean));
+        let not_yet = NotYet {
+            code: "angle_unknown",
+            says: "Turn it first.",
+        };
+        let sent = Remembered {
+            sent_by: "turn",
+            gives: Type::Number,
+            not_yet,
+        };
+        assert_eq!(Action::Remembered(sent).gives(), Some(Type::Number));
+        assert_eq!(Action::Set.gives(), None);
+        assert_eq!(Action::Passes.shape(), Shape::Event);
+    }
+
+    #[test]
+    fn a_reading_is_changed_and_rounded_as_asked() {
+        assert_eq!(Change::Length(Unit::Inches).of(25.4), 10.0);
+        assert_eq!(Change::Length(Unit::Centimeters).of(25.4), 25.4);
+        assert_eq!(Change::Heat(Scale::Fahrenheit).of(21.5), 70.7);
+        assert_eq!(Change::Heat(Scale::Celsius).of(21.5), 21.5);
+        assert_eq!(Places::Exact.round(2.345), 2.345);
+        assert_eq!(Places::Whole.round(62.5), 63.0);
+        assert_eq!(Places::Tenths.round(118.11), 118.1);
     }
 
     #[test]
@@ -454,16 +536,15 @@ mod tests {
 
     #[test]
     fn only_a_block_that_gives_a_value_has_a_type() {
-        assert_eq!(Action::IsOn.gives(), Some(Type::Boolean));
-        assert_eq!(Action::Distance.gives(), Some(Type::Number));
         assert_eq!(Action::Passes.shape(), Shape::Event);
         assert_eq!(Action::Set.shape(), Shape::Step);
-        for action in Action::ALL {
-            assert_eq!(
-                action.gives().is_some(),
-                matches!(action.shape(), Shape::Gives(_)),
-                "{action:?}"
-            );
+        for action in [
+            Action::Set,
+            Action::Passes,
+            Action::TurnServo,
+            Action::LedsOff,
+        ] {
+            assert_eq!(action.gives(), None, "{action:?}");
         }
     }
 }

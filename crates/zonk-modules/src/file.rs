@@ -304,11 +304,12 @@ impl Modules {
             .collect()
     }
 
-    /// One part of a module, ready to connect.
+    /// One part of a module, ready to connect, and its driver.
     #[must_use]
-    pub fn signal(&self, module: &str, signal: &str) -> Option<&dyn Signal> {
+    pub fn signal(&self, module: &str, signal: &str) -> Option<(&'static Driver, &dyn Signal)> {
         let module = self.modules.iter().find(|found| found.id == module)?;
-        module.signals.get(signal).map(|wired| &*wired.signal)
+        let wired = module.signals.get(signal)?;
+        Some((wired.driver, &*wired.signal))
     }
 }
 
@@ -540,11 +541,17 @@ text = "turn lamp {socket} {on_off}"
 use = "bulb.set"
 "#;
 
+    /// What the driver for signals of this type offers for an action.
+    fn offered(kind: &str, action: &str) -> Action {
+        let driver = drivers::driver(kind).unwrap();
+        let found = driver.actions.iter().find(|(name, _, _)| *name == action);
+        found.unwrap().1
+    }
+
     /// How a module's signal was read, as its driver shows it.
     fn signal_of(found: &Modules, module: &str, signal: &str) -> Option<String> {
-        found
-            .signal(module, signal)
-            .map(|signal| format!("{signal:?}"))
+        let found = found.signal(module, signal);
+        found.map(|(_, signal)| format!("{signal:?}"))
     }
 
     fn read(text: &str) -> Modules {
@@ -600,7 +607,7 @@ use = "bulb.set"
         );
         let catalog = found.catalog(&Sockets::base_hat());
         assert_eq!(catalog.len(), 43);
-        assert_eq!(catalog["mod:servo:angle"].action, Action::ServoAngle);
+        assert_eq!(catalog["mod:servo:angle"].action, offered("servo", "angle"));
         for (kind, action) in [
             ("mod:led_strip:set_led", Action::SetLed),
             ("mod:led_strip:set_all", Action::SetAllLeds),
@@ -616,7 +623,10 @@ use = "bulb.set"
             Some("LedStrip { wire: First, leds: 255 }".into())
         );
         let digital = &catalog["mod:digital_reader:read"];
-        assert_eq!((digital.action, digital.sockets.len()), (Action::IsOn, 6));
+        assert_eq!(
+            (digital.action, digital.sockets.len()),
+            (offered("digital_in", "is_on"), 6)
+        );
         // Off when nothing is plugged in, and on when the pin is high.
         assert_eq!(
             signal_of(&found, "digital_reader", "pin"),
@@ -627,14 +637,21 @@ use = "bulb.set"
             Some("Analog { wire: First }".into())
         );
         let analog = &catalog["mod:analog_reader:read"];
-        assert_eq!((analog.action, analog.sockets.len()), (Action::Level, 4));
+        assert_eq!(
+            (analog.action, analog.sockets.len()),
+            (offered("analog", "level"), 4)
+        );
         // Every light and relay can say whether it is on.
         for kind in [
             "mod:relay:is_on",
             "mod:led:is_on",
             "mod:led_button:light_on",
         ] {
-            assert_eq!(catalog[kind].action, Action::IsOn, "{kind}");
+            assert_eq!(
+                catalog[kind].action,
+                offered("digital_in", "is_on"),
+                "{kind}"
+            );
         }
         let servo = &catalog["mod:servo:turn"];
         assert_eq!(
@@ -743,9 +760,15 @@ use = "bulb.set"
         let catalog = found.catalog(&Sockets::base_hat());
         let actions = [
             ("mod:motion_sensor:when_motion", Action::TurnedOn),
-            ("mod:motion_sensor:motion_seen", Action::IsOn),
+            (
+                "mod:motion_sensor:motion_seen",
+                offered("digital_in", "is_on"),
+            ),
             ("mod:touch_sensor:when_touched", Action::TurnedOn),
-            ("mod:touch_sensor:is_touched", Action::IsOn),
+            (
+                "mod:touch_sensor:is_touched",
+                offered("digital_in", "is_on"),
+            ),
             ("mod:relay:set_relay", Action::Set),
             ("mod:led:set_led", Action::Set),
             ("mod:led:flash_morse", Action::FlashMorse),
@@ -774,12 +797,12 @@ use = "bulb.set"
         }
         let catalog = found.catalog(&Sockets::base_hat());
         for (kind, action) in [
-            ("mod:light_sensor:level", Action::Level),
+            ("mod:light_sensor:level", offered("analog", "level")),
             ("mod:light_sensor:when_level", Action::Passes),
-            ("mod:moisture_sensor:level", Action::Level),
+            ("mod:moisture_sensor:level", offered("analog", "level")),
             ("mod:moisture_sensor:when_level", Action::Passes),
             ("mod:sound_sensor:when_level", Action::Passes),
-            ("mod:knob:position", Action::Level),
+            ("mod:knob:position", offered("analog", "level")),
             ("mod:knob:when_level", Action::Passes),
         ] {
             assert_eq!(catalog[kind].action, action, "{kind}");
@@ -800,10 +823,10 @@ use = "bulb.set"
         );
         let catalog = found.catalog(&Sockets::base_hat());
         let temperature = &catalog["mod:temp_humidity:temperature"];
-        assert_eq!(temperature.action, Action::Temperature);
+        assert_eq!(temperature.action, offered("dht", "temperature"));
         assert_eq!(temperature.sockets.len(), 6);
         let humidity = &catalog["mod:temp_humidity:humidity"];
-        assert_eq!(humidity.action, Action::Humidity);
+        assert_eq!(humidity.action, offered("dht", "humidity"));
         let no_scale = BlockFile {
             id: "warm".into(),
             category: "sensors".into(),

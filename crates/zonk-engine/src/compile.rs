@@ -8,7 +8,7 @@ use zonk_errors::{Internal, ProjectError, ZonkError};
 use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
-    catalog::{Action, Catalog, ModuleBlock, Shape},
+    catalog::{Action, Catalog, Change, ChangedBy, ModuleBlock, Shape},
     music::{note_hz, read_morse, read_tune},
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
@@ -683,15 +683,11 @@ impl<'a> Compiler<'a> {
             }
             Action::LedsOff => Does::LedsOff(device),
             // Their shape isn't a step, so they never get here.
-            Action::IsOn
-            | Action::TurnedOn
-            | Action::Distance
+            Action::TurnedOn
             | Action::CloserThan
-            | Action::Level
-            | Action::ServoAngle
-            | Action::Temperature
-            | Action::Humidity
-            | Action::Passes => {
+            | Action::Passes
+            | Action::Give(_)
+            | Action::Remembered(_) => {
                 return Err(unknown_block(block));
             }
         };
@@ -848,12 +844,22 @@ impl<'a> Compiler<'a> {
         };
         let device = self.device(block, found)?;
         let does = match found.action {
-            Action::IsOn => Does::IsOn(device),
-            Action::Distance => Does::Distance(device, unit(block)?),
-            Action::Level => Does::Level(device),
-            Action::ServoAngle => Does::ServoAngle(device),
-            Action::Temperature => Does::Temperature(device, scale(block)?),
-            Action::Humidity => Does::Humidity(device),
+            Action::Give(give) => Does::Read {
+                device,
+                field: give.field,
+                gives: give.gives,
+                change: match give.changed_by {
+                    None => None,
+                    Some(ChangedBy::Unit) => Some(Change::Length(unit(block)?)),
+                    Some(ChangedBy::Scale) => Some(Change::Heat(scale(block)?)),
+                },
+                places: give.places,
+            },
+            Action::Remembered(remembered) => Does::LastSent {
+                device,
+                action: remembered.sent_by,
+                not_yet: remembered.not_yet,
+            },
             // Their shape isn't a value, so they never get here.
             Action::Set
             | Action::FlashMorse
@@ -1325,6 +1331,7 @@ fn scale(block: &Block) -> Outcome<Scale> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::Places;
     use crate::testing::{
         block, block_error, catalog, number, project, slot, when_started, with_next,
     };
@@ -1701,7 +1708,13 @@ mod tests {
         };
         for (scale, expected) in [("C", Scale::Celsius), ("F", Scale::Fahrenheit)] {
             let program = temperature(scale).unwrap();
-            let wanted = Does::Temperature(DeviceId::new(0), expected);
+            let wanted = Does::Read {
+                device: DeviceId::new(0),
+                field: 0,
+                gives: Type::Number,
+                change: Some(Change::Heat(expected)),
+                places: Places::Tenths,
+            };
             assert!(program.steps.iter().any(|step| step.does == wanted));
         }
         assert!(matches!(
@@ -1711,12 +1724,14 @@ mod tests {
         let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
         let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
         let program = read(&[when_started(&[wait])]).unwrap();
-        assert!(
-            program
-                .steps
-                .iter()
-                .any(|step| step.does == Does::Humidity(DeviceId::new(0)))
-        );
+        assert!(program.steps.iter().any(|step| step.does
+            == Does::Read {
+                device: DeviceId::new(0),
+                field: 1,
+                gives: Type::Number,
+                change: None,
+                places: Places::Whole,
+            }));
         let as_text = block("zonk_print", "p", "", &slot("TEXT", &humidity));
         assert!(
             read(&[when_started(&[as_text])]).is_ok(),
@@ -2087,10 +2102,25 @@ mod tests {
             ),
             (truth.clone(), Does::Give(Value::Boolean(true))),
             (boolean("f", "false"), Does::Give(Value::Boolean(false))),
-            (pressed.clone(), Does::IsOn(DeviceId::new(0))),
+            (
+                pressed.clone(),
+                Does::Read {
+                    device: DeviceId::new(0),
+                    field: 0,
+                    gives: Type::Boolean,
+                    change: None,
+                    places: Places::Exact,
+                },
+            ),
             (
                 distance,
-                Does::Distance(DeviceId::new(0), Unit::Centimeters),
+                Does::Read {
+                    device: DeviceId::new(0),
+                    field: 0,
+                    gives: Type::Number,
+                    change: Some(Change::Length(Unit::Centimeters)),
+                    places: Places::Tenths,
+                },
             ),
         ] {
             let steps = steps(&[log_of(&value)]);

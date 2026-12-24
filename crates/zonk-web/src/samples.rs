@@ -1494,11 +1494,11 @@ mod tests {
         for line in ["print [read digital [D24]]", "touched?"] {
             let mut bench = bench_with_parts(&sample_with(line));
             assert_eq!(bench.devices.sockets, ["D24"]);
-            bench.set("D24", Ok(Reading::On(false)));
+            bench.set("D24", Ok(Reading::truth(false)));
             bench.until(400);
-            bench.set("D24", Ok(Reading::On(true)));
+            bench.set("D24", Ok(Reading::truth(true)));
             bench.until(900);
-            bench.set("D24", Ok(Reading::On(false)));
+            bench.set("D24", Ok(Reading::truth(false)));
             bench.until(1400);
             assert_eq!(bench.printed(), ["false", "true", "false"], "{line}");
         }
@@ -1521,12 +1521,12 @@ mod tests {
     fn the_doorbell_plays_two_notes_and_a_press_while_it_plays_is_ignored() {
         let mut bell = bench_with_parts(&sample_with("when button [D16] pressed"));
         let press = |bell: &mut Bench, at: u64| {
-            bell.set("D16", Ok(Reading::On(true)));
+            bell.set("D16", Ok(Reading::truth(true)));
             bell.until(at);
-            bell.set("D16", Ok(Reading::On(false)));
+            bell.set("D16", Ok(Reading::truth(false)));
             bell.until(at + 50);
         };
-        bell.set("D16", Ok(Reading::On(false)));
+        bell.set("D16", Ok(Reading::truth(false)));
         bell.until(50);
         press(&mut bell, 100);
         // Pressed again while the notes play.
@@ -1550,9 +1550,9 @@ mod tests {
         for line in ["print [read analog [A0]]", "print [light level [A0]]"] {
             let mut bench = bench_with_parts(&sample_with(line));
             assert_eq!(bench.devices.sockets, ["A0"]);
-            bench.set("A0", Ok(Reading::Level(62.0)));
+            bench.set("A0", Ok(Reading::number(62.0)));
             bench.until(400);
-            bench.set("A0", Ok(Reading::Level(8.0)));
+            bench.set("A0", Ok(Reading::number(8.0)));
             bench.until(900);
             assert_eq!(bench.printed(), ["62", "8"], "{line}");
         }
@@ -1563,7 +1563,7 @@ mod tests {
         let mut bench = bench_with_parts(&sample_with(line));
         let mut now = 0;
         for &level in levels {
-            bench.set("A0", Ok(Reading::Level(level)));
+            bench.set("A0", Ok(Reading::number(level)));
             now += 200;
             bench.until(now);
         }
@@ -1626,9 +1626,9 @@ mod tests {
     #[test]
     fn a_reading_is_turned_into_a_string_to_print_it_with_words() {
         let mut bench = bench_with_parts(&sample_with(r#""Light is ""#));
-        bench.set("A0", Ok(Reading::Level(42.0)));
+        bench.set("A0", Ok(Reading::number(42.0)));
         bench.until(500);
-        bench.set("A0", Ok(Reading::Level(7.0)));
+        bench.set("A0", Ok(Reading::number(7.0)));
         bench.until(1_500);
         assert_eq!(bench.printed(), ["Light is 42", "Light is 7"]);
     }
@@ -1636,12 +1636,12 @@ mod tests {
     #[test]
     fn the_doorbell_counts_its_presses() {
         let mut bell = bench_with_parts(&sample_with(r#"" times""#));
-        bell.set("D16", Ok(Reading::On(false)));
+        bell.set("D16", Ok(Reading::truth(false)));
         bell.until(50);
         for at in [100, 300, 500] {
-            bell.set("D16", Ok(Reading::On(true)));
+            bell.set("D16", Ok(Reading::truth(true)));
             bell.until(at);
-            bell.set("D16", Ok(Reading::On(false)));
+            bell.set("D16", Ok(Reading::truth(false)));
             bell.until(at + 50);
         }
         assert_eq!(
@@ -1654,13 +1654,13 @@ mod tests {
     fn blinks(text: &str) -> Vec<String> {
         let mut bench = bench_with_parts(text);
         for socket in ["D16", "D24"] {
-            bench.set(socket, Ok(Reading::On(false)));
+            bench.set(socket, Ok(Reading::truth(false)));
         }
         bench.until(50);
         for (socket, at) in [("D16", 100), ("D24", 2_000)] {
-            bench.set(socket, Ok(Reading::On(true)));
+            bench.set(socket, Ok(Reading::truth(true)));
             bench.until(at);
-            bench.set(socket, Ok(Reading::On(false)));
+            bench.set(socket, Ok(Reading::truth(false)));
             bench.until(at + 50);
         }
         bench.until(4_000);

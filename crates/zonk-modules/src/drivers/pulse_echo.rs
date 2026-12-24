@@ -2,7 +2,9 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Sensor, SocketKind, Wire};
-use zonk_engine::{Act, Action, Reading, Slot};
+use zonk_engine::{
+    Act, Action, Change, ChangedBy, Field, Give, Places, Reading, Shown, Slot, Type, Unit,
+};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -11,8 +13,35 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "pulse_echo",
     socket: SocketKind::Digital,
+    readings: &[Field {
+        name: "centimeters",
+        kind: Type::Number,
+        shown: &[
+            Shown {
+                change: None,
+                places: Places::Tenths,
+                unit: "cm",
+                label: None,
+            },
+            Shown {
+                change: Some(Change::Length(Unit::Inches)),
+                places: Places::Tenths,
+                unit: "inches",
+                label: None,
+            },
+        ],
+    }],
     actions: &[
-        ("distance", Action::Distance, &[Slot::Socket, Slot::Unit]),
+        (
+            "distance",
+            Action::Give(Give {
+                field: 0,
+                gives: Type::Number,
+                changed_by: Some(ChangedBy::Unit),
+                places: Places::Tenths,
+            }),
+            &[Slot::Socket, Slot::Unit],
+        ),
         (
             "closer_than",
             Action::CloserThan,
@@ -74,7 +103,7 @@ impl Part for Connected {
 
     fn read(&mut self) -> Result<Reading, ZonkError> {
         let latest = self.sensor.latest()?;
-        Ok(latest.map_or(Reading::NotReady, Reading::Distance))
+        Ok(latest.map_or(Reading::NotReady, Reading::number))
     }
 
     fn is_sensor(&self) -> bool {
@@ -96,7 +125,7 @@ mod tests {
         assert!(sensor.is_sensor());
         assert_eq!(sensor.read(), Ok(Reading::NotReady));
         board.set_distance("D22", Ok(Some(42.0)));
-        assert_eq!(sensor.read(), Ok(Reading::Distance(42.0)));
+        assert_eq!(sensor.read(), Ok(Reading::number(42.0)));
         assert_eq!(sensor.act(Act::Light(true)), Err(wrong_part("D22")));
         sensor.make_safe().unwrap();
         assert_eq!(board.told(), Vec::<String>::new());

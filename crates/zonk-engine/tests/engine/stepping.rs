@@ -151,11 +151,11 @@ fn a_press_is_noticed_while_paused() {
         when_started(&[log("started")]),
         when_pressed(&[log("pressed")]),
     ]);
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     assert_eq!(bench.until(0), Next::Paused);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     bench.until(0);
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     assert_eq!(bench.until(0), Next::Paused);
     bench.run.step();
     assert_eq!(bench.until(0), Next::Paused);
@@ -175,10 +175,10 @@ fn a_block_that_looks_at_a_sensor_again_stays_one_step() {
     bench.run.step();
     // First the sensor isn't ready, then the button isn't pressed.
     assert!(matches!(bench.until(100), Next::At(_)));
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     assert!(matches!(bench.until(200), Next::At(_)));
     assert_eq!(bench.run.next_block(), None);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     assert_eq!(bench.until(300), Next::Paused);
     assert_eq!(bench.run.next_block().as_deref(), Some("log"));
 }

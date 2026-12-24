@@ -8,6 +8,7 @@ use zonk_errors::ZonkError;
 use crate::{
     program::{DeviceId, Event, Problem, Program, Stop},
     script::{Ready, ScriptRun, TurnEnd},
+    value::Value,
     view::{Doing, Inside, Question, Stack},
     world::{Devices, Reading, Report, World, wrong_reading},
 };
@@ -550,9 +551,10 @@ impl Run {
         for sensor in &mut self.sensors {
             // A reading of the wrong kind counts as a sensor that isn't working, so it is
             // reported once, and only a good reading brings the sensor back.
-            let read = devices
-                .read(sensor.device)
-                .and_then(|reading| Ok((reading, sensor.happened(reading)?)));
+            let read = devices.read(sensor.device).and_then(|reading| {
+                let happened = sensor.happened(&reading)?;
+                Ok((reading, happened))
+            });
             match read {
                 Ok((reading, happened)) => {
                     if reading != Reading::NotReady && sensor.lost {
@@ -628,22 +630,25 @@ impl SensorEvent {
     /// Whether this reading makes the event happen. A level or distance already past its number
     /// at the first reading happens straight away, so a night light started in the dark comes on.
     /// A button must first be seen let go, so one held down at the start isn't a press.
-    fn happened(&mut self, reading: Reading) -> Result<bool, ZonkError> {
-        let (is_so, can_rearm) = match (reading, self.trigger) {
-            (Reading::NotReady, _) => return Ok(false),
-            (Reading::On(on), Trigger::TurnsOn) => (on, !on),
-            (Reading::Distance(cm), Trigger::CloserThan(limit)) => (
+    fn happened(&mut self, reading: &Reading) -> Result<bool, ZonkError> {
+        if *reading == Reading::NotReady {
+            return Ok(false);
+        }
+        // The first reading, until the drivers say which reading each event watches.
+        let (is_so, can_rearm) = match (reading.get(0), self.trigger) {
+            (Some(&Value::Boolean(on)), Trigger::TurnsOn) => (on, !on),
+            (Some(&Value::Number(cm)), Trigger::CloserThan(limit)) => (
                 cm < limit,
                 cm >= (limit + REARM_CM).min(f64::from(FURTHEST_CM)),
             ),
-            (Reading::Level(level), Trigger::Above(limit)) => {
+            (Some(&Value::Number(level)), Trigger::Above(limit)) => {
                 (level > limit, level <= (limit - REARM_LEVEL).max(0.0))
             }
-            (Reading::Level(level), Trigger::Below(limit)) => (
+            (Some(&Value::Number(level)), Trigger::Below(limit)) => (
                 level < limit,
                 level >= (limit + REARM_LEVEL).min(f64::from(HIGHEST_LEVEL)),
             ),
-            (reading, trigger) => return Err(wrong_reading(self.device, reading, &trigger)),
+            (_, trigger) => return Err(wrong_reading(self.device, reading, &trigger)),
         };
         let armed = self
             .armed

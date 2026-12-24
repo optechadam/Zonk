@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Input, InputSettings, Place, Pull, SocketKind, Wire};
-use zonk_engine::{Act, Action, Reading, Slot};
+use zonk_engine::{Act, Action, Field, Give, Places, Reading, Slot, Type};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -11,8 +11,22 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "digital_in",
     socket: SocketKind::Digital,
+    readings: &[Field {
+        name: "on",
+        kind: Type::Boolean,
+        shown: &[],
+    }],
     actions: &[
-        ("is_on", Action::IsOn, &[Slot::Socket]),
+        (
+            "is_on",
+            Action::Give(Give {
+                field: 0,
+                gives: Type::Boolean,
+                changed_by: None,
+                places: Places::Exact,
+            }),
+            &[Slot::Socket],
+        ),
         ("turned_on", Action::TurnedOn, &[Slot::Socket]),
     ],
     read,
@@ -96,7 +110,7 @@ impl Part for Connected {
     }
 
     fn read(&mut self) -> Result<Reading, ZonkError> {
-        Ok(Reading::On(self.input.is_on()?))
+        Ok(Reading::truth(self.input.is_on()?))
     }
 
     fn is_sensor(&self) -> bool {
@@ -117,9 +131,9 @@ mod tests {
         let signal = "type = \"digital_in\"\npin = 2\npull = \"up\"\ninvert = true";
         let mut button = connect(&board, "D16", signal);
         assert!(button.is_sensor());
-        assert_eq!(button.read(), Ok(Reading::On(false)));
+        assert_eq!(button.read(), Ok(Reading::truth(false)));
         board.press("D16", true);
-        assert_eq!(button.read(), Ok(Reading::On(true)));
+        assert_eq!(button.read(), Ok(Reading::truth(true)));
         assert_eq!(button.act(Act::Light(true)), Err(wrong_part("D16")));
         button.make_safe().unwrap();
         assert_eq!(board.told(), Vec::<String>::new());

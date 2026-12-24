@@ -12,6 +12,7 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "led_strip",
     socket: SocketKind::Pwm,
+    readings: &[],
     actions: &[
         (
             "set_led",

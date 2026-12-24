@@ -13,10 +13,10 @@ fn wait_until_looks_again_each_tick() {
     let pressed = block("mod:led_button:is_pressed", "is", r#""SOCKET":"D16""#, "");
     let until = block("zonk_wait_until", "until", "", &slot("CONDITION", &pressed));
     let mut bench = Bench::new(&[when_started(&[until, log("go")])]);
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     bench.until(1_000);
     assert!((100..=102).contains(&bench.turns), "{} turns", bench.turns);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     assert_eq!(bench.until(1_100), Next::Finished);
     assert_eq!(bench.reports[0].0, 1_010);
 }
