@@ -1,13 +1,13 @@
 // Lists and the "for" loop. A list holds items of one type, in order, and positions count from 0.
-// The list block grows: "+" adds a space for an item and "−" takes the last one off. With no
+// The list block has a menu for what it holds, and it grows: "+" adds a space for an item and "−" takes the last one off. With no
 // spaces it is the empty list. "numbers from … to …" gives the numbers to count through, and
 // "+ by" adds the step. A space for an item takes the type of the list beside it.
 
 import { growing } from "./grow.js";
-import { LISTS, SHADOWS, TYPES, isList, itemOf, listOf, nameOf } from "./type-list.js";
+import { LISTS, SHADOWS, TYPES, isList, itemOf, listOf, nameOf, namesOf } from "./type-list.js";
 import {
-  extension, isOpening, onlyVariables, retypeSpace, sayMovedOut, typeOfBlock, typeOfVariable,
-  variablesOf,
+  extension, isOpening, onlyVariables, retypeSpace, sayMovedOut, tellStudent, typeOfBlock,
+  typeOfVariable, variablesOf,
 } from "./types.js";
 
 const Blockly = globalThis.Blockly;
@@ -47,17 +47,24 @@ function once(type, name, register) {
 const item = (number) => `ITEM${number}`;
 
 /**
- * The type of a list block's items. It is saved with the block and never shown: the block's
- * words say it. The block takes its shape when this is set.
+ * What a list block holds: numbers, strings or booleans, picked from a menu on the block. The
+ * block takes its shape, and each space its type, when this is set.
  */
-class FieldItemType extends Blockly.FieldLabelSerializable {
-  /** Nothing to read out: the words beside it say what the list holds. */
-  getText() {
-    return "";
+class FieldItemType extends Blockly.FieldDropdown {
+  constructor() {
+    super(TYPES.map((found) => [`${found.name}s`, found.type]));
   }
 
-  /** And nothing to draw. */
-  initView() {}
+  /** What follows from a pick belongs to it, so one undo takes it all back. */
+  setValue(value, fireChangeEvent) {
+    const group = Blockly.Events.getGroup();
+    if (!group) Blockly.Events.setGroup(true);
+    try {
+      super.setValue(value, fireChangeEvent);
+    } finally {
+      if (!group) Blockly.Events.setGroup(false);
+    }
+  }
 
   doValueUpdate_(value) {
     super.doValueUpdate_(value);
@@ -86,17 +93,16 @@ Blockly.Blocks.zonk_list = {
   zonkSlots: { get: (name) => (/^ITEM\d+$/.test(name) ? "value" : undefined) },
   init() {
     this.appendDummyInput("TOP")
-      .appendField(new FieldItemType(TYPES[0].type), "TYPE")
-      .appendField(new Blockly.FieldLabel(""), "WORDS");
-    this.getField("TYPE").setVisible(false);
+      .appendField(new Blockly.FieldLabel("list of"), "WORDS")
+      .appendField(new FieldItemType(), "TYPE");
     // It fits anywhere until its type is read, as a variable's block does.
     this.setOutput(true, null);
     this.setStyle(STYLE);
     this.setInputsInline(true);
     this.setTooltip(() => {
       const items = nameOf(this.getFieldValue("TYPE"));
-      return `A list of ${items}s, in order. Press + to add a space for one more, and − to take the ` +
-        "last one off. With no spaces it is the empty list.";
+      return `A list of ${items}s, in order. Pick what it holds from the menu. Press + to add a space ` +
+        "for one more, and − to take the last one off. With no spaces it is the empty list.";
     });
     this.zonkStartGrowing();
   },
@@ -110,15 +116,38 @@ Blockly.Blocks.zonk_list = {
   zonkFollowType() {
     const type = this.getFieldValue("TYPE");
     if (!listOf(type) || this.zonkMiddles === undefined) return;
+    const around = this.outputConnection?.targetConnection;
     this.setOutput(true, listOf(type));
-    for (let number = 0; number < this.zonkMiddles; number += 1) retypeSpace(this.getInput(item(number)), type);
+    // What was typed for the type it held is kept, so going back to that type, by the menu or
+    // by undo, brings it back.
+    const spaces = Array.from({ length: this.zonkMiddles }, (_, number) => this.getInput(item(number)));
+    const held = this.zonkHeld;
+    this.zonkTyped ??= {};
+    if (held && held !== type) {
+      this.zonkTyped[held] = spaces.map((space) => space.connection.getShadowState(true));
+    }
+    this.zonkHeld = type;
+    // Each space keeps a typing box, also one that a block of the old type is moved out of.
+    let emptied = false;
+    for (const [number, space] of spaces.entries()) {
+      const inside = realIn(this, space.name);
+      retypeSpace(space, type, { fillEmpty: true });
+      emptied ||= Boolean(inside) && realIn(this, space.name) !== inside;
+      const typed = held === type ? null : this.zonkTyped[type]?.[number];
+      if (typed && !isOpening()) space.connection.setShadowState(typed);
+    }
+    // Blockly moves the list out of a space it no longer fits. One message says all that moved.
+    if (around && !this.outputConnection.targetConnection && !isOpening()) {
+      const also = emptied ? ` I also moved out what was in it that isn't a ${nameOf(type)}.` : "";
+      tellStudent(`This is now a ${nameOf(listOf(type))}, so I moved it out of a space that needs ` +
+        `${namesOf(around.getCheck() ?? [])}.${also}`);
+    }
     this.zonkSayWhat();
   },
 
-  /** Its words: what it is a list of, and that it is empty when it is. */
+  /** Its words say that it is empty when it is. The menu beside them says what it holds. */
   zonkSayWhat() {
-    const name = nameOf(listOf(this.getFieldValue("TYPE")));
-    this.getField("WORDS")?.setValue(this.zonkMiddles ? name : `empty ${name}`);
+    this.getField("WORDS")?.setValue(this.zonkMiddles ? "list of" : "empty list of");
   },
 };
 

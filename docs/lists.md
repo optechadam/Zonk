@@ -119,7 +119,7 @@ Block types and slot names are in `BuiltIn::about` in `crates/zonk-engine/src/bu
 
 | Block | Block type | Gives | Notes |
 |---|---|---|---|
-| `list of numbers [3] [1] [4]`, and of strings and booleans | `zonk_list` | a list | "+" and "−" add and remove spaces `ITEM0`, `ITEM1` and so on. With none, it is the empty list and says "empty list of numbers". The field `TYPE` holds the item type and never changes on a placed block. The drawer offers one for each type. |
+| `list of [numbers] [3] [1] [4]` | `zonk_list` | a list | One block for all three lists. Its menu, the field `TYPE`, picks what it holds: numbers, strings or booleans. Changing it retypes each space, moves out blocks of the old type and says so, and keeps what was typed for the old type in case it is picked again. "+" and "−" add and remove spaces `ITEM0`, `ITEM1` and so on. With none, it is the empty list and says "empty list of". The drawer offers it once, as a list of numbers with one space. |
 | `add [x] to (list)` | `zonk_list_add` | | Adds at the end. |
 | `item [0] of (list)` | `zonk_list_item` | the item type | |
 | `replace item [0] of (list) with [x]` | `zonk_list_replace` | | |
@@ -173,7 +173,7 @@ None of them changes the list it is given.
 
 **Decided:** the list blocks get their own **Lists** drawer, after Variables, to start with. "for" goes in Control, after "repeat". If the drawer doesn't work well in use, its blocks move to Variables, Operators and Logic, the way the string blocks are split.
 
-The drawer has the blocks every list project uses at the top: the three list blocks, the core blocks and "numbers from". The rest come under three headings, as "Strings" is a heading in Operators: **More with lists**, **Strings and lists**, and **Number lists and order**. "letter of" takes and gives a string, so it is with the string blocks in Operators.
+The drawer has the blocks every list project uses at the top: the list block, the core blocks and "numbers from". The rest come under three headings, as "Strings" is a heading in Operators: **More with lists**, **Strings and lists**, and **Number lists and order**. "letter of" takes and gives a string, so it is with the string blocks in Operators.
 
 The drawer's color is `cat-lists`, a steel blue `#2a6f97` with white words, in the brand's `tokens.json`. It is told from the Sound drawer's bright blue and the Logic drawer's sky blue, and it is the same in light and dark, as every block color is.
 

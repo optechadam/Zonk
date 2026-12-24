@@ -62,7 +62,7 @@ Status: second draft, revised after an adversarial review.
 | Functions, inside a function | [times] | the input's reporter |
 | Functions, inside a function | set [times] to [ ], change [times] by [1] | none (**added**) |
 | Functions, inside a function | return [ ], and return with no space | none (**added**) |
-| Lists | list of numbers [1] [2] [3], and of strings and of booleans | none (**added**). "+" adds a space and "−" takes the last one off. With no spaces it is the empty list |
+| Lists | list of [numbers] [0] | none (**added**). One block: its menu picks numbers, strings or booleans. It starts with one space; "+" adds a space and "−" takes the last one off. With no spaces it is the empty list |
 | Lists | add [ ] to [list variable] | add to list |
 | Lists | item [0] of (list) | item of list (**changed**: positions count from 0) |
 | Lists | replace item [0] of [list variable] with [ ] | replace item of list |

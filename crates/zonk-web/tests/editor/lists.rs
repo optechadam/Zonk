@@ -229,7 +229,7 @@ fn shape(browser: &Browser, block: &str) -> Json {
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_lists_drawer_offers_its_blocks_in_order() {
-    let builders = ["zonk_list", "zonk_list", "zonk_list"];
+    let builders = ["zonk_list"];
     for dark in [false, true] {
         let look = if dark { "dark" } else { "light" };
         let browser = Browser::logged_in_with(dark);
@@ -306,8 +306,8 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
              return {{
                 words: blocks.map(words),
                 style: blocks.every((block) => block.getStyleName() === 'lists_blocks'),
-                builders: blocks.slice(0, 3).map((block) => [block.outputConnection.getCheck(), list(block.outputConnection)]),
-                add: blocks[3].getInput('ITEM').connection.getCheck(),
+                builders: blocks.slice(0, 1).map((block) => [block.outputConnection.getCheck(), list(block.outputConnection)]),
+                add: blocks[1].getInput('ITEM').connection.getCheck(),
                 tips: blocks.filter((block) => block.getInput('INDEX')).map((block) => Blockly.Tooltip.getTooltipOfObject(block).includes('count from 0')),
              }};"
         ));
@@ -315,9 +315,7 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
             found,
             json!({
                 "words": [
-                    "list of numbers 1 2 3",
-                    "list of strings red green blue",
-                    "list of booleans true false",
+                    "list of numbers 0",
                     "add 0 to nums",
                     "item 0 of nums",
                     "replace item 0 of nums with 0",
@@ -344,11 +342,7 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
                     "reverse nums",
                 ],
                 "style": true,
-                "builders": [
-                    [["ListOfNumber"], true],
-                    [["ListOfString"], true],
-                    [["ListOfBoolean"], true],
-                ],
+                "builders": [[["ListOfNumber"], true]],
                 "add": ["Number"],
                 "tips": [true, true, true, true],
             })
@@ -423,6 +417,97 @@ fn a_list_block_grows_and_shrinks_and_undo_takes_a_plus_back() {
             "list-empty"
         });
     }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_menu_on_a_list_block_picks_what_it_holds() {
+    let browser = Browser::logged_in();
+    // A list of numbers in "set nums to", with a typed number and a number variable in it.
+    let mut made = list("made", "Number", &[number(7.0)]);
+    made["extraState"] = json!({ "items": 2 });
+    made["inputs"]["ITEM1"] = block(&json!({
+        "type": "variables_get", "id": "count", "fields": { "VAR": { "id": "n" } } }));
+    let mut keep = set("ln", &made);
+    keep["id"] = json!("keep");
+    let id = browser.open_project("Menu", &with_variables(started(&[keep])));
+    assert_eq!(is_damaged(&browser), json!(false));
+    let now = "await new Promise((done) => setTimeout(done, 50));
+         const ws = Blockly.getMainWorkspace();
+         const made = ws.getBlockById('made');
+         const space = (name) => made.getInput(name).connection;
+         const inside = (name) => space(name).targetBlock();
+         return {
+            menu: made.getField('TYPE').getOptions(false).map(([words]) => words),
+            holds: made.getFieldValue('TYPE'),
+            gives: made.outputConnection.getCheck(),
+            spaces: ['ITEM0', 'ITEM1'].map((name) => [space(name).getCheck(), inside(name)?.type ?? null, inside(name)?.isShadow() ?? null]),
+            parent: made.getParent()?.id ?? null,
+            count: ws.getBlockById('count').getParent()?.id ?? null,
+         };";
+    assert_eq!(
+        browser.run(now),
+        json!({
+            "menu": ["numbers", "strings", "booleans"],
+            "holds": "Number",
+            "gives": ["ListOfNumber"],
+            "spaces": [[["Number"], "zonk_number", true], [["Number"], "variables_get", false]],
+            "parent": "keep",
+            "count": "made",
+        })
+    );
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('made')"),
+        "list of numbers 7 i"
+    );
+    // Picking strings on the block itself: each space takes strings, the typed number gives
+    // way to a box for a string, and the number variable is moved out with the reason.
+    press(&browser, "made", "TYPE");
+    browser.press("strings");
+    // The list no longer fits "set nums to", so it is moved out too. One message says both.
+    browser.wait_for_words(
+        "This is now a list of strings, so I moved it out of a space that needs a list of numbers. \
+         I also moved out what was in it that isn't a string.",
+    );
+    browser.take_picture("list-menu");
+    let strings = json!({
+        "menu": ["numbers", "strings", "booleans"],
+        "holds": "String",
+        "gives": ["ListOfString"],
+        "spaces": [[["String"], "zonk_text", true], [["String"], "zonk_text", true]],
+        "parent": null,
+        "count": null,
+    });
+    assert_eq!(browser.run(now), strings);
+    browser.until("the list of strings is saved", || {
+        let saved = browser.saved(&id).to_string();
+        saved.contains(r#""TYPE":"String""#)
+    });
+    // One undo takes all of it back.
+    browser.undo(false);
+    assert_eq!(browser.run(now)["holds"], "Number");
+    assert_eq!(browser.run(now)["count"], "made");
+    assert_eq!(browser.run(now)["parent"], "keep");
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('made')"),
+        "list of numbers 7 i"
+    );
+    browser.undo(true);
+    assert_eq!(browser.run(now), strings);
+    // A list on its own only has the block inside it to move.
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         ws.getBlockById('made').getInput('ITEM1').connection.connect(
+            ws.getBlockById(ws.getAllBlocks(false).find((block) => block.type === 'zonk_text' && !block.isShadow())?.id ?? 'none')?.outputConnection ?? ws.newBlock('zonk_text').outputConnection);",
+    );
+    press(&browser, "made", "TYPE");
+    browser.press("booleans");
+    browser
+        .wait_for_words("That space now needs a boolean, so I moved the string block out of it.");
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('made')"),
+        "list of booleans true true"
+    );
 }
 
 #[test]
