@@ -1,0 +1,155 @@
+# Drivers
+
+How each kind of part is described once, so a new kind needs one Rust file and a module file instead of edits across six crates. How Zonk is built is in [architecture.md](architecture.md), and module files are under [Modules](architecture.md#modules).
+
+Status: agreed, not built yet. The issues that build it are under [Work items](#work-items).
+
+## Why
+
+Today one kind of part is spread over five lists in four crates:
+
+| List | Crate | What it says |
+|---|---|---|
+| `Signal` and `SignalFile` | `zonk-modules` | The `type` in a module file and its settings, its kind of socket, and which actions its blocks may `use` |
+| `Action` and `Slot` | `zonk-engine` catalog | What each block does, its shape, and the slots in its words |
+| `Does`, `Act` and `Reading` | `zonk-engine` | How a block runs, what it tells the part, and what the part reads |
+| `Kind` | `zonk-runner` | Which board method connects it, and which `Act` calls which driver method |
+| `Slot` rendering | `zonk-web` | How each slot looks in the editor |
+
+The servo touched all of them, about 16 edits in 6 crates. Most of those edits say the same thing again in another crate's words. The compiler catches a missed one, which is good, but the cost falls on every new part, and three more are planned: the brightness of a PWM light (#178), the buzzer on hardware PWM (#128) and the thermal camera.
+
+## What stays the same
+
+Nobody using Zonk sees a change.
+
+- Module files keep `schema = 1`. Every `type`, setting and `use` they accept now still works, so extra module files on SD cards keep working.
+- Saved projects open and run unchanged. Block types such as `mod:servo:turn`, field names such as `DEGREES`, and the words of every block stay as they are.
+- What a run does, what it prints and every error message stay the same.
+- The board traits in `zonk-board` (`Output`, `Input`, `Tone`, `Sensor`, `Screen`, `Servo`, `Strip`) and the drivers in `zonk-hat` stay as they are. Touching hardware is still their job.
+- The engine stays independent of hardware.
+
+## The design
+
+### A driver
+
+A driver is one kind of part, in one Rust file. It says, as data, everything the other crates need to know, and it holds the code that talks to the board.
+
+```rust
+pub struct Driver {
+    /// The `type` in a module file, such as "analog".
+    pub kind: &'static str,
+    /// The kind of socket it goes in.
+    pub socket: SocketKind,
+    /// Its settings in a module file besides `pin`, such as `leds` or `pull`.
+    pub settings: &'static [Setting],
+    /// What it reads, in order. A driver that reads nothing isn't a sensor.
+    pub readings: &'static [Field],
+    /// What it can be told to do.
+    pub commands: &'static [Command],
+    /// What a block can `use` it for.
+    pub actions: &'static [Action],
+    /// Connects it to the board, with the settings its module file gave.
+    pub connect: fn(&dyn Board, &Place, &Settings) -> Result<Box<dyn Part>, HardwareError>,
+}
+
+/// A connected part. Each driver has its own, holding what it keeps, such as a strip's colors.
+pub trait Part: Send {
+    /// Does one of its commands, with the values the block gave.
+    fn act(&mut self, command: CommandId, values: &[Value]) -> Result<(), ZonkError>;
+    /// Its latest readings, in the order of `readings`, or `None` if none is ready yet.
+    fn read(&mut self) -> Result<Option<Vec<Value>>, ZonkError>;
+    /// Turns it off, or makes it limp or quiet, when the run ends.
+    fn make_safe(&mut self) -> Result<(), HardwareError>;
+}
+```
+
+A command has a name, the types of the values it takes, and the command that undoes it, if any. Undoing is what the engine sends when a note ends or a run stops using the part:
+
+| Driver | Commands | Undone by |
+|---|---|---|
+| `digital_out` | `set(boolean)` | `set(false)` |
+| `tone` | `tone(number)`, `quiet` | `quiet` |
+| `text_screen` | `show(number, string)`, `color(number, number, number)`, `clear` | `clear` |
+| `servo` | `turn(number)`, `relax` | `relax` |
+| `led_strip` | `set_led(number, number, number, number)`, `set_all(number, number, number)`, `off` | `off` |
+
+Readings work the same way: `digital_in` and `digital_out` read `on` (boolean), `pulse_echo` reads `centimeters`, `analog` reads `level`, and `dht` reads `celsius` and `humidity`.
+
+All the drivers are listed in one table, `DRIVERS`, in `crates/zonk-modules/src/drivers.rs`, with one file for each beside it. When Zonk reads a module file, the `type` picks the driver, and the driver reads its own settings. The runner connects each part with `driver.connect` and keeps the `Part`. `Kind`, `Signal` and `SignalFile` are gone.
+
+### Block patterns
+
+What a block *does* stays the engine's job, because that's where the timing, the types and the debugger live. But it no longer depends on the kind of part. The engine has a small, fixed set of patterns, and each driver's actions are built from them:
+
+| Pattern | What it does | Used by now |
+|---|---|---|
+| Give | Gives one reading as a value, perhaps converted by a `unit` or `scale` slot and rounded | `is_on`, `distance`, `level`, `temperature`, `humidity` |
+| Remembered | Gives the last value this run sent with a command | servo `angle` |
+| When | Starts a script when a reading turns true, or goes above or below a limit | `turned_on`, `closer_than`, `passes` |
+| Do | Sends a command now. It stays in effect until the part is undone | `set`, `start`, `stop`, `show`, `clear`, `color`, `turn`, `set_led`, `set_all`, `off` |
+| For a time | Sends a command, waits the seconds given, then undoes it | `play` |
+| Tune | Plays a tune with a command that takes a pitch | `tune` |
+| Morse | Sends Morse code with a command for "on" | buzzer and light `morse` |
+
+```rust
+pub struct Action {
+    /// The part after the dot in `use`, such as "level".
+    pub name: &'static str,
+    pub pattern: Pattern,
+    /// The slots its words must have, in order: what fills the command's values.
+    pub inputs: &'static [Input],
+}
+```
+
+The shape of the block comes from the pattern: Give and Remembered give a value of the reading's type, When is an event, and the rest are steps. So the typed checks the compiler makes on a project now work for any driver: a "turn servo" block still only takes a number, because `turn` takes a number.
+
+A new kind of part uses the patterns that exist. Only a part that needs truly new behavior, such as playing a sound file, adds a pattern, and that's a change to the language, which should be rare and deliberate.
+
+### Inputs
+
+Slots that mean something to a pattern stay in the engine: `socket`, `unit`, `scale`, `compare`, `limit`, `seconds`, `note`, `tune` and `code`. The rest are plain inputs that the driver declares:
+
+```rust
+pub enum Input {
+    /// A number socket, such as DEGREES: its name, its starting value and its range.
+    Number { slot: &'static str, field: &'static str, start: f64, range: Range },
+    /// A socket that takes any type, such as the screen's TEXT.
+    Any { slot: &'static str, field: &'static str, start: &'static str },
+    /// A list of choices, such as the screen's LINE.
+    Choice { slot: &'static str, field: &'static str, choices: &'static [(&'static str, &'static str)] },
+    // and the engine's own slots: Socket, Unit, Scale, Compare, Limit, Seconds, Note, Tune, Code
+}
+```
+
+A range says what happens to a number past its ends: it goes to the nearer end quietly, as colors do, or goes there and says so once a run, as the servo does, with the driver's words. The editor draws any declared input the same way, so `zonk-web` needs no change for a new part. `Slot::Degrees`, `Hz`, `Led`, `Red`, `Green`, `Blue`, `Line` and `Text` become declared inputs, with the same field names and starting values as now.
+
+## What replaces the compiler's checks
+
+Today, forgetting a case is a compile error. With tables, these checks take its place, and each is a test that runs in CI. The first is also checked when Zonk starts, so a mistake in a driver is found before any project runs.
+
+1. **Each driver agrees with itself.** Every action points at a reading or command that exists, its inputs fill that command's values with the right types and in order, no slot appears twice, and every command it can undo with exists.
+2. **The blocks are the same as before.** A stored copy of the block definitions for every built-in module, as `GET /api/blocks` sends them, must match. It's taken before the first change, so saved projects are proven safe at each step.
+3. **Every block does what it did.** A test runs each built-in module block once on the in-memory board and checks what the board was told and what values came back, against a stored copy taken before the first change.
+4. **The docs list every driver.** A test checks that the table of signal types in `architecture.md` names every driver and every action.
+
+## Work items
+
+Each is one pull request with its own tests, in the "Device capabilities" milestone, tracked in #38. Checks 2 and 3 come first, so every later step proves that nothing changed.
+
+1. **Store the blocks and what they do, before changing them** (#288, `tests-tooling`, S). Checks 2 and 3 above.
+2. **A module file's type names a driver** (#47, L). The `Driver` table and the `Part` trait, one file for each of the nine kinds, with their tests moved from `connect.rs`. `Kind`, `Signal` and `SignalFile` are gone. Actions still map to the old `Action` enum for now. Check 1, as far as it applies. Depends on #288.
+3. **Value blocks give a reading** (#289, M). The Give and Remembered patterns. `Reading` becomes the driver's declared readings. Depends on #47.
+4. **Event blocks wait for a reading** (#290, M). The When pattern. The engine's sensor triggers work on any number or boolean reading. Depends on #289.
+5. **Step blocks send a command** (#291, L). The Do pattern, and `Act` becomes a command with values. The engine undoes a part with the command its driver declares. Ranges move to the drivers' inputs. Depends on #47.
+6. **Timed blocks send a command for a while** (#292, M). The For a time, Tune and Morse patterns. The `Action` enum is gone. Depends on #290 and #291.
+7. **Drivers declare their own inputs** (#293, M). Plain inputs move out of `Slot`, and `zonk-web` draws them from the declaration. Depends on #292.
+8. **A new kind of part needs one file** (#294, S). A test adds a driver and a module file that aren't built in, and the part shows up in `GET /api/blocks`, runs, and is made safe, with nothing else changed. Check 4. Depends on #293.
+9. **A driver offers standard blocks** (#114, M). A module file can take its driver's usual blocks instead of writing each one, so the four analog modules stop repeating the same blocks. Depends on #293.
+10. **Write down how to add a new kind of part** (#48, S). The checklist in `architecture.md`, which should be: a board method and its drivers if the hardware is new, the driver file, its line in `DRIVERS`, the module file, and its row in the docs table. Depends on #294.
+
+After these, the brightness of a PWM light (#178) is the first new part built this way.
+
+## Decisions and questions left
+
+- **Decided:** the drivers live in `zonk-modules`, which already reads module files and knows sockets and wires. Connecting through the board traits is still "in the board's terms", which is that crate's job, and it needs no new crate.
+- **Still to decide: the wording of standard blocks** (item 9). The four analog modules word their blocks differently now, such as "knob position" and "light level". Standard blocks would make them alike, which changes words that the guide's samples use. Item 9 will ask before changing any words.
