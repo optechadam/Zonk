@@ -174,6 +174,9 @@ Blockly.Blocks[SWITCH] = {
     if (!event.recordUndo) return;
     const follows = [Blockly.Events.BLOCK_MOVE, Blockly.Events.BLOCK_CREATE, Blockly.Events.BLOCK_CHANGE];
     if (!follows.includes(event.type)) return;
+    // The report of this block's own last change of type is not a change to follow. It can arrive
+    // after the next variable is picked, and would put that change in the earlier one's undo step.
+    if (event.blockId === this.id && event.element === "mutation") return;
     const kind = typeInside(this);
     if (!kind || kind === this.zonkKind) return;
     const before = JSON.stringify(this.saveExtraState());
