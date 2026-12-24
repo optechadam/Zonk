@@ -1,0 +1,78 @@
+name: zonk-lessons
+
+# Builds zonk-lessons, which checks a pathway on a teacher's own computer, for each system, and
+# tries each one on the example pathway. The release uses it; it also runs by hand, and on a pull
+# request that changes this file.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+    branches: [dev, main]
+    paths: [".github/workflows/lessons.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: zonk-lessons for ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows x86_64, os: windows-2025, target: x86_64-pc-windows-msvc, file: windows-x86_64 }
+          - { name: Windows Arm, os: windows-11-arm, target: aarch64-pc-windows-msvc, file: windows-arm64 }
+          - { name: macOS x86_64, os: macos-15-intel, target: x86_64-apple-darwin, file: macos-x86_64 }
+          - { name: macOS Arm, os: macos-15, target: aarch64-apple-darwin, file: macos-arm64 }
+          # musl links everything in, so one program runs on any Linux, however old.
+          - { name: Linux x86_64, os: ubuntu-24.04, target: x86_64-unknown-linux-musl, file: linux-x86_64 }
+          - { name: Linux Arm, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, file: linux-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Windows runners change line ends on checkout, which the example pathway would get.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install && rustup target add "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - run: cargo build --locked --release -p zonk-lessons --target "$TARGET"
+        env:
+          TARGET: ${{ matrix.target }}
+      - name: Check the example pathway with it
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          program="target/$TARGET/release/zonk-lessons"
+          "$program" check pathways/example | tee said.txt
+          grep -qx "No problems found in 3 tabs and 9 lessons." said.txt
+      - name: Put it in an archive with the license
+        env:
+          TARGET: ${{ matrix.target }}
+          FILE: ${{ matrix.file }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          name="zonk-lessons-$version-$FILE"
+          mkdir -p "out/$name"
+          cp LICENSE "out/$name/"
+          if [[ "$FILE" == windows-* ]]; then
+            cp "target/$TARGET/release/zonk-lessons.exe" "out/$name/"
+            # Windows' own tar makes a zip with / in its paths, which every unzip reads.
+            (cd out && /c/Windows/System32/tar.exe -a -c -f "$name.zip" "$name")
+          else
+            cp "target/$TARGET/release/zonk-lessons" "out/$name/"
+            tar -czf "out/$name.tar.gz" -C out "$name"
+          fi
+          rm -r "out/$name"
+          ls out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lessons-${{ matrix.file }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
