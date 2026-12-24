@@ -62,7 +62,8 @@ jobs:
           cp LICENSE "out/$name/"
           if [[ "$FILE" == windows-* ]]; then
             cp "target/$TARGET/release/zonk-lessons.exe" "out/$name/"
-            powershell -NoProfile -Command "Compress-Archive -Path 'out/$name' -DestinationPath 'out/$name.zip'"
+            # Windows' own tar makes a zip with / in its paths, which every unzip reads.
+            (cd out && /c/Windows/System32/tar.exe -a -c -f "$name.zip" "$name")
           else
             cp "target/$TARGET/release/zonk-lessons" "out/$name/"
             tar -czf "out/$name.tar.gz" -C out "$name"
