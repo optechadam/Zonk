@@ -194,9 +194,9 @@ In live updates, a list is one more kind of value: `{"type": "list_of_numbers", 
 
 ## Samples in the guide
 
-Lesson samples are written as text and drawn as blocks. Lists read like this:
+Lesson samples are written as text in a ```` ```zonk ```` block and drawn as blocks. Lists read like this:
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [3] [1] [4]]
   add [5] to [scores]

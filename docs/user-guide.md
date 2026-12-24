@@ -20,7 +20,7 @@ The first program in any language says hello. Yours will too, and it needs no pa
 4. Click the word `hello` in **print** and change it to `hello Zonk`.
 5. Press **ZONK!**.
 
-```text
+```zonk
 when started
   print ["hello Zonk"]
 ```
@@ -37,7 +37,7 @@ This project is done as soon as it has printed, so ZONK! comes back by itself. A
 
 Blocks under an event block run from the top down, one after another. Programmers call this a **sequence**. This one starts a race, with a second between each line. **wait** is in the **Control** drawer:
 
-```text
+```zonk
 when started
   print ["Ready"]
   wait [1] seconds
@@ -67,7 +67,7 @@ You can have lots of stacks, and they all run at the same time. While they run, 
 
 These two stacks start together and take turns:
 
-```text
+```zonk
 when started
   print ["tick"]
   wait [1] seconds
@@ -85,7 +85,7 @@ The console shows tick, tock, tick, tock.
 
 A stack can start other stacks with a message. **broadcast** starts every **when I receive** stack with that message, and goes straight on. **broadcast and wait** waits until those stacks are done before it goes on. All three are in the **Events** drawer.
 
-```text
+```zonk
 when started
   print ["Knock knock"]
   broadcast [who] and wait
@@ -113,7 +113,7 @@ A loop runs the blocks inside it again and again. Zonk has three, in the **Contr
 | repeat [while] < > | Again and again, as long as the space is true. Pick **until** to go on until it's true instead |
 | forever | Again and again, until the project stops |
 
-```text
+```zonk
 when started
   repeat [3]
     print ["Hip hip hooray"]
@@ -123,7 +123,7 @@ when started
 
 A **variable** is a name for something you want Zonk to remember, such as a count or a score. Press **New variable** in the **Variables** drawer, pick **number**, and call it `count`. Then **set** gives it a value, and **change by** adds to it:
 
-```text
+```zonk
 when started
   set [count] to [1]
   repeat [while] count < [6]
@@ -139,7 +139,7 @@ A number variable starts at 0 each time you press ZONK!. Every variable holds on
 
 To leave a loop in the middle, use **stop [this loop]**. Programmers call this **break**. It leaves the closest loop around it, and the project goes on with the blocks under that loop. Inside a loop that is inside another loop, it leaves only the inner one. So a forever can end too:
 
-```text
+```zonk
 when started
   forever
     change [count] by [1]
@@ -155,7 +155,7 @@ This prints 1, 2 and 3, then "Done". "Stop this loop" only works inside a loop. 
 
 **if** runs the blocks inside it only when its space is true. It's in the **Control** drawer. Press **+ else** on it to add an **else**, with a second set of blocks for when it's false. The **−** beside the word else takes it off again. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
 
-```text
+```zonk
 when started
   repeat [5]
     change [count] by [1]
@@ -169,7 +169,7 @@ This prints 1, 2, "three", 4 and 5.
 
 Press **+** to add an **else if**. It checks something else when everything above it was false, and it always goes above the else. Add as many as you need, with or without an else, and **−** takes the last one off.
 
-```text
+```zonk
 when started
   repeat [5]
     change [count] by [1]
@@ -191,7 +191,7 @@ To check more than one thing at once, put them together with the other blocks in
 | < > or < > | At least one is true |
 | not < > | It's false |
 
-```text
+```zonk
 when started
   repeat [6]
     change [count] by [1]
@@ -207,7 +207,7 @@ When one value picks between many choices, a **switch** is easier to read than a
 
 Press **+** to add more cases, and **−** to take the last one off. Press **+ default** to add a **default**, which runs when no case matches, and the **−** beside the word default takes it off again. A switch doesn't need a default. If you take off a case or the default with blocks in it, the blocks stay on your building space.
 
-```text
+```zonk
 when started
   repeat [4]
     change [count] by [1]
@@ -228,7 +228,7 @@ Two cases can't check the same value, and a switch can't check a boolean, becaus
 
 Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
 
-```text
+```zonk
 when started
   set [name] to [ask ["What's your name?"]]
   print ["Hi " + name]
@@ -241,7 +241,7 @@ The console opens by itself when a question is asked, and the line to type in fl
 
 Now put it all together. Zonk picks a secret number from 1 to 100, and you guess until you get it. After each guess it tells you to go higher or lower. Make two number variables first, `secret` and `guess`. **random number from** is in the **Operators** drawer.
 
-```text
+```zonk
 when started
   set [secret] to [random number from [1] to [100]]
   repeat [until] guess = secret
@@ -263,7 +263,7 @@ Every programmer writes **bugs**: blocks that don't do what they meant. Finding 
 
 Here is a project with a bug hidden in it. It's meant to add up the numbers from 1 to 10, which makes 55. Make two number variables, `count` and `total`, and build it:
 
-```text
+```zonk
 when started
   set [count] to [0]
   repeat [10]
@@ -327,7 +327,7 @@ The debugger has two more buttons for functions, **Step over** and **Step out**.
 
 Make a number variable called `i`: press **New variable** in the **Variables** drawer and pick **number**. Then take **for** from the **Control** drawer, and pick `i` on it:
 
-```text
+```zonk
 when started
   for [i] in [numbers from [1] to [5]]
     print [i]
@@ -343,7 +343,7 @@ In [Loops and choices](#loops-and-choices), counting took a "set", a "repeat whi
 
 Print the block by itself to see what "for" is going through:
 
-```text
+```zonk
 when started
   print [numbers from [0] to [5]]
 ```
@@ -354,7 +354,7 @@ This prints `[0, 1, 2, 3, 4, 5]`. That is a **list**: several values in a row, i
 
 When the first number is the bigger one, "numbers from" counts down:
 
-```text
+```zonk
 when started
   for [i] in [numbers from [10] to [1]]
     print [i]
@@ -364,7 +364,7 @@ when started
 
 Press **+ by** on "numbers from" to count in steps. This prints 0, 5, 10, 15 and 20:
 
-```text
+```zonk
 when started
   for [i] in [numbers from [0] to [20] by [5]]
     print [i]
@@ -376,7 +376,7 @@ To count down in steps, use a number below 0, such as "numbers from 10 to 0 by -
 
 `i` is an ordinary variable. When the loop ends, it still holds the last number:
 
-```text
+```zonk
 when started
   for [i] in [numbers from [1] to [3]]
     print [i]
@@ -391,7 +391,7 @@ Two stacks that run at the same time shouldn't share a counting variable, becaus
 
 If you have an LED ring, plug it into the `PWM` socket. [More parts](#more-parts) tells you more about it. Its 20 LEDs are numbered 0 to 19, so the count goes from 0 to 19:
 
-```text
+```zonk
 when started
   for [i] in [numbers from [0] to [19]]
     set LED strip [PWM] LED [i] to red [0] green [128] blue [255]
@@ -402,7 +402,7 @@ Most code counts from 0, and a loop is where you notice it: 20 LEDs, counted fro
 
 Count by 2 to light every second LED:
 
-```text
+```zonk
 when started
   for [i] in [numbers from [0] to [19] by [2]]
     set LED strip [PWM] LED [i] to red [255] green [0] blue [0]
@@ -418,7 +418,7 @@ A variable remembers one thing. A **list** remembers many, in order: the scores 
 
 Press **New variable** and pick **list of numbers**. Call it `scores`. A list holds one type, so there are lists of numbers, lists of strings and lists of booleans. List blocks are in the **Lists** drawer, and a block that gives a list has its own shape, with cut corners.
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [7] [3] [9]]
   print [scores]
@@ -431,7 +431,7 @@ This prints `[7, 3, 9]`, and then 3, because the list has three items. Press **+
 
 A list variable starts empty each time you press ZONK!. "add" puts a value at the end, and "item of" reads one:
 
-```text
+```zonk
 when started
   add [7] to [scores]
   add [3] to [scores]
@@ -444,7 +444,7 @@ This prints 7 and 9. Each item has a **position**, and positions count from 0, t
 
 "replace item" puts a new value in place of an item, and "delete item" takes one out. The items after it move up one:
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [7] [3] [9]]
   replace item [1] of [scores] with [5]
@@ -458,7 +458,7 @@ This prints `[5, 9]`.
 
 "for" goes through any list, not only "numbers from". Make two number variables, `score` and `total`:
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [7] [3] [9]]
   for [score] in [scores]
@@ -472,7 +472,7 @@ This prints 19. Each time round, `score` holds the next item. The variable has t
 
 This list has items 0, 1 and 2. Ask for item 3:
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [7] [3] [9]]
   print [item [3] of [scores]]
@@ -480,7 +480,7 @@ when started
 
 Zonk stops that stack and tells you why: "scores has 3 items (0–2), so there's no item 3." It never makes up a value. When you aren't sure how long a list is, check with "length of" first:
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [7] [3] [9]]
   if [length of [scores]] > [3] then
@@ -493,7 +493,7 @@ when started
 
 Make a second list of numbers, `backup`. Setting one list to another makes a copy:
 
-```text
+```zonk
 when started
   set [scores] to [list of numbers [7] [3] [9]]
   set [backup] to [scores]
@@ -508,7 +508,7 @@ This prints `[7, 3, 9]` and then `[7, 3, 9, 100]`. Changing `backup` leaves `sco
 
 A distance sensor's readings jump about a little. Programmers smooth them by keeping the last few and taking their average. Plug a distance sensor into `D22`. Make a list of numbers, `readings`, and two number variables, `reading` and `total`:
 
-```text
+```zonk
 when started
   forever
     add [distance [D22] in [cm]] to [readings]
@@ -550,7 +550,7 @@ Every block for a part starts with a small picture of that part, so you can matc
 
 Reading a digital pin gives a boolean: true when it's on, false when it's off. **read digital** is in the **Sensors** drawer, and it reads any digital socket, whatever is plugged in:
 
-```text
+```zonk
 when started
   forever
     print [read digital [D24]]
@@ -561,7 +561,7 @@ Press ZONK!, then touch the touch sensor's pad and watch false turn to true. Let
 
 Now take the **read digital** block out, and put **touch sensor [D24] touched?** in its place. It reads the same pin, and its name says what the pin means. A socket holds one part, so the two can't be in your project at once.
 
-```text
+```zonk
 when started
   forever
     print [touch sensor [D24] touched?]
@@ -572,7 +572,7 @@ when started
 
 A part can turn a pin on and off too. **turn LED** is in the **Lights** drawer:
 
-```text
+```zonk
 when started
   turn LED [D18] [on]
   wait [1] seconds
@@ -581,7 +581,7 @@ when started
 
 Put it in a loop with a wait after each turn, and it blinks:
 
-```text
+```zonk
 when started
   forever
     turn LED [D18] [on]
@@ -596,7 +596,7 @@ Without the waits, it would blink so fast that it looks on all the time.
 
 A forever loop can check a pin again and again, but an event block is easier: **when button [D16] pressed** starts its stack each time the button's pin turns on. Make a new project and snap these blocks together:
 
-```text
+```zonk
 when button [D16] pressed
   play note [E5] for [0.3] seconds on [D5]
   play note [C5] for [0.5] seconds on [D5]
@@ -639,7 +639,7 @@ Plug a light sensor into `A0`, and keep the LED on `D18`.
 
 **read analog** is in the **Sensors** drawer. It reads any analog socket, whatever is plugged in:
 
-```text
+```zonk
 when started
   forever
     print [read analog [A0]]
@@ -650,7 +650,7 @@ Press ZONK!, then cover the sensor with your hand. Watch the number go down. Shi
 
 Now put **light level [A0]** in place of **read analog**. It's the same number from the same pin, with a name that says what it means:
 
-```text
+```zonk
 when started
   forever
     print [light level [A0]]
@@ -661,7 +661,7 @@ when started
 
 Pick a number between your dark one and your light one. Here it's 30. **when light level** starts its stack when the level goes past your number: pick `<` for below it, and `>` for above it. Two stacks make a night light:
 
-```text
+```zonk
 when light level [A0] [<] [30]
   turn LED [D18] [on]
 when light level [A0] [>] [30]
@@ -672,7 +672,7 @@ Press ZONK!, then cover the sensor. The LED turns on, and when you take your han
 
 If it's already dark when you press ZONK!, the `<` stack starts straight away, so the LED comes on. After that, each stack starts once each time the level goes past 30, not again and again while it stays there. Another way to write it checks the level again and again in a forever loop:
 
-```text
+```zonk
 when started
   forever
     if light level [A0] < [30] then
@@ -709,7 +709,7 @@ A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degree
 
 An LED ring, stick or strip plugs into the `PWM` socket too, and the same LED strip blocks work for all of them. Each LED can be any color you mix from red, green and blue, each from 0 to 255. The ring has 20 LEDs, numbered 0 to 19, not 1 to 20: most code counts from 0, so the first LED is LED 0 and the last is LED 19. "set LED strip LED" sets one and leaves the others as they are, so you can light them one at a time:
 
-```text
+```zonk
 when started
   set [n] to [0]
   repeat [20]
@@ -731,7 +731,7 @@ A screen plugs into an `I2C` socket. Any of the three works. It shows two lines 
 
 "show" puts text on line 1 or line 2, in place of what was there. Any type fits, so you can show a number straight from a sensor:
 
-```text
+```zonk
 when started
   forever
     show [distance [D22] in [cm]] on screen [I2C] line [1]
@@ -744,7 +744,7 @@ What you show stays on the screen while your project runs. Stop clears it.
 
 The temperature and humidity sensor measures once every two seconds, so give it a moment to catch up. Breathe on it and watch the humidity go up. To switch on a fan when it gets warm, use `forever` and `if`:
 
-```text
+```zonk
 when started
   forever
     if temperature [D5] in [°C] > [25] then
@@ -761,7 +761,7 @@ The distance sensor sends out a sound too high for you to hear, then listens for
 
 This alarm beeps when something gets close:
 
-```text
+```zonk
 when started
   forever
     if distance [D22] in [cm] < [20] then
@@ -773,7 +773,7 @@ It can measure up to 350 cm, which is about 138 inches. If nothing is in the way
 
 To wait until something comes close, use a while loop. This beeps once when something comes closer than 20 cm:
 
-```text
+```zonk
 when started
   repeat [while] distance [D22] in [cm] > [20]
     wait [0.1] seconds
@@ -782,7 +782,7 @@ when started
 
 Or leave a forever loop when it happens, with **stop [this loop]**:
 
-```text
+```zonk
 when started
   forever
     if distance [D22] in [cm] < [20] then
@@ -801,7 +801,7 @@ There are two ways to play music.
 
 Give each tune a name, then put them in order to build a song:
 
-```text
+```zonk
 when started
   set tempo to [120] beats per minute
   play tune [intro] on [D5]
@@ -825,7 +825,7 @@ Morse code spells words with short dots and long dashes. You work out the code, 
 | space | The next letter |
 | `/` | The next word |
 
-```text
+```zonk
 when button [D16] pressed
   flash Morse [... --- ...] on [D16]
 ```
@@ -871,7 +871,7 @@ Some languages change a value's type by themselves, and each guesses differently
 
 `+` with two strings joins them. So to print a reading with words in front, turn the number into a string first. With the light sensor still on `A0`:
 
-```text
+```zonk
 when started
   forever
     print ["Light is " + (light level [A0] as a string)]
@@ -911,7 +911,7 @@ The **log** is your project's diary. Press **Log** at the top to see what your p
 
 **Try this:** make the doorbell count. Make a number variable called `presses`, and print a string that says how many:
 
-```text
+```zonk
 when button [D16] pressed
   change [presses] by [1]
   print ["Pressed " + ((presses as a string) + " times")]
@@ -927,7 +927,7 @@ When you build the same blocks in more than one place, make them a **function** 
 
 Here the button blinks the LED three times, and the touch sensor blinks it once. The blinking blocks are built twice:
 
-```text
+```zonk
 when button [D16] pressed
   repeat [3]
     turn LED [D18] [on]
@@ -958,7 +958,7 @@ The drawer now has a **call blink times** block. Using a function is called **ca
 
 Move one copy of the blinking blocks under the function block, put **times** in the repeat, and call it from both stacks:
 
-```text
+```zonk
 function blink (times: number)
   repeat [times]
     turn LED [D18] [on]
@@ -977,7 +977,7 @@ Now change a wait in `blink`, and both stacks blink slower. If you change a func
 
 An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this **passing by value**.
 
-```text
+```zonk
 function countdown (from: number)
   repeat [while] from > [0]
     print [from]
@@ -994,7 +994,7 @@ This prints 3, 2 and 1, then 3 again: `countdown` changed its copy, and `start` 
 
 A function can work something out and give back the answer. Pick a type under **gives back** when you make it. Inside it, **return** ends the function and gives back the answer:
 
-```text
+```zonk
 function average (a: number, b: number) gives number
   return [(a + b) ÷ [2]]
 when started

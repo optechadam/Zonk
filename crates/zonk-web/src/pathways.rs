@@ -996,7 +996,7 @@ mod tests {
 
     #[test]
     fn samples_become_blocks_and_one_that_cannot_stays_text_with_its_line() {
-        let lesson = "<b>HTML is text</b>\n\n```text\nwhen started\n  wait [1] seconds\n```\n\n```text\nfly to the moon\n```\n\n```text\nnever ends\n";
+        let lesson = "<b>HTML is text</b>\n\n```zonk\nwhen started\n  wait [1] seconds\n```\n\n```zonk\nfly to the moon\n```\n\n```text\nwhen started\n```\n\n```zonk\nnever ends\n";
         let notes = files(&[
             ("Pathway.md", "---\ntitle: T\n---\n"),
             ("Day/Lesson.md", lesson),
@@ -1010,7 +1010,7 @@ mod tests {
             "{html}"
         );
         assert!(
-            html.contains("<pre><code class=\"language-text\">fly to the moon\n</code></pre>"),
+            html.contains("<pre><code class=\"language-zonk\">fly to the moon\n</code></pre>\n<pre><code class=\"language-text\">when started\n</code></pre>"),
             "{html}"
         );
         assert!(html.contains("never ends"), "{html}");
@@ -1024,7 +1024,7 @@ mod tests {
             "{}",
             notes[0]
         );
-        assert_eq!(notes[1].line, 12);
+        assert_eq!(notes[1].line, 16);
         assert_eq!(
             Note {
                 file: "a.md".into(),
@@ -1186,7 +1186,7 @@ mod tests {
     fn a_pathway_is_read_with_the_blocks_of_these_modules() {
         let sockets = MemoryBoard::new().sockets();
         let lesson =
-            "```text\nwhen button [D16] pressed\n  play note [E5] for [0.3] seconds on [D5]\n```\n";
+            "```zonk\nwhen button [D16] pressed\n  play note [E5] for [0.3] seconds on [D5]\n```\n";
         let notes = files(&[
             ("Pathway.md", "---\ntitle: T\n---\n"),
             ("Day/Lesson.md", lesson),
