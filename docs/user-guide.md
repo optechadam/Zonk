@@ -306,7 +306,7 @@ The debugger also shows:
 
 | Part | What it shows |
 |---|---|
-| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
+| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops. A list shows each item beside its position, with the item a block just read or changed marked "last used". A long list shows its first 20 items, and the line under them, such as "and 5 more", opens the rest |
 | Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
 | Timer | The project's timer, in seconds |
 | Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
@@ -318,6 +318,216 @@ Zonk remembers your breakpoints, slow motion and the debugger's size in this web
 Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
 
 The debugger has two more buttons for functions, **Step over** and **Step out**. [Make your own blocks with functions](#make-your-own-blocks-with-functions) shows them.
+
+## Count with for
+
+"repeat" runs its blocks a number of times. Often you also want to know which time round it is: the first, the second, the third. The **for** loop does both. Nothing needs plugging in until the end of this lesson.
+
+### Go through numbers
+
+Make a number variable called `i`: press **New variable** in the **Variables** drawer and pick **number**. Then take **for** from the **Control** drawer, and pick `i` on it:
+
+```text
+when started
+  for [i] in [numbers from [1] to [5]]
+    print [i]
+```
+
+This prints 1, 2, 3, 4 and 5. Each time round, "for" puts the next number in `i`, then runs the blocks inside. Python has the same loop, and writes it `for i in`. Programmers often call a counting variable `i`.
+
+In [Loops and choices](#loops-and-choices), counting took a "set", a "repeat while" and a "change by". "for" does all three, so there's no count to forget to change.
+
+**numbers from** is in the **Lists** drawer. It counts from the first number to the last, and the last number is included.
+
+### Numbers from is a list
+
+Print the block by itself to see what "for" is going through:
+
+```text
+when started
+  print [numbers from [0] to [5]]
+```
+
+This prints `[0, 1, 2, 3, 4, 5]`. That is a **list**: several values in a row, in order. "for" takes them one at a time. [Keep a list](#keep-a-list) shows how to make lists of your own.
+
+### Count down, and count in steps
+
+When the first number is the bigger one, "numbers from" counts down:
+
+```text
+when started
+  for [i] in [numbers from [10] to [1]]
+    print [i]
+    wait [1] seconds
+  print ["Lift off"]
+```
+
+Press **+ by** on "numbers from" to count in steps. This prints 0, 5, 10, 15 and 20:
+
+```text
+when started
+  for [i] in [numbers from [0] to [20] by [5]]
+    print [i]
+```
+
+To count down in steps, use a number below 0, such as "numbers from 10 to 0 by -2". Counting by 0 never gets anywhere, so Zonk won't run it, and tells you to use a number that isn't 0.
+
+### What the variable holds afterwards
+
+`i` is an ordinary variable. When the loop ends, it still holds the last number:
+
+```text
+when started
+  for [i] in [numbers from [1] to [3]]
+    print [i]
+  print [i]
+```
+
+This prints 1, 2, 3 and then 3 again. Open the debugger and press **Step** to watch `i` change each time round.
+
+Two stacks that run at the same time shouldn't share a counting variable, because each would change the other's count. Give each loop its own, such as `i` and `j`.
+
+### Chase around an LED ring
+
+If you have an LED ring, plug it into the `PWM` socket. [More parts](#more-parts) tells you more about it. Its 20 LEDs are numbered 0 to 19, so the count goes from 0 to 19:
+
+```text
+when started
+  for [i] in [numbers from [0] to [19]]
+    set LED strip [PWM] LED [i] to red [0] green [128] blue [255]
+    wait [0.1] seconds
+```
+
+Most code counts from 0, and a loop is where you notice it: 20 LEDs, counted from 0, end at 19.
+
+Count by 2 to light every second LED:
+
+```text
+when started
+  for [i] in [numbers from [0] to [19] by [2]]
+    set LED strip [PWM] LED [i] to red [255] green [0] blue [0]
+```
+
+**Try this:** make the chase run backwards, from LED 19 to LED 0. Then light the LEDs you skipped in another color.
+
+## Keep a list
+
+A variable remembers one thing. A **list** remembers many, in order: the scores of a game, the last ten readings of a sensor, the names of your team. Nothing needs plugging in until the project at the end.
+
+### Make a list
+
+Press **New variable** and pick **list of numbers**. Call it `scores`. A list holds one type, so there are lists of numbers, lists of strings and lists of booleans. List blocks are in the **Lists** drawer, and a block that gives a list has its own shape, with cut corners.
+
+```text
+when started
+  set [scores] to [list of numbers [7] [3] [9]]
+  print [scores]
+  print [length of [scores]]
+```
+
+This prints `[7, 3, 9]`, and then 3, because the list has three items. Press **+** on a list block for one more space, and **−** to take the last one off.
+
+### Add to it and read from it
+
+A list variable starts empty each time you press ZONK!. "add" puts a value at the end, and "item of" reads one:
+
+```text
+when started
+  add [7] to [scores]
+  add [3] to [scores]
+  add [9] to [scores]
+  print [item [0] of [scores]]
+  print [item [2] of [scores]]
+```
+
+This prints 7 and 9. Each item has a **position**, and positions count from 0, the same as the LEDs on the ring. The first item is item 0, and the last item of a list of three is item 2.
+
+"replace item" puts a new value in place of an item, and "delete item" takes one out. The items after it move up one:
+
+```text
+when started
+  set [scores] to [list of numbers [7] [3] [9]]
+  replace item [1] of [scores] with [5]
+  delete item [0] of [scores]
+  print [scores]
+```
+
+This prints `[5, 9]`.
+
+### Go through it with for
+
+"for" goes through any list, not only "numbers from". Make two number variables, `score` and `total`:
+
+```text
+when started
+  set [scores] to [list of numbers [7] [3] [9]]
+  for [score] in [scores]
+    change [total] by [score]
+  print [total]
+```
+
+This prints 19. Each time round, `score` holds the next item. The variable has the type of the list's items, so a list of strings needs a string variable.
+
+### An item that isn't there
+
+This list has items 0, 1 and 2. Ask for item 3:
+
+```text
+when started
+  set [scores] to [list of numbers [7] [3] [9]]
+  print [item [3] of [scores]]
+```
+
+Zonk stops that stack and tells you why: "scores has 3 items (0–2), so there's no item 3." It never makes up a value. When you aren't sure how long a list is, check with "length of" first:
+
+```text
+when started
+  set [scores] to [list of numbers [7] [3] [9]]
+  if [length of [scores]] > [3] then
+    print [item [3] of [scores]]
+  else
+    print ["There is no item 3"]
+```
+
+### A copy is a copy
+
+Make a second list of numbers, `backup`. Setting one list to another makes a copy:
+
+```text
+when started
+  set [scores] to [list of numbers [7] [3] [9]]
+  set [backup] to [scores]
+  add [100] to [backup]
+  print [scores]
+  print [backup]
+```
+
+This prints `[7, 3, 9]` and then `[7, 3, 9, 100]`. Changing `backup` leaves `scores` alone. The debugger shows both lists with each item's position, and marks the item a block just read or changed.
+
+### Project: a steady distance
+
+A distance sensor's readings jump about a little. Programmers smooth them by keeping the last few and taking their average. Plug a distance sensor into `D22`. Make a list of numbers, `readings`, and two number variables, `reading` and `total`:
+
+```text
+when started
+  forever
+    add [distance [D22] in [cm]] to [readings]
+    if [length of [readings]] > [10] then
+      delete item [0] of [readings]
+    set [total] to [0]
+    for [reading] in [readings]
+      change [total] by [reading]
+    print [total ÷ [length of [readings]]]
+    wait [0.5] seconds
+```
+
+Each time round, the newest reading goes on the end. Once there are more than 10, the oldest one, item 0, comes off. So the list always holds the last 10 readings, and the loop adds them up.
+
+Without the "if", the list would grow for ever. A list holds 1,000 items at most, and Zonk stops the stack if a loop keeps adding past that.
+
+The **Lists** drawer has more blocks under its headings. "average of" does the adding up and dividing in one block, "sort" puts a list in order, and "split" cuts a string into a list.
+
+**Try this:** print "Close" when the average is under 20, so one odd reading doesn't set it off. Then swap the loop and the division for "average of".
 
 ## Digital pins
 
@@ -635,6 +845,7 @@ Look at the ends of a block that gives a value. Its shape tells you its type, an
 | Round ends | **number** | Any number, whole or with decimals | `7`, `-2.5`, read analog, distance, timer |
 | Square ends | **string** | Text: letters, digits, spaces and symbols in a row | `"hello Zonk"`, `"D5"`, `"42"` |
 | Pointed ends | **boolean** | `true` or `false` | read digital, button pressed?, distance < 20 |
+| Cut corners | **list** | Several values of one type, in order | `[7, 3, 9]`, numbers from, split |
 
 ### Make a variable
 
@@ -643,6 +854,8 @@ A **variable** is a name for something you want Zonk to remember, such as a scor
 Each time your project starts, number variables go back to 0, strings go back to empty, and booleans go back to false. If you want to start from something else, use a "set" block under "when started".
 
 Only number variables have a "change by" block. For the others, use "set".
+
+A variable can also hold a list of numbers, a list of strings or a list of booleans. It starts empty. [Keep a list](#keep-a-list) shows how to use one.
 
 ### Turn one type into another
 
@@ -892,7 +1105,7 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Variable | A name for something Zonk remembers |
 | Breakpoint | A block where your project pauses so you can look inside |
 | Debugger | The panel that shows what your project is doing, one block at a time |
-| Type | The kind of value: number, string or boolean |
+| Type | The kind of value: number, string, boolean, or a list of one of them |
 | Number | A value you can do math with, such as 7 or 2.5 |
 | String | Text: letters, digits, spaces and symbols in a row |
 | Boolean | A value that is either true or false |
@@ -904,6 +1117,10 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | Else if | A part of an **if** that checks something else, only when everything above it was false |
 | Switch | A block that runs the blocks of the case that matches its value |
 | Call stack | The functions a stack is inside right now, each inside the one that used it |
+| For loop | A loop that goes through a list, with a variable set to each item in turn |
+| List | Several values of one type, kept in order |
+| Item | One of the values in a list |
+| Position | Where an item is in its list, counted from 0. Programmers also call it an index |
 
 ---
 

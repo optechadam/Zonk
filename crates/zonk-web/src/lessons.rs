@@ -232,13 +232,15 @@ mod tests {
     }
 
     /// The lessons a student goes through, in order: the language with nothing plugged in, then
-    /// finding bugs, then the parts, then types and functions. Then the sections to look things
+    /// finding bugs, then "for" and lists, then the parts, then types and functions. Then the sections to look things
     /// up in.
-    const LESSONS: [&str; 18] = [
+    const LESSONS: [&str; 20] = [
         "Hello Zonk",
         "Do things in order",
         "Loops and choices",
         "Find bugs with the debugger",
+        "Count with for",
+        "Keep a list",
         "Digital pins",
         "Analog pins",
         "More parts",
