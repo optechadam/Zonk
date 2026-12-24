@@ -369,10 +369,17 @@ impl Runner {
     }
 
     /// Every project that is running, the first one started first.
+    ///
+    /// A run that has ended is left out, though its thread may still be letting go of its
+    /// sockets: its phase already says it is over, and the two must not disagree.
     #[must_use]
     pub fn running(&self) -> Vec<Running> {
         let state = self.shared.state();
-        let running = state.runs.iter().map(|(run, active)| Running {
+        let going = state
+            .runs
+            .iter()
+            .filter(|(_, active)| active.live.phase.active());
+        let running = going.map(|(run, active)| Running {
             run: *run,
             project: active.project.clone(),
             name: active.name.clone(),
