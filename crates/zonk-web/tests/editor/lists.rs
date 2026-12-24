@@ -917,6 +917,13 @@ fn for_runs_over_a_list_and_over_numbers() {
     ]));
     browser.open_project("For", &project);
     assert_eq!(is_damaged(&browser), json!(false));
+    // A loop that opens with its list in has its first space in the shape of the list's items.
+    let spaces = browser.run(
+        "await new Promise((done) => setTimeout(done, 50));
+         const check = (id) => Blockly.getMainWorkspace().getBlockById(id).getInput('VAR').connection.getCheck();
+         return [check('up'), check('each')];",
+    );
+    assert_eq!(spaces, json!([["Number"], ["String"]]));
     assert_eq!(
         words(&browser, "Blockly.getMainWorkspace().getBlockById('fives')"),
         "for i in numbers from 0 to 10 by 5 print i"
@@ -997,6 +1004,10 @@ fn a_for_takes_a_variable_of_the_type_of_its_list() {
     assert_eq!(fits("str", "VAR"), json!(true));
     assert_eq!(fits("nums", "VAR"), json!(false), "a list holds no lists");
     assert_eq!(fits("five", "VAR"), json!(false), "a string is no variable");
+    drop_into(&browser, "nums", "loop", "VAR");
+    browser.wait_for_words(
+        "That space needs a variable that isn't a list, and this one is a list of numbers.",
+    );
     // Dropped on that space it stays out, and the reason is the one for that space, not for
     // the list's space beside it.
     drop_into(&browser, "five", "loop", "VAR");
@@ -1018,12 +1029,25 @@ fn a_for_takes_a_variable_of_the_type_of_its_list() {
     // moved out, and only a string variable goes in.
     plug("strs", "LIST");
     browser.wait_for_words("That space now needs a string, so I moved the number block out of it.");
-    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(check(), json!([["String"], null]));
+    // The empty space now has the shape of a string variable's block, not a number's.
+    let shaped_like = |block: &str| {
+        browser.run(&format!(
+            "const ws = Blockly.getMainWorkspace();
+             const shape = (connection) => ws.getRenderer().getConstants().shapeFor(connection).type;
+             return shape(ws.getBlockById('loop').getInput('VAR').connection) ===
+                shape(ws.getBlockById({}).outputConnection);",
+            json!(block)
+        ))
+    };
+    assert_eq!(shaped_like("str"), json!(true));
+    assert_eq!(shaped_like("num"), json!(false));
+    browser.take_picture("for-space-shape");
     assert_eq!(fits("num", "VAR"), json!(false));
     assert_eq!(fits("str", "VAR"), json!(true));
     drop_into(&browser, "num", "loop", "VAR");
     browser.wait_for_words("That space needs a string variable, and this one is a number.");
-    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(check(), json!([["String"], null]));
     plug("str", "VAR");
     assert_eq!(
         words(&browser, "Blockly.getMainWorkspace().getBlockById('loop')"),
@@ -1044,7 +1068,7 @@ fn a_for_takes_a_variable_of_the_type_of_its_list() {
          Blockly.Events.setGroup(false);
          await new Promise((done) => setTimeout(done, 50));",
     );
-    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(check(), json!([["String"], null]));
     browser.run("Blockly.getMainWorkspace().undo(false);");
     assert_eq!(check(), json!([simple, "num"]));
     assert_eq!(
@@ -1053,7 +1077,7 @@ fn a_for_takes_a_variable_of_the_type_of_its_list() {
     );
     // Redo puts the list back in and the variable out again.
     browser.run("Blockly.getMainWorkspace().undo(true);");
-    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(check(), json!([["String"], null]));
     assert_eq!(
         words(&browser, "Blockly.getMainWorkspace().getBlockById('loop')"),
         "for ? in strs ?"
@@ -1078,12 +1102,17 @@ fn a_saved_for_with_a_variable_of_the_wrong_type_says_so_when_it_runs() {
         "i is a number, and this is a list of strings. Use a string variable in this loop.",
     );
     browser.take_picture("for-wrong-variable");
+    let space = "await new Promise((done) => setTimeout(done, 50));
+         return Blockly.getMainWorkspace().getBlockById('words').getInput('VAR').connection.getCheck();";
+    // While the wrong variable is in it, the space keeps the shape that goes with it.
+    assert_eq!(browser.run(space), json!(["Number", "String", "Boolean"]));
     // Picking another list in the block that is in the loop is a change, so the loop checks.
     browser.run("Blockly.getMainWorkspace().getBlockById('words').getInputTargetBlock('LIST').getField('VAR').setValue('ln');");
     assert_eq!(is_in(&browser, "words", "VAR"), json!("variables_get"));
     browser.run("Blockly.getMainWorkspace().getBlockById('words').getInputTargetBlock('LIST').getField('VAR').setValue('ls');");
     browser.wait_for_words("That space now needs a string, so I moved the number block out of it.");
     assert_eq!(is_in(&browser, "words", "VAR"), Json::Null);
+    assert_eq!(browser.run(space), json!(["String"]));
 }
 
 /// The type of the block in a block's space, or `null`.
