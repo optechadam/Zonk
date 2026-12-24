@@ -431,7 +431,7 @@ The editor's debugger pauses a running project, steps through it one block at a 
 
 ## Modules
 
-A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do.
+A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do. A plan to describe each type once, in one driver, is in [drivers.md](drivers.md).
 
 ```toml
 schema = 1
