@@ -1,13 +1,15 @@
-//! A new kind of part needs only its driver and a module file. This one, a dimmer that only this
-//! test knows, has a block of every pattern, and nothing else in Zonk changes for it.
+//! A new kind of part needs only its driver and a module file. A dimmer that only these tests
+//! know has a block of every pattern, and a meter has a unit no built-in part has. Nothing else in
+//! Zonk changes for either.
 
 use std::sync::Arc;
 
 use serde_json::{Value as Json, json};
-use zonk_board::{Board, HardwareError, MemoryBoard, Output, Place};
+use zonk_board::{Board, HardwareError, MemoryBoard, Output, Place, Sensor};
 use zonk_engine::{
-    Act, Command, Do, Field, ForATime, Give, Input, InputKind, Morse, NotYet, Param, Past, Pattern,
-    Places, Range, Reading, Remembered, Slot, Tune, Type, Undo, Value, Watch, When,
+    Act, Change, Command, Compare, Do, Field, ForATime, Give, Input, InputKind, Morse, NotYet,
+    Param, Past, Pattern, Places, Range, Reading, Remembered, Shown, Slot, Span, Tune, Type, Undo,
+    Unit, Units, Value, Watch, When,
 };
 use zonk_errors::ZonkError;
 use zonk_modules::{DRIVERS, Driver, Modules, Part, SocketKind, one_pin};
@@ -63,7 +65,6 @@ static DIMMER: Driver = Driver {
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
-                changed_by: None,
                 places: Places::Exact,
             }),
             &[Slot::Socket],
@@ -271,28 +272,41 @@ fn project() -> String {
     .to_string()
 }
 
-#[tokio::test]
-async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
+/// A bench whose Zonk knows one more driver and its module file than the built-in ones.
+fn bench_with(driver: &'static Driver, name: &str, module: &str) -> Bench {
     let folder = tempfile::tempdir().unwrap();
     let board = MemoryBoard::new();
     let store = Arc::new(Store::open(folder.path()).unwrap());
-    let drivers = [DRIVERS.as_slice(), &[&DIMMER]].concat();
-    let file = ("dimmer.toml".to_owned(), MODULE.to_owned());
+    let drivers = [DRIVERS.as_slice(), &[driver]].concat();
+    let file = (name.to_owned(), module.to_owned());
     let modules = Modules::read_with(&drivers, &[file], &board.sockets());
-    assert_eq!(
-        modules.problems(),
-        [],
-        "the dimmer's driver passes the check"
-    );
+    assert_eq!(modules.problems(), [], "the new driver passes the check");
     let (app, recorder) = app_with(&board, &store, folder.path(), Access::Open, modules).unwrap();
-    let bench = Bench {
+    Bench {
         folder,
         board,
         router: router(Arc::clone(&app)),
         app,
         cookie: String::new(),
         _recorder: recorder,
-    };
+    }
+}
+
+/// The lines a run has printed, in the order of the alphabet.
+fn printed(seen: &Json) -> Vec<String> {
+    let mut lines: Vec<String> = seen["live"]["console"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|line| line.as_str().map(String::from))
+        .collect();
+    lines.sort();
+    lines
+}
+
+#[tokio::test]
+async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
+    let bench = bench_with(&DIMMER, "dimmer.toml", MODULE);
 
     let blocks = bench.get("/api/blocks").await.json();
     let definition = |id: &str| {
@@ -323,16 +337,6 @@ async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
         .post(&format!("/api/projects/{id}/run"), json!({}))
         .await;
     assert_eq!(ran.code(), "ok", "{}", ran.json());
-    let printed = |seen: &Json| {
-        let mut lines: Vec<String> = seen["live"]["console"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|line| line.as_str().map(String::from))
-            .collect();
-        lines.sort();
-        lines
-    };
     bench
         .wait_for_seen(&id, |seen| printed(seen) == ["30", "lit up", "true"])
         .await;
@@ -344,5 +348,206 @@ async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
     })
     .await;
     assert_eq!(bench.board.told(), ["D5 on", "D5 off"]);
+    bench.app.shut_down().unwrap();
+}
+
+/// A level out of 255, which no built-in part offers: 255 for every 100 the meter reads.
+const OF_255: Change = Change {
+    times: 255.0,
+    over: 100.0,
+    plus: 0.0,
+};
+
+/// What a meter's level is given in. The meter reads percent.
+const SHARE: Slot = Slot::Units(Units {
+    name: "share",
+    field: "SHARE",
+    units: &[
+        Unit {
+            id: "percent",
+            shown: "percent",
+            change: None,
+        },
+        Unit {
+            id: "of_255",
+            shown: "out of 255",
+            change: Some(OF_255),
+        },
+    ],
+});
+
+static METER: Driver = Driver {
+    kind: "meter",
+    socket: SocketKind::Analog,
+    readings: &[Field {
+        name: "level",
+        kind: Type::Number,
+        shown: &[Shown {
+            change: None,
+            places: Places::Whole,
+            unit: "",
+            label: None,
+        }],
+        range: Some(Span {
+            least: 0,
+            most: 100,
+            rearm: 2,
+        }),
+    }],
+    commands: &[],
+    actions: &[
+        (
+            "level",
+            Pattern::Give(Give {
+                field: 0,
+                gives: Type::Number,
+                places: Places::Whole,
+            }),
+            &[Slot::Socket, SHARE],
+        ),
+        (
+            "under",
+            Pattern::When(When {
+                field: 0,
+                watch: Watch::Passes {
+                    compare: Some(Compare::Below),
+                    start: 50,
+                },
+            }),
+            &[Slot::Socket, Slot::Limit, SHARE],
+        ),
+    ],
+    standard: &[],
+    read: |name, table| one_pin("Meter", name, table, meter),
+};
+
+const METER_MODULE: &str = r#"
+schema = 1
+id = "meter"
+name = "meter"
+sockets = "analog"
+
+[signals]
+dial = { type = "meter", pin = 1 }
+
+[[blocks]]
+id = "level"
+category = "sensors"
+text = "meter {socket} in {share}"
+use = "dial.level"
+
+[[blocks]]
+id = "under"
+category = "events"
+text = "when meter {socket} is under {limit} {share}"
+use = "dial.under"
+"#;
+
+fn meter(board: &dyn Board, place: &Place, socket: String) -> Result<Box<dyn Part>, HardwareError> {
+    let sensor = board.analog(place)?;
+    Ok(Box::new(Dial { socket, sensor }))
+}
+
+struct Dial {
+    socket: String,
+    sensor: Box<dyn Sensor<f64>>,
+}
+
+impl Part for Dial {
+    fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    // A meter has no commands, so nothing is ever sent to it.
+    fn act(&mut self, _act: Act) -> Result<(), ZonkError> {
+        Ok(())
+    }
+
+    fn read(&mut self) -> Result<Reading, ZonkError> {
+        let latest = self.sensor.latest()?;
+        Ok(latest.map_or(Reading::NotReady, Reading::number))
+    }
+
+    fn is_sensor(&self) -> bool {
+        true
+    }
+}
+
+/// An event for the meter going under a limit in a unit, which prints `says`.
+fn under(id: &str, limit: f64, share: &str, says: &str) -> Json {
+    stack(vec![
+        json!({
+            "type": "mod:meter:under", "id": id,
+            "fields": { "SOCKET": "A0", "LIMIT": limit, "SHARE": share },
+        }),
+        print(&format!("{id}_print"), text(&format!("{id}_text"), says)),
+    ])
+}
+
+#[tokio::test]
+async fn a_new_part_can_bring_a_unit_no_built_in_part_has() {
+    let bench = bench_with(&METER, "meter.toml", METER_MODULE);
+    bench.board.set_level("A0", Ok(Some(80.0)));
+
+    let blocks = bench.get("/api/blocks").await.json();
+    let mut found = blocks["blocks"].as_array().unwrap().iter();
+    let level = found
+        .find(|block| block["type"] == "mod:meter:level")
+        .expect("the meter's value block");
+    assert_eq!(
+        level["args0"][1],
+        json!({
+            "type": "field_dropdown", "name": "SHARE",
+            "options": [["percent", "percent"], ["out of 255", "of_255"]],
+        }),
+        "the menu comes from the driver's units"
+    );
+
+    // 80 percent is 204 out of 255. 128 out of 255 is just over 50 percent and 90 out of 255
+    // just over 35, so a level of 40 is under the first limit and not the second.
+    let started = stack(vec![
+        json!({ "type": "zonk_when_started", "id": "started" }),
+        print(
+            "print_level",
+            json!({
+                "type": "mod:meter:level", "id": "level",
+                "fields": { "SOCKET": "A0", "SHARE": "of_255" },
+            }),
+        ),
+    ]);
+    let project = json!({ "blocks": { "blocks": [
+        started,
+        under("half", 128.0, "of_255", "under 128"),
+        under("third", 90.0, "of_255", "under 90"),
+        under("plain", 45.0, "percent", "under 45 percent"),
+    ] } })
+    .to_string();
+    let id = bench.project("Meter", &project).await;
+    let ran = bench
+        .post(&format!("/api/projects/{id}/run"), json!({}))
+        .await;
+    assert_eq!(ran.code(), "ok", "{}", ran.json());
+    bench
+        .wait_for_seen(&id, |seen| printed(seen) == ["204"])
+        .await;
+
+    bench.board.set_level("A0", Ok(Some(40.0)));
+    bench
+        .wait_for_seen(&id, |seen| {
+            let lines = printed(seen);
+            assert!(!lines.contains(&"under 90".to_owned()), "{lines:?}");
+            lines == ["204", "under 128", "under 45 percent"]
+        })
+        .await;
+
+    bench.board.set_level("A0", Ok(Some(30.0)));
+    bench
+        .wait_for_seen(&id, |seen| {
+            printed(seen) == ["204", "under 128", "under 45 percent", "under 90"]
+        })
+        .await;
+    runner(&bench.app)
+        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .unwrap();
     bench.app.shut_down().unwrap();
 }

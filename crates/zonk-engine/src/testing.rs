@@ -11,9 +11,9 @@ pub use crate::fixtures::{block, number, project, slot, when_started, when_start
 use crate::{
     BlockError,
     catalog::{
-        Catalog, ChangedBy, Choice, Command, Compare, Do, Field, ForATime, Give, Input, InputKind,
+        Catalog, Change, Choice, Command, Compare, Do, Field, ForATime, Give, Input, InputKind,
         ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Span,
-        Tune, Undo, Watch, When,
+        Tune, Undo, Unit, Units, Watch, When,
     },
     program::{DeviceId, Program},
     run::{Next, Run},
@@ -34,37 +34,75 @@ pub fn block_error(error: &ZonkError) -> BlockError {
 pub const IS_ON: Give = Give {
     field: 0,
     gives: Type::Boolean,
-    changed_by: None,
     places: Places::Exact,
 };
 /// A distance, in the block's unit, to a tenth.
 pub const DISTANCE: Give = Give {
     field: 0,
     gives: Type::Number,
-    changed_by: Some(ChangedBy::Unit),
     places: Places::Tenths,
 };
 /// A level, to a whole number.
 pub const LEVEL: Give = Give {
     field: 0,
     gives: Type::Number,
-    changed_by: None,
     places: Places::Whole,
 };
 /// A temperature, the first of two readings, in the block's scale, to a tenth.
 pub const TEMPERATURE: Give = Give {
     field: 0,
     gives: Type::Number,
-    changed_by: Some(ChangedBy::Scale),
     places: Places::Tenths,
 };
 /// A humidity, the second of two readings, to a whole number.
 pub const HUMIDITY: Give = Give {
     field: 1,
     gives: Type::Number,
-    changed_by: None,
     places: Places::Whole,
 };
+/// The unit slot of the distance blocks: centimeters, which the sensor reads, or inches.
+pub const UNIT: Slot = Slot::Units(Units {
+    name: "unit",
+    field: "UNIT",
+    units: &[
+        Unit {
+            id: "cm",
+            shown: "cm",
+            change: None,
+        },
+        Unit {
+            id: "in",
+            shown: "inches",
+            change: Some(Change {
+                times: 1.0,
+                over: 2.54,
+                plus: 0.0,
+            }),
+        },
+    ],
+});
+/// The scale slot of the temperature blocks: degrees Celsius, which the sensor reads, or
+/// Fahrenheit.
+pub const SCALE: Slot = Slot::Units(Units {
+    name: "scale",
+    field: "SCALE",
+    units: &[
+        Unit {
+            id: "C",
+            shown: "°C",
+            change: None,
+        },
+        Unit {
+            id: "F",
+            shown: "°F",
+            change: Some(Change {
+                times: 1.8,
+                over: 1.0,
+                plus: 32.0,
+            }),
+        },
+    ],
+});
 /// What a button reads: whether it is pressed.
 pub const BUTTON_READS: &[Field] = &[Field {
     name: "on",
@@ -129,7 +167,6 @@ pub const CLOSER: When = When {
     field: 0,
     watch: Watch::Passes {
         compare: Some(Compare::Below),
-        changed_by: Some(ChangedBy::Unit),
         start: 20,
     },
 };
@@ -138,7 +175,6 @@ pub const LEVEL_PASSES: When = When {
     field: 0,
     watch: Watch::Passes {
         compare: None,
-        changed_by: None,
         start: 50,
     },
 };
@@ -148,7 +184,6 @@ pub const HUMID: When = When {
     field: 1,
     watch: Watch::Passes {
         compare: Some(Compare::Above),
-        changed_by: None,
         start: 60,
     },
 };
@@ -157,7 +192,6 @@ pub const WARMER: When = When {
     field: 0,
     watch: Watch::Passes {
         compare: Some(Compare::Above),
-        changed_by: Some(ChangedBy::Scale),
         start: 25,
     },
 };
@@ -520,15 +554,11 @@ pub fn catalog() -> Catalog {
             readings: RANGER_READS,
             commands: &[],
             blocks: &[
-                (
-                    "distance",
-                    Pattern::Give(DISTANCE),
-                    &[Slot::Socket, Slot::Unit],
-                ),
+                ("distance", Pattern::Give(DISTANCE), &[Slot::Socket, UNIT]),
                 (
                     "when_closer",
                     Pattern::When(CLOSER),
-                    &[Slot::Socket, Slot::Limit, Slot::Unit],
+                    &[Slot::Socket, Slot::Limit, UNIT],
                 ),
             ],
         },
@@ -559,7 +589,7 @@ pub fn catalog() -> Catalog {
                 (
                     "temperature",
                     Pattern::Give(TEMPERATURE),
-                    &[Slot::Socket, Slot::Scale],
+                    &[Slot::Socket, SCALE],
                 ),
                 ("humidity", Pattern::Give(HUMIDITY), &[Slot::Socket]),
                 (
@@ -570,7 +600,7 @@ pub fn catalog() -> Catalog {
                 (
                     "when_warmer",
                     Pattern::When(WARMER),
-                    &[Slot::Socket, Slot::Limit, Slot::Scale],
+                    &[Slot::Socket, Slot::Limit, SCALE],
                 ),
             ],
         },

@@ -34,7 +34,6 @@ pub(crate) const DRIVER: Driver = Driver {
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
-                changed_by: None,
                 places: Places::Whole,
             }),
             &[Slot::Socket],
@@ -45,7 +44,6 @@ pub(crate) const DRIVER: Driver = Driver {
                 field: 0,
                 watch: Watch::Passes {
                     compare: None,
-                    changed_by: None,
                     start: 50,
                 },
             }),

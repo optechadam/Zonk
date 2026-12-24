@@ -9,16 +9,15 @@ use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
     catalog::{
-        Catalog, Change, ChangedBy, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot,
-        Watch, When,
+        Catalog, Change, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot, Watch,
+        When,
     },
     count::Count,
     list::Item,
     music::{note_hz, read_morse, read_tune},
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Named, Problem,
-        Program, Scale, Script, Step, Stop, Summary, SwitchCode, Trigger, UNNAMED_LIST, UnaryOp,
-        Unit,
+        Program, Script, Step, Stop, Summary, SwitchCode, Trigger, UNNAMED_LIST, UnaryOp,
     },
     project::{Block, Field, Function, Project, with_room},
     value::{Type, Value, start_of},
@@ -957,7 +956,7 @@ impl<'a> Compiler<'a> {
                 device,
                 field: give.field,
                 gives: give.gives,
-                change: change(block, give.changed_by)?,
+                change: change(block, found)?,
                 places: give.places,
             },
             Pattern::Remembered(remembered) => Does::LastSent {
@@ -1609,24 +1608,26 @@ fn chooses_above_or_below(action: Pattern) -> bool {
     )
 }
 
-/// What a block's slot changes a reading into, if anything.
-fn change(block: &Block, changed_by: Option<ChangedBy>) -> Outcome<Option<Change>> {
-    Ok(match changed_by {
-        None => None,
-        Some(ChangedBy::Unit) => Some(Change::Length(unit(block)?)),
-        Some(ChangedBy::Scale) => Some(Change::Heat(scale(block)?)),
-    })
+/// What a block's units slot changes a reading into, if it has one and the unit picked there
+/// isn't the reading's own.
+fn change(block: &Block, found: &ModuleBlock) -> Outcome<Option<Change>> {
+    let units = found.slots.iter().find_map(|slot| match slot {
+        Slot::Units(units) => Some(units),
+        _ => None,
+    });
+    let Some(units) = units else {
+        return Ok(None);
+    };
+    let picked = choice(block, units.field)?;
+    let unit = units.units.iter().find(|unit| unit.id == picked);
+    unit.map(|unit| unit.change)
+        .ok_or_else(|| unknown_choice(block, picked))
 }
 
 /// What a "when" block's reading must do to start its stack. A limit is changed into the
 /// reading's own unit and kept inside the range its driver declares.
 fn trigger(block: &Block, found: &ModuleBlock, when: When) -> Outcome<Trigger> {
-    let Watch::Passes {
-        compare,
-        changed_by,
-        ..
-    } = when.watch
-    else {
+    let Watch::Passes { compare, .. } = when.watch else {
         return Ok(Trigger::TurnsTrue);
     };
     let range = found.readings.get(when.field).and_then(|field| field.range);
@@ -1636,7 +1637,7 @@ fn trigger(block: &Block, found: &ModuleBlock, when: When) -> Outcome<Trigger> {
     };
     let (least, most) = (f64::from(range.least), f64::from(range.most));
     let limit = number_field(block, "LIMIT")?;
-    let limit = change(block, changed_by)?.map_or(limit, |change| change.back(limit));
+    let limit = change(block, found)?.map_or(limit, |change| change.back(limit));
     let limit = limit.clamp(least, most);
     let compare = match compare {
         Some(compare) => compare,
@@ -1695,22 +1696,6 @@ fn number_field(block: &Block, name: &str) -> Outcome<f64> {
     match block.fields.get(name) {
         Some(Field::Number(number)) => Ok(*number),
         _ => Err(at(block, BlockError::EmptySlot)),
-    }
-}
-
-fn unit(block: &Block) -> Outcome<Unit> {
-    match choice(block, "UNIT")? {
-        "cm" => Ok(Unit::Centimeters),
-        "in" => Ok(Unit::Inches),
-        other => Err(unknown_choice(block, other)),
-    }
-}
-
-fn scale(block: &Block) -> Outcome<Scale> {
-    match choice(block, "SCALE")? {
-        "C" => Ok(Scale::Celsius),
-        "F" => Ok(Scale::Fahrenheit),
-        other => Err(unknown_choice(block, other)),
     }
 }
 
@@ -2173,13 +2158,19 @@ mod tests {
                 &slot("TEXT", &reading),
             )])])
         };
-        for (scale, expected) in [("C", Scale::Celsius), ("F", Scale::Fahrenheit)] {
+        let fahrenheit = Change {
+            times: 1.8,
+            over: 1.0,
+            plus: 32.0,
+        };
+        // Celsius is what the sensor reads, so nothing changes it.
+        for (scale, expected) in [("C", None), ("F", Some(fahrenheit))] {
             let program = temperature(scale).unwrap();
             let wanted = Does::Read {
                 device: DeviceId::new(0),
                 field: 0,
                 gives: Type::Number,
-                change: Some(Change::Heat(expected)),
+                change: expected,
                 places: Places::Tenths,
             };
             assert!(program.steps.iter().any(|step| step.does == wanted));
@@ -2654,7 +2645,7 @@ mod tests {
                     device: DeviceId::new(0),
                     field: 0,
                     gives: Type::Number,
-                    change: Some(Change::Length(Unit::Centimeters)),
+                    change: None,
                     places: Places::Tenths,
                 },
             ),

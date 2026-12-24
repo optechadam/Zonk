@@ -2,11 +2,36 @@
 
 use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
-    Act, Change, ChangedBy, Field, Give, Pattern, Places, Reading, Scale, Shown, Slot, Span, Type,
+    Act, Change, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Unit, Units,
 };
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, one_pin, wrong_part};
+
+/// Degrees Celsius into Fahrenheit.
+const FAHRENHEIT: Change = Change {
+    times: 1.8,
+    over: 1.0,
+    plus: 32.0,
+};
+
+/// The scale a temperature is given in. The sensor reads degrees Celsius.
+const SCALE: Slot = Slot::Units(Units {
+    name: "scale",
+    field: "SCALE",
+    units: &[
+        Unit {
+            id: "C",
+            shown: "°C",
+            change: None,
+        },
+        Unit {
+            id: "F",
+            shown: "°F",
+            change: Some(FAHRENHEIT),
+        },
+    ],
+});
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "dht",
@@ -23,7 +48,7 @@ pub(crate) const DRIVER: Driver = Driver {
                     label: None,
                 },
                 Shown {
-                    change: Some(Change::Heat(Scale::Fahrenheit)),
+                    change: Some(FAHRENHEIT),
                     places: Places::Tenths,
                     unit: "°F",
                     label: None,
@@ -59,17 +84,15 @@ pub(crate) const DRIVER: Driver = Driver {
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
-                changed_by: Some(ChangedBy::Scale),
                 places: Places::Tenths,
             }),
-            &[Slot::Socket, Slot::Scale],
+            &[Slot::Socket, SCALE],
         ),
         (
             "humidity",
             Pattern::Give(Give {
                 field: 1,
                 gives: Type::Number,
-                changed_by: None,
                 places: Places::Whole,
             }),
             &[Slot::Socket],

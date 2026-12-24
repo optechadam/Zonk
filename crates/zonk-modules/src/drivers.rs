@@ -501,10 +501,9 @@ fn gives(slot: Slot) -> Option<Type> {
         | Slot::Code
         | Slot::Seconds
         | Slot::Tune
-        | Slot::Unit
         | Slot::Limit
         | Slot::Compare
-        | Slot::Scale => None,
+        | Slot::Units(_) => None,
     }
 }
 
@@ -573,9 +572,91 @@ fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
     Ok(())
 }
 
+/// What is wrong with a block's slot for the unit of its reading, if it has one. Only a block
+/// that gives a number reading, or waits for one to pass a limit, has one, and only one. It has
+/// a name and a field of its own, and units with names of their own, each of which can be
+/// changed back.
+fn check_units(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), String> {
+    use zonk_engine::{Watch, When};
+
+    let mut found = slots.iter().filter_map(|slot| match slot {
+        Slot::Units(units) => Some(*units),
+        _ => None,
+    });
+    let Some(units) = found.next() else {
+        return Ok(());
+    };
+    let name = units.name;
+    if found.next().is_some() {
+        return Err("it has more than one slot for a unit".into());
+    }
+    let field = match action {
+        Pattern::Give(give) => Some(give.field),
+        Pattern::When(When {
+            field,
+            watch: Watch::Passes { .. },
+        }) => Some(field),
+        _ => None,
+    };
+    let number = field
+        .and_then(|field| driver.readings.get(field))
+        .is_some_and(|field| field.kind == Type::Number);
+    if !number {
+        return Err(format!(
+            "only a block that gives a number reading, or waits for one to pass a limit, has \
+             a {name} slot"
+        ));
+    }
+    let lower =
+        |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    if !lower(name) {
+        return Err(format!(
+            "the slot {name:?} isn't named with small letters and _"
+        ));
+    }
+    let capitals = !units.field.is_empty()
+        && units
+            .field
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c == '_');
+    if !capitals {
+        return Err(format!("the slot {name}'s field isn't in capitals"));
+    }
+    let taken = |slot: &Slot| slot.name() == name || slot.name().to_uppercase() == units.field;
+    if Slot::ALL.iter().any(taken) {
+        return Err(format!(
+            "the slot {name} is named like a slot the engine has"
+        ));
+    }
+    if units.units.is_empty() {
+        return Err(format!("the slot {name} has no units"));
+    }
+    for (place, unit) in units.units.iter().enumerate() {
+        if unit.id.is_empty() || unit.shown.is_empty() {
+            return Err(format!("a unit of the slot {name} has no name"));
+        }
+        if units
+            .units
+            .iter()
+            .take(place)
+            .any(|before| before.id == unit.id)
+        {
+            return Err(format!("the slot {name} has {} twice", unit.id));
+        }
+        let Some(change) = unit.change else {
+            continue;
+        };
+        let numbers = [change.times, change.over, change.plus];
+        if change.times == 0.0 || change.over == 0.0 || numbers.iter().any(|n| !n.is_finite()) {
+            return Err(format!("the unit {} can't be changed back", unit.id));
+        }
+    }
+    Ok(())
+}
+
 /// What is wrong with one of a driver's actions, if anything.
 fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), String> {
-    use zonk_engine::{ChangedBy, Watch, When};
+    use zonk_engine::{Watch, When};
 
     let reading = |field: usize| driver.readings.get(field).map(|field| field.kind);
     let needs = |slot: Slot, why: &str| {
@@ -584,11 +665,6 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
         } else {
             Err(format!("{why} a {} slot it hasn't", slot.name()))
         }
-    };
-    let changed_by = |changed_by: Option<ChangedBy>| match changed_by {
-        None => Ok(()),
-        Some(ChangedBy::Unit) => needs(Slot::Unit, "it is changed by"),
-        Some(ChangedBy::Scale) => needs(Slot::Scale, "it is changed by"),
     };
     let command = |name: &str| {
         let command = driver.commands.iter().find(|found| found.name == name);
@@ -618,12 +694,12 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
         return Err("only a block that lasts for a while has a seconds slot".into());
     }
     check_inputs(action, slots)?;
+    check_units(driver, action, slots)?;
     match action {
         Pattern::Give(give) => {
             if reading(give.field) != Some(give.gives) {
                 return Err(format!("reading {} isn't a {}", give.field, give.gives));
             }
-            changed_by(give.changed_by)?;
         }
         Pattern::Remembered(remembered) => {
             let sent_by = driver
@@ -674,11 +750,7 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
                 return Err(format!("reading {} isn't a boolean", when.field));
             }
             Watch::TurnsTrue => {}
-            Watch::Passes {
-                compare,
-                changed_by: by,
-                start,
-            } => {
+            Watch::Passes { compare, start } => {
                 let field = driver.readings.get(when.field);
                 let range = field.filter(|field| field.kind == Type::Number);
                 let Some(range) = range.and_then(|field| field.range) else {
@@ -694,7 +766,6 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
                 if compare.is_none() {
                     needs(Slot::Compare, "it chooses above or below with")?;
                 }
-                changed_by(by)?;
             }
         },
     }
@@ -886,6 +957,8 @@ fn missing_from_docs(docs: &str, drivers: &[&Driver]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use zonk_engine::{Change, Unit, Units};
+
     use super::*;
 
     const SET: Pattern = Pattern::Do(zonk_engine::Do { command: "set" });
@@ -1006,13 +1079,12 @@ mod tests {
     }
 
     #[test]
-    fn a_value_block_must_give_a_reading_the_driver_has_changed_by_a_slot_it_has() {
-        use zonk_engine::{ChangedBy, Give, Places, Type};
+    fn a_value_block_must_give_a_reading_the_driver_has_and_may_have_a_slot_for_its_unit() {
+        use zonk_engine::{Give, Places, Type};
 
         let give = Give {
             field: 0,
             gives: Type::Number,
-            changed_by: None,
             places: Places::Exact,
         };
         assert_eq!(with_only(Pattern::Give(give), &[Slot::Socket]), Ok(()));
@@ -1029,24 +1101,153 @@ mod tests {
             with_only(Pattern::Give(truth), &[Slot::Socket]),
             Err("pulse_echo try: reading 0 isn't a boolean".into())
         );
-        for (changed_by, slot) in [
-            (ChangedBy::Unit, Slot::Unit),
-            (ChangedBy::Scale, Slot::Scale),
+        // The reading is a number, so its block may give it in a unit picked in a slot.
+        let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, units(TWO)]));
+        assert_eq!(with_only(Pattern::Give(give), slots), Ok(()));
+    }
+
+    /// A slot that picks among these units.
+    fn units(units: &'static [Unit]) -> Slot {
+        Slot::Units(Units {
+            name: "speed",
+            field: "SPEED",
+            units,
+        })
+    }
+
+    const HALF: Change = Change {
+        times: 1.0,
+        over: 2.0,
+        plus: 0.0,
+    };
+    const TWO: &[Unit] = &[
+        Unit {
+            id: "whole",
+            shown: "wholes",
+            change: None,
+        },
+        Unit {
+            id: "half",
+            shown: "halves",
+            change: Some(HALF),
+        },
+    ];
+
+    #[test]
+    fn a_slot_for_a_unit_is_on_a_block_with_a_number_reading_and_its_units_can_be_changed_back() {
+        use zonk_engine::{Compare, Give, Places, Watch, When};
+
+        let give = Pattern::Give(Give {
+            field: 0,
+            gives: Type::Number,
+            places: Places::Exact,
+        });
+        let wrong = |slots: &'static [Slot]| with_only(give, slots).unwrap_err();
+        let leak = |slots: Vec<Slot>| -> &'static [Slot] { Box::leak(slots.into_boxed_slice()) };
+        let with = |slot: Slot| wrong(leak(vec![Slot::Socket, slot]));
+        let of = |unit: Unit| -> &'static [Unit] { Box::leak(Box::new([TWO[0], unit])) };
+        assert_eq!(
+            wrong(leak(vec![Slot::Socket, units(TWO), units(TWO)])),
+            "pulse_echo try: it has more than one slot for a unit"
+        );
+        let named = |name, field| {
+            Slot::Units(Units {
+                name,
+                field,
+                units: TWO,
+            })
+        };
+        assert_eq!(
+            with(named("Speed", "SPEED")),
+            "pulse_echo try: the slot \"Speed\" isn't named with small letters and _"
+        );
+        assert_eq!(
+            with(named("speed", "Speed")),
+            "pulse_echo try: the slot speed's field isn't in capitals"
+        );
+        for (name, field) in [("limit", "SPEED"), ("speed", "LIMIT")] {
+            assert_eq!(
+                with(named(name, field)),
+                format!("pulse_echo try: the slot {name} is named like a slot the engine has")
+            );
+        }
+        assert_eq!(
+            with(units(&[])),
+            "pulse_echo try: the slot speed has no units"
+        );
+        for unit in [
+            Unit { id: "", ..TWO[1] },
+            Unit {
+                shown: "",
+                ..TWO[1]
+            },
         ] {
-            let changed = Give {
-                changed_by: Some(changed_by),
-                ..give
+            assert_eq!(
+                with(units(of(unit))),
+                "pulse_echo try: a unit of the slot speed has no name"
+            );
+        }
+        assert_eq!(
+            with(units(of(TWO[0]))),
+            "pulse_echo try: the slot speed has whole twice"
+        );
+        for change in [
+            Change { times: 0.0, ..HALF },
+            Change { over: 0.0, ..HALF },
+            Change {
+                plus: f64::NAN,
+                ..HALF
+            },
+            Change {
+                times: f64::INFINITY,
+                ..HALF
+            },
+        ] {
+            let unit = Unit {
+                change: Some(change),
+                ..TWO[1]
             };
             assert_eq!(
-                with_only(Pattern::Give(changed), &[Slot::Socket]),
-                Err(format!(
-                    "pulse_echo try: it is changed by a {} slot it hasn't",
-                    slot.name()
-                ))
+                with(units(of(unit))),
+                "pulse_echo try: the unit half can't be changed back"
             );
-            let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
-            assert_eq!(with_only(Pattern::Give(changed), slots), Ok(()));
         }
+
+        // A block that waits for a number to pass a limit may have one, for the limit's unit.
+        let closer = Pattern::When(When {
+            field: 0,
+            watch: Watch::Passes {
+                compare: Some(Compare::Below),
+                start: 20,
+            },
+        });
+        let slots = leak(vec![Slot::Socket, Slot::Limit, units(TWO)]);
+        assert_eq!(with_only(closer, slots), Ok(()));
+        // No other block may: one that waits for a boolean, gives one, or sends a command.
+        let only = "only a block that gives a number reading, or waits for one to pass a limit, \
+                    has a speed slot";
+        let slots = leak(vec![Slot::Socket, units(TWO)]);
+        let pressed = Pattern::When(When {
+            field: 0,
+            watch: Watch::TurnsTrue,
+        });
+        let truth = Pattern::Give(Give {
+            field: 0,
+            gives: Type::Boolean,
+            places: Places::Exact,
+        });
+        for action in [pressed, truth] {
+            let switch = Driver {
+                actions: Box::leak(Box::new([("try", action, slots)])),
+                ..digital_in::DRIVER
+            };
+            assert_eq!(check(&[&switch]), Err(format!("digital_in try: {only}")));
+        }
+        let light = Driver {
+            actions: Box::leak(Box::new([("try", SET, slots)])),
+            ..digital_out::DRIVER
+        };
+        assert_eq!(check(&[&light]), Err(format!("digital_out try: {only}")));
     }
 
     #[test]
@@ -1208,7 +1409,6 @@ mod tests {
         let on = Pattern::Give(zonk_engine::Give {
             field: 0,
             gives: Type::Boolean,
-            changed_by: None,
             places: Places::Exact,
         });
         assert_eq!(
@@ -1399,7 +1599,7 @@ mod tests {
 
     #[test]
     fn an_event_watches_a_reading_of_its_type_with_the_slots_it_needs() {
-        use zonk_engine::{ChangedBy, Compare, Field, Watch, When};
+        use zonk_engine::{Compare, Field, Watch, When};
 
         let pressed = When {
             field: 0,
@@ -1427,7 +1627,6 @@ mod tests {
             field: 0,
             watch: Watch::Passes {
                 compare: Some(Compare::Below),
-                changed_by: None,
                 start: 20,
             },
         };
@@ -1446,7 +1645,6 @@ mod tests {
         let chosen = When {
             watch: Watch::Passes {
                 compare: None,
-                changed_by: Some(ChangedBy::Unit),
                 start: 20,
             },
             ..closer
@@ -1460,10 +1658,8 @@ mod tests {
                 Pattern::When(chosen),
                 &[Slot::Socket, Slot::Limit, Slot::Compare]
             ),
-            Err("pulse_echo try: it is changed by a unit slot it hasn't".into())
+            Ok(())
         );
-        let all = &[Slot::Socket, Slot::Limit, Slot::Compare, Slot::Unit];
-        assert_eq!(with_only(Pattern::When(chosen), all), Ok(()));
         for slot in [Slot::Limit, Slot::Compare] {
             let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
             let extra = Driver {
@@ -1481,7 +1677,6 @@ mod tests {
         let far = When {
             watch: Watch::Passes {
                 compare: Some(Compare::Below),
-                changed_by: None,
                 start: 400,
             },
             ..closer

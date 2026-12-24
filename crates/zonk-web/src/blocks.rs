@@ -984,8 +984,15 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 fields.insert("SOCKET".into(), json!(module.default_socket()));
                 socket(sockets)
             }
-            Slot::Unit => choices("UNIT", &[("cm", "cm"), ("inches", "in")]),
-            Slot::Scale => choices("SCALE", &[("°C", "C"), ("°F", "F")]),
+            // The units a reading can be given in, as its part's driver declares them.
+            Slot::Units(units) => {
+                let options: Vec<(&str, &str)> = units
+                    .units
+                    .iter()
+                    .map(|unit| (unit.shown, unit.id))
+                    .collect();
+                choices(units.field, &options)
+            }
             Slot::Note => {
                 fields.insert("NOTE".into(), json!("C4"));
                 notes()
@@ -2117,7 +2124,6 @@ mod tests {
             field: 0,
             watch: Watch::Passes {
                 compare: Some(Compare::Above),
-                changed_by: None,
                 start: 400,
             },
         };
