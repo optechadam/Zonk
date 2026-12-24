@@ -24,6 +24,16 @@ const CHANGES_A_LIST = [
 ];
 /** The blocks that give one item, so they take the type of the list's items. */
 const GIVES_AN_ITEM = ["zonk_list_item", "zonk_list_last", "zonk_list_random"];
+/** The lists that blocks which don't take every list take, by block type. */
+const NUMBERS_ONLY = ["ListOfNumber"];
+const SORTABLE = ["ListOfNumber", "ListOfString"];
+const TAKES_ONLY = new Map([
+  ["zonk_list_sum", NUMBERS_ONLY],
+  ["zonk_list_average", NUMBERS_ONLY],
+  ["zonk_list_smallest", NUMBERS_ONLY],
+  ["zonk_list_largest", NUMBERS_ONLY],
+  ["zonk_list_sort", SORTABLE],
+]);
 /** The spaces of the block that joins two lists. */
 const JOINED = ["A", "B"];
 
@@ -207,6 +217,28 @@ extension("zonk_list_join", function () {
   followOnChange(this);
 });
 
+/**
+ * A block that gives a new list of the type of the list in it. `only` is the list types it takes,
+ * or every one if it isn't given.
+ */
+function sameList(only = LISTS.map((list) => list.type)) {
+  return function () {
+    this.getInput("LIST")?.setCheck(only);
+    let last;
+    this.zonkFollowType = () => {
+      const type = typeOfBlock(realIn(this, "LIST"));
+      const found = isList(type) ? type : null;
+      if (found === last) return;
+      last = found;
+      this.setOutput(true, found ? [found] : only);
+    };
+    this.zonkFollowType();
+    followOnChange(this);
+  };
+}
+extension("zonk_list_same", sameList());
+extension("zonk_list_sort", sameList(SORTABLE));
+
 /** The types a "for" block's variable can have: its list's item type, or any that a list holds. */
 function fitting(block) {
   const type = itemOf(typeOfBlock(realIn(block, "LIST")));
@@ -248,12 +280,21 @@ extension(FOR, function () {
  */
 export function listsDrawer(templates) {
   return (workspace) => {
-    const first = variablesOf(workspace).find((variable) => isList(typeOfVariable(variable)));
-    const named = first ? { VAR: { id: first.getId() } } : null;
+    const lists = variablesOf(workspace).filter((variable) => isList(typeOfVariable(variable)));
+    const [first] = lists;
+    // A space for an item starts with a typing box for the type of the list's items.
+    const using = (template, variable, inputs) => {
+      const box = SHADOWS[itemOf(typeOfVariable(variable))];
+      const item = template.inputs?.ITEM && box ? { ITEM: { shadow: box } } : {};
+      return { ...template.inputs, ...inputs, ...item };
+    };
     let told = false;
     return templates.flatMap((template) => {
       if (CHANGES_A_LIST.includes(template.type)) {
-        if (named) return [{ ...template, fields: { ...template.fields, ...named } }];
+        if (first) {
+          const fields = { ...template.fields, VAR: { id: first.getId() } };
+          return [{ ...template, fields, inputs: using(template, first, {}) }];
+        }
         if (told) return [];
         told = true;
         return [
@@ -261,10 +302,13 @@ export function listsDrawer(templates) {
           { kind: "button", text: "New variable", callbackkey: "zonk_new_variable" },
         ];
       }
-      // A block that reads a list starts with the list variable, once there is one.
-      if (!named || !template.inputs?.LIST) return [template];
-      const reading = { block: { type: "variables_get", fields: named } };
-      return [{ ...template, inputs: { ...template.inputs, LIST: reading } }];
+      // A block that reads a list starts with a list variable it takes, once there is one.
+      if (!template.inputs?.LIST) return [template];
+      const only = TAKES_ONLY.get(template.type);
+      const fits = lists.find((variable) => !only || only.includes(typeOfVariable(variable)));
+      if (!fits) return [template];
+      const reading = { block: { type: "variables_get", fields: { VAR: { id: fits.getId() } } } };
+      return [{ ...template, inputs: using(template, fits, { LIST: reading }) }];
     });
   };
 }

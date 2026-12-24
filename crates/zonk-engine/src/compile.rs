@@ -17,7 +17,8 @@ use crate::{
     music::{note_hz, read_morse, read_tune},
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Named, Problem,
-        Program, Scale, Script, Step, Stop, SwitchCode, Trigger, UNNAMED_LIST, UnaryOp, Unit,
+        Program, Scale, Script, Step, Stop, Summary, SwitchCode, Trigger, UNNAMED_LIST, UnaryOp,
+        Unit,
     },
     project::{Block, Field, Function, Project, with_room},
     value::{Type, Value, start_of},
@@ -623,6 +624,12 @@ impl<'a> Compiler<'a> {
             | BuiltIn::ListToString
             | BuiltIn::Letters
             | BuiltIn::Letter
+            | BuiltIn::ListSum
+            | BuiltIn::ListAverage
+            | BuiltIn::ListSmallest
+            | BuiltIn::ListLargest
+            | BuiltIn::ListSort
+            | BuiltIn::ListReverse
             | BuiltIn::Numbers
             | BuiltIn::ListItem
             | BuiltIn::ListLength
@@ -862,6 +869,27 @@ impl<'a> Compiler<'a> {
             }
             BuiltIn::Letters => (Does::Unary(UnaryOp::Letters), None),
             BuiltIn::Letter => (Does::Binary(BinaryOp::Letter), None),
+            BuiltIn::ListSum => self.summary(block, Summary::Sum)?,
+            BuiltIn::ListAverage => self.summary(block, Summary::Average)?,
+            BuiltIn::ListSmallest => self.summary(block, Summary::Smallest)?,
+            BuiltIn::ListLargest => self.summary(block, Summary::Largest)?,
+            BuiltIn::ListSort => {
+                let (item, _) = self.list(block, "LIST")?;
+                if item == Item::Boolean {
+                    let inside = self.inside_slot(block, "LIST")?;
+                    return Err(at(inside, BlockError::CannotSortBooleans));
+                }
+                let sort = match choice(block, "ORDER")? {
+                    "up" => UnaryOp::SortUp,
+                    "down" => UnaryOp::SortDown,
+                    other => return Err(unknown_choice(block, other)),
+                };
+                (Does::Unary(sort), Some(Type::List(item)))
+            }
+            BuiltIn::ListReverse => {
+                let (item, _) = self.list(block, "LIST")?;
+                (Does::Unary(UnaryOp::Reverse), Some(Type::List(item)))
+            }
             BuiltIn::ListPosition => {
                 let (item, named) = self.list(block, "LIST")?;
                 let name = self.name_of(named);
@@ -1043,14 +1071,27 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// A slot that must hold a list. Returns the type of its items, and what names it.
-    fn list(&mut self, block: &'a Block, slot: &str) -> Outcome<(Item, Named)> {
-        let inside = self.inside_slot(block, slot)?;
-        let named = match BuiltIn::from_kind(&inside.kind) {
+    /// The step of a block that works one number out from the list of numbers in its slot,
+    /// which [`Compiler::fill`] has read already.
+    fn summary(&mut self, block: &'a Block, summary: Summary) -> Outcome<(Does, Option<Type>)> {
+        let inside = self.inside_slot(block, "LIST")?;
+        let named = self.names(inside)?;
+        Ok((Does::Summarize(named, summary), None))
+    }
+
+    /// What names the list a block gives: a variable, an input, or nothing.
+    fn names(&mut self, inside: &Block) -> Outcome<Named> {
+        Ok(match BuiltIn::from_kind(&inside.kind) {
             Some(BuiltIn::GetVariable) => Named::Variable(self.variable(inside)?.0),
             Some(BuiltIn::Input) => Named::Input(self.input(inside)?.place),
             _ => Named::Nothing,
-        };
+        })
+    }
+
+    /// A slot that must hold a list. Returns the type of its items, and what names it.
+    fn list(&mut self, block: &'a Block, slot: &str) -> Outcome<(Item, Named)> {
+        let inside = self.inside_slot(block, slot)?;
+        let named = self.names(inside)?;
         match self.expression(inside)? {
             Type::List(item) => Ok((item, named)),
             found @ (Type::Number | Type::String | Type::Boolean) => {
@@ -2994,6 +3035,79 @@ mod tests {
         );
         let no_list = with("zonk_list_to_string", "join", "", &[("WITH", &comma)]);
         assert!(with_variables(LISTS, &[log_of(&no_list)]).is_err());
+    }
+
+    #[test]
+    fn the_number_list_tools_take_only_a_list_of_numbers() {
+        let numbers = Type::List(Item::Number);
+        for kind in [
+            "zonk_list_sum",
+            "zonk_list_average",
+            "zonk_list_smallest",
+            "zonk_list_largest",
+        ] {
+            let tool = |list: &str| with(kind, "tool", "", &[("LIST", list)]);
+            let holds = list_block("Number", &[&tool(&get("nums"))]);
+            assert!(with_variables(LISTS, &[log_of(&holds)]).is_ok(), "{kind}");
+            assert!(with_variables(LISTS, &[log_of(&tool(&list_block("Number", &[])))]).is_ok());
+            for (list, found) in [
+                ("strs", Type::List(Item::String)),
+                ("bools", Type::List(Item::Boolean)),
+            ] {
+                assert_eq!(
+                    list_problem(&[log_of(&tool(&get(list)))]),
+                    (wrong(numbers, found), Some("get".into())),
+                    "{kind}"
+                );
+            }
+            assert_eq!(
+                list_problem(&[log_of(&tool(&num("n", 1.0)))]).0,
+                wrong(numbers, Type::Number)
+            );
+            assert!(with_variables(LISTS, &[log_of(&with(kind, "tool", "", &[]))]).is_err());
+        }
+    }
+
+    #[test]
+    fn sort_and_reverse_give_the_type_of_their_list() {
+        let sort = |list: &str, order: &str| {
+            let fields = format!(r#""ORDER":"{order}""#);
+            with("zonk_list_sort", "sort", &fields, &[("LIST", list)])
+        };
+        let reverse = |list: &str| with("zonk_list_reverse", "reverse", "", &[("LIST", list)]);
+        for order in ["up", "down"] {
+            assert!(with_variables(LISTS, &[set_to("nums", &sort(&get("more"), order))]).is_ok());
+            assert!(with_variables(LISTS, &[set_to("strs", &sort(&get("strs"), order))]).is_ok());
+        }
+        assert_eq!(
+            list_problem(&[set_to("strs", &sort(&get("nums"), "up"))]).0,
+            wrong(Type::List(Item::String), Type::List(Item::Number))
+        );
+        assert_eq!(
+            list_problem(&[log_of(&sort(&get("bools"), "up"))]),
+            (BlockError::CannotSortBooleans, Some("get".into()))
+        );
+        assert_eq!(
+            list_problem(&[log_of(&sort(&get("nums"), "sideways"))]).0,
+            BlockError::UnknownChoice {
+                choice: "sideways".into()
+            }
+        );
+        for list in ["nums", "strs", "bools"] {
+            assert!(with_variables(LISTS, &[set_to(list, &reverse(&get(list)))]).is_ok());
+        }
+        assert_eq!(
+            list_problem(&[set_to("nums", &reverse(&get("bools")))]).0,
+            wrong(Type::List(Item::Number), Type::List(Item::Boolean))
+        );
+        for block in [sort(&num("n", 1.0), "up"), reverse(&num("n", 1.0))] {
+            assert_eq!(
+                list_problem(&[log_of(&block)]).0,
+                BlockError::NotAList {
+                    found: Type::Number
+                }
+            );
+        }
     }
 
     fn list_block(kind: &str, items: &[&str]) -> String {

@@ -79,6 +79,10 @@ Status: second draft, revised after an adversarial review.
 | Lists, under "Strings and lists" | split [red,green,blue] by [,] | none (**added**). Gives a list of strings. An empty separator gives each letter |
 | Lists, under "Strings and lists" | join (list) with [, ] | none (**added**). Gives one string, with any list type |
 | Lists, under "Strings and lists" | letters of [hello] | none (**added**). Gives a list of strings |
+| Lists, under "Number lists and order" | sum of (list) | none (**added**). A list of numbers. An empty list gives 0 |
+| Lists, under "Number lists and order" | average of (list), smallest of (list), largest of (list) | none (**added**). A list of numbers. An empty list stops the stack |
+| Lists, under "Number lists and order" | sort (list) [up, down] | none (**added**). A new list, of numbers or of strings, in the order "<" gives |
+| Lists, under "Number lists and order" | reverse (list) | none (**added**). A new list, of any type |
 | Operators, under "Strings" | letter [0] of [hello] | letter of (**changed**: positions count from 0). A position the string doesn't reach stops the stack |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, remainder and round cover "every third time" and whole-number readings, and whole part shares things out evenly. "else if" and the switch choose between many things without nesting one "if" inside another. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.

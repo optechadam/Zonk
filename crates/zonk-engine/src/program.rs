@@ -249,6 +249,8 @@ pub(crate) enum Does {
     LastOf(Named),
     /// Takes a list, and leaves one of its items, picked at random.
     RandomOf(Named),
+    /// Takes a list of numbers, and leaves one number worked out from all of them.
+    Summarize(Named, Summary),
     /// Takes where to count from and to, and how far apart if `by`, and leaves the numbers as a
     /// list.
     Numbers {
@@ -333,6 +335,19 @@ pub(crate) enum Does {
     },
     /// The stack is finished.
     End,
+}
+
+/// One number worked out from a list of numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Summary {
+    /// All of them added up. 0 for an empty list.
+    Sum,
+    /// The sum divided by how many there are.
+    Average,
+    /// The smallest of them.
+    Smallest,
+    /// The largest of them.
+    Largest,
 }
 
 /// What names the list a step works on, for a message about it.
@@ -421,6 +436,12 @@ pub(crate) enum UnaryOp {
     ListIsEmpty,
     /// Each letter of a string, as a list.
     Letters,
+    /// A list in order, smallest first.
+    SortUp,
+    /// A list in order, largest first.
+    SortDown,
+    /// A list from its last item to its first.
+    Reverse,
 }
 
 impl UnaryOp {
@@ -437,6 +458,9 @@ impl UnaryOp {
             Self::ListLength => value.list_length(),
             Self::ListIsEmpty => Value::Boolean(value.as_list().is_none_or(List::is_empty)),
             Self::Letters => value.letters()?,
+            Self::SortUp => value.sorted(false),
+            Self::SortDown => value.sorted(true),
+            Self::Reverse => value.reversed(),
         })
     }
 }
