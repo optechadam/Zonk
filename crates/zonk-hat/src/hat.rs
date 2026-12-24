@@ -1,15 +1,18 @@
 //! The Base HAT as a board.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
 use zonk_board::HardwareError;
 use zonk_board::{
-    Analog, Board, Climate, Distance, Input, Output, Place, Pull, Screen, Servo, Sockets, Tone,
-    Wire,
+    Air, Board, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor, Servo,
+    Sockets, Strip, Tone, Wire,
 };
 
 use crate::{
-    bus::{AnalogSocket, Bus},
+    bus::Bus,
     buzzer::Buzzer,
     dht::{Dht, Measuring, Pace},
     gpio::{Button, Gpio, Light, Setup},
@@ -20,6 +23,7 @@ use crate::{
     rangers::Rangers,
     servo::Servos,
     socket::Socket,
+    strip::{self, HelperStrip},
 };
 
 /// A Seeed Grove Base HAT on this Pi.
@@ -30,6 +34,8 @@ pub struct Hat {
     levels: Levels,
     screens: Lcds,
     servos: Servos,
+    /// Where the strip helper listens.
+    strip_helper: PathBuf,
 }
 
 impl Hat {
@@ -39,10 +45,11 @@ impl Hat {
             Gpio::new(Header::open()?),
             Bus::default(),
             Servos::new(SysfsPwm),
+            PathBuf::from(strip::SOCKET),
         ))
     }
 
-    fn with(gpio: Gpio, bus: Bus, servos: Servos) -> Self {
+    fn with(gpio: Gpio, bus: Bus, servos: Servos, strip_helper: PathBuf) -> Self {
         let bus = Arc::new(Mutex::new(bus));
         Self {
             gpio,
@@ -50,24 +57,14 @@ impl Hat {
             levels: Levels::new(Arc::clone(&bus)),
             screens: Lcds::new(bus),
             servos,
+            strip_helper,
         }
     }
 
     /// The HAT's sockets, whether or not it can be opened.
     #[must_use]
     pub fn all_sockets() -> Sockets {
-        Sockets {
-            // The PWM socket's first pin belongs to the Pi's PWM, which Zonk turns on for servos.
-            digital: Socket::ALL
-                .iter()
-                .filter(|&&socket| socket != Socket::Pwm)
-                .map(ToString::to_string)
-                .collect(),
-            analog: AnalogSocket::ALL.iter().map(ToString::to_string).collect(),
-            // The three I2C sockets are one bus, so modules on it are told apart by address.
-            i2c: vec!["I2C".into()],
-            pwm: vec![Socket::Pwm.to_string()],
-        }
+        Sockets::base_hat()
     }
 
     /// Turns off every pin that was left as an output. Tries them all, then returns the first error.
@@ -77,12 +74,12 @@ impl Hat {
 
     /// A distance sensor that measures only when asked, for testing one.
     pub fn ranger(&self, socket: &str) -> Result<Ranger, HardwareError> {
-        self.take_ranger(&Place::new(socket, Wire::First))
+        self.take_ranger(&Place::new(socket.parse()?, Wire::First))
     }
 
     /// A temperature and humidity sensor that reads only when asked, for testing one.
     pub fn dht(&self, socket: &str) -> Result<Dht, HardwareError> {
-        self.take_dht(&Place::new(socket, Wire::First))
+        self.take_dht(&Place::new(socket.parse()?, Wire::First))
     }
 
     fn take_dht(&self, place: &Place) -> Result<Dht, HardwareError> {
@@ -106,9 +103,9 @@ impl Board for Hat {
     fn input(
         &self,
         place: &Place,
-        pull: Pull,
-        invert: bool,
+        settings: InputSettings,
     ) -> Result<Box<dyn Input>, HardwareError> {
+        let InputSettings { pull, invert } = settings;
         let setup = Setup::Switch { pull, invert };
         Ok(Box::new(Button(self.gpio.open(place, setup)?)))
     }
@@ -118,19 +115,23 @@ impl Board for Hat {
         Ok(Box::new(Buzzer::new(wired.socket, wired)?))
     }
 
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError> {
+    fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
         Ok(Box::new(self.rangers.add(self.take_ranger(place)?)?))
     }
 
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError> {
+    fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
         Ok(Box::new(self.levels.add(place)?))
     }
 
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError> {
-        Ok(Box::new(self.screens.add(place, backlight)?))
+    fn screen(
+        &self,
+        place: &Place,
+        settings: ScreenSettings,
+    ) -> Result<Box<dyn Screen>, HardwareError> {
+        Ok(Box::new(self.screens.add(place, settings.backlight)?))
     }
 
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError> {
+    fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError> {
         Ok(Box::new(Measuring::start(
             self.take_dht(place)?,
             Pace::DHT11,
@@ -140,15 +141,96 @@ impl Board for Hat {
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
         Ok(Box::new(self.servos.add(place)?))
     }
+
+    /// A strip of LEDs, lit by the strip helper. Only the PWM socket's first wire can time them.
+    fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
+        let socket = Socket::try_from(place.socket)?;
+        if socket != Socket::Pwm || place.wire != Wire::First {
+            return Err(HardwareError::WrongSocket {
+                module: "LED strip".into(),
+                socket: socket.to_string(),
+            });
+        }
+        let strip = HelperStrip::connect(&self.strip_helper, &socket.to_string(), leds)?;
+        Ok(Box::new(strip))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use zonk_board::SocketId;
+
     use super::*;
+
+    /// A screen whose light can change color, and one whose light can't.
+    const COLOR: ScreenSettings = ScreenSettings { backlight: true };
+    const PLAIN: ScreenSettings = ScreenSettings { backlight: false };
+
+    /// A Grove button: pulled up, and low when pressed.
+    const BUTTON: InputSettings = InputSettings {
+        pull: zonk_board::Pull::Up,
+        invert: true,
+    };
+    use std::time::Duration;
+
+    use zonk_board::Rgb;
+
     use crate::{
         bus::testing::FakeBus,
+        strip::tests::{Told, helper},
         testing::{FakePins, FakePwms},
     };
+
+    fn hat_with_helper(strip_helper: PathBuf) -> Hat {
+        Hat::with(
+            Gpio::new(FakePins::default()),
+            FakeBus::default().bus(),
+            Servos::new(FakePwms::default()),
+            strip_helper,
+        )
+    }
+
+    #[test]
+    fn a_strip_of_leds_on_the_pwm_socket_is_lit_by_the_helper() {
+        let lights = Told::default();
+        let (_folder, path, _helper) = helper(lights.clone(), Duration::from_secs(1));
+        let hat = hat_with_helper(path);
+        let mut strip = hat
+            .strip(&Place::new(SocketId::PWM, Wire::First), 2)
+            .unwrap();
+        strip.show(&[Rgb::new(0, 128, 255)]).unwrap();
+        drop(strip);
+        lights.wait_for("let go");
+        assert_eq!(
+            lights.said(),
+            ["show [0 0 0, 0 0 0]", "show [0 128 255]", "let go"]
+        );
+    }
+
+    #[test]
+    fn a_strip_of_leds_says_where_it_looked_when_the_helper_isn_t_running() {
+        let hat = hat_with_helper(PathBuf::from("/nowhere/socket"));
+        let place = Place::new(SocketId::PWM, Wire::First);
+        assert!(matches!(
+            hat.strip(&place, 20).err(),
+            Some(HardwareError::StripUnavailable { socket, detail })
+                if socket == "PWM" && detail.contains("/nowhere/socket")
+        ));
+    }
+
+    #[test]
+    fn a_strip_of_leds_needs_the_pwm_socket_s_first_wire() {
+        let hat = hat_with_helper(PathBuf::from("/nowhere/socket"));
+        for place in [
+            Place::new(SocketId::D5, Wire::First),
+            Place::new(SocketId::PWM, Wire::Second),
+        ] {
+            assert!(matches!(
+                hat.strip(&place, 20).err(),
+                Some(HardwareError::WrongSocket { module, .. }) if module == "LED strip"
+            ));
+        }
+    }
 
     #[test]
     fn every_kind_of_part_uses_its_socket_and_gives_it_back() {
@@ -159,31 +241,29 @@ mod tests {
             Gpio::new(pins.clone()),
             chip.bus(),
             Servos::new(pwms.clone()),
+            PathBuf::from("/nowhere/socket"),
         );
-        assert_eq!(
-            hat.sockets().digital,
-            ["D5", "D16", "D18", "D22", "D24", "D26"]
-        );
-        assert_eq!(hat.sockets().analog, ["A0", "A2", "A4", "A6"]);
-        assert_eq!(hat.sockets().i2c, ["I2C"]);
-        assert_eq!(hat.sockets().pwm, ["PWM"]);
+        assert_eq!(hat.sockets(), Sockets::base_hat());
         let first = |socket| Place::new(socket, Wire::First);
         for _ in 0..2 {
-            let mut light = hat.output(&first("D16")).unwrap();
+            let mut light = hat.output(&first(SocketId::D16)).unwrap();
             let button = hat
-                .input(&Place::new("D16", Wire::Second), Pull::Up, true)
+                .input(&Place::new(SocketId::D16, Wire::Second), BUTTON)
                 .unwrap();
-            let mut buzzer = hat.tone(&first("D5")).unwrap();
-            let mut servo = hat.servo(&first("PWM")).unwrap();
-            assert!(hat.servo(&first("PWM")).is_err());
-            let ranger = hat.distance(&first("D22")).unwrap();
+            let mut buzzer = hat.tone(&first(SocketId::D5)).unwrap();
+            let mut servo = hat.servo(&first(SocketId::PWM)).unwrap();
+            assert!(hat.servo(&first(SocketId::PWM)).is_err());
+            let ranger = hat.distance(&first(SocketId::D22)).unwrap();
             assert!(hat.ranger("D22").is_err());
-            let light_sensor = hat.analog(&first("A0")).unwrap();
-            let screen = hat.screen(&first("I2C"), true).unwrap();
-            assert!(hat.screen(&first("I2C"), false).is_err());
-            assert!(hat.analog(&first("A0")).is_err());
-            assert!(hat.analog(&first("D5")).is_err(), "not an analog socket");
-            let air = hat.climate(&first("D18")).unwrap();
+            let light_sensor = hat.analog(&first(SocketId::A0)).unwrap();
+            let screen = hat.screen(&first(SocketId::I2C), COLOR).unwrap();
+            assert!(hat.screen(&first(SocketId::I2C), PLAIN).is_err());
+            assert!(hat.analog(&first(SocketId::A0)).is_err());
+            assert!(
+                hat.analog(&first(SocketId::D5)).is_err(),
+                "not an analog socket"
+            );
+            let air = hat.climate(&first(SocketId::D18)).unwrap();
             assert!(hat.dht("D18").is_err());
             assert_eq!(light.is_on(), Ok(false));
             light.set(true).unwrap();

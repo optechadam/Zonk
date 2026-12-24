@@ -7,12 +7,17 @@
 //! its second line ("else") at its own indent. A slot is written in square brackets or round
 //! ones, such as `[D16]` or `(presses as a string)`, and a string in quotes. A block in a slot
 //! can go without brackets, as long as there is only one way to read it.
+//!
+//! A function is written with each input and its type in brackets, such as
+//! `function average (a: number, b: number) gives number`, with its blocks under it. Its inputs
+//! are used by name, and it is called with `call average a [2] b [4]`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde_json::{Map, Value as Json, json};
+use zonk_engine::BuiltIn;
 
 /// How much further in a line goes for the blocks inside the one above it.
 const INDENT: usize = 2;
@@ -66,6 +71,16 @@ impl Type {
             "Number" => Some(Self::Number),
             "String" => Some(Self::String),
             "Boolean" => Some(Self::Boolean),
+            _ => None,
+        }
+    }
+
+    /// The type a function's line names, as its block shows it.
+    fn word(word: &str) -> Option<Self> {
+        match word {
+            "number" => Some(Self::Number),
+            "string" => Some(Self::String),
+            "boolean" => Some(Self::Boolean),
             _ => None,
         }
     }
@@ -241,6 +256,8 @@ struct Template {
     rows: Vec<Row>,
     /// Its variable has the type of the value it gives or is set to.
     typed_variable: bool,
+    /// What a block that grows saves about its shape.
+    extra: Option<Json>,
 }
 
 impl Template {
@@ -299,6 +316,7 @@ impl Template {
             shape,
             rows,
             typed_variable,
+            extra: None,
         })
     }
 
@@ -370,25 +388,36 @@ impl Samples {
     /// Learns the words of every block in the editor's list. Blocks that need something text
     /// can't say are left out.
     pub(crate) fn new(definitions: &[Json]) -> Self {
-        Self {
-            templates: definitions
-                .iter()
-                .filter_map(Template::from_definition)
-                .collect(),
-        }
+        let mut templates: Vec<Template> = definitions
+            .iter()
+            .filter_map(Template::from_definition)
+            .collect();
+        templates.extend(switches());
+        templates.extend(if_chains());
+        Self { templates }
     }
 
     /// A sample as a project that the editor can show: its blocks, variables, messages and tunes.
     pub(crate) fn read(&self, text: &str) -> Result<Json, Unreadable> {
-        let lines = lines(text)?;
+        let mut lines = lines(text)?;
+        let functions = functions(&mut lines)?;
+        let mut templates = self.templates.clone();
+        if !functions.is_empty() {
+            templates.extend(returns());
+        }
+        templates.extend(functions.iter().flat_map(Function::templates));
+        let inputs: BTreeSet<&str> = functions
+            .iter()
+            .flat_map(|function| function.inputs.iter().map(|(name, _)| name.as_str()))
+            .collect();
         // A variable's type comes from the blocks that use it, so they are read once to learn it,
         // with each variable fitting anywhere, then again with the types.
-        let learning = Reader::new(&self.templates, None);
+        let learning = Reader::new(&templates, None, &inputs);
         // Nothing is kept from the first reading but the types, so whether it works doesn't
         // matter here: the second one says.
         drop(learning.sample(&lines));
         let types = learning.types()?;
-        let stacks = Reader::new(&self.templates, Some(&types)).sample(&lines)?;
+        let stacks = Reader::new(&templates, Some(&types), &inputs).sample(&lines)?;
         let names: BTreeSet<&Named> = stacks.iter().flat_map(|stack| &stack.names).collect();
         let mut blocks: Vec<Json> = stacks.iter().map(|stack| stack.block.clone()).collect();
         let mut count = 0;
@@ -419,8 +448,303 @@ impl Samples {
         if !tunes.is_empty() {
             put(&mut project, "zonk_tunes", Json::Array(tunes));
         }
+        if !functions.is_empty() {
+            let saved = functions.iter().map(Function::saved).collect();
+            put(&mut project, "zonk_functions", Json::Array(saved));
+        }
         Ok(project)
     }
+}
+
+/// A function a sample makes, from its line.
+#[derive(Debug, Clone, PartialEq)]
+struct Function {
+    name: String,
+    inputs: Vec<(String, Type)>,
+    gives: Option<Type>,
+}
+
+impl Function {
+    /// Reads a function's line, such as `function average (a: number, b: number) gives number`.
+    fn read(tokens: &[Token]) -> Option<Self> {
+        let [
+            Token::Word(function),
+            Token::Word(name),
+            Token::Group(inputs),
+            rest @ ..,
+        ] = tokens
+        else {
+            return None;
+        };
+        if function != "function" || !variable_name(name) {
+            return None;
+        }
+        let inputs = inputs
+            .split(',')
+            .map(str::trim)
+            .filter(|input| !input.is_empty())
+            .map(|input| {
+                let (name, kind) = input.split_once(':')?;
+                let name = name.trim();
+                variable_name(name).then_some((name.to_owned(), Type::word(kind.trim())?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let gives = match rest {
+            [] => None,
+            [Token::Word(gives), Token::Word(kind)] if gives == "gives" => Some(Type::word(kind)?),
+            _ => return None,
+        };
+        Some(Self {
+            name: name.clone(),
+            inputs,
+            gives,
+        })
+    }
+
+    fn id(&self) -> String {
+        format!("function:{}", self.name)
+    }
+
+    fn input_id(&self, input: &str) -> String {
+        format!("input:{}:{input}", self.name)
+    }
+
+    /// The slot that names this function.
+    fn named(&self) -> Part {
+        Part::Slot {
+            name: "FUNCTION".to_owned(),
+            slot: Slot::Choice(vec![(self.name.clone(), self.id())]),
+        }
+    }
+
+    /// The slot that names one of its inputs.
+    fn input(&self, input: &str) -> Part {
+        Part::Slot {
+            name: "INPUT".to_owned(),
+            slot: Slot::Choice(vec![(input.to_owned(), self.input_id(input))]),
+        }
+    }
+
+    /// The function block, the blocks that call it, and the ones that use its inputs.
+    fn templates(&self) -> Vec<Template> {
+        let template = |kind: &str, shape, parts| Template {
+            kind: kind.to_owned(),
+            shape,
+            rows: vec![Row {
+                parts,
+                inside: None,
+            }],
+            typed_variable: false,
+            extra: None,
+        };
+        let mut call = vec![Part::Word("call".to_owned()), self.named()];
+        for (input, kind) in &self.inputs {
+            call.push(Part::Word(input.clone()));
+            call.push(Part::Slot {
+                name: format!("IN_{}", self.input_id(input)),
+                slot: Slot::Value(Some(*kind)),
+            });
+        }
+        let word = |word: &str| Part::Word(word.to_owned());
+        let mut templates = vec![
+            template(
+                "zonk_function",
+                Shape::Event,
+                vec![word("function"), self.named()],
+            ),
+            template("zonk_call", Shape::Step, call.clone()),
+        ];
+        if let Some(gives) = self.gives {
+            templates.push(template("zonk_call_value", Shape::Gives(Some(gives)), call));
+        }
+        for (input, kind) in &self.inputs {
+            let value = |name: &str| Part::Slot {
+                name: name.to_owned(),
+                slot: Slot::Value(Some(*kind)),
+            };
+            templates.push(template(
+                "zonk_input",
+                Shape::Gives(Some(*kind)),
+                vec![self.input(input)],
+            ));
+            templates.push(template(
+                "zonk_set_input",
+                Shape::Step,
+                vec![word("set"), self.input(input), word("to"), value("VALUE")],
+            ));
+            if *kind == Type::Number {
+                templates.push(template(
+                    "zonk_change_input",
+                    Shape::Step,
+                    vec![
+                        word("change"),
+                        self.input(input),
+                        word("by"),
+                        value("DELTA"),
+                    ],
+                ));
+            }
+        }
+        templates
+    }
+
+    /// The function as the project lists it.
+    fn saved(&self) -> Json {
+        let inputs: Vec<Json> = self
+            .inputs
+            .iter()
+            .map(|(input, kind)| {
+                json!({ "id": self.input_id(input), "name": input, "type": kind.name() })
+            })
+            .collect();
+        json!({
+            "id": self.id(),
+            "name": self.name,
+            "inputs": inputs,
+            "gives": self.gives.map(Type::name),
+        })
+    }
+}
+
+/// The functions a sample makes. Each one's line is left with only the words its block starts
+/// with, `function` and its name, so it reads like any other block.
+fn functions(lines: &mut [Line]) -> Result<Vec<Function>, Unreadable> {
+    let mut found = Vec::new();
+    for line in lines.iter_mut() {
+        if line.indent > 0 || line.tokens.first() != Some(&Token::Word("function".to_owned())) {
+            continue;
+        }
+        let function = Function::read(&line.tokens).ok_or(Unreadable {
+            line: line.number,
+            problem: Problem::NoBlock,
+        })?;
+        line.tokens.truncate(2);
+        found.push(function);
+    }
+    Ok(found)
+}
+
+/// The blocks that end a function: one that gives back a value, and one that doesn't.
+fn returns() -> [Template; 2] {
+    let template = |kind: &str, parts| Template {
+        kind: kind.to_owned(),
+        shape: Shape::Step,
+        rows: vec![Row {
+            parts,
+            inside: None,
+        }],
+        typed_variable: false,
+        extra: None,
+    };
+    let word = || Part::Word("return".to_owned());
+    [
+        template(
+            "zonk_return_value",
+            vec![
+                word(),
+                Part::Slot {
+                    name: "VALUE".to_owned(),
+                    slot: Slot::Value(None),
+                },
+            ],
+        ),
+        template("zonk_return", vec![word()]),
+    ]
+}
+
+/// The most cases a switch in a sample can have.
+const MOST_SAMPLE_CASES: usize = 8;
+
+/// The switch, which the page draws: once for each number of cases, with a default or not, and
+/// checking a number or a string. Its first line is `switch [value]`, then each case is
+/// `case [1]` or `case "go"` with its blocks under it, then `default` with its blocks.
+fn switches() -> Vec<Template> {
+    let word = |word: &str| Part::Word(word.to_owned());
+    let mut templates = Vec::new();
+    for (kind, case) in [(Type::Number, Slot::Number), (Type::String, Slot::Text)] {
+        for cases in 1..=MOST_SAMPLE_CASES {
+            for default in [false, true] {
+                let value = Part::Slot {
+                    name: "VALUE".to_owned(),
+                    slot: Slot::Value(Some(kind)),
+                };
+                let mut rows = vec![Row {
+                    parts: vec![word("switch"), value],
+                    inside: None,
+                }];
+                rows.extend((0..cases).map(|number| Row {
+                    parts: vec![
+                        word("case"),
+                        Part::Slot {
+                            name: format!("CASE{number}"),
+                            slot: case.clone(),
+                        },
+                    ],
+                    inside: Some(format!("DO{number}")),
+                }));
+                if default {
+                    rows.push(Row {
+                        parts: vec![word("default")],
+                        inside: Some("DEFAULT".to_owned()),
+                    });
+                }
+                templates.push(Template {
+                    kind: BuiltIn::Switch.kind().to_owned(),
+                    shape: Shape::Step,
+                    rows,
+                    typed_variable: false,
+                    extra: Some(json!({ "cases": cases, "default": default, "type": kind.name() })),
+                });
+            }
+        }
+    }
+    templates
+}
+
+/// The most "else if" parts an "if" in a sample can have.
+const MOST_SAMPLE_ELSE_IFS: usize = 8;
+
+/// The "if", which the page draws: once for each number of "else if" parts, with an "else" or
+/// not. Its first line is `if [condition] then` with its blocks under it, then each
+/// `else if [condition] then` with its blocks, then `else` with its blocks.
+fn if_chains() -> Vec<Template> {
+    let word = |word: &str| Part::Word(word.to_owned());
+    let condition = |name: String| Part::Slot {
+        name,
+        slot: Slot::Value(Some(Type::Boolean)),
+    };
+    let mut templates = Vec::new();
+    for else_ifs in 0..=MOST_SAMPLE_ELSE_IFS {
+        for otherwise in [false, true] {
+            let mut rows = vec![Row {
+                parts: vec![word("if"), condition("CONDITION".to_owned()), word("then")],
+                inside: Some("DO".to_owned()),
+            }];
+            rows.extend((1..=else_ifs).map(|number| Row {
+                parts: vec![
+                    word("else"),
+                    word("if"),
+                    condition(format!("CONDITION{number}")),
+                    word("then"),
+                ],
+                inside: Some(format!("DO{number}")),
+            }));
+            if otherwise {
+                rows.push(Row {
+                    parts: vec![word("else")],
+                    inside: Some("ELSE".to_owned()),
+                });
+            }
+            templates.push(Template {
+                kind: BuiltIn::If.kind().to_owned(),
+                shape: Shape::Step,
+                rows,
+                typed_variable: false,
+                extra: Some(json!({ "elseIfs": else_ifs, "else": otherwise })),
+            });
+        }
+    }
+    templates
 }
 
 fn variable_id(name: &str) -> String {
@@ -439,7 +763,11 @@ fn number_blocks(json: &mut Json, count: &mut usize) {
                 *count += 1;
                 object.insert("id".to_owned(), json!(format!("b{count}")));
             }
-            for (_, inside) in object.iter_mut() {
+            // What a block keeps about itself isn't blocks, even where it has a "type".
+            let blocks = object
+                .iter_mut()
+                .filter(|(key, _)| !matches!(key.as_str(), "extraState" | "fields"));
+            for (_, inside) in blocks {
                 number_blocks(inside, count);
             }
         }
@@ -510,16 +838,23 @@ struct Reader<'a> {
     stuck: RefCell<usize>,
     /// The values that tokens were found to be, because the same ones are tried again and again.
     known: RefCell<HashMap<Vec<Token>, Vec<Value>>>,
+    /// The names of the sample's functions' inputs, which aren't variables.
+    inputs: &'a BTreeSet<&'a str>,
 }
 
 impl<'a> Reader<'a> {
-    fn new(templates: &'a [Template], types: Option<&'a BTreeMap<String, Type>>) -> Self {
+    fn new(
+        templates: &'a [Template],
+        types: Option<&'a BTreeMap<String, Type>>,
+        inputs: &'a BTreeSet<&'a str>,
+    ) -> Self {
         Self {
             templates,
             types,
             needs: RefCell::default(),
             stuck: RefCell::default(),
             known: RefCell::default(),
+            inputs,
         }
     }
 
@@ -778,7 +1113,9 @@ impl<'a> Reader<'a> {
             Slot::Number => plain(number(token.text()?)?),
             Slot::Code => plain(json!(token.text()?)),
             Slot::Variable(types) => {
-                let name = token.text().filter(|name| variable_name(name))?;
+                let name = token
+                    .text()
+                    .filter(|name| variable_name(name) && !self.inputs.contains(name))?;
                 if let Some(kind) = self.variable_type(name) {
                     if !types.is_empty() && !types.contains(&kind) {
                         return None;
@@ -905,6 +1242,9 @@ impl<'a> Reader<'a> {
             }
         }
         let mut block = json!({ "type": template.kind });
+        if let Some(extra) = &template.extra {
+            put(&mut block, "extraState", extra.clone());
+        }
         if !fields.is_empty() {
             put(&mut block, "fields", Json::Object(fields));
         }
@@ -933,7 +1273,7 @@ fn attach(built: &mut Built, next: Option<Built>) {
 #[cfg(test)]
 mod tests {
     use zonk_board::{Board, MemoryBoard};
-    use zonk_engine::Program;
+    use zonk_engine::{Program, Reading, testing::Bench};
     use zonk_modules::Modules;
 
     use super::*;
@@ -979,6 +1319,408 @@ mod tests {
             let read = Program::read(&project.to_string(), &catalog);
             assert!(read.is_ok(), "{read:?}\n{text}\n{project:#}");
         }
+    }
+
+    /// The sample in the guide that has this line.
+    fn sample_with(line: &str) -> String {
+        guide_samples()
+            .into_iter()
+            .find(|text| text.contains(line))
+            .unwrap_or_else(|| panic!("no sample has {line}"))
+    }
+
+    /// A sample that needs no parts, ready to run.
+    fn bench(text: &str) -> Bench {
+        let bench = bench_with_parts(text);
+        assert_eq!(bench.devices.sockets, Vec::<String>::new(), "{text}");
+        bench
+    }
+
+    /// A sample ready to run, with pretend parts in the sockets it uses.
+    fn bench_with_parts(text: &str) -> Bench {
+        let (modules, samples) = everything();
+        let catalog = modules.catalog(&MemoryBoard::new().sockets());
+        let project = samples.read(text).unwrap();
+        let program = Program::read(&project.to_string(), &catalog).unwrap();
+        Bench::from_program(program)
+    }
+
+    /// Runs a sample that needs no parts for ten seconds, and gives what it printed.
+    fn printed(text: &str) -> Vec<String> {
+        let mut bench = bench(text);
+        bench.until(10_000);
+        bench.printed().into_iter().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_switch_sample_prints_what_the_lesson_says() {
+        let sample = sample_with("switch count");
+        assert_eq!(printed(&sample), ["one", "two", "lots", "lots"]);
+        let (_, samples) = everything();
+        let project = samples.read(&sample).unwrap();
+        let switch = &project["blocks"]["blocks"][0]["next"]["block"]["inputs"]["DO"]["block"]["next"]
+            ["block"];
+        assert_eq!(switch["type"], "zonk_switch");
+        assert_eq!(
+            switch["extraState"],
+            json!({ "cases": 2, "default": true, "type": "Number" })
+        );
+        assert_eq!(switch["fields"], json!({ "CASE0": 1, "CASE1": 2 }));
+    }
+
+    #[test]
+    fn the_else_if_sample_prints_what_the_lesson_says() {
+        let sample = sample_with("else if count");
+        assert_eq!(
+            printed(&sample),
+            ["small", "medium", "medium", "big", "big"]
+        );
+        let (_, samples) = everything();
+        let project = samples.read(&sample).unwrap();
+        let chain = &project["blocks"]["blocks"][0]["next"]["block"]["inputs"]["DO"]["block"]["next"]
+            ["block"];
+        assert_eq!(chain["type"], "zonk_if");
+        assert_eq!(chain["extraState"], json!({ "elseIfs": 1, "else": true }));
+    }
+
+    #[test]
+    fn an_else_if_after_the_else_or_with_no_if_is_not_a_block() {
+        let (_, samples) = everything();
+        for wrong in [
+            "when started\n  if [true] then\n  else\n  else if [true] then\n",
+            "when started\n  else if [true] then\n",
+        ] {
+            assert!(samples.read(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_switch_is_read_with_any_number_of_cases_a_default_or_not_and_strings() {
+        let (_, samples) = everything();
+        let read = |text: &str| {
+            samples
+                .read(text)
+                .map(|project| project["blocks"]["blocks"][0]["next"]["block"].clone())
+        };
+        let words =
+            "when started\n  switch [\"hi\"]\n  case \"hi\"\n    print [\"yes\"]\n  case \"bye\"\n";
+        let switch = read(words).unwrap();
+        assert_eq!(
+            switch["extraState"],
+            json!({ "cases": 2, "default": false, "type": "String" })
+        );
+        assert_eq!(switch["fields"], json!({ "CASE0": "hi", "CASE1": "bye" }));
+        let one = read("when started\n  switch [3]\n  case [3]\n").unwrap();
+        assert_eq!(
+            one["extraState"],
+            json!({ "cases": 1, "default": false, "type": "Number" })
+        );
+        // A string case in a number switch, a default with no case before it, or more cases
+        // than a sample can have, aren't blocks.
+        for wrong in [
+            "when started\n  switch [3]\n  case \"3\"\n",
+            "when started\n  switch [3]\n  default\n",
+        ] {
+            assert_eq!(
+                read(wrong).map_err(|why| why.problem),
+                Err(Problem::NoBlock),
+                "{wrong}"
+            );
+        }
+        let mut many = "when started\n  switch [3]\n".to_owned();
+        for number in 0..=MOST_SAMPLE_CASES {
+            many.push_str(&format!("  case [{number}]\n"));
+        }
+        assert_eq!(
+            read(&many).map_err(|why| why.problem),
+            Err(Problem::NoBlock)
+        );
+    }
+
+    #[test]
+    fn the_samples_for_doing_things_in_order_print_what_the_lesson_says() {
+        assert_eq!(
+            printed(&sample_with(r#"print ["Steady"]"#)),
+            ["Ready", "Steady", "Go"]
+        );
+        assert_eq!(
+            printed(&sample_with(r#"print ["tock"]"#)),
+            ["tick", "tock", "tick", "tock"]
+        );
+        let knock = sample_with("broadcast [who] and wait");
+        assert_eq!(printed(&knock), ["Knock knock", "Who's there?", "Zonk"]);
+        // Without waiting, the first stack goes straight on.
+        let plain = knock.replace("broadcast [who] and wait", "broadcast [who]");
+        assert_eq!(printed(&plain), ["Knock knock", "Zonk", "Who's there?"]);
+    }
+
+    #[test]
+    fn the_samples_for_loops_and_choices_print_what_the_lesson_says() {
+        assert_eq!(
+            printed(&sample_with("Hip hip hooray")),
+            ["Hip hip hooray"; 3]
+        );
+        assert_eq!(
+            printed(&sample_with("repeat [while] count < [6]")),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            printed(&sample_with(r#"print ["Done"]"#)),
+            ["1", "2", "3", "Done"]
+        );
+        assert_eq!(
+            printed(&sample_with(r#"print ["three"]"#)),
+            ["1", "2", "three", "4", "5"]
+        );
+        assert_eq!(printed(&sample_with("and (count")), ["3", "4"]);
+    }
+
+    #[test]
+    fn the_planted_bug_in_the_debugger_lesson_prints_45_until_it_is_fixed() {
+        let buggy = sample_with("change [total] by [count]");
+        assert_eq!(printed(&buggy), ["45"]);
+        let fixed = buggy.replace("set [count] to [0]", "set [count] to [1]");
+        assert_ne!(fixed, buggy);
+        assert_eq!(printed(&fixed), ["55"]);
+        // Try this: 1 to 100.
+        assert_eq!(
+            printed(&fixed.replace("repeat [10]", "repeat [100]")),
+            ["5050"]
+        );
+    }
+
+    #[test]
+    fn a_digital_pin_reads_true_or_false_whichever_block_reads_it() {
+        for line in ["print [read digital [D24]]", "touched?"] {
+            let mut bench = bench_with_parts(&sample_with(line));
+            assert_eq!(bench.devices.sockets, ["D24"]);
+            bench.set("D24", Ok(Reading::truth(false)));
+            bench.until(400);
+            bench.set("D24", Ok(Reading::truth(true)));
+            bench.until(900);
+            bench.set("D24", Ok(Reading::truth(false)));
+            bench.until(1400);
+            assert_eq!(bench.printed(), ["false", "true", "false"], "{line}");
+        }
+    }
+
+    #[test]
+    fn the_led_turns_on_for_a_second_then_blinks_in_a_loop() {
+        let mut once = bench_with_parts(&sample_with("  turn LED [D18] [on]\n  wait [1]"));
+        once.until(5_000);
+        assert_eq!(once.devices.told[..2], ["0 D18 on", "1000 D18 off"]);
+        let mut blink = bench_with_parts(&sample_with("    turn LED [D18] [on]\n    wait [0.5]"));
+        blink.until(1_900);
+        assert_eq!(
+            blink.devices.told,
+            ["0 D18 on", "500 D18 off", "1000 D18 on", "1500 D18 off"]
+        );
+    }
+
+    #[test]
+    fn the_doorbell_plays_two_notes_and_a_press_while_it_plays_is_ignored() {
+        let mut bell = bench_with_parts(&sample_with("when button [D16] pressed"));
+        let press = |bell: &mut Bench, at: u64| {
+            bell.set("D16", Ok(Reading::truth(true)));
+            bell.until(at);
+            bell.set("D16", Ok(Reading::truth(false)));
+            bell.until(at + 50);
+        };
+        bell.set("D16", Ok(Reading::truth(false)));
+        bell.until(50);
+        press(&mut bell, 100);
+        // Pressed again while the notes play.
+        press(&mut bell, 400);
+        bell.until(2_000);
+        let tones = |bell: &Bench| -> Vec<String> {
+            bell.devices
+                .told
+                .iter()
+                .filter_map(|told| told.split_once(" D5 ").map(|(_, what)| what.to_owned()))
+                .collect()
+        };
+        assert_eq!(tones(&bell), ["659", "quiet", "523", "quiet"]);
+        press(&mut bell, 2_100);
+        bell.until(4_000);
+        assert_eq!(tones(&bell)[4..], ["659", "quiet", "523", "quiet"]);
+    }
+
+    #[test]
+    fn an_analog_pin_reads_a_number_whichever_block_reads_it() {
+        for line in ["print [read analog [A0]]", "print [light level [A0]]"] {
+            let mut bench = bench_with_parts(&sample_with(line));
+            assert_eq!(bench.devices.sockets, ["A0"]);
+            bench.set("A0", Ok(Reading::number(62.0)));
+            bench.until(400);
+            bench.set("A0", Ok(Reading::number(8.0)));
+            bench.until(900);
+            assert_eq!(bench.printed(), ["62", "8"], "{line}");
+        }
+    }
+
+    /// The LED's turns in a night light sample, as the light level goes through these.
+    fn night_light(line: &str, levels: &[f64]) -> Vec<String> {
+        let mut bench = bench_with_parts(&sample_with(line));
+        let mut now = 0;
+        for &level in levels {
+            bench.set("A0", Ok(Reading::number(level)));
+            now += 200;
+            bench.until(now);
+        }
+        bench
+            .devices
+            .told
+            .iter()
+            .filter_map(|told| told.split_once(" D18 ").map(|(_, what)| what.to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn the_ring_sample_lights_its_leds_one_at_a_time_and_keeps_them_lit() {
+        let mut bench = bench_with_parts(&sample_with("set LED strip [PWM] LED [n]"));
+        assert_eq!(bench.devices.sockets, ["PWM"]);
+        bench.until(5_000);
+        let lit: Vec<&str> = bench
+            .devices
+            .told
+            .iter()
+            .filter_map(|told| told.split_once(" PWM ").map(|(_, what)| what))
+            .collect();
+        let expected: Vec<String> = (0..20).map(|led| format!("led {led} 0 128 255")).collect();
+        assert_eq!(lit, expected);
+        let times: Vec<u64> = bench
+            .devices
+            .told
+            .iter()
+            .filter_map(|told| told.split_once(' ')?.0.parse().ok())
+            .collect();
+        assert_eq!(times[..3], [0, 100, 200], "a tenth of a second apart");
+    }
+
+    #[test]
+    fn the_night_light_turns_on_in_the_dark_and_off_in_the_light() {
+        let events = "when light level [A0] [<] [30]";
+        // Light at the start: the "off" stack starts straight away.
+        assert_eq!(
+            night_light(events, &[80.0, 10.0, 80.0, 10.0]),
+            ["off", "on", "off", "on"]
+        );
+        // A flicker around 30 doesn't switch it again.
+        assert_eq!(
+            night_light(events, &[80.0, 29.0, 31.0, 29.0]),
+            ["off", "on"]
+        );
+        // Dark from the start: the LED comes on straight away, and only once.
+        assert_eq!(night_light(events, &[10.0, 10.0]), ["on"]);
+        assert_eq!(
+            night_light(events, &[10.0, 80.0, 10.0]),
+            ["on", "off", "on"]
+        );
+        // The forever loop follows the level from the start.
+        let looped = "    if light level [A0] < [30] then";
+        let told = night_light(looped, &[10.0, 80.0]);
+        assert_eq!(told.first().map(String::as_str), Some("on"));
+        assert_eq!(told.last().map(String::as_str), Some("off"));
+    }
+
+    #[test]
+    fn a_reading_is_turned_into_a_string_to_print_it_with_words() {
+        let mut bench = bench_with_parts(&sample_with(r#""Light is ""#));
+        bench.set("A0", Ok(Reading::number(42.0)));
+        bench.until(500);
+        bench.set("A0", Ok(Reading::number(7.0)));
+        bench.until(1_500);
+        assert_eq!(bench.printed(), ["Light is 42", "Light is 7"]);
+    }
+
+    #[test]
+    fn the_doorbell_counts_its_presses() {
+        let mut bell = bench_with_parts(&sample_with(r#"" times""#));
+        bell.set("D16", Ok(Reading::truth(false)));
+        bell.until(50);
+        for at in [100, 300, 500] {
+            bell.set("D16", Ok(Reading::truth(true)));
+            bell.until(at);
+            bell.set("D16", Ok(Reading::truth(false)));
+            bell.until(at + 50);
+        }
+        assert_eq!(
+            bell.printed(),
+            ["Pressed 1 times", "Pressed 2 times", "Pressed 3 times"]
+        );
+    }
+
+    /// What the LED on D18 was told when the button is pressed, then the touch sensor touched.
+    fn blinks(text: &str) -> Vec<String> {
+        let mut bench = bench_with_parts(text);
+        for socket in ["D16", "D24"] {
+            bench.set(socket, Ok(Reading::truth(false)));
+        }
+        bench.until(50);
+        for (socket, at) in [("D16", 100), ("D24", 2_000)] {
+            bench.set(socket, Ok(Reading::truth(true)));
+            bench.until(at);
+            bench.set(socket, Ok(Reading::truth(false)));
+            bench.until(at + 50);
+        }
+        bench.until(4_000);
+        bench.devices.told.clone()
+    }
+
+    #[test]
+    fn the_blink_function_does_what_the_blocks_built_twice_did() {
+        let twice = blinks(&sample_with(
+            "when touch sensor [D24] touched\n  repeat [1]",
+        ));
+        let function = blinks(&sample_with("function blink (times: number)"));
+        assert_eq!(twice, function);
+        let ons = |told: &[String]| told.iter().filter(|told| told.ends_with("D18 on")).count();
+        assert_eq!(
+            ons(&function),
+            4,
+            "three for the button and one for the touch"
+        );
+    }
+
+    #[test]
+    fn an_input_is_a_copy_and_a_function_can_give_back_a_value() {
+        assert_eq!(
+            printed(&sample_with("function countdown (from: number)")),
+            ["3", "2", "1", "3"]
+        );
+        assert_eq!(
+            printed(&sample_with(
+                "function average (a: number, b: number) gives number"
+            )),
+            ["3"]
+        );
+    }
+
+    #[test]
+    fn the_guessing_game_is_won_in_seven_guesses_or_fewer() {
+        let mut game = bench(&sample_with("Guess my number"));
+        let (mut lowest, mut highest) = (1, 100);
+        let mut now = 0;
+        for guesses in 1..=7 {
+            assert_eq!(game.until(now), zonk_engine::Next::Asking);
+            let guess = u32::midpoint(lowest, highest);
+            let seen = game.printed().len();
+            now += 100;
+            game.answer_at(now, &guess.to_string());
+            game.until(now);
+            let said = game.printed()[seen..].to_vec();
+            match said.first().copied() {
+                Some("Higher") => lowest = guess + 1,
+                Some("Lower") => highest = guess - 1,
+                Some("You got it") => {
+                    assert!(guesses <= 7);
+                    assert_eq!(game.until(now + 100), zonk_engine::Next::Finished);
+                    return;
+                }
+                other => panic!("after {guess} it said {other:?}: {said:?}"),
+            }
+        }
+        panic!("not found in 7 guesses, between {lowest} and {highest}");
     }
 
     fn read(text: &str) -> Result<Json, Unreadable> {
@@ -1042,12 +1784,51 @@ mod tests {
         )
         .unwrap();
         let first = &project["blocks"]["blocks"][0]["next"]["block"];
-        assert_eq!(first["type"], "zonk_if_else");
+        assert_eq!(first["type"], "zonk_if");
+        assert_eq!(first["extraState"], json!({ "elseIfs": 0, "else": true }));
         assert_eq!(first["inputs"]["DO"]["block"]["type"], "zonk_print");
         assert_eq!(first["inputs"]["ELSE"]["block"]["type"], "zonk_print");
         assert_eq!(first["next"]["block"]["type"], "zonk_print", "after the if");
         let lone = read("when started\n  if [true] then\n    print [1]\n").unwrap();
         assert_eq!(kinds(&lone)[1], "zonk_if");
+        let lone = &lone["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(lone["extraState"], json!({ "elseIfs": 0, "else": false }));
+    }
+
+    #[test]
+    fn each_else_if_is_a_numbered_part_of_the_one_if() {
+        let text = "when started\n  if [false] then\n    print [\"1\"]\n  else if [false] then\n    \
+                    print [\"2\"]\n  else if [true] then\n    print [\"3\"]\n  else\n    print [\"4\"]\n";
+        let project = read(text).unwrap();
+        let first = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(first["type"], "zonk_if");
+        assert_eq!(first["extraState"], json!({ "elseIfs": 2, "else": true }));
+        for slot in ["CONDITION", "CONDITION1", "CONDITION2"] {
+            assert_eq!(
+                first["inputs"][slot]["block"]["type"], "zonk_boolean",
+                "{slot}"
+            );
+        }
+        for (slot, printed) in [("DO", "1"), ("DO1", "2"), ("DO2", "3"), ("ELSE", "4")] {
+            let print = &first["inputs"][slot]["block"];
+            assert_eq!(
+                print["inputs"]["TEXT"]["shadow"]["fields"]["TEXT"], printed,
+                "{slot}"
+            );
+        }
+        // Without an else, and with as many else if parts as a sample can have.
+        let most = (1..=MOST_SAMPLE_ELSE_IFS)
+            .map(|_| "  else if [true] then\n    print [x]\n")
+            .collect::<String>();
+        let project = read(&format!(
+            "when started\n  if [true] then\n    print [x]\n{most}"
+        ))
+        .unwrap();
+        let first = &project["blocks"]["blocks"][0]["next"]["block"];
+        assert_eq!(
+            first["extraState"],
+            json!({ "elseIfs": MOST_SAMPLE_ELSE_IFS, "else": false })
+        );
     }
 
     #[test]
@@ -1116,6 +1897,100 @@ mod tests {
         assert_eq!(
             fail("when started\n  print [\"hi]\n"),
             (2, Problem::Unclosed)
+        );
+    }
+
+    #[test]
+    fn a_function_is_written_as_its_block_shows_it() {
+        let text = "function twice (n: number, words: string) gives string
+  change n by [1]
+  set words to [words + words]
+  return [words + (n as a string)]
+when started
+  print [call twice n [2] words [\"ab\"]]
+  call twice n [0] words [\"x\"]
+";
+        let project = read(text).unwrap();
+        assert_eq!(
+            project["zonk_functions"],
+            json!([{
+                "id": "function:twice",
+                "name": "twice",
+                "inputs": [
+                    { "id": "input:twice:n", "name": "n", "type": "Number" },
+                    { "id": "input:twice:words", "name": "words", "type": "String" },
+                ],
+                "gives": "String",
+            }])
+        );
+        // Inputs aren't variables.
+        assert_eq!(project["variables"], json!([]));
+        let kinds = kinds(&project);
+        for kind in [
+            "zonk_function",
+            "zonk_change_input",
+            "zonk_set_input",
+            "zonk_input",
+            "zonk_return_value",
+            "zonk_call_value",
+            "zonk_call",
+        ] {
+            assert!(kinds.contains(&kind.to_owned()), "{kind} in {kinds:?}");
+        }
+        assert_eq!(printed(text), ["abab3"]);
+    }
+
+    #[test]
+    fn a_function_that_gives_nothing_back_can_end_early() {
+        let text = "function hello ()
+  print [\"hi\"]
+  return
+  print [\"never\"]
+when started
+  call hello
+  call hello
+";
+        assert_eq!(
+            read(text).unwrap()["zonk_functions"][0]["gives"],
+            Json::Null
+        );
+        assert_eq!(printed(text), ["hi", "hi"]);
+    }
+
+    #[test]
+    fn a_function_line_that_cant_be_read_points_at_itself() {
+        for line in [
+            "function",
+            "function blink",
+            "function blink times",
+            "function blink (times)",
+            "function blink (times: colour)",
+            "function blink (2: number)",
+            "function blink () gives",
+            "function blink () gives colour",
+            "function blink () gives number too",
+            "function (times: number)",
+        ] {
+            let text = format!("when started\n  print [\"a\"]\n{line}\n  print [\"b\"]\n");
+            assert_eq!(fail(&text), (3, Problem::NoBlock), "{line}");
+        }
+        // Calling a function the sample doesn't make is no block.
+        assert_eq!(fail("when started\n  call blink\n"), (2, Problem::NoBlock));
+    }
+
+    #[test]
+    fn an_input_s_name_is_not_a_variable_even_outside_its_function() {
+        // Only inside its function does an input work, so the engine finds this one, not the
+        // reader: here it is the input block, not a variable.
+        let project =
+            read("function show (n: number)\n  print [n]\nwhen started\n  print [n]\n").unwrap();
+        assert_eq!(project["variables"], json!([]));
+        assert_eq!(
+            kinds(&project)
+                .iter()
+                .filter(|kind| *kind == "zonk_input")
+                .count(),
+            2
         );
     }
 
@@ -1268,6 +2143,11 @@ mod tests {
         let odd = json!({ "type": "odd", "message0": "odd %1", "args0": [{ "type": "field_colour", "name": "C" }] });
         assert_eq!(Template::from_definition(&odd), None);
         let samples = Samples::new(&[odd]);
-        assert!(samples.templates.is_empty());
+        assert!(
+            samples
+                .templates
+                .iter()
+                .all(|template| template.kind != "odd")
+        );
     }
 }

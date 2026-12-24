@@ -3,7 +3,6 @@ id = "moisture_sensor"
 name = "moisture sensor"
 sockets = "analog"
 icon = "moisture"
-works_at = ["3.3V", "5V"]
 tested = true
 
 # 0 in dry air, higher the wetter the soil. Only the prongs go in the soil.

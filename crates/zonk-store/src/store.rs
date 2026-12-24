@@ -3,17 +3,21 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{self, ErrorKind},
+    io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
-use zonk_errors::ZonkError;
-use zonk_util::{files::sync_folder, log::log_failure, sync::lock};
+use zonk_errors::{ProjectError, ZonkError};
+use zonk_util::{
+    files::sync_folder,
+    log::log_failure,
+    sync::{Changes, Watch, lock},
+};
 
 use crate::{
-    StoreError,
+    ProjectId, StoreError,
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
     files::{failed, names_in, read, write_text},
     log::{Entry, Log},
@@ -27,30 +31,43 @@ const CHECKPOINT_EVERY: Duration = Duration::from_secs(600);
 const PROJECT_FILE: &str = "project.json";
 
 /// The projects on disk. One change happens at a time.
+///
+/// Lock order: a project's log file, then `unsaved`, then `known`, then `listed`. A thread that
+/// holds one may take a later one, never an earlier one. Saving log lines holds the log file
+/// while it writes, and takes `unsaved` and `known` for a moment each; a change holds `known` and
+/// updates `listed`. Nothing holds `unsaved` while the card writes.
 #[derive(Debug)]
 pub struct Store {
     folder: PathBuf,
-    /// Held for each change, while it is written.
+    /// Held for each change, while it is written. Third in the lock order.
     known: Mutex<Known>,
     /// A copy of the projects in `known`, kept up to date as each change is written. Pages look
-    /// at it ten times a second, so it is never held while the card writes.
-    listed: Mutex<BTreeMap<String, Summary>>,
+    /// at it ten times a second, so it is never held while the card writes. Last in the lock
+    /// order.
+    listed: Mutex<BTreeMap<ProjectId, Summary>>,
+    /// Log lines waiting to be written. Second in the lock order, after a log file.
     unsaved: Mutex<Unsaved>,
+    /// Counts changes to what pages see: the list, and how many lines each log has had.
+    changes: Changes,
 }
 
 /// Log lines that are waiting to be saved, so that pages can see them at once.
 #[derive(Debug, Default)]
 struct Unsaved {
-    held: BTreeMap<String, Vec<Entry>>,
+    /// Lines stay here until they are in the file, so a page always finds each line in one place.
+    held: BTreeMap<ProjectId, Vec<Entry>>,
     /// How many lines each project has had since Zonk started.
-    added: BTreeMap<String, u64>,
+    added: BTreeMap<ProjectId, u64>,
+    /// Held while lines are added to a project's log file, and while it is read. First in the
+    /// lock order.
+    files: BTreeMap<ProjectId, Arc<Mutex<()>>>,
 }
 
 #[derive(Debug, Default)]
 struct Known {
-    projects: BTreeMap<String, Summary>,
+    projects: BTreeMap<ProjectId, Summary>,
     /// When each project last got a checkpoint, or was opened.
-    copied: BTreeMap<String, Instant>,
+    copied: BTreeMap<ProjectId, Instant>,
     problems: Vec<ZonkError>,
 }
 
@@ -64,12 +81,20 @@ impl Store {
             known: Mutex::default(),
             listed: Mutex::default(),
             unsaved: Mutex::default(),
+            changes: Changes::new(),
         };
         for part in [store.projects(), store.trash()] {
             fs::create_dir_all(&part).map_err(|error| failed(&part, error))?;
         }
         let mut known = Known::default();
-        for id in names_in(&store.projects())? {
+        for name in names_in(&store.projects())? {
+            let Ok(id) = name.parse::<ProjectId>() else {
+                let detail = format!("the folder {name} isn't named for a project");
+                known
+                    .problems
+                    .push(ProjectError::Unreadable { detail }.into());
+                continue;
+            };
             let read = store.read(&id).or_else(|error| {
                 if store.is_damaged(&id, &error) {
                     store.rescue(&id, error)
@@ -89,6 +114,12 @@ impl Store {
         Ok(store)
     }
 
+    /// A way to wait until the list of projects, or the number of lines a log has had, changes.
+    #[must_use]
+    pub fn changes(&self) -> Watch {
+        self.changes.watch()
+    }
+
     /// What went wrong while opening, for the status page.
     #[must_use]
     pub fn problems(&self) -> Vec<ZonkError> {
@@ -105,12 +136,12 @@ impl Store {
 
     /// One project without its blocks. `None` if there is no such project.
     #[must_use]
-    pub fn summary(&self, id: &str) -> Option<Summary> {
+    pub fn summary(&self, id: &ProjectId) -> Option<Summary> {
         self.listed().get(id).cloned()
     }
 
     /// One project with its blocks.
-    pub fn get(&self, id: &str) -> Result<Project, ZonkError> {
+    pub fn get(&self, id: &ProjectId) -> Result<Project, ZonkError> {
         // Read without holding up changes while the card is slow. Each change replaces the
         // whole file, so the read finds the project as it was before a change or after it.
         self.summary(id).ok_or(StoreError::ProjectMissing)?;
@@ -133,7 +164,7 @@ impl Store {
         }
         let project = Project {
             format: FORMAT,
-            id: new_id()?,
+            id: ProjectId::random()?,
             name: free_name(&known, &name)?,
             revision: 1,
             start_with_pi: false,
@@ -157,7 +188,7 @@ impl Store {
 
     /// Saves blocks that were changed from `base`, the revision the page had. Returns the new
     /// revision. `ProjectChanged` if there is a newer one; the blocks are then a checkpoint.
-    pub fn save(&self, id: &str, base: u64, workspace: &str) -> Result<u64, ZonkError> {
+    pub fn save(&self, id: &ProjectId, base: u64, workspace: &str) -> Result<u64, ZonkError> {
         let workspace = read_workspace(workspace)?;
         let mut known = self.known();
         let mut project = self.read_to_change(&known, id)?;
@@ -187,7 +218,7 @@ impl Store {
     }
 
     /// Keeps blocks from a page that may no longer change the project, as a checkpoint.
-    pub fn keep_aside(&self, id: &str, workspace: &str) -> Result<(), ZonkError> {
+    pub fn keep_aside(&self, id: &ProjectId, workspace: &str) -> Result<(), ZonkError> {
         let workspace = read_workspace(workspace)?;
         let mut known = self.known();
         let project = self.read_to_change(&known, id)?;
@@ -202,7 +233,7 @@ impl Store {
     }
 
     /// Gives a project another name.
-    pub fn rename(&self, id: &str, name: &str) -> Result<(), ZonkError> {
+    pub fn rename(&self, id: &ProjectId, name: &str) -> Result<(), ZonkError> {
         let name = read_name(name)?;
         let mut known = self.known();
         let mut project = self.read_to_change(&known, id)?;
@@ -214,7 +245,7 @@ impl Store {
     }
 
     /// Switches "Run when the Pi turns on". The last one switched on starts last.
-    pub fn set_start_with_pi(&self, id: &str, on: bool) -> Result<(), ZonkError> {
+    pub fn set_start_with_pi(&self, id: &ProjectId, on: bool) -> Result<(), ZonkError> {
         let mut known = self.known();
         let mut project = self.read_to_change(&known, id)?;
         if project.start_with_pi == on {
@@ -228,15 +259,15 @@ impl Store {
 
     /// Puts the projects that run when the Pi turns on in this order. `ids` must name each of
     /// them once, or nothing changes and it's `StartsChanged`: another page may have changed them.
-    pub fn set_start_order(&self, ids: &[String]) -> Result<(), ZonkError> {
+    pub fn set_start_order(&self, ids: &[ProjectId]) -> Result<(), ZonkError> {
         let mut known = self.known();
-        let starting: BTreeSet<String> = known
+        let starting: BTreeSet<ProjectId> = known
             .projects
             .iter()
             .filter(|(_, found)| found.start_with_pi)
             .map(|(id, _)| id.clone())
             .collect();
-        let asked: BTreeSet<String> = ids.iter().cloned().collect();
+        let asked: BTreeSet<ProjectId> = ids.iter().cloned().collect();
         if asked.len() != ids.len() || asked != starting {
             return Err(StoreError::StartsChanged.into());
         }
@@ -261,7 +292,7 @@ impl Store {
     }
 
     /// A project as it was when ZONK! was last pressed. `NeverRun` if it never was.
-    pub fn last_run(&self, id: &str) -> Result<Project, ZonkError> {
+    pub fn last_run(&self, id: &ProjectId) -> Result<Project, ZonkError> {
         let known = self.known();
         check_known(&known, id)?;
         let project = self.read(id)?;
@@ -274,14 +305,19 @@ impl Store {
     }
 
     /// A project's checkpoints, newest first.
-    pub fn checkpoints(&self, id: &str) -> Result<Vec<Checkpoint>, ZonkError> {
+    pub fn checkpoints(&self, id: &ProjectId) -> Result<Vec<Checkpoint>, ZonkError> {
         let known = self.known();
         check_known(&known, id)?;
         Ok(self.checkpoints_of(id).list()?)
     }
 
     /// Keeps a copy of a project's blocks. Returns its number.
-    pub fn checkpoint(&self, id: &str, kind: Kind, name: Option<&str>) -> Result<u64, ZonkError> {
+    pub fn checkpoint(
+        &self,
+        id: &ProjectId,
+        kind: Kind,
+        name: Option<&str>,
+    ) -> Result<u64, ZonkError> {
         let name = name.map(read_name).transpose()?;
         let mut known = self.known();
         let project = self.read_to_change(&known, id)?;
@@ -301,7 +337,7 @@ impl Store {
     }
 
     /// Puts a checkpoint's blocks back. The blocks from before become a checkpoint first.
-    pub fn go_back(&self, id: &str, number: u64) -> Result<Project, ZonkError> {
+    pub fn go_back(&self, id: &ProjectId, number: u64) -> Result<Project, ZonkError> {
         let mut known = self.known();
         let mut project = self.read_to_change(&known, id)?;
         let saved = self.checkpoints_of(id).get(number)?;
@@ -314,7 +350,7 @@ impl Store {
     }
 
     /// Moves a project to the trash, which keeps the last 20.
-    pub fn delete(&self, id: &str) -> Result<(), ZonkError> {
+    pub fn delete(&self, id: &ProjectId) -> Result<(), ZonkError> {
         let mut known = self.known();
         check_known(&known, id)?;
         let trash = names_in(&self.trash())?;
@@ -327,6 +363,7 @@ impl Store {
         move_folder(&from, &to)?;
         known.projects.remove(id);
         self.listed().remove(id);
+        self.changes.changed();
         known.copied.remove(id);
         let extra = trash.len().saturating_add(1).saturating_sub(MOST_IN_TRASH);
         for old in trash.iter().take(extra) {
@@ -351,7 +388,7 @@ impl Store {
     }
 
     /// Takes a project out of the trash. If its name is taken by now, it gets a number.
-    pub fn undelete(&self, id: &str) -> Result<Summary, ZonkError> {
+    pub fn undelete(&self, id: &ProjectId) -> Result<Summary, ZonkError> {
         let mut known = self.known();
         if known.projects.len() >= MOST_PROJECTS {
             return Err(StoreError::TooManyProjects {
@@ -362,7 +399,10 @@ impl Store {
         let names = names_in(&self.trash())?;
         let name = names
             .iter()
-            .find(|name| name.split_once('-').is_some_and(|(_, found)| found == id))
+            .find(|name| {
+                name.split_once('-')
+                    .is_some_and(|(_, found)| found == id.as_str())
+            })
             .ok_or(StoreError::ProjectMissing)?;
         let mut project = with_id(read_project(&self.trash().join(name))?, id)?;
         // Writing it back in this format would lose what the newer Zonk added.
@@ -381,40 +421,65 @@ impl Store {
     }
 
     /// The project's log. `ProjectMissing` if there is no such project.
-    pub fn log(&self, id: &str) -> Result<Log, ZonkError> {
+    pub fn log(&self, id: &ProjectId) -> Result<Log, ZonkError> {
         check_known(&self.known(), id)?;
         Ok(Log::in_folder(self.folder_of(id)))
     }
 
     /// Keeps a log line until [`Store::save_held`] saves it. It is in the log at once.
-    pub fn hold(&self, id: &str, entry: Entry) {
+    pub fn hold(&self, id: &ProjectId, entry: Entry) {
         let mut unsaved = self.unsaved();
         unsaved.held.entry(id.to_owned()).or_default().push(entry);
         *unsaved.added.entry(id.to_owned()).or_default() += 1;
+        drop(unsaved);
+        self.changes.changed();
     }
 
     /// Saves every line that is held. Gives back the projects whose log couldn't be written.
-    /// Lines for a project that is gone, or for a tune being tried out, are dropped.
-    pub fn save_held(&self) -> Vec<(String, ZonkError)> {
-        // Pages wait while the lines go to disk, so they never see them in neither place.
-        let mut unsaved = self.unsaved();
+    /// Lines for a project that is gone are dropped. Lines that can't be written are dropped
+    /// too, so a broken card doesn't fill the memory.
+    pub fn save_held(&self) -> Vec<(ProjectId, ZonkError)> {
+        let waiting: Vec<ProjectId> = self.unsaved().held.keys().cloned().collect();
         let mut failed = Vec::new();
-        for (id, entries) in std::mem::take(&mut unsaved.held) {
+        for id in waiting {
+            let file = self.log_file(&id);
+            let _writing = lock(&file);
+            let entries = self.unsaved().held.get(&id).cloned().unwrap_or_default();
             let added = self.log(&id).and_then(|log| Ok(log.add(&entries)?));
+            // Lines held while these were written stay, for the next time.
+            let mut unsaved = self.unsaved();
+            if let Some(held) = unsaved.held.get_mut(&id) {
+                held.drain(..entries.len().min(held.len()));
+                if held.is_empty() {
+                    unsaved.held.remove(&id);
+                }
+            }
             match added {
                 Ok(()) => {}
-                Err(error) if error.downcast_ref() == Some(&StoreError::ProjectMissing) => {}
+                Err(error) if error.downcast_ref() == Some(&StoreError::ProjectMissing) => {
+                    unsaved.files.remove(&id);
+                }
                 Err(error) => failed.push((id, error)),
             }
         }
         failed
     }
 
+    /// The lock on a project's log file.
+    fn log_file(&self, id: &ProjectId) -> Arc<Mutex<()>> {
+        Arc::clone(self.unsaved().files.entry(id.clone()).or_default())
+    }
+
     /// The newest lines of a project's log, oldest first, with the ones still held.
     /// `ProjectMissing` if there is no such project.
-    pub fn newest_lines(&self, id: &str, most: usize) -> Result<Vec<Entry>, ZonkError> {
+    pub fn newest_lines(&self, id: &ProjectId, most: usize) -> Result<Vec<Entry>, ZonkError> {
+        // A line is held until it is in the file, and the file doesn't change while it is read,
+        // so each line is found once.
+        let log = self.log(id)?;
+        let file = self.log_file(id);
+        let _reading = lock(&file);
+        let mut lines = log.newest(most)?;
         let unsaved = self.unsaved();
-        let mut lines = self.log(id)?.newest(most)?;
         lines.extend(unsaved.held.get(id).into_iter().flatten().cloned());
         let extra = lines.len().saturating_sub(most);
         lines.drain(..extra);
@@ -422,7 +487,7 @@ impl Store {
     }
 
     /// How many lines a project's log has had since Zonk started, so a page knows to look again.
-    pub fn lines_added(&self, id: &str) -> u64 {
+    pub fn lines_added(&self, id: &ProjectId) -> u64 {
         self.unsaved().added.get(id).copied().unwrap_or_default()
     }
 
@@ -430,7 +495,7 @@ impl Store {
         lock(&self.known)
     }
 
-    fn listed(&self) -> MutexGuard<'_, BTreeMap<String, Summary>> {
+    fn listed(&self) -> MutexGuard<'_, BTreeMap<ProjectId, Summary>> {
         lock(&self.listed)
     }
 
@@ -446,19 +511,19 @@ impl Store {
         self.folder.join("trash")
     }
 
-    fn folder_of(&self, id: &str) -> PathBuf {
-        self.projects().join(id)
+    fn folder_of(&self, id: &ProjectId) -> PathBuf {
+        self.projects().join(id.as_str())
     }
 
-    fn checkpoints_of(&self, id: &str) -> Checkpoints {
+    fn checkpoints_of(&self, id: &ProjectId) -> Checkpoints {
         Checkpoints::of(&self.folder_of(id))
     }
 
-    fn read(&self, id: &str) -> Result<Project, ZonkError> {
+    fn read(&self, id: &ProjectId) -> Result<Project, ZonkError> {
         with_id(read_project(&self.folder_of(id))?, id)
     }
 
-    fn read_to_change(&self, known: &Known, id: &str) -> Result<Project, ZonkError> {
+    fn read_to_change(&self, known: &Known, id: &ProjectId) -> Result<Project, ZonkError> {
         check_known(known, id)?;
         let project = self.read(id)?;
         if project.format > FORMAT {
@@ -482,6 +547,7 @@ impl Store {
                     let id = project.id.clone();
                     known.projects.insert(id.clone(), project.summary());
                     self.listed().insert(id, project.summary());
+                    self.changes.changed();
                     return Ok(());
                 }
             }
@@ -521,16 +587,16 @@ impl Store {
 
     /// Whether a project that can't be read is damaged: its file isn't a project, or is gone.
     /// Any other failure may pass, and a rescue would cost the project its settings.
-    fn is_damaged(&self, id: &str, error: &ZonkError) -> bool {
+    fn is_damaged(&self, id: &ProjectId, error: &ZonkError) -> bool {
         let file = self.folder_of(id).join(PROJECT_FILE);
-        matches!(error, ZonkError::ProjectUnreadable { .. })
+        matches!(error.downcast_ref(), Some(ProjectError::Unreadable { .. }))
             || matches!(file.try_exists(), Ok(false))
     }
 
     /// Brings a project with a damaged file back from its newest checkpoint. The checkpoint
     /// doesn't say whether the project started with the Pi, so it doesn't, until it is switched
     /// on again.
-    fn rescue(&self, id: &str, error: ZonkError) -> Result<Project, ZonkError> {
+    fn rescue(&self, id: &ProjectId, error: ZonkError) -> Result<Project, ZonkError> {
         let Some((number, saved)) = self.checkpoints_of(id).newest()? else {
             return Err(error);
         };
@@ -560,9 +626,11 @@ impl Store {
 
 fn read_project(folder: &Path) -> Result<Project, ZonkError> {
     let text = read(&folder.join(PROJECT_FILE))?;
-    serde_json::from_str(&text).map_err(|error| ZonkError::ProjectUnreadable {
-        detail: format!("{}: {error}", folder.display()),
-    })
+    Ok(
+        serde_json::from_str(&text).map_err(|error| ProjectError::Unreadable {
+            detail: format!("{}: {error}", folder.display()),
+        })?,
+    )
 }
 
 fn move_folder(from: &Path, to: &Path) -> Result<(), StoreError> {
@@ -573,13 +641,14 @@ fn move_folder(from: &Path, to: &Path) -> Result<(), StoreError> {
 }
 
 /// The project, if it is the one its folder is named for.
-fn with_id(project: Project, id: &str) -> Result<Project, ZonkError> {
-    if project.id == id {
+fn with_id(project: Project, id: &ProjectId) -> Result<Project, ZonkError> {
+    if project.id == *id {
         Ok(project)
     } else {
-        Err(ZonkError::ProjectUnreadable {
+        Err(ProjectError::Unreadable {
             detail: format!("{id} has the ID of {}", project.id),
-        })
+        }
+        .into())
     }
 }
 
@@ -587,7 +656,7 @@ fn trash_number(name: &str) -> Option<u64> {
     name.split_once('-')?.0.parse().ok()
 }
 
-fn check_known(known: &Known, id: &str) -> Result<(), StoreError> {
+fn check_known(known: &Known, id: &ProjectId) -> Result<(), StoreError> {
     if known.projects.contains_key(id) {
         Ok(())
     } else {
@@ -595,10 +664,10 @@ fn check_known(known: &Known, id: &str) -> Result<(), StoreError> {
     }
 }
 
-fn name_taken(known: &Known, name: &str, except: Option<&str>) -> bool {
+fn name_taken(known: &Known, name: &str, except: Option<&ProjectId>) -> bool {
     let name = name.to_lowercase();
     let mut others = known.projects.values();
-    others.any(|other| Some(other.id.as_str()) != except && other.name.to_lowercase() == name)
+    others.any(|other| Some(&other.id) != except && other.name.to_lowercase() == name)
 }
 
 /// The name itself, or with the first number that makes it different from the others.
@@ -618,22 +687,26 @@ fn free_name(known: &Known, name: &str) -> Result<String, StoreError> {
         .ok_or_else(|| StoreError::NameTaken { name: name.into() })
 }
 
-fn new_id() -> Result<String, StoreError> {
-    let mut bytes = [0; 16];
-    getrandom::fill(&mut bytes)
-        .map_err(|error| StoreError::failed("a new project's ID", io::Error::other(error)))?;
-    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
-}
-
 #[cfg(test)]
 mod tests {
     use std::io::Write as _;
 
     use zonk_util::log::logged;
 
+    use crate::EntryKind;
+
     use super::*;
 
     const EMPTY: &str = "{}";
+
+    /// An ID no project in a test has.
+    fn nobody() -> ProjectId {
+        id_of(0)
+    }
+
+    fn id_of(number: usize) -> ProjectId {
+        format!("{number:032x}").parse().unwrap()
+    }
 
     fn store() -> (tempfile::TempDir, Store) {
         let folder = tempfile::tempdir().unwrap();
@@ -643,7 +716,7 @@ mod tests {
 
     /// Swaps a project's file for a pipe, so that reading it waits until the test writes to it.
     /// Returns the file's text, to write.
-    fn slow_file(store: &Store, id: &str) -> (PathBuf, String) {
+    fn slow_file(store: &Store, id: &ProjectId) -> (PathBuf, String) {
         let path = store.folder_of(id).join(PROJECT_FILE);
         let text = fs::read_to_string(&path).unwrap();
         fs::remove_file(&path).unwrap();
@@ -676,7 +749,7 @@ mod tests {
         Entry {
             seconds: 0.5,
             when: Stamp::default(),
-            kind: "wrote".into(),
+            kind: EntryKind::Wrote,
             text: text.into(),
             detail: None,
             block: None,
@@ -685,6 +758,133 @@ mod tests {
 
     fn texts(lines: &[Entry]) -> Vec<&str> {
         lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
+    #[test]
+    fn saving_log_lines_and_changing_projects_at_once_never_wait_on_each_other() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let store = std::sync::Arc::new(store);
+        let (done, finished) = std::sync::mpsc::channel();
+        // Saving lines takes `unsaved` then `known`; a change takes `known` then `listed`. In
+        // the wrong order, these two would sooner or later each hold what the other waits for.
+        let lines = {
+            let (store, id, done) = (std::sync::Arc::clone(&store), id.clone(), done.clone());
+            std::thread::spawn(move || {
+                for _ in 0..30 {
+                    store.hold(&id, line("ring"));
+                    assert_eq!(store.save_held(), []);
+                    assert!(!store.newest_lines(&id, 5).unwrap().is_empty());
+                }
+                done.send("lines").unwrap();
+            })
+        };
+        let changes = std::thread::spawn(move || {
+            for turn in 0..30 {
+                store.rename(&id, &format!("Doorbell {turn}")).unwrap();
+                assert_eq!(store.list().len(), 1);
+            }
+            done.send("changes").unwrap();
+        });
+        for _ in 0..2 {
+            let finished = finished.recv_timeout(Duration::from_secs(20));
+            assert!(finished.is_ok(), "the store's locks waited on each other");
+        }
+        lines.join().unwrap();
+        changes.join().unwrap();
+    }
+
+    #[test]
+    fn a_slow_log_write_holds_up_no_one_else() {
+        let (_folder, store) = store();
+        let slow = store.create("Slow", EMPTY).unwrap();
+        let other = store.create("Other", EMPTY).unwrap();
+        store.hold(&other.id, line("ring"));
+        assert_eq!(store.save_held(), []);
+        // Writing to a pipe waits until something reads it, as a slow card would.
+        let pipe = store.folder_of(&slow.id).join("log.jsonl");
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        store.hold(&slow.id, line("one"));
+        std::thread::scope(|scope| {
+            let saving = scope.spawn(|| store.save_held());
+            let file = store.log_file(&slow.id);
+            while file.try_lock().is_ok() {
+                std::thread::yield_now();
+            }
+            let others = within(scope, || {
+                store.hold(&slow.id, line("two"));
+                let added = store.lines_added(&slow.id);
+                let lines = store.newest_lines(&other.id, 10).unwrap();
+                store.rename(&other.id, "Renamed").unwrap();
+                (added, texts(&lines).join(" "))
+            });
+            // The write ends before anything is checked, so a test that fails doesn't hang.
+            let mut reading = fs::File::open(&pipe).unwrap();
+            std::io::Read::read_to_end(&mut reading, &mut Vec::new()).unwrap();
+            assert_eq!(
+                others,
+                Some((2, "ring".into())),
+                "they waited for the write"
+            );
+            // A pipe can't be synced, so the write fails, and its line is dropped.
+            let failed = saving.join().unwrap();
+            assert_eq!(failed.len(), 1);
+            assert_eq!(failed[0].0, slow.id);
+        });
+        fs::remove_file(&pipe).unwrap();
+        assert_eq!(texts(&store.newest_lines(&slow.id, 10).unwrap()), ["two"]);
+    }
+
+    #[test]
+    fn a_log_read_while_lines_are_saved_has_each_line_once() {
+        let (_folder, store) = store();
+        let id = store.create("Counter", EMPTY).unwrap().id;
+        std::thread::scope(|scope| {
+            let writing = scope.spawn(|| {
+                for number in 0..300 {
+                    store.hold(&id, line(&number.to_string()));
+                    if number % 7 == 0 {
+                        assert_eq!(store.save_held(), []);
+                    }
+                }
+                assert_eq!(store.save_held(), []);
+            });
+            while !writing.is_finished() {
+                let lines = store.newest_lines(&id, 1000).unwrap();
+                let numbers: Vec<usize> = lines.iter().map(|l| l.text.parse().unwrap()).collect();
+                assert_eq!(numbers, (0..numbers.len()).collect::<Vec<_>>());
+            }
+            writing.join().unwrap();
+        });
+        assert_eq!(store.newest_lines(&id, 1000).unwrap().len(), 300);
+        assert!(store.unsaved().held.is_empty());
+    }
+
+    #[test]
+    fn pages_hear_of_each_change_they_would_see() {
+        let (_folder, store) = store();
+        let mut changes = store.changes();
+        let mut heard = || {
+            let changed = changes.has_changed().unwrap();
+            changes.mark_unchanged();
+            changed
+        };
+        assert!(!heard());
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        assert!(heard(), "made");
+        store.rename(&id, "Bell").unwrap();
+        assert!(heard(), "renamed");
+        store.hold(&id, line("ring"));
+        assert!(heard(), "a log line");
+        assert_eq!(store.save_held(), []);
+        assert!(!store.get(&id).unwrap().name.is_empty());
+        assert!(
+            !heard(),
+            "saving lines and reading change nothing pages see"
+        );
+        store.delete(&id).unwrap();
+        assert!(heard(), "deleted");
     }
 
     #[test]
@@ -722,7 +922,6 @@ mod tests {
         let (_folder, store) = store();
         let made = store.create("Doorbell", EMPTY).unwrap();
         store.hold(&made.id, line("one"));
-        store.hold("tune", line("tried out"));
         store.delete(&made.id).unwrap();
         assert_eq!(store.save_held(), []);
         assert_eq!(
@@ -863,7 +1062,7 @@ mod tests {
             store.go_back(&id, ran).unwrap().workspace.get(),
             r#"{"v":1}"#
         );
-        assert!(store.summary("x").is_none());
+        assert!(store.summary(&nobody()).is_none());
     }
 
     #[test]
@@ -882,7 +1081,7 @@ mod tests {
         store.set_start_with_pi(&ids[2], true).unwrap();
         let store = Store::open(folder.path()).unwrap();
         assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
-        let missing = store.set_start_with_pi("x", true);
+        let missing = store.set_start_with_pi(&nobody(), true);
         assert_eq!(missing, Err(StoreError::ProjectMissing.into()));
     }
 
@@ -918,7 +1117,7 @@ mod tests {
             vec![ids[0].clone(), ids[0].clone()],
             vec![ids[0].clone(), ids[2].clone()],
             vec![ids[1].clone(), ids[0].clone(), ids[2].clone()],
-            vec![ids[1].clone(), ids[0].clone(), "x".into()],
+            vec![ids[1].clone(), ids[0].clone(), nobody()],
         ];
         for order in wrong {
             assert_eq!(
@@ -943,12 +1142,10 @@ mod tests {
         store.save(id, 1, r#"{"v":2}"#).unwrap();
         assert_eq!(store.last_run(id).unwrap().workspace.get(), r#"{"v":1}"#);
         assert_eq!(
-            store.last_run("x").err(),
+            store.last_run(&nobody()).err(),
             Some(StoreError::ProjectMissing.into())
         );
-        let copy = store
-            .folder_of(id)
-            .join(format!("checkpoints/{ran:08}.json"));
+        let copy = store.checkpoints_of(id).path(ran).unwrap();
         fs::write(copy, "{").unwrap();
         assert_eq!(
             store.last_run(id).err(),
@@ -980,7 +1177,7 @@ mod tests {
     #[test]
     fn the_trash_keeps_the_last_twenty() {
         let (_folder, store) = store();
-        let ids: Vec<String> = (0..22)
+        let ids: Vec<ProjectId> = (0..22)
             .map(|_| store.create("Alarm", EMPTY).unwrap().id)
             .collect();
         for id in &ids {
@@ -1053,7 +1250,7 @@ mod tests {
             .join(format!("00000001-{id}"))
             .join(PROJECT_FILE);
         let text = fs::read_to_string(&file).unwrap();
-        fs::write(&file, change(&text, &id)).unwrap();
+        fs::write(&file, change(&text, id.as_str())).unwrap();
         let undeleted = store.undelete(&id);
         (folder, store, undeleted)
     }
@@ -1061,10 +1258,12 @@ mod tests {
     #[test]
     fn a_trashed_project_with_another_id_stays_in_the_trash() {
         let (_folder, store, undeleted) =
-            undelete_changed(|text, id| text.replace(id, "someone-else"));
+            undelete_changed(|text, id| text.replace(id, nobody().as_str()));
         assert!(matches!(
-            undeleted,
-            Err(ZonkError::ProjectUnreadable { .. })
+            undeleted
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::Unreadable { .. }))
         ));
         assert_eq!(store.deleted().unwrap().len(), 1);
         assert!(store.list().is_empty());
@@ -1074,8 +1273,10 @@ mod tests {
     fn a_damaged_project_in_the_trash_is_left_out_and_noted() {
         let (_folder, store, undeleted) = undelete_changed(|_, _| "{".into());
         assert!(matches!(
-            undeleted,
-            Err(ZonkError::ProjectUnreadable { .. })
+            undeleted
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::Unreadable { .. }))
         ));
         let (deleted, notes) = logged(|| store.deleted().unwrap());
         assert!(deleted.is_empty());
@@ -1110,11 +1311,11 @@ mod tests {
         let summary = store.create("Alarm", EMPTY).unwrap().summary();
         for number in 1..MOST_PROJECTS {
             let mut known = store.known();
-            known.projects.insert(number.to_string(), summary.clone());
+            known.projects.insert(id_of(number), summary.clone());
         }
         let full = ZonkError::from(StoreError::TooManyProjects { most: 200 });
         assert_eq!(store.create("One more", EMPTY).err(), Some(full.clone()));
-        assert_eq!(store.undelete("x"), Err(full));
+        assert_eq!(store.undelete(&nobody()), Err(full));
     }
 
     #[test]
@@ -1130,9 +1331,12 @@ mod tests {
         assert_eq!(names(&store.list()), ["Alarm"]);
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
         let problems = store.problems();
+        let [problem] = &problems[..] else {
+            panic!("{problems:?}");
+        };
         assert!(matches!(
-            problems[..],
-            [ZonkError::ProjectUnreadable { .. }]
+            problem.downcast_ref(),
+            Some(ProjectError::Unreadable { .. })
         ));
     }
 
@@ -1196,7 +1400,7 @@ mod tests {
     fn a_folder_with_another_projects_file_is_not_used() {
         let (folder, store) = store();
         let id = store.create("Alarm", EMPTY).unwrap().id;
-        let copy = store.folder_of("copy");
+        let copy = store.folder_of(&nobody());
         fs::create_dir(&copy).unwrap();
         fs::copy(
             store.folder_of(&id).join(PROJECT_FILE),
@@ -1204,6 +1408,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Store::open(folder.path()).unwrap().list().len(), 1);
+    }
+
+    #[test]
+    fn a_folder_not_named_for_a_project_is_named_as_a_problem() {
+        let (folder, store) = store();
+        store.create("Alarm", EMPTY).unwrap();
+        fs::create_dir(store.projects().join("copy")).unwrap();
+        let store = Store::open(folder.path()).unwrap();
+        assert_eq!(store.list().len(), 1);
+        let problems = store.problems();
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].to_string().contains("copy"), "{}", problems[0]);
     }
 
     #[test]
@@ -1248,7 +1464,10 @@ mod tests {
         let (_folder, store) = store();
         let id = store.create("Alarm", EMPTY).unwrap().id;
         assert!(store.log(&id).unwrap().newest(10).unwrap().is_empty());
-        assert!(store.log("../x").is_err());
+        assert_eq!(
+            store.log(&nobody()).err(),
+            Some(StoreError::ProjectMissing.into())
+        );
     }
 
     #[test]
@@ -1296,7 +1515,11 @@ mod tests {
         fs::write(&path, "half a project").unwrap();
         let read = store.get(&project.id);
         assert!(
-            matches!(read, Err(ZonkError::ProjectUnreadable { .. })),
+            matches!(
+                read.as_ref()
+                    .map_err(ZonkError::downcast_ref::<ProjectError>),
+                Err(Some(ProjectError::Unreadable { .. }))
+            ),
             "{read:?}"
         );
     }

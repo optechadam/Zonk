@@ -3,7 +3,6 @@ id = "touch_sensor"
 name = "touch sensor"
 sockets = "digital"
 icon = "touch"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # On while a finger is on the pad.

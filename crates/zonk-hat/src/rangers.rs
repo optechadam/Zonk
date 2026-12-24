@@ -3,11 +3,11 @@
 
 use std::time::Duration;
 
-use zonk_board::Distance;
 use zonk_board::HardwareError;
+use zonk_board::Sensor;
 
 use crate::{
-    background::{Background, Polling, Sensor, Turns},
+    background::{Background, Polling, Probe, Turns},
     ranger::{DistanceFilter, Ranger},
 };
 
@@ -20,7 +20,7 @@ pub(crate) struct Pinged {
     filter: DistanceFilter,
 }
 
-impl Sensor for Pinged {
+impl Probe for Pinged {
     type Value = f64;
 
     fn read(&mut self) -> Result<Option<f64>, HardwareError> {
@@ -60,7 +60,7 @@ impl Rangers {
 #[derive(Debug)]
 pub(crate) struct Measuring(Polling<Pinged>);
 
-impl Distance for Measuring {
+impl Sensor<f64> for Measuring {
     fn latest(&mut self) -> Result<Option<f64>, HardwareError> {
         self.0.latest()
     }
@@ -68,7 +68,7 @@ impl Distance for Measuring {
 
 #[cfg(test)]
 mod tests {
-    use zonk_board::{Place, Wire};
+    use zonk_board::{Place, SocketId, Wire};
 
     use super::*;
     use crate::{
@@ -76,7 +76,7 @@ mod tests {
         testing::{FakePins, wait_for},
     };
 
-    fn ranger(pins: &FakePins, socket: &str) -> Result<Ranger, HardwareError> {
+    fn ranger(pins: &FakePins, socket: SocketId) -> Result<Ranger, HardwareError> {
         let gpio = Gpio::new(pins.clone());
         Ok(Ranger::new(
             gpio.open(&Place::new(socket, Wire::First), Setup::Output)?,
@@ -88,8 +88,8 @@ mod tests {
         let pins = FakePins::default();
         pins.echo(Some(580));
         let rangers = Rangers::default();
-        let mut one = rangers.add(ranger(&pins, "D22").unwrap()).unwrap();
-        let mut two = rangers.add(ranger(&pins, "D24").unwrap()).unwrap();
+        let mut one = rangers.add(ranger(&pins, SocketId::D22).unwrap()).unwrap();
+        let mut two = rangers.add(ranger(&pins, SocketId::D24).unwrap()).unwrap();
         for sensor in [&mut one, &mut two] {
             wait_for(|| sensor.latest(), |latest| *latest == Ok(Some(10.0)));
         }
@@ -99,7 +99,7 @@ mod tests {
     fn a_sensor_that_stops_answering_is_an_error_until_it_answers() {
         let pins = FakePins::default();
         let rangers = Rangers::default();
-        let mut sensor = rangers.add(ranger(&pins, "D22").unwrap()).unwrap();
+        let mut sensor = rangers.add(ranger(&pins, SocketId::D22).unwrap()).unwrap();
         wait_for(
             || sensor.latest(),
             |latest| matches!(latest, Err(HardwareError::SensorNoEcho { .. })),
@@ -118,15 +118,15 @@ mod tests {
         let pins = FakePins::default();
         pins.echo(Some(580));
         let rangers = Rangers::default();
-        let kept = rangers.add(ranger(&pins, "D24").unwrap()).unwrap();
+        let kept = rangers.add(ranger(&pins, SocketId::D24).unwrap()).unwrap();
         for _ in 0..3 {
-            let sensor = rangers.add(ranger(&pins, "D22").unwrap()).unwrap();
-            assert!(ranger(&pins, "D22").is_err());
+            let sensor = rangers.add(ranger(&pins, SocketId::D22).unwrap()).unwrap();
+            assert!(ranger(&pins, SocketId::D22).is_err());
             drop(sensor);
         }
-        assert!(ranger(&pins, "D22").is_ok());
+        assert!(ranger(&pins, SocketId::D22).is_ok());
         drop(rangers);
         drop(kept);
-        assert!(ranger(&pins, "D24").is_ok());
+        assert!(ranger(&pins, SocketId::D24).is_ok());
     }
 }

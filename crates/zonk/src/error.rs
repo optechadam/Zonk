@@ -38,6 +38,10 @@ pub enum ProgramError {
         /// What the system said.
         detail: String,
     },
+    /// A project run in the terminal ended, but something it turned on may still be on. What
+    /// couldn't be turned off was shown already.
+    #[error("left_on")]
+    LeftOn,
     /// Text couldn't be shown.
     #[error("print_failed detail={detail:?}")]
     PrintFailed {
@@ -54,6 +58,7 @@ impl Problem for ProgramError {
             Self::BadCommand { .. } => "bad_command",
             Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
             Self::NoPasswordPrompt { .. } => "no_password_prompt",
+            Self::LeftOn => "left_on",
             Self::PrintFailed { .. } => "print_failed",
         }
     }
@@ -73,6 +78,7 @@ impl Problem for ProgramError {
             Self::NoPasswordPrompt { .. } => {
                 "I can't ask for a password here. Put class_code in settings.toml instead.".into()
             }
+            Self::LeftOn => "Something may still be on. Try: zonk all-off".into(),
             Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
         }
     }
@@ -84,6 +90,7 @@ impl Problem for ProgramError {
             | Self::BadPiName { .. }
             | Self::CtrlCUnavailable { .. }
             | Self::NoPasswordPrompt { .. }
+            | Self::LeftOn
             | Self::PrintFailed { .. } => Kind::PiFailed,
         }
     }
@@ -91,13 +98,13 @@ impl Problem for ProgramError {
 
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{ZonkError, every, testing::check_every};
+    use zonk_errors::{ZonkError, testing::check_every};
 
     use super::*;
 
     fn every_error() -> Vec<ProgramError> {
         let detail = || "ERRNO 5".to_owned();
-        every![ProgramError:
+        zonk_errors::every![ProgramError:
             BadSettings {
                 file: "settings.toml".into(),
                 detail: detail(),
@@ -110,8 +117,41 @@ mod tests {
             },
             CtrlCUnavailable { detail: detail() },
             NoPasswordPrompt { detail: detail() },
+        LeftOn,
             PrintFailed { detail: detail() },
         ]
+    }
+
+    /// Turns one area's errors into `ZonkError`s.
+    fn shared<P: Problem>(errors: Vec<P>) -> impl Iterator<Item = ZonkError> {
+        errors.into_iter().map(ZonkError::from)
+    }
+
+    /// Every error in Zonk, from every area: no two areas share a code, and every message is
+    /// short and plain.
+    #[test]
+    fn every_area_together_has_its_own_codes_and_short_plain_messages() {
+        let errors: Vec<ZonkError> = zonk_errors::every_error()
+            .into_iter()
+            .chain(shared(zonk_board::every_error()))
+            .chain(shared(zonk_modules::every_error()))
+            .chain(shared(zonk_modules::driver_errors()))
+            .chain(shared(zonk_engine::every_error()))
+            .chain(shared(zonk_store::every_error()))
+            .chain(shared(zonk_runner::every_error()))
+            .chain(shared(zonk_web::every_error()))
+            .chain(shared(every_error()))
+            .collect();
+        let chosen = [
+            &zonk_engine::CHOSEN_NAMES[..],
+            &zonk_runner::CHOSEN_NAMES,
+            &zonk_web::CHOSEN_NAMES,
+        ]
+        .concat();
+        check_every(&errors, &chosen);
+        // Shared 3, hardware 15, modules 1, drivers 1, blocks 31, storage 12, running 3, web 11,
+        // program 7.
+        assert_eq!(errors.len(), 84);
     }
 
     #[test]

@@ -10,16 +10,20 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `every_error`, for the test that checks every area's errors together.
+test-fixtures = ["zonk-errors/test-fixtures"]
+
 [dependencies]
 serde.workspace = true
+serde_path_to_error.workspace = true
 thiserror.workspace = true
 toml.workspace = true
-tracing.workspace = true
 zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true
 
 [dev-dependencies]
 zonk-board = { workspace = true, features = ["memory"] }
+zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
-zonk-util = { workspace = true, features = ["test-fixtures"] }

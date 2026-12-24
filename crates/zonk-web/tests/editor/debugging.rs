@@ -24,6 +24,44 @@ fn paused_on(browser: &Browser, id: &str) {
     ));
 }
 
+/// Notes each request the page sends about a run, with when and from where, in `zonkAsked`, and
+/// each change of what the debugger and the run's state say, with when, in `zonkSaw`.
+fn note_what_the_page_asks(browser: &Browser) {
+    browser.run(
+        "window.zonkAsked = [];
+         const fetched = window.fetch;
+         window.fetch = (path, options) => {
+             if (String(path).includes('/run')) {
+                 window.zonkAsked.push([Math.round(performance.now()), options?.method, String(path),
+                                        options?.body, new Error().stack]);
+             }
+             return fetched(path, options);
+         };
+         window.zonkSaw = [];
+         for (const shown of [document.querySelector('.debug-state'), document.querySelector('#state')]) {
+             const note = () => window.zonkSaw.push([Math.round(performance.now()), shown.textContent]);
+             note();
+             new MutationObserver(note).observe(shown, { childList: true, characterData: true, subtree: true });
+         }",
+    );
+}
+
+/// Runs part of a test. If it fails, first prints what the page asked and saw, and what the
+/// lights were told, so a failure that is rare shows why it happened.
+fn telling_why(browser: &Browser, part: impl FnOnce()) {
+    if let Err(failure) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(part)) {
+        let asked = browser.run(
+            "return JSON.stringify({ asked: window.zonkAsked, saw: window.zonkSaw }, null, 1)",
+        );
+        eprintln!(
+            "What the page asked and saw: {}\nThe lights were told: {:?}",
+            asked.as_str().unwrap_or_default(),
+            browser.board.told()
+        );
+        std::panic::resume_unwind(failure);
+    }
+}
+
 fn panel_says(browser: &Browser, words: &str) {
     browser.wait_for(&format!(
         "const panel = document.querySelector('#debugger-panel');
@@ -94,22 +132,37 @@ fn a_breakpoint_from_the_block_menu_pauses_the_project_and_opens_the_debugger() 
     assert_eq!(signs(&browser), 1);
     // Breakpoints stay in this browser. The project doesn't change.
     assert!(!browser.saved_text(&id).contains("breakpoint"));
-    browser.click("#run");
-    panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
-    paused_on(&browser, "first");
-    panel_says(&browser, "count number7");
-    assert!(
-        browser.board.told().is_empty(),
-        "it paused before the light"
-    );
-    browser.wait_for("return !!document.querySelector('.zonk-paused');");
-    browser.wait_for_words("Paused");
-    browser.take_picture("debugger-light");
-    browser.press("Step");
-    browser.until("the light is on", || browser.board.told() == ["D16 on"]);
-    paused_on(&browser, "second");
-    browser.press("Continue");
-    panel_says(&browser, "Not running.");
+    note_what_the_page_asks(&browser);
+    // Issue 242: once in a while on CI, the run goes on and finishes by itself after one Step.
+    telling_why(&browser, || {
+        browser.click("#run");
+        panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+        paused_on(&browser, "first");
+        panel_says(&browser, "count number7");
+        assert!(
+            browser.board.told().is_empty(),
+            "it paused before the light"
+        );
+        browser.wait_for("return !!document.querySelector('.zonk-paused');");
+        browser.wait_for_words("Paused");
+        browser.take_picture("debugger-light");
+        browser.press("Step");
+        browser.until("the light is on", || browser.board.told() == ["D16 on"]);
+        panel_says(&browser, "Paused before: turn button light D16 off");
+        paused_on(&browser, "second");
+        assert_eq!(browser.board.told(), ["D16 on"], "one step did one block");
+        // Half a second later, it must still be paused after one Step.
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let asked = browser
+            .run("return window.zonkAsked.filter(([, , path]) => path.endsWith('/step')).length");
+        assert_eq!(
+            (asked, browser.board.told()),
+            (json!(1), vec!["D16 on".to_owned()]),
+            "one Step, and one block done"
+        );
+        browser.press("Continue");
+        panel_says(&browser, "Not running.");
+    });
     browser.wait_for("return !document.querySelector('.zonk-paused');");
     // The sign on the block takes the breakpoint away too.
     browser.press("Remove");
@@ -505,14 +558,38 @@ fn the_debugger_can_be_made_wider_scrolled_and_closed() {
     browser.press("Continue");
 }
 
-/// Whether the row of the variable "count" is popping, and the animations its parts are playing.
+/// The value of the variable "count", whether its row popped, and the animations its parts
+/// played since the last look. The pop is shorter than a slow machine may take to look, so the
+/// animations are noted as they start, as well as those still playing.
 fn count_pops(browser: &Browser) -> Json {
     browser.run(
-        "const row = [...document.querySelectorAll('#debugger-panel .debug-variables > div')]
-             .find((row) => row.querySelector('dt').textContent.startsWith('count'));
-         return [row.querySelector('dd').textContent, row.classList.contains('is-changed'),
-                 row.getAnimations({ subtree: true }).map((played) => played.animationName).sort()];",
+        "const isCount = (row) => row?.querySelector('dt').textContent.startsWith('count');
+         if (!window.zonkPops) {
+             window.zonkPops = [];
+             document.querySelector('#debugger-panel').addEventListener('animationstart', (event) => {
+                 const row = event.target.closest('.debug-variables > div');
+                 if (isCount(row)) {
+                     window.zonkPops.push([event.animationName, row.classList.contains('is-changed')]);
+                 }
+             });
+         }
+         const row = [...document.querySelectorAll('#debugger-panel .debug-variables > div')].find(isCount);
+         const playing = row.getAnimations({ subtree: true }).map((played) => played.animationName);
+         const started = window.zonkPops;
+         window.zonkPops = [];
+         return [row.querySelector('dd').textContent,
+                 row.classList.contains('is-changed') || started.some(([, changed]) => changed),
+                 [...new Set([...playing, ...started.map(([name]) => name)])].sort()];",
     )
+}
+
+/// Waits until no variable is popping, and forgets the animations that played meanwhile.
+fn pops_ended(browser: &Browser) {
+    browser.wait_for(
+        "const ended = !document.querySelector('#debugger-panel .debug-variables > div.is-changed');
+         if (ended) window.zonkPops = [];
+         return ended;",
+    );
 }
 
 fn a_changed_value_pops(browser: &Browser, animations: &[&str]) {
@@ -529,9 +606,7 @@ fn a_changed_value_pops(browser: &Browser, animations: &[&str]) {
     paused_on(browser, "first");
     assert_eq!(count_pops(browser), json!(["5", true, animations]));
     browser.take_picture("debugger-variable-pops");
-    browser.wait_for(
-        "return !document.querySelector('#debugger-panel .debug-variables > div.is-changed');",
-    );
+    pops_ended(browser);
     // A value that stays the same doesn't pop.
     browser.press("Step");
     paused_on(browser, "second");
@@ -560,5 +635,50 @@ fn with_reduced_motion_a_changed_value_flashes_without_growing() {
     a_changed_value_pops(
         &Browser::logged_in_calm(),
         &["zonk-changed", "zonk-changed-words"],
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn choices_kept_under_the_old_names_are_still_used() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Old", &with_count(1.0, &[light("first", "on")]));
+    // As a page from before kept them.
+    browser.run(&format!(
+        "localStorage.clear();
+         for (const [key, value] of Object.entries({{
+             'zonk-side': 'debugger', 'zonk-debugger-size': '420',
+             'zonk-console-open': 'true', 'zonk-console-size': '300',
+             'zonk-slow-on': 'true', 'zonk-slow-seconds': '1.5',
+             'zonk-breakpoints:{id}': '[\"first\"]',
+         }})) localStorage.setItem(key, value);"
+    ));
+    browser.reopen(&id);
+    browser.wait_for("return !document.querySelector('#debugger-panel').hidden;");
+    browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 1;");
+    let shown = browser.run(
+        "const size = (selector) => Math.round(document.querySelector(selector).getBoundingClientRect()[
+             selector === '#console-panel' ? 'height' : 'width']);
+         return [size('#debugger-panel'), size('#console-panel'),
+                 document.querySelector('#debugger-panel .slow-motion .switch').getAttribute('aria-checked'),
+                 document.querySelector('#slow-speed').value];",
+    );
+    assert_eq!(shown, json!([420, 300, "true", "1.5"]));
+    // They are kept under the new names now, and the old ones are gone.
+    let names = browser
+        .run("return Object.keys(localStorage).filter((key) => key.startsWith('zonk')).sort();");
+    assert_eq!(
+        names,
+        json!([
+            format!("zonk:breakpoints:{id}"),
+            "zonk:console-open",
+            "zonk:console-size",
+            "zonk:debugger-size",
+            "zonk:keep-open",
+            "zonk:last",
+            "zonk:side",
+            "zonk:slow-on",
+            "zonk:slow-seconds",
+        ])
     );
 }

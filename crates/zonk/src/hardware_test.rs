@@ -6,14 +6,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zonk_board::{Board, Output, Place, Pull, Tone, Wire};
+use zonk_board::{
+    Board, InputSettings, Output, Place, Pull, Rgb, ScreenSettings, SocketId, Tone, Wire,
+};
 use zonk_errors::{Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
 use crate::{error::ProgramError, say};
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
-                     analog A0, air D5, servo PWM, screen, color screen or bus";
+                     analog A0, air D5, servo PWM, strip PWM 20, screen, color screen or bus";
 /// Where `zonk test servo` sends the arm, and what to see.
 const SWEEP: [(f64, &str); 5] = [
     (90.0, "the middle"),
@@ -22,6 +24,34 @@ const SWEEP: [(f64, &str); 5] = [
     (45.0, "a quarter of the way round"),
     (90.0, "the middle again"),
 ];
+/// How many times `zonk test light` blinks, and how long each half of a blink lasts: slow
+/// enough to count by eye.
+const BLINKS: u32 = 5;
+const BLINK_HALF: Duration = Duration::from_millis(400);
+/// How long `zonk test button` listens, time for a few presses, and how often it looks: much
+/// more often than a finger can press.
+const LISTEN_FOR: Duration = Duration::from_secs(20);
+const LOOK_EVERY: Duration = Duration::from_millis(5);
+/// How long `zonk test strip` lights each LED on its own, and each color on all of them.
+const EACH_LED: Duration = Duration::from_millis(250);
+const EACH_COLOR: Duration = Duration::from_secs(1);
+/// Dim, so a long strip doesn't ask the socket for more power than it has, and easy on the eyes.
+const STRIP_COLORS: [(Rgb, &str); 4] = [
+    (Rgb::new(48, 48, 48), "white"),
+    (Rgb::new(64, 0, 0), "red"),
+    (Rgb::new(0, 64, 0), "green"),
+    (Rgb::new(0, 0, 64), "blue"),
+];
+/// How long the servo holds each place, to see where the arm went.
+const HOLD_EACH: Duration = Duration::from_secs(2);
+/// How long `zonk test tone` sounds before it is stopped and timed.
+const TONE_FOR: Duration = Duration::from_secs(1);
+/// `zonk test analog` reads this many times, this far apart: ten seconds in all.
+const LEVEL_READS: u32 = 40;
+const BETWEEN_READS: Duration = Duration::from_millis(250);
+/// How long the screen shows its text, and then each color, before the next.
+const TEXT_FOR: Duration = Duration::from_secs(4);
+const COLOR_FOR: Duration = Duration::from_secs(2);
 const BETWEEN_PINGS: Duration = Duration::from_millis(60);
 const NOTE_GAP: Duration = Duration::from_millis(25);
 const PINGS: u32 = 100;
@@ -55,6 +85,7 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["analog", socket] => analog(socket),
         ["air", socket] => air(socket),
         ["servo", socket] => servo(socket),
+        ["strip", socket, leds] => strip(socket, leds),
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
         ["bus"] => bus(),
@@ -73,9 +104,9 @@ fn number(text: &str) -> Result<f64, ZonkError> {
 }
 
 fn light(socket: &str) -> Result<(), ZonkError> {
-    let mut light = Hat::open()?.output(&Place::new(socket, Wire::First))?;
-    say(&format!("The light on {socket} blinks 5 times."))?;
-    for _ in 0..5 {
+    let mut light = Hat::open()?.output(&Place::new(socket.parse()?, Wire::First))?;
+    say(&format!("The light on {socket} blinks {BLINKS} times."))?;
+    for _ in 0..BLINKS {
         blink(light.as_mut())?;
     }
     say("Done. The light should be off.")
@@ -84,22 +115,27 @@ fn light(socket: &str) -> Result<(), ZonkError> {
 fn blink(light: &mut dyn Output) -> Result<(), ZonkError> {
     for on in [true, false] {
         light.set(on)?;
-        thread::sleep(Duration::from_millis(400));
+        thread::sleep(BLINK_HALF);
     }
     Ok(())
 }
 
 fn button(socket: &str) -> Result<(), ZonkError> {
-    let place = Place::new(socket, Wire::Second);
-    let mut button = Hat::open()?.input(&place, Pull::Up, true)?;
+    let place = Place::new(socket.parse()?, Wire::Second);
+    let settings = InputSettings {
+        pull: Pull::Up,
+        invert: true,
+    };
+    let mut button = Hat::open()?.input(&place, settings)?;
     let mut pressed = button.is_on()?;
     say(&format!(
-        "Pressed now: {pressed}. Press the button on {socket}; you have 20 seconds."
+        "Pressed now: {pressed}. Press the button on {socket}; you have {} seconds.",
+        LISTEN_FOR.as_secs()
     ))?;
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + LISTEN_FOR;
     let mut presses = 0_u32;
     while Instant::now() < end {
-        thread::sleep(Duration::from_millis(5));
+        thread::sleep(LOOK_EVERY);
         let now = button.is_on()?;
         if now != pressed {
             pressed = now;
@@ -111,27 +147,59 @@ fn button(socket: &str) -> Result<(), ZonkError> {
 }
 
 fn servo(socket: &str) -> Result<(), ZonkError> {
-    let mut servo = Hat::open()?.servo(&Place::new(socket, Wire::First))?;
+    let mut servo = Hat::open()?.servo(&Place::new(socket.parse()?, Wire::First))?;
     say(&format!(
-        "The servo on {socket} turns to 5 places, 2 seconds each."
+        "The servo on {socket} turns to {} places, {} seconds each.",
+        SWEEP.len(),
+        HOLD_EACH.as_secs()
     ))?;
     for (degrees, where_to) in SWEEP {
         say(&format!("  {degrees:.0} degrees: {where_to}"))?;
         servo.turn(degrees)?;
-        thread::sleep(Duration::from_secs(2));
+        thread::sleep(HOLD_EACH);
     }
     servo.relax()?;
     say("Done. The arm should turn by hand now.")
 }
 
+/// Lights each LED on its own, from the first, then all of them in each color. Goes through the
+/// strip helper, as a project does, so it needs root or the zonk group.
+fn strip(socket: &str, leds: &str) -> Result<(), ZonkError> {
+    let leds: u8 = leds.parse().map_err(|_not_a_count| {
+        ZonkError::from(ProgramError::BadCommand {
+            hint: format!("{leds} is not a number of LEDs from 1 to 255."),
+        })
+    })?;
+    let mut strip = Hat::open()?.strip(&Place::new(socket.parse()?, Wire::First), leds)?;
+    say(&format!(
+        "Each LED on {socket} lights white on its own, from LED 0 to LED {}. Then all of them \
+         turn red, green and blue, a second each.",
+        leds.saturating_sub(1)
+    ))?;
+    let [(white, _), colors @ ..] = STRIP_COLORS;
+    for led in 0..leds {
+        let mut lit = vec![Rgb::OFF; usize::from(led)];
+        lit.push(white);
+        strip.show(&lit)?;
+        thread::sleep(EACH_LED);
+    }
+    for (color, name) in colors {
+        say(&format!("  all {name}"))?;
+        strip.show(&vec![color; usize::from(leds)])?;
+        thread::sleep(EACH_COLOR);
+    }
+    strip.show(&[])?;
+    say("Done. The LEDs should be dark.")
+}
+
 fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {
-    Ok(Hat::open()?.tone(&Place::new(socket, Wire::First))?)
+    Ok(Hat::open()?.tone(&Place::new(socket.parse()?, Wire::First))?)
 }
 
 fn tone(socket: &str, hz: f64) -> Result<(), ZonkError> {
     let mut buzzer = buzzer(socket)?;
     buzzer.start(hz)?;
-    thread::sleep(Duration::from_secs(1));
+    thread::sleep(TONE_FOR);
     let asked = Instant::now();
     buzzer.stop()?;
     say(&format!(
@@ -182,10 +250,10 @@ fn distance(socket: &str) -> Result<(), ZonkError> {
 /// Reads a sensor the way a project does, in the background, for ten seconds.
 fn analog(socket: &str) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
-    let mut sensor = hat.analog(&Place::new(socket, Wire::First))?;
+    let mut sensor = hat.analog(&Place::new(socket.parse()?, Wire::First))?;
     say("Cover the sensor, turn the knob or clap, and watch the level change.")?;
-    for _ in 0..40 {
-        thread::sleep(Duration::from_millis(250));
+    for _ in 0..LEVEL_READS {
+        thread::sleep(BETWEEN_READS);
         match sensor.latest()? {
             Some(level) => say(&format!("  {level:.1}"))?,
             None => say("  no reading yet")?,
@@ -228,11 +296,12 @@ fn air(socket: &str) -> Result<(), ZonkError> {
 /// Shows text on a screen on I2C, and with `colors`, changes its light.
 fn screen(colors: bool) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
-    let mut screen = hat.screen(&Place::new("I2C", Wire::First), colors)?;
+    let settings = ScreenSettings { backlight: colors };
+    let mut screen = hat.screen(&Place::new(SocketId::I2C, Wire::First), settings)?;
     screen.show(1, "Hello from Zonk")?;
     screen.show(2, "Line 2: 21°C")?;
     say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;
-    thread::sleep(Duration::from_secs(4));
+    thread::sleep(TEXT_FOR);
     if colors {
         for (name, red, green, blue) in [
             ("red", 255, 0, 0),
@@ -242,7 +311,7 @@ fn screen(colors: bool) -> Result<(), ZonkError> {
         ] {
             screen.color(red, green, blue)?;
             say(&format!("The light should be {name}."))?;
-            thread::sleep(Duration::from_secs(2));
+            thread::sleep(COLOR_FOR);
         }
     }
     screen.clear()?;
@@ -253,7 +322,7 @@ fn bus() -> Result<(), ZonkError> {
     let found: Vec<String> = Bus::default()
         .scan()?
         .iter()
-        .map(|address| format!("{address:#04x}"))
+        .map(|address| address.to_string())
         .collect();
     say(&format!(
         "The bus works. Answering: {}",

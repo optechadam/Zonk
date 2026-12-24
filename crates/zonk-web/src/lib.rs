@@ -10,17 +10,18 @@ mod files;
 mod guard;
 mod lessons;
 mod live;
-mod recorder;
 mod samples;
 mod server;
+#[cfg(test)]
+mod stored;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
 
 pub use app::{App, Setup};
 pub use class_code::Access;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::CHOSEN_NAMES;
 pub use error::WebError;
-pub use recorder::{Recorder, record};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 pub use server::{router, serve};
-
-#[cfg(test)]
-mod tests;

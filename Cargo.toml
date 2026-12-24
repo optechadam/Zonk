@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/optechadam/Zonk"
@@ -19,6 +19,7 @@ zonk-runner = { path = "crates/zonk-runner" }
 zonk-store = { path = "crates/zonk-store" }
 zonk-util = { path = "crates/zonk-util" }
 zonk-web = { path = "crates/zonk-web" }
+zonk-wire = { path = "crates/zonk-wire" }
 
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio", "ws"] }
 ctrlc = { version = "3", features = ["termination"] }
@@ -34,10 +35,11 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 rpassword = "7"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value", "unbounded_depth"] }
+serde_path_to_error = "0.1"
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
@@ -49,6 +51,7 @@ ureq = { version = "3", default-features = false, features = ["json"] }
 unsafe_code = "deny"
 unused_macro_rules = "warn"
 unused_lifetimes = "warn"
+missing_docs = "warn"
 
 # `just lint` turns every warning into an error.
 [workspace.lints.clippy]

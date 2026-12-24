@@ -19,6 +19,10 @@ test-editor:
 test-doc:
     cargo test --locked --workspace --doc
 
+# Stores again the copies of what each module block is and does, after a change that is meant
+store:
+    ZONK_STORE=1 cargo nextest run --locked -p zonk-web --lib stored::
+
 # Build the program for the Raspberry Pi
 build-pi:
     cargo build --release --locked --target aarch64-unknown-linux-gnu -p zonk
@@ -43,4 +47,4 @@ tokens:
 # Fails under 90% of lines. Leaves out the code that only works with a real Pi: the pin and I2C
 # calls, and `zonk test`
 coverage:
-    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk/src/hardware_test\.rs'
+    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk-hat/src/strip/pi\.rs|zonk/src/hardware_test\.rs'

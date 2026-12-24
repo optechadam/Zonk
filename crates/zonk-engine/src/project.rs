@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, thread};
 
 use serde::{Deserialize, de::Error as _};
 use serde_json::{Deserializer, Map, Value as Json};
-use zonk_errors::ZonkError;
+use zonk_errors::{ProjectError, ZonkError};
 
 use crate::{BlockError, value::Type};
 
@@ -247,13 +247,14 @@ const fn yes() -> bool {
 }
 
 fn unreadable(detail: &impl ToString) -> ZonkError {
-    ZonkError::ProjectUnreadable {
+    ProjectError::Unreadable {
         detail: detail.to_string(),
     }
+    .into()
 }
 
 fn too_big(detail: String) -> ZonkError {
-    ZonkError::ProjectTooBig { detail }
+    ProjectError::TooBig { detail }.into()
 }
 
 /// Checks length and nesting without nesting anything itself, so no project can exhaust it.
@@ -394,9 +395,10 @@ mod tests {
     }
 
     fn unreadable_detail(text: &str) -> String {
-        match Project::read(text) {
-            Err(ZonkError::ProjectUnreadable { detail }) => detail,
-            other => panic!("{other:?}"),
+        let error = Project::read(text).unwrap_err();
+        match error.downcast_ref() {
+            Some(ProjectError::Unreadable { detail }) => detail.clone(),
+            _ => panic!("{error:?}"),
         }
     }
 
@@ -590,8 +592,10 @@ mod tests {
         assert_eq!(read_stacks(&full).unwrap().blocks.len(), MOST_BLOCKS);
         let over = format!("{full},{}", stack(1));
         assert!(matches!(
-            read_stacks(&over),
-            Err(ZonkError::ProjectTooBig { .. })
+            read_stacks(&over)
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::TooBig { .. }))
         ));
     }
 
@@ -606,8 +610,10 @@ mod tests {
         assert!(levels(665) <= MOST_LEVELS && levels(666) > MOST_LEVELS);
         assert_eq!(read_stacks(&nested(665)).unwrap().blocks.len(), 666);
         assert!(matches!(
-            read_stacks(&nested(666)),
-            Err(ZonkError::ProjectTooBig { .. })
+            read_stacks(&nested(666))
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::TooBig { .. }))
         ));
     }
 
@@ -622,8 +628,10 @@ mod tests {
     fn a_huge_file_is_refused_before_it_is_read() {
         let text = " ".repeat(MOST_BYTES + 1);
         assert!(matches!(
-            Project::read(&text),
-            Err(ZonkError::ProjectTooBig { .. })
+            Project::read(&text)
+                .as_ref()
+                .map_err(ZonkError::downcast_ref::<ProjectError>),
+            Err(Some(ProjectError::TooBig { .. }))
         ));
     }
 }

@@ -2,12 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use crate::{
-    BlockError,
-    program::Program,
-    run::{Call, Doing, Next},
+use zonk_engine::{
+    BlockError, Call, Doing, Next, Program, Type, Value,
     testing::{Bench, block, block_error, catalog, number, project, slot, when_started, with_next},
-    value::{Type, Value},
 };
 
 /// A function for the project's list: its ID and name, its inputs as `(id, type)`, and what it
@@ -709,32 +706,6 @@ fn stop_this_loop_doesnt_reach_out_of_a_function() {
         ],
     );
     assert_eq!(lines, ["1", "2"]);
-}
-
-#[test]
-fn a_function_that_reaches_its_end_still_gives_back_a_value() {
-    // A project edited by hand could skip the check. The answer is the type's starting value.
-    let mut program = Program::read(
-        &text(
-            &[function("seven", &[], Some("Number"))],
-            &[
-                when_started(&[log("l", &value("c", "seven", &[]))]),
-                define("seven", &[give_back("r", &num(7.0))]),
-            ],
-        ),
-        &catalog(),
-    )
-    .unwrap();
-    // Leave out the return: the function's first step becomes its last.
-    let last = program
-        .steps
-        .iter()
-        .rposition(|step| step.does == crate::program::Does::Return { value: false })
-        .unwrap();
-    program.functions[0].first_step = last;
-    let mut bench = Bench::from_program(program);
-    assert_eq!(bench.until(1_000), Next::Finished);
-    assert_eq!(bench.lines(), ["0"]);
 }
 
 /// A project to step through: `n` is set, `twice` is used, then `n` is logged.

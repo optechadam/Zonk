@@ -2,23 +2,27 @@
 
 use std::collections::BTreeMap;
 
-use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, HardwareError};
-use zonk_errors::ZonkError;
+use zonk_board::HardwareError;
+use zonk_errors::{Internal, ProjectError, ZonkError};
 
 use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
-    catalog::{Action, Catalog, ModuleBlock, Shape},
+    catalog::{
+        Catalog, Change, ChangedBy, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot,
+        Watch, When,
+    },
     music::{note_hz, read_morse, read_tune},
     program::{
-        Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program, Scale,
-        Script, Step, Stop, Unit,
+        BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
+        Scale, Script, Step, Stop, SwitchCode, Trigger, UnaryOp, Unit,
     },
     project::{Block, Field, Function, Project, with_room},
-    value::{Type, Value},
+    value::{Type, Value, start_of},
 };
 
 const MOST_SCRIPTS: usize = 200;
+
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
 
@@ -37,10 +41,12 @@ const OLDER_LEVEL_EVENTS: [(&str, &str); 2] = [(":when_above", "above"), (":when
 const LEVEL_EVENT: &str = ":when_level";
 /// The block "repeat until" was before it had a choice.
 const OLDER_REPEAT_UNTIL: &str = "zonk_repeat_until";
+/// The block "if else" was before "if" could grow an else. Its slots are the ones "if" has.
+const OLDER_IF_ELSE: &str = "zonk_if_else";
 
 /// Projects saved when "goes above" and "goes below" were two blocks still run: each becomes the
-/// one block with its choice. So does "repeat until", from before it could be "repeat while". The
-/// editor does the same when it opens them.
+/// one block with its choice. So does "repeat until", from before it could be "repeat while", and
+/// "if else", from before "if" could grow an else. The editor does the same when it opens them.
 fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
     for block in &mut project.blocks {
         if block.kind == OLDER_REPEAT_UNTIL {
@@ -48,6 +54,10 @@ fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
             block
                 .fields
                 .insert("MODE".into(), Field::Text("until".into()));
+            continue;
+        }
+        if block.kind == OLDER_IF_ELSE {
+            block.kind = BuiltIn::If.kind().into();
             continue;
         }
         if catalog.contains_key(&block.kind) {
@@ -60,7 +70,7 @@ fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
             let newer = format!("{module}{LEVEL_EVENT}");
             if catalog
                 .get(&newer)
-                .is_some_and(|found| found.action == Action::Passes)
+                .is_some_and(|found| chooses_above_or_below(found.pattern))
             {
                 block.kind = newer;
                 block
@@ -149,7 +159,7 @@ impl<'a> Compiler<'a> {
             });
             if self.program.scripts.len() > MOST_SCRIPTS {
                 let detail = format!("more than {MOST_SCRIPTS} scripts");
-                return Err(ZonkError::ProjectTooBig { detail }.into());
+                return Err(ZonkError::from(ProjectError::TooBig { detail }).into());
             }
         }
         let can_start = |script: &Script| !matches!(script.event, Event::Message(_));
@@ -224,9 +234,21 @@ impl<'a> Compiler<'a> {
                 Some(BuiltIn::Return | BuiltIn::ReturnValue) => true,
                 Some(BuiltIn::Forever) => !self.leaves_loop(block.inputs.get("DO").copied())?,
                 Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("this" | "all")),
-                Some(BuiltIn::IfElse) => {
-                    self.always_returns(block.inputs.get("DO").copied())?
-                        && self.always_returns(block.inputs.get("ELSE").copied())?
+                // Only with an else: without one, it goes past when nothing is true.
+                Some(BuiltIn::If) => {
+                    let mut every = true;
+                    for stack in if_stacks(block) {
+                        every = every && self.always_returns(stack)?;
+                    }
+                    every
+                }
+                // Only with a default: without one, a value no case matches goes past it.
+                Some(BuiltIn::Switch) => {
+                    let mut every = true;
+                    for stack in switch_stacks(block) {
+                        every = every && self.always_returns(stack)?;
+                    }
+                    every
                 }
                 _ => false,
             };
@@ -246,9 +268,19 @@ impl<'a> Compiler<'a> {
             let block = self.block(place)?;
             let leaves = match BuiltIn::from_kind(&block.kind) {
                 Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("loop")),
-                Some(BuiltIn::If | BuiltIn::IfElse) => {
-                    self.leaves_loop(block.inputs.get("DO").copied())?
-                        || self.leaves_loop(block.inputs.get("ELSE").copied())?
+                Some(BuiltIn::If) => {
+                    let mut any = false;
+                    for stack in if_stacks(block) {
+                        any = any || self.leaves_loop(stack)?;
+                    }
+                    any
+                }
+                Some(BuiltIn::Switch) => {
+                    let mut any = false;
+                    for stack in switch_stacks(block) {
+                        any = any || self.leaves_loop(stack)?;
+                    }
+                    any
                 }
                 _ => false,
             };
@@ -361,26 +393,14 @@ impl<'a> Compiler<'a> {
             None => match self
                 .catalog
                 .get(&block.kind)
-                .filter(|found| found.action.shape() == Shape::Event)
-                .map(|found| (found, found.action))
+                .filter(|found| found.pattern.shape() == Shape::Event)
+                .map(|found| (found, found.pattern))
             {
-                Some((found, Action::TurnedOn)) => Event::TurnedOn(self.device(block, found)?),
-                Some((found, Action::CloserThan)) => {
-                    let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
-                    Event::CloserThan(
-                        self.device(block, found)?,
-                        limit.clamp(0.0, f64::from(FURTHEST_CM)),
-                    )
-                }
-                Some((found, Action::Passes)) => {
-                    let limit = number_field(block, "LIMIT")?.clamp(0.0, f64::from(HIGHEST_LEVEL));
-                    let device = self.device(block, found)?;
-                    match choice(block, "COMPARE")? {
-                        "above" => Event::Above(device, limit),
-                        "below" => Event::Below(device, limit),
-                        other => return Err(unknown_choice(block, other)),
-                    }
-                }
+                Some((found, Pattern::When(when))) => Event::Reading {
+                    device: self.device(block, found)?,
+                    field: when.field,
+                    trigger: trigger(block, found, when)?,
+                },
                 _ => return Ok(None),
             },
         }))
@@ -443,7 +463,7 @@ impl<'a> Compiler<'a> {
                 let look = self.here();
                 self.fill(block, built_in)?;
                 if until {
-                    self.step(block, Does::Not);
+                    self.step(block, Does::Unary(UnaryOp::Not));
                 }
                 let check = self.step(block, Does::JumpIfFalse(0));
                 let leaves = self.loop_body(block, false)?;
@@ -462,23 +482,8 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            BuiltIn::If => {
-                self.fill(block, built_in)?;
-                let check = self.step(block, Does::JumpIfFalse(0));
-                self.inside(block, "DO")?;
-                self.fix(check, Does::JumpIfFalse(self.here()));
-                Ok(())
-            }
-            BuiltIn::IfElse => {
-                self.fill(block, built_in)?;
-                let check = self.step(block, Does::JumpIfFalse(0));
-                self.inside(block, "DO")?;
-                let end = self.step(block, Does::Jump(0));
-                self.fix(check, Does::JumpIfFalse(self.here()));
-                self.inside(block, "ELSE")?;
-                self.fix(end, Does::Jump(self.here()));
-                Ok(())
-            }
+            BuiltIn::If => self.if_chain(block),
+            BuiltIn::Switch => self.switch(block),
             BuiltIn::Stop => {
                 let what = match choice(block, "WHAT")? {
                     "loop" => {
@@ -575,6 +580,7 @@ impl<'a> Compiler<'a> {
             | BuiltIn::WhenReceived
             | BuiltIn::Math
             | BuiltIn::Remainder
+            | BuiltIn::WholePart
             | BuiltIn::Round
             | BuiltIn::Random
             | BuiltIn::NumberAsString
@@ -606,65 +612,44 @@ impl<'a> Compiler<'a> {
 
     fn module_statement(&mut self, block: &'a Block) -> Outcome {
         let found = self.catalog.get(&block.kind);
-        let Some(found) = found.filter(|found| found.action.shape() == Shape::Step) else {
+        let Some(found) = found.filter(|found| found.pattern.shape() == Shape::Step) else {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
-        let does = match found.action {
-            Action::Set => match choice(block, "STATE")? {
-                "on" => Does::SetLight(device, true),
-                "off" => Does::SetLight(device, false),
-                other => return Err(unknown_choice(block, other)),
+        let does = match found.pattern {
+            Pattern::Do(what) => Does::Send {
+                device,
+                command: command(block, found, what.command)?,
+                fixed: self.command_values(block, found)?,
             },
-            Action::FlashMorse | Action::PlayMorse => {
+            Pattern::ForATime(what) => {
+                let command = command(block, found, what.command)?;
+                let fixed = self.command_values(block, found)?;
+                let does = Does::ForATime {
+                    device,
+                    command,
+                    fixed,
+                };
+                return self.with_number(block, "SECONDS", does);
+            }
+            Pattern::Tune(what) => Does::Tune {
+                device,
+                command: command(block, found, what.command)?,
+                tune: self.tune(block)?,
+            },
+            Pattern::Morse(what) => {
+                let command = command(block, found, what.command)?;
                 let steps = read_morse(choice(block, "CODE")?).map_err(|error| at(block, error))?;
                 self.program.morse.push(steps);
-                let code = self.program.morse.len().saturating_sub(1);
-                if found.action == Action::PlayMorse {
-                    Does::PlayMorse(device, code)
-                } else {
-                    Does::FlashMorse(device, code)
+                Does::Morse {
+                    device,
+                    command,
+                    on: what.values,
+                    code: self.program.morse.len().saturating_sub(1),
                 }
             }
-            Action::PlayNote => {
-                let name = choice(block, "NOTE")?;
-                let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
-                return self.with_number(block, "SECONDS", Does::PlayNote(device, hz));
-            }
-            Action::StartTone => return self.with_number(block, "HZ", Does::StartTone(device)),
-            Action::StopTone => Does::StopTone(device),
-            Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
-            Action::Show => {
-                let line = match choice(block, "LINE")? {
-                    "1" => 1,
-                    "2" => 2,
-                    other => return Err(unknown_choice(block, other)),
-                };
-                self.any_value(block, "TEXT")?;
-                Does::Show(device, line)
-            }
-            Action::ClearScreen => Does::ClearScreen(device),
-            Action::TurnServo => {
-                return self.with_number(block, "DEGREES", Does::TurnServo(device));
-            }
-            Action::ScreenColor => {
-                use Type::Number;
-                self.takes(
-                    block,
-                    &[("RED", Number), ("GREEN", Number), ("BLUE", Number)],
-                )?;
-                Does::ScreenColor(device)
-            }
             // Their shape isn't a step, so they never get here.
-            Action::IsOn
-            | Action::TurnedOn
-            | Action::Distance
-            | Action::CloserThan
-            | Action::Level
-            | Action::ServoAngle
-            | Action::Temperature
-            | Action::Humidity
-            | Action::Passes => {
+            Pattern::When(_) | Pattern::Give(_) | Pattern::Remembered(_) => {
                 return Err(unknown_block(block));
             }
         };
@@ -739,11 +724,12 @@ impl<'a> Compiler<'a> {
                     "divide" => Math::Divide,
                     other => return Err(unknown_choice(block, other)),
                 };
-                (Does::Math(math), None)
+                (Does::Binary(BinaryOp::Math(math)), None)
             }
-            BuiltIn::Remainder => (Does::Math(Math::Remainder), None),
-            BuiltIn::Random => (Does::Math(Math::Random), None),
-            BuiltIn::Round => (Does::Round, None),
+            BuiltIn::Remainder => (Does::Binary(BinaryOp::Math(Math::Remainder)), None),
+            BuiltIn::WholePart => (Does::Binary(BinaryOp::Math(Math::WholePart)), None),
+            BuiltIn::Random => (Does::Binary(BinaryOp::Math(Math::Random)), None),
+            BuiltIn::Round => (Does::Unary(UnaryOp::Round), None),
             BuiltIn::Compare => {
                 let comparison = match choice(block, "OP")? {
                     "less" => Comparison::Less,
@@ -760,20 +746,22 @@ impl<'a> Compiler<'a> {
                     return Err(at(block, BlockError::CannotOrder));
                 }
                 self.value(block, "B", left)?;
-                (Does::Compare(comparison), None)
+                (Does::Binary(BinaryOp::Compare(comparison)), None)
             }
-            BuiltIn::And => (Does::And, None),
-            BuiltIn::Or => (Does::Or, None),
-            BuiltIn::Not => (Does::Not, None),
-            BuiltIn::Join => (Does::Join, None),
-            BuiltIn::StringTimes => (Does::RepeatString, None),
-            BuiltIn::Contains => (Does::Contains, None),
-            BuiltIn::Length => (Does::Length, None),
-            BuiltIn::Lowercase => (Does::Lowercase, None),
-            BuiltIn::AsNumber => (Does::ToNumber, None),
-            BuiltIn::IsNumber => (Does::IsNumber, None),
-            BuiltIn::NumberAsString | BuiltIn::BooleanAsString => (Does::Written, None),
-            BuiltIn::Format => (Does::Format, None),
+            BuiltIn::And => (Does::Binary(BinaryOp::And), None),
+            BuiltIn::Or => (Does::Binary(BinaryOp::Or), None),
+            BuiltIn::Not => (Does::Unary(UnaryOp::Not), None),
+            BuiltIn::Join => (Does::Binary(BinaryOp::Join), None),
+            BuiltIn::StringTimes => (Does::Binary(BinaryOp::RepeatString), None),
+            BuiltIn::Contains => (Does::Binary(BinaryOp::Contains), None),
+            BuiltIn::Length => (Does::Unary(UnaryOp::Length), None),
+            BuiltIn::Lowercase => (Does::Unary(UnaryOp::Lowercase), None),
+            BuiltIn::AsNumber => (Does::Unary(UnaryOp::ToNumber), None),
+            BuiltIn::IsNumber => (Does::Unary(UnaryOp::IsNumber), None),
+            BuiltIn::NumberAsString | BuiltIn::BooleanAsString => {
+                (Does::Unary(UnaryOp::Written), None)
+            }
+            BuiltIn::Format => (Does::Binary(BinaryOp::Format), None),
             BuiltIn::Ask => (Does::Ask { number: false }, None),
             BuiltIn::AskNumber => (Does::Ask { number: true }, None),
             // Their shape isn't a value, so they never get here.
@@ -787,7 +775,7 @@ impl<'a> Compiler<'a> {
             | BuiltIn::RepeatWhileUntil
             | BuiltIn::Forever
             | BuiltIn::If
-            | BuiltIn::IfElse
+            | BuiltIn::Switch
             | BuiltIn::Stop
             | BuiltIn::SetVariable
             | BuiltIn::ChangeVariable
@@ -812,33 +800,31 @@ impl<'a> Compiler<'a> {
     /// The step a module's block that gives a value adds last, and the type of that value.
     fn module_value(&mut self, block: &'a Block) -> Outcome<(Does, Type)> {
         let found = self.catalog.get(&block.kind);
-        let Some((found, gives)) = found.and_then(|found| Some((found, found.action.gives()?)))
+        let Some((found, gives)) = found.and_then(|found| Some((found, found.pattern.gives()?)))
         else {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
-        let does = match found.action {
-            Action::IsOn => Does::IsOn(device),
-            Action::Distance => Does::Distance(device, unit(block)?),
-            Action::Level => Does::Level(device),
-            Action::ServoAngle => Does::ServoAngle(device),
-            Action::Temperature => Does::Temperature(device, scale(block)?),
-            Action::Humidity => Does::Humidity(device),
+        let does = match found.pattern {
+            Pattern::Give(give) => Does::Read {
+                device,
+                field: give.field,
+                gives: give.gives,
+                change: change(block, give.changed_by)?,
+                places: give.places,
+            },
+            Pattern::Remembered(remembered) => Does::LastSent {
+                device,
+                command: remembered.sent_by,
+                places: remembered.places,
+                not_yet: remembered.not_yet,
+            },
             // Their shape isn't a value, so they never get here.
-            Action::Set
-            | Action::FlashMorse
-            | Action::TurnedOn
-            | Action::PlayNote
-            | Action::StartTone
-            | Action::StopTone
-            | Action::PlayTune
-            | Action::PlayMorse
-            | Action::CloserThan
-            | Action::Passes
-            | Action::Show
-            | Action::ClearScreen
-            | Action::ScreenColor
-            | Action::TurnServo => return Err(unknown_block(block)),
+            Pattern::Do(_)
+            | Pattern::When(_)
+            | Pattern::ForATime(_)
+            | Pattern::Tune(_)
+            | Pattern::Morse(_) => return Err(unknown_block(block)),
         };
         Ok((does, gives))
     }
@@ -856,12 +842,45 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// Fills a module block's slots that must each hold a value of a type.
-    fn takes(&mut self, block: &'a Block, slots: &[(&str, Type)]) -> Outcome {
-        for &(slot, wanted) in slots {
-            self.value(block, slot, wanted)?;
+    /// The values a block's command takes. Each slot after the socket, but for how many seconds,
+    /// gives one, in order: a list's choice now, or a value worked out by the steps added here.
+    fn command_values(
+        &mut self,
+        block: &'a Block,
+        found: &ModuleBlock,
+    ) -> Outcome<Vec<Option<Value>>> {
+        let mut fixed = Vec::new();
+        let slots = found.slots.iter().copied();
+        for slot in slots.filter(|&slot| slot != Slot::Socket && slot != Slot::Seconds) {
+            fixed.push(match slot {
+                Slot::Note => {
+                    let name = choice(block, "NOTE")?;
+                    let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
+                    Some(Value::number(hz))
+                }
+                Slot::Input(input) => match input.kind {
+                    InputKind::Number { .. } => {
+                        self.value(block, input.field, Type::Number)?;
+                        None
+                    }
+                    InputKind::Text { .. } => {
+                        self.any_value(block, input.field)?;
+                        None
+                    }
+                    InputKind::Choice(choices) => {
+                        let picked = choice(block, input.field)?;
+                        let chosen = choices.iter().find(|choice| choice.id == picked);
+                        let chosen = chosen.ok_or_else(|| unknown_choice(block, picked))?;
+                        Some(chosen.value.clone())
+                    }
+                },
+                other => {
+                    let detail = format!("{} can't send a {} slot", block.kind, other.name());
+                    return Err(at(block, Internal { detail }));
+                }
+            });
         }
-        Ok(())
+        Ok(fixed)
     }
 
     /// Fills a module block's number slot, then adds a step.
@@ -928,6 +947,61 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// A switch: one step goes to the blocks of the matching case, each case's blocks end by
+    /// going past the default's, and the default's are last.
+    fn switch(&mut self, block: &'a Block) -> Outcome {
+        let checked = self.inside_slot(block, "VALUE")?;
+        let kind = self.expression(checked)?;
+        if kind == Type::Boolean {
+            return Err(at(checked, BlockError::SwitchOnBoolean));
+        }
+        let values = cases(block, kind)?;
+        let place = self.program.switches.len();
+        self.program.switches.push(SwitchCode::default());
+        self.step(block, Does::Switch(place));
+        let mut cases = Vec::with_capacity(values.len());
+        let mut ends = Vec::with_capacity(values.len());
+        for (number, value) in values.into_iter().enumerate() {
+            cases.push((value, self.here()));
+            self.inside(block, &format!("{CASE_STACK}{number}"))?;
+            ends.push(self.step(block, Does::Jump(0)));
+        }
+        let otherwise = self.here();
+        self.inside(block, "DEFAULT")?;
+        let end = self.here();
+        for jump in ends {
+            self.fix(jump, Does::Jump(end));
+        }
+        if let Some(switch) = self.program.switches.get_mut(place) {
+            *switch = SwitchCode { cases, otherwise };
+        }
+        Ok(())
+    }
+
+    /// Checks each part's condition in turn, and runs the blocks of the first that is true, or
+    /// the else's if none is. The conditions after it aren't checked.
+    fn if_chain(&mut self, block: &'a Block) -> Outcome {
+        let parts = if_parts(block);
+        let has_else = block.inputs.contains_key(ELSE);
+        let mut ends = Vec::with_capacity(parts.len());
+        let last = parts.len().saturating_sub(1);
+        for (number, (condition, stack)) in parts.iter().enumerate() {
+            self.truth(block, condition)?;
+            let check = self.step(block, Does::JumpIfFalse(0));
+            self.inside(block, stack)?;
+            if number < last || has_else {
+                ends.push(self.step(block, Does::Jump(0)));
+            }
+            self.fix(check, Does::JumpIfFalse(self.here()));
+        }
+        self.inside(block, ELSE)?;
+        let end = self.here();
+        for jump in ends {
+            self.fix(jump, Does::Jump(end));
+        }
+        Ok(())
+    }
+
     fn inside(&mut self, block: &Block, slot: &str) -> Outcome {
         self.stack(block.inputs.get(slot).copied())
     }
@@ -983,13 +1057,15 @@ impl<'a> Compiler<'a> {
             socket: socket.to_owned(),
         };
         let devices = &mut self.program.devices;
-        Ok(devices
-            .iter()
-            .position(|known| *known == device)
-            .unwrap_or_else(|| {
-                devices.push(device);
-                devices.len().saturating_sub(1)
-            }))
+        Ok(DeviceId::new(
+            devices
+                .iter()
+                .position(|known| *known == device)
+                .unwrap_or_else(|| {
+                    devices.push(device);
+                    devices.len().saturating_sub(1)
+                }),
+        ))
     }
 
     /// A variable's number and type. One the project doesn't list is a number, as before types.
@@ -1005,7 +1081,7 @@ impl<'a> Compiler<'a> {
         }
         // Each new variable's type was added above, so every variable has one.
         let kind = self.variable_kinds.get(place).copied();
-        let missing = || ZonkError::Internal {
+        let missing = || Internal {
             detail: format!("variable {place} has no type"),
         };
         Ok((place, kind.ok_or_else(|| at(block, missing()))?))
@@ -1033,7 +1109,7 @@ impl<'a> Compiler<'a> {
     fn block(&self, place: usize) -> Outcome<&'a Block> {
         self.project.blocks.get(place).ok_or_else(|| {
             let detail = format!("no block at {place}");
-            ZonkError::ProjectUnreadable { detail }.into()
+            ZonkError::from(ProjectError::Unreadable { detail }).into()
         })
     }
 
@@ -1077,6 +1153,93 @@ impl<'a> Compiler<'a> {
     }
 }
 
+/// The slots of an "if" part: its condition and its blocks. An "else if" adds a number to each.
+const IF_CONDITION: &str = "CONDITION";
+const IF_STACK: &str = "DO";
+/// The slot of the blocks an "if" runs when nothing is true.
+const ELSE: &str = "ELSE";
+
+/// The start of the name of a switch's field for each case's value, and of its slot for each
+/// case's blocks. The first case's are `CASE0` and `DO0`.
+const CASE_VALUE: &str = "CASE";
+const CASE_STACK: &str = "DO";
+
+/// A switch's case values, in order. Each has to be of the type the switch checks, and no two
+/// can be the same.
+fn cases(block: &Block, kind: Type) -> Outcome<Vec<Value>> {
+    let mut values: Vec<Value> = Vec::new();
+    for number in 0..case_count(block) {
+        let (found, value) = match block.fields.get(&format!("{CASE_VALUE}{number}")) {
+            Some(Field::Number(number)) => (Type::Number, Value::number(*number)),
+            Some(Field::Text(text)) => (Type::String, Value::String(text.clone())),
+            _ => return Err(at(block, BlockError::EmptySlot)),
+        };
+        if found != kind {
+            return Err(at(block, BlockError::CaseWrongType { needs: kind, found }));
+        }
+        if values.contains(&value) {
+            let case = match &value {
+                Value::String(text) => format!("\"{}\"", start_of(text)),
+                other => other.to_string(),
+            };
+            return Err(at(block, BlockError::CaseTwice { case }));
+        }
+        values.push(value);
+    }
+    Ok(values)
+}
+
+/// How many cases a switch has: one for each field `CASE0`, `CASE1` and so on, counting up.
+fn case_count(block: &Block) -> usize {
+    (0..=block.fields.len())
+        .find(|number| !block.fields.contains_key(&format!("{CASE_VALUE}{number}")))
+        .unwrap_or_default()
+}
+
+/// The slots of an "if": `CONDITION` and `DO`, then a numbered pair for each "else if", such as
+/// `CONDITION1` and `DO1`. An empty "else if" saves neither, so the last pair with either is the
+/// last part.
+fn if_parts(block: &Block) -> Vec<(String, String)> {
+    let numbered = |name: &str| {
+        [IF_CONDITION, IF_STACK]
+            .iter()
+            .find_map(|start| name.strip_prefix(start)?.parse::<usize>().ok())
+    };
+    let last = block
+        .inputs
+        .keys()
+        .filter_map(|name| numbered(name))
+        .max()
+        .unwrap_or(0);
+    let mut parts = vec![(IF_CONDITION.to_owned(), IF_STACK.to_owned())];
+    parts.extend((1..=last).map(|number| {
+        (
+            format!("{IF_CONDITION}{number}"),
+            format!("{IF_STACK}{number}"),
+        )
+    }));
+    parts
+}
+
+/// The first block of each part of an "if", then of its else.
+fn if_stacks(block: &Block) -> Vec<Option<usize>> {
+    if_parts(block)
+        .into_iter()
+        .map(|(_, stack)| stack)
+        .chain([ELSE.to_owned()])
+        .map(|slot| block.inputs.get(&slot).copied())
+        .collect()
+}
+
+/// The first block of each case of a switch, then of its default.
+fn switch_stacks(block: &Block) -> Vec<Option<usize>> {
+    (0..case_count(block))
+        .map(|number| format!("{CASE_STACK}{number}"))
+        .chain(["DEFAULT".to_owned()])
+        .map(|slot| block.inputs.get(&slot).copied())
+        .collect()
+}
+
 /// Gives each ID a number, in the order they turn up.
 fn number_of(known: &mut BTreeMap<String, usize>, id: &str) -> usize {
     let next = known.len();
@@ -1088,6 +1251,78 @@ fn at(block: &Block, error: impl Into<ZonkError>) -> Problem {
         error: error.into(),
         block: Some(block.id.clone()),
     }
+}
+
+/// The command of a block's part that it sends, by its name. Not having it is a mistake in the
+/// part's driver.
+fn command(block: &Block, found: &ModuleBlock, name: &str) -> Outcome<&'static Command> {
+    let command = found.commands.iter().find(|command| command.name == name);
+    command.ok_or_else(|| {
+        let detail = format!("{} has no {name} command", block.kind);
+        at(block, Internal { detail })
+    })
+}
+
+/// Whether a block waits for a number to go past a limit, above or below as its own choice says,
+/// as the older "goes above" and "goes below" blocks became.
+fn chooses_above_or_below(action: Pattern) -> bool {
+    matches!(
+        action,
+        Pattern::When(When {
+            watch: Watch::Passes { compare: None, .. },
+            ..
+        })
+    )
+}
+
+/// What a block's slot changes a reading into, if anything.
+fn change(block: &Block, changed_by: Option<ChangedBy>) -> Outcome<Option<Change>> {
+    Ok(match changed_by {
+        None => None,
+        Some(ChangedBy::Unit) => Some(Change::Length(unit(block)?)),
+        Some(ChangedBy::Scale) => Some(Change::Heat(scale(block)?)),
+    })
+}
+
+/// What a "when" block's reading must do to start its stack. A limit is changed into the
+/// reading's own unit and kept inside the range its driver declares.
+fn trigger(block: &Block, found: &ModuleBlock, when: When) -> Outcome<Trigger> {
+    let Watch::Passes {
+        compare,
+        changed_by,
+        ..
+    } = when.watch
+    else {
+        return Ok(Trigger::TurnsTrue);
+    };
+    let range = found.readings.get(when.field).and_then(|field| field.range);
+    let Some(range) = range else {
+        let detail = format!("{} has no range for reading {}", block.kind, when.field);
+        return Err(at(block, Internal { detail }));
+    };
+    let (least, most) = (f64::from(range.least), f64::from(range.most));
+    let limit = number_field(block, "LIMIT")?;
+    let limit = change(block, changed_by)?.map_or(limit, |change| change.back(limit));
+    let limit = limit.clamp(least, most);
+    let compare = match compare {
+        Some(compare) => compare,
+        None => match choice(block, "COMPARE")? {
+            "above" => Compare::Above,
+            "below" => Compare::Below,
+            other => return Err(unknown_choice(block, other)),
+        },
+    };
+    let rearm = f64::from(range.rearm);
+    Ok(match compare {
+        Compare::Above => Trigger::Above {
+            limit,
+            rearm: (limit - rearm).max(least),
+        },
+        Compare::Below => Trigger::Below {
+            limit,
+            rearm: (limit + rearm).min(most),
+        },
+    })
 }
 
 fn unknown_block(block: &Block) -> Problem {
@@ -1148,9 +1383,20 @@ fn scale(block: &Block) -> Outcome<Scale> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::{Command, Places};
     use crate::testing::{
-        block, block_error, catalog, number, project, slot, when_started, with_next,
+        LIGHT_COMMANDS, RING_COMMANDS, SCREEN_COMMANDS, SERVO_COMMANDS, TONE_COMMANDS, block,
+        block_error, catalog, number, project, slot, when_started, with_next,
     };
+
+    /// The step that sends the first device this command.
+    fn send(command: &'static Command, fixed: Vec<Option<Value>>) -> Does {
+        Does::Send {
+            device: DeviceId::new(0),
+            command,
+            fixed,
+        }
+    }
 
     fn read(stacks: &[String]) -> Outcome<Program> {
         Program::read(&project(stacks), &catalog())
@@ -1234,7 +1480,7 @@ mod tests {
         );
         let until = [
             no.clone(),
-            Does::Not,
+            Does::Unary(UnaryOp::Not),
             Does::JumpIfFalse(6),
             give(1.0),
             Does::Log,
@@ -1421,6 +1667,15 @@ mod tests {
             wrong.error.downcast_ref(),
             Some(HardwareError::WrongSocket { .. })
         ));
+        // An analog socket on a button is refused when the project is read, before anything
+        // runs, at the block that picked it.
+        let button = block("mod:led_button:when_pressed", "p", r#""SOCKET":"A2""#, "");
+        let refused = read(&[button]).unwrap_err();
+        assert_eq!(refused.block, Some("p".into()));
+        assert_eq!(
+            refused.error.message(),
+            "The LED button can't use A2. Pick another socket on this block."
+        );
         let buzzer = block("mod:buzzer:stop", "z", r#""SOCKET":"D16""#, "");
         let problem = read(&[when_started(&[light("D16"), buzzer])]).unwrap_err();
         assert_eq!(problem.block, Some("z".into()));
@@ -1450,34 +1705,107 @@ mod tests {
             .map(|device| device.signal.as_str())
             .collect();
         assert_eq!(signals, ["light", "button"]);
-        assert_eq!(program.scripts[1].event, Event::TurnedOn(1));
+        assert_eq!(
+            program.scripts[1].event,
+            Event::Reading {
+                device: DeviceId::new(1),
+                field: 0,
+                trigger: Trigger::TurnsTrue
+            }
+        );
+    }
+
+    /// A "when" block's event on the first device.
+    fn first(field: usize, trigger: Trigger) -> Event {
+        Event::Reading {
+            device: DeviceId::new(0),
+            field,
+            trigger,
+        }
+    }
+
+    fn above(limit: f64, rearm: f64) -> Trigger {
+        Trigger::Above { limit, rearm }
+    }
+
+    fn below(limit: f64, rearm: f64) -> Trigger {
+        Trigger::Below { limit, rearm }
     }
 
     #[test]
     fn a_distance_event_is_kept_in_centimeters_and_in_range() {
         for (limit, unit, expected) in [
-            (20, "cm", 20.0),
-            (10, "in", 25.4),
-            (999, "in", 350.0),
-            (-5, "cm", 0.0),
+            (20, "cm", below(20.0, 22.0)),
+            (10, "in", below(25.4, 27.4)),
+            (999, "in", below(350.0, 350.0)),
+            (-5, "cm", below(0.0, 2.0)),
         ] {
             let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"{unit}""#);
             let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();
-            assert_eq!(program.scripts[0].event, Event::CloserThan(0, expected));
+            assert_eq!(
+                program.scripts[0].event,
+                first(0, expected),
+                "{limit} {unit}"
+            );
         }
+    }
+
+    #[test]
+    fn a_when_block_watches_the_reading_it_names_with_its_limit_in_that_reading_s_unit() {
+        let humid = block("mod:air:when_humid", "h", r#""SOCKET":"D5","LIMIT":70"#, "");
+        assert_eq!(
+            read(&[humid]).unwrap().scripts[0].event,
+            first(1, above(70.0, 68.0))
+        );
+        for (limit, scale, expected) in [
+            (77, "F", above(25.0, 24.0)),
+            (212, "F", above(80.0, 79.0)),
+            (-50, "C", above(-40.0, -40.0)),
+        ] {
+            let fields = format!(r#""SOCKET":"D5","LIMIT":{limit},"SCALE":"{scale}""#);
+            let warmer = block("mod:air:when_warmer", "w", &fields, "");
+            assert_eq!(
+                read(&[warmer]).unwrap().scripts[0].event,
+                first(0, expected),
+                "{limit} {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_when_block_whose_reading_has_no_range_is_a_mistake_in_its_driver() {
+        let mut catalog = catalog();
+        if let Some(found) = catalog.get_mut("mod:light:when_level") {
+            found.readings = &[];
+        }
+        let fields = r#""SOCKET":"A0","COMPARE":"above","LIMIT":5"#;
+        let text = project(&[block("mod:light:when_level", "l", fields, "")]);
+        let problem = Program::read(&text, &catalog).unwrap_err();
+        assert_eq!(problem.block.as_deref(), Some("l"));
+        assert!(
+            problem.error.downcast_ref::<Internal>().is_some(),
+            "{}",
+            problem.error
+        );
     }
 
     #[test]
     fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
         for (compare, limit, expected) in [
-            ("above", 40.0, Event::Above(0, 40.0)),
-            ("above", 150.0, Event::Above(0, 100.0)),
-            ("below", -5.0, Event::Below(0, 0.0)),
-            ("below", 12.5, Event::Below(0, 12.5)),
+            ("above", 40.0, above(40.0, 38.0)),
+            ("above", 150.0, above(100.0, 98.0)),
+            ("above", 1.0, above(1.0, 0.0)),
+            ("below", -5.0, below(0.0, 2.0)),
+            ("below", 12.5, below(12.5, 14.5)),
+            ("below", 99.0, below(99.0, 100.0)),
         ] {
             let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
             let program = read(&[block("mod:light:when_level", "l", &fields, "")]).unwrap();
-            assert_eq!(program.scripts[0].event, expected, "{compare} {limit}");
+            assert_eq!(
+                program.scripts[0].event,
+                first(0, expected),
+                "{compare} {limit}"
+            );
         }
         let sideways = r#""SOCKET":"A0","COMPARE":"sideways","LIMIT":5"#;
         let found = read(&[block("mod:light:when_level", "l", sideways, "")]).unwrap_err();
@@ -1512,7 +1840,13 @@ mod tests {
         };
         for (scale, expected) in [("C", Scale::Celsius), ("F", Scale::Fahrenheit)] {
             let program = temperature(scale).unwrap();
-            let wanted = Does::Temperature(0, expected);
+            let wanted = Does::Read {
+                device: DeviceId::new(0),
+                field: 0,
+                gives: Type::Number,
+                change: Some(Change::Heat(expected)),
+                places: Places::Tenths,
+            };
             assert!(program.steps.iter().any(|step| step.does == wanted));
         }
         assert!(matches!(
@@ -1522,16 +1856,72 @@ mod tests {
         let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
         let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
         let program = read(&[when_started(&[wait])]).unwrap();
-        assert!(
-            program
-                .steps
-                .iter()
-                .any(|step| step.does == Does::Humidity(0))
-        );
+        assert!(program.steps.iter().any(|step| step.does
+            == Does::Read {
+                device: DeviceId::new(0),
+                field: 1,
+                gives: Type::Number,
+                change: None,
+                places: Places::Whole,
+            }));
         let as_text = block("zonk_print", "p", "", &slot("TEXT", &humidity));
         assert!(
             read(&[when_started(&[as_text])]).is_ok(),
             "print takes any value"
+        );
+    }
+
+    #[test]
+    fn a_block_sends_its_command_with_its_list_s_choice_and_the_values_in_its_slots() {
+        let light = |state: &str| {
+            let fields = format!(r#""SOCKET":"D16","STATE":"{state}""#);
+            block("mod:led_button:set_light", "l", &fields, "")
+        };
+        for (state, on) in [("on", true), ("off", false)] {
+            assert_eq!(
+                steps(&[light(state)])[0],
+                send(&LIGHT_COMMANDS[0], vec![Some(Value::Boolean(on))])
+            );
+        }
+        assert_eq!(
+            problem(light("dim")),
+            (
+                BlockError::UnknownChoice {
+                    choice: "dim".into()
+                },
+                "l".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_block_whose_command_or_slot_its_driver_lacks_is_a_mistake_in_the_driver() {
+        let off = block("mod:ring:off", "o", r#""SOCKET":"PWM""#, "");
+        let text = project(&[when_started(&[off])]);
+        let mut lacking = catalog();
+        if let Some(found) = lacking.get_mut("mod:ring:off") {
+            found.commands = &[];
+        }
+        let problem = Program::read(&text, &lacking).unwrap_err();
+        assert_eq!(problem.block.as_deref(), Some("o"));
+        assert_eq!(
+            problem
+                .error
+                .downcast_ref::<Internal>()
+                .map(|found| found.detail.as_str()),
+            Some("mod:ring:off has no off command")
+        );
+        let mut odd = catalog();
+        if let Some(found) = odd.get_mut("mod:ring:off") {
+            found.slots = &[Slot::Socket, Slot::Code];
+        }
+        let problem = Program::read(&text, &odd).unwrap_err();
+        assert_eq!(
+            problem
+                .error
+                .downcast_ref::<Internal>()
+                .map(|found| found.detail.as_str()),
+            Some("mod:ring:off can't send a code slot")
         );
     }
 
@@ -1543,12 +1933,9 @@ mod tests {
             block("mod:screen:show", "s", &fields, &slot("TEXT", &text))
         };
         let program = read(&[when_started(&[show("2")])]).unwrap();
-        assert!(
-            program
-                .steps
-                .iter()
-                .any(|step| step.does == Does::Show(0, 2))
-        );
+        assert!(program.steps.iter().any(
+            |step| step.does == send(&SCREEN_COMMANDS[0], vec![Some(Value::number(2.0)), None])
+        ));
         assert!(matches!(
             block_error(&read(&[when_started(&[show("3")])]).unwrap_err().error),
             BlockError::UnknownChoice { .. }
@@ -1567,10 +1954,51 @@ mod tests {
     }
 
     #[test]
+    fn a_strip_s_blocks_take_numbers_for_the_led_and_its_color() {
+        let text = block("zonk_text", "t", r#""TEXT":"one""#, "");
+        let color = format!(
+            "{},{},{}",
+            number("RED", 1.0),
+            number("GREEN", 2.0),
+            number("BLUE", 3.0)
+        );
+        let set = |led: &str| {
+            let inputs = format!("{led},{color}");
+            block("mod:ring:set_led", "s", r#""SOCKET":"PWM""#, &inputs)
+        };
+        let all = block("mod:ring:set_all", "a", r#""SOCKET":"PWM""#, &color);
+        let off = block("mod:ring:off", "o", r#""SOCKET":"PWM""#, "");
+        let program = read(&[when_started(&[set(&number("LED", 4.0)), all, off])]).unwrap();
+        let ring = DeviceId::new(0);
+        let does: Vec<_> = program.steps.iter().map(|step| step.does.clone()).collect();
+        assert_eq!(ring, DeviceId::new(0));
+        for wanted in [
+            send(&RING_COMMANDS[0], vec![None; 4]),
+            send(&RING_COMMANDS[1], vec![None; 3]),
+            send(&RING_COMMANDS[2], Vec::new()),
+        ] {
+            assert!(does.contains(&wanted), "{wanted:?} in {does:?}");
+        }
+        assert!(matches!(
+            block_error(
+                &read(&[when_started(&[set(&slot("LED", &text))])])
+                    .unwrap_err()
+                    .error
+            ),
+            BlockError::WrongType { .. }
+        ));
+        let in_d5 = block("mod:ring:off", "o", r#""SOCKET":"D5""#, "");
+        assert!(
+            read(&[when_started(&[in_d5])]).is_err(),
+            "only the PWM socket"
+        );
+    }
+
+    #[test]
     fn older_goes_above_and_goes_below_blocks_still_run() {
         for (kind, expected) in [
-            ("mod:light:when_above", Event::Above(0, 40.0)),
-            ("mod:light:when_below", Event::Below(0, 40.0)),
+            ("mod:light:when_above", first(0, above(40.0, 38.0))),
+            ("mod:light:when_below", first(0, below(40.0, 42.0))),
         ] {
             let older = block(kind, "l", r#""SOCKET":"A0","LIMIT":40"#, "");
             let program = read(&[older]).unwrap();
@@ -1602,7 +2030,7 @@ mod tests {
             program
                 .steps
                 .iter()
-                .any(|step| step.does == Does::TurnServo(0))
+                .any(|step| step.does == send(&SERVO_COMMANDS[0], vec![None]))
         );
         assert!(matches!(
             block_error(&read(&[when_started(&[turn(&text)])]).unwrap_err().error),
@@ -1658,7 +2086,14 @@ mod tests {
         };
         let program = Program::read(&with("A4:1"), &catalog()).unwrap();
         assert_eq!(program.tunes.len(), 1);
-        assert_eq!(program.steps[1].does, Does::PlayTune(0, 0));
+        assert_eq!(
+            program.steps[1].does,
+            Does::Tune {
+                device: DeviceId::new(0),
+                command: &TONE_COMMANDS[0],
+                tune: 0
+            }
+        );
         let damaged = Program::read(&with("A4"), &catalog()).unwrap_err();
         assert!(matches!(
             block_error(&damaged.error),
@@ -1671,7 +2106,10 @@ mod tests {
     fn too_many_stacks_are_refused() {
         assert!(read(&vec![when_started(&[]); 200]).is_ok());
         let problem = read(&vec![when_started(&[]); 201]).unwrap_err();
-        assert!(matches!(problem.error, ZonkError::ProjectTooBig { .. }));
+        assert!(matches!(
+            problem.error.downcast_ref(),
+            Some(ProjectError::TooBig { .. })
+        ));
     }
 
     #[test]
@@ -1690,7 +2128,21 @@ mod tests {
         );
         assert_eq!(
             steps(&[flash, play]),
-            [Does::FlashMorse(0, 0), Does::PlayMorse(1, 1), Does::End]
+            [
+                Does::Morse {
+                    device: DeviceId::new(0),
+                    command: &LIGHT_COMMANDS[0],
+                    on: &[Value::Boolean(true)],
+                    code: 0
+                },
+                Does::Morse {
+                    device: DeviceId::new(1),
+                    command: &TONE_COMMANDS[0],
+                    on: &[Value::Number(600.0)],
+                    code: 1
+                },
+                Does::End
+            ]
         );
         let wrong = block(
             "mod:buzzer:play_morse",
@@ -1776,7 +2228,7 @@ mod tests {
         for (value, does) in [
             (
                 with("zonk_join", "j", "", &[("A", &string), ("B", &string)]),
-                Does::Join,
+                Does::Binary(BinaryOp::Join),
             ),
             (
                 with(
@@ -1785,7 +2237,7 @@ mod tests {
                     "",
                     &[("TEXT", &string), ("TIMES", &number)],
                 ),
-                Does::RepeatString,
+                Does::Binary(BinaryOp::RepeatString),
             ),
             (
                 with(
@@ -1794,31 +2246,31 @@ mod tests {
                     "",
                     &[("TEXT", &string), ("PART", &string)],
                 ),
-                Does::Contains,
+                Does::Binary(BinaryOp::Contains),
             ),
             (
                 with("zonk_length", "l", "", &[("TEXT", &string)]),
-                Does::Length,
+                Does::Unary(UnaryOp::Length),
             ),
             (
                 with("zonk_lowercase", "l", "", &[("TEXT", &string)]),
-                Does::Lowercase,
+                Does::Unary(UnaryOp::Lowercase),
             ),
             (
                 with("zonk_as_number", "a", "", &[("TEXT", &string)]),
-                Does::ToNumber,
+                Does::Unary(UnaryOp::ToNumber),
             ),
             (
                 with("zonk_is_number", "i", "", &[("TEXT", &string)]),
-                Does::IsNumber,
+                Does::Unary(UnaryOp::IsNumber),
             ),
             (
                 with("zonk_number_as_string", "w", "", &[("NUMBER", &number)]),
-                Does::Written,
+                Does::Unary(UnaryOp::Written),
             ),
             (
                 with("zonk_boolean_as_string", "w", "", &[("VALUE", &truth)]),
-                Does::Written,
+                Does::Unary(UnaryOp::Written),
             ),
             (
                 with(
@@ -1827,32 +2279,50 @@ mod tests {
                     "",
                     &[("NUMBER", &number), ("PLACES", &number)],
                 ),
-                Does::Format,
+                Does::Binary(BinaryOp::Format),
             ),
             (
                 compare("not_equal", &truth, &truth),
-                Does::Compare(Comparison::NotEqual),
+                Does::Binary(BinaryOp::Compare(Comparison::NotEqual)),
             ),
             (
                 compare("equal", &string, &string),
-                Does::Compare(Comparison::Equal),
+                Does::Binary(BinaryOp::Compare(Comparison::Equal)),
             ),
             (
                 compare("less", &string, &string),
-                Does::Compare(Comparison::Less),
+                Does::Binary(BinaryOp::Compare(Comparison::Less)),
             ),
             (
                 compare("less_or_equal", &string, &string),
-                Does::Compare(Comparison::LessOrEqual),
+                Does::Binary(BinaryOp::Compare(Comparison::LessOrEqual)),
             ),
             (
                 compare("more_or_equal", &string, &string),
-                Does::Compare(Comparison::MoreOrEqual),
+                Does::Binary(BinaryOp::Compare(Comparison::MoreOrEqual)),
             ),
             (truth.clone(), Does::Give(Value::Boolean(true))),
             (boolean("f", "false"), Does::Give(Value::Boolean(false))),
-            (pressed.clone(), Does::IsOn(0)),
-            (distance, Does::Distance(0, Unit::Centimeters)),
+            (
+                pressed.clone(),
+                Does::Read {
+                    device: DeviceId::new(0),
+                    field: 0,
+                    gives: Type::Boolean,
+                    change: None,
+                    places: Places::Exact,
+                },
+            ),
+            (
+                distance,
+                Does::Read {
+                    device: DeviceId::new(0),
+                    field: 0,
+                    gives: Type::Number,
+                    change: Some(Change::Length(Unit::Centimeters)),
+                    places: Places::Tenths,
+                },
+            ),
         ] {
             let steps = steps(&[log_of(&value)]);
             assert_eq!(steps[steps.len() - 3], does, "{value}");

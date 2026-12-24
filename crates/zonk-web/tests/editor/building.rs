@@ -497,7 +497,7 @@ fn every_part_block_shows_its_icon_in_the_color_of_its_words() {
              return found;",
         );
         let blocks = blocks.as_array().unwrap();
-        assert_eq!(blocks.len(), 40, "every part's block");
+        assert_eq!(blocks.len(), 43, "every part's block");
         for block in blocks {
             assert_eq!(
                 block,

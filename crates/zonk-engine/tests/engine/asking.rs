@@ -4,10 +4,8 @@ use std::collections::BTreeSet;
 
 use zonk_errors::Problem as _;
 
-use crate::{
-    BlockError,
-    program::Program,
-    run::{Doing, Next, Question},
+use zonk_engine::{
+    BlockError, Doing, Next, Program, Question,
     testing::{
         Bench, block, block_error, catalog, number, project, slot, when_started_as, with_next,
     },

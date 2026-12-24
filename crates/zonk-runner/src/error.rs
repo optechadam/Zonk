@@ -95,30 +95,37 @@ pub(crate) fn panic_words(payload: &(dyn std::any::Any + Send)) -> String {
         .unwrap_or_else(|| "something that isn't words".into())
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<RunError> {
+    zonk_errors::every![RunError:
+        SocketLeased {
+            project: "Motion alarm".into(),
+            module: "distance sensor".into(),
+            socket: "D5".into(),
+        },
+        TooManyRunning { most: 8 },
+        RunBroke {
+            why: Broke::Panicked("oops".into()),
+        },
+    ]
+}
+
+/// A project name that starts a message, as a kid wrote it.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub const CHOSEN_NAMES: [&str; 1] = ["Motion alarm"];
+
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{ZonkError, every, testing::check_every};
+    use zonk_errors::{ZonkError, testing::check_every};
 
     use super::*;
-
-    fn every_error() -> Vec<RunError> {
-        every![RunError:
-            SocketLeased {
-                project: "Motion alarm".into(),
-                module: "distance sensor".into(),
-                socket: "D5".into(),
-            },
-            TooManyRunning { most: 8 },
-            RunBroke {
-                why: Broke::Panicked("oops".into()),
-            },
-        ]
-    }
 
     #[test]
     fn every_error_has_its_own_code_and_a_short_plain_message() {
         let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
-        check_every(&errors, &["Motion alarm"]);
+        check_every(&errors, &CHOSEN_NAMES);
     }
 
     #[test]

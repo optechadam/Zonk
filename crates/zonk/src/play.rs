@@ -1,20 +1,29 @@
-//! `zonk run`: runs one saved project until it finishes or is told to stop.
+//! `zonk run`: runs one saved project until it finishes or is told to stop. It runs through the
+//! same runner as the editor, and shows the same words.
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{self, BufRead},
-    sync::mpsc::{Receiver, RecvTimeoutError, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError, channel},
+    },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use zonk_board::Board;
-use zonk_engine::{Next, Problem, Program, Report, Run};
-use zonk_errors::ZonkError;
+use zonk_engine::Problem;
+use zonk_errors::{ProjectError, ZonkError, words};
 use zonk_hat::Hat;
-use zonk_modules::{Connected, Modules};
+use zonk_modules::Modules;
+use zonk_runner::{Request, Runner, StartedBy, StoppedBy, watch};
 
 use crate::{error::ProgramError, say};
+
+/// The runner knows a project by an ID. A file run from the terminal has none, and runs alone.
+const PROJECT: &str = "terminal";
 
 /// What the person at the terminal did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,14 +32,16 @@ enum Heard {
     Stop,
     /// Typed a line and pressed Enter, to answer "ask".
     Line(String),
+    /// Nothing more can be typed.
+    Closed,
 }
 
 /// Runs a project file on this Pi. Ctrl+C stops it safely, and lines typed answer "ask".
 pub fn run(file: &str) -> Result<(), ZonkError> {
-    let text = fs::read_to_string(file).map_err(|error| ZonkError::ProjectUnreadable {
+    let text = fs::read_to_string(file).map_err(|error| ProjectError::Unreadable {
         detail: format!("{file}: {error}"),
     })?;
-    let (stop, stopped) = channel();
+    let (stop, heard) = channel();
     let typed = stop.clone();
     ctrlc::set_handler(move || stop.send(Heard::Stop).unwrap_or_default()).map_err(|error| {
         ZonkError::from(ProgramError::CtrlCUnavailable {
@@ -41,84 +52,72 @@ pub fn run(file: &str) -> Result<(), ZonkError> {
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
             if typed.send(Heard::Line(line)).is_err() {
-                break;
+                return;
             }
         }
+        typed.send(Heard::Closed).unwrap_or_default();
     });
     let seed = SystemTime::now().duration_since(UNIX_EPOCH);
     let seed = seed.map_or(0, |since| u64::from(since.subsec_nanos()));
-    play(&text, seed, &Hat::open()?, &stopped, &mut say)
+    play(&text, seed, Arc::new(Hat::open()?), &heard, &mut say)
 }
 
 /// Runs a project on a board, telling `show` what happens.
 fn play(
     text: &str,
     seed: u64,
-    board: &dyn Board,
-    stopped: &Receiver<Heard>,
+    board: Arc<dyn Board>,
+    heard: &Receiver<Heard>,
     show: &mut dyn FnMut(&str) -> Result<(), ZonkError>,
 ) -> Result<(), ZonkError> {
     let sockets = board.sockets();
     let modules = Modules::read(&[], &sockets);
-    let program = Program::read(text, &modules.catalog(&sockets)).map_err(|problem| {
+    let (tell, events) = channel();
+    let runner = Runner::new(Ok(board), modules, &sockets, tell);
+    let request = Request {
+        project: PROJECT,
+        name: "This project",
+        workspace: text,
+        by: StartedBy::Terminal,
+        seed,
+        breakpoints: &BTreeSet::new(),
+        slow: None,
+    };
+    let run = runner.start(request).map_err(|refused| {
         // Nothing is running yet, so a message that can't be shown changes nothing.
-        drop(show(&block_line(&problem)));
-        problem.error
+        drop(show(&block_line(&refused.problem)));
+        refused.problem.error
     })?;
-    let parts = program.devices.clone();
-    let mut devices = Connected::new(&parts, &modules, board)?;
-    let mut run = Run::new(program, seed);
-    let shown = show("Running. Press Ctrl+C to stop.").and_then(|()| {
-        let began = Instant::now();
+    let mut closed = false;
+    let mut look = || {
         loop {
-            let next = run.advance(began.elapsed(), &mut devices);
-            for report in run.reports() {
-                // What was typed is on the screen already.
-                if matches!(report, Report::Answered(_)) {
-                    continue;
+            match heard.try_recv() {
+                Ok(Heard::Stop) => runner.stop(run, StoppedBy::Stop),
+                Ok(Heard::Line(line)) => runner.answer(run, line),
+                Ok(Heard::Closed) | Err(TryRecvError::Disconnected) => {
+                    closed = true;
+                    break;
                 }
-                show(&report_line(&report, |device| {
-                    parts.get(device).map_or("?", |part| part.socket.as_str())
-                }))?;
-            }
-            let wait = match next {
-                Next::At(at) => at.saturating_sub(began.elapsed()),
-                // Nothing here sets a breakpoint or asks for a pause, so a paused
-                // project only waits to be stopped, like one keeping a light on.
-                Next::KeepingOn | Next::Paused | Next::Asking => Duration::from_secs(3_600),
-                Next::Finished => return Ok("Finished."),
-            };
-            match stopped.recv_timeout(wait) {
-                Ok(Heard::Stop) => return Ok("Stopped."),
-                Ok(Heard::Line(line)) => run.answer(&line),
-                // Nobody is left to answer, so it would wait for ever.
-                Err(RecvTimeoutError::Disconnected) if next == Next::Asking => {
-                    return Ok("Stopped, because nothing is left to answer.");
-                }
-                // Without anyone to say stop, the project runs until it finishes.
-                Err(RecvTimeoutError::Disconnected) => std::thread::sleep(wait),
-                Err(RecvTimeoutError::Timeout) => {}
+                Err(TryRecvError::Empty) => break,
             }
         }
-    });
+        // Nobody is left to answer, so it would wait for ever.
+        let live = runner.live(PROJECT);
+        let asking = live
+            .and_then(|live| live.inside)
+            .and_then(|inside| inside.asking);
+        if closed && asking.is_some() {
+            runner.stop(run, StoppedBy::NothingToAnswer);
+        }
+    };
+    let watched = show(words::RUNNING_IN_THE_TERMINAL)
+        .and_then(|()| watch(&events, PROJECT, show, &mut look));
     // Outputs are made safe even if showing something failed.
-    run.stop(&mut devices)?;
-    show(shown?)
-}
-
-fn report_line<'a>(report: &Report, socket: impl Fn(usize) -> &'a str) -> String {
-    match report {
-        // Printing is the project's own output. Lines for the log are set in a little.
-        Report::Printed(line) | Report::Answered(line) => line.clone(),
-        Report::Wrote(line) => format!("  {line}"),
-        Report::LinesSkipped | Report::PrintsSkipped => {
-            "I left out some lines, because there were too many.".into()
-        }
-        Report::SensorBack(device) => format!("The sensor on {} answers again.", socket(*device)),
-        Report::Problem(problem) => {
-            format!("{}\n{}", problem.error.message(), block_line(problem))
-        }
+    runner.shut_down()?;
+    if watched?.not_safe {
+        return Err(ProgramError::LeftOn.into());
     }
+    Ok(())
 }
 
 /// The block and the details, for whoever is looking for the cause.
@@ -129,6 +128,8 @@ fn block_line(problem: &Problem) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, Instant};
+
     use zonk_board::{HardwareError, MemoryBoard};
     use zonk_engine::{BlockError, fixtures::started};
 
@@ -144,7 +145,7 @@ mod tests {
             sender.send(Heard::Stop).unwrap();
         }
         let mut lines = Vec::new();
-        let result = play(text, 1, board, &stopped, &mut |line| {
+        let result = play(text, 1, Arc::new(board.clone()), &stopped, &mut |line| {
             lines.push(line.to_owned());
             Ok(())
         });
@@ -193,7 +194,7 @@ mod tests {
             1,
         ));
         let mut count = 0;
-        let result = play(&text, 1, &board, &stopped, &mut |_| {
+        let result = play(&text, 1, Arc::new(board.clone()), &stopped, &mut |_| {
             count += 1;
             if count > 1 { Err(broken()) } else { Ok(()) }
         });
@@ -211,7 +212,7 @@ mod tests {
         let began = Instant::now();
         let (sender, stopped) = channel();
         let mut lines = Vec::new();
-        let result = play(&text, 1, &board, &stopped, &mut |line| {
+        let result = play(&text, 1, Arc::new(board.clone()), &stopped, &mut |line| {
             lines.push(line.to_owned());
             // The light's socket breaks before its turn comes.
             board.break_socket("D16");
@@ -219,14 +220,20 @@ mod tests {
         });
         drop(sender);
         assert!(began.elapsed() >= Duration::from_millis(30));
-        assert_eq!(
-            result,
-            Err(HardwareError::OutputNotSafe {
+        // What couldn't be turned off is shown, and the end says to try zonk all-off.
+        assert_eq!(result, Err(ProgramError::LeftOn.into()));
+        assert!(lines[1].contains("block=light pin_failed"), "{lines:?}");
+        let not_safe = format!(
+            "{}\n  block=none {}",
+            ZonkError::from(HardwareError::OutputNotSafe {
+                socket: "D16".into()
+            })
+            .message(),
+            HardwareError::OutputNotSafe {
                 socket: "D16".into()
             }
-            .into())
         );
-        assert!(lines[1].contains("block=light pin_failed"), "{lines:?}");
+        assert_eq!(lines[2..], [not_safe, "Finished.".into()]);
     }
 
     #[test]
@@ -249,10 +256,16 @@ mod tests {
         let (sender, heard) = channel();
         sender.send(Heard::Line("Sam".into())).unwrap();
         let mut lines = Vec::new();
-        let result = play(&started(ASK), 1, &board, &heard, &mut |line| {
-            lines.push(line.to_owned());
-            Ok(())
-        });
+        let result = play(
+            &started(ASK),
+            1,
+            Arc::new(board.clone()),
+            &heard,
+            &mut |line| {
+                lines.push(line.to_owned());
+                Ok(())
+            },
+        );
         assert_eq!(result, Ok(()));
         // The answer isn't shown again: the terminal shows what was typed.
         assert_eq!(
@@ -272,10 +285,16 @@ mod tests {
         let (sender, heard) = channel();
         drop(sender);
         let mut lines = Vec::new();
-        let result = play(&started(ASK), 1, &board, &heard, &mut |line| {
-            lines.push(line.to_owned());
-            Ok(())
-        });
+        let result = play(
+            &started(ASK),
+            1,
+            Arc::new(board.clone()),
+            &heard,
+            &mut |line| {
+                lines.push(line.to_owned());
+                Ok(())
+            },
+        );
         assert_eq!(result, Ok(()));
         assert_eq!(
             lines,
@@ -288,31 +307,46 @@ mod tests {
     }
 
     #[test]
+    fn a_sensor_coming_back_is_said_in_the_editors_words() {
+        let board = MemoryBoard::new();
+        let lost = HardwareError::SensorNoEcho {
+            socket: "D22".into(),
+            misses: 3,
+        };
+        board.set_distance("D22", Err(lost));
+        let text = started(
+            r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
+            {"type":"zonk_log","id":"log","inputs":{"TEXT":{"block":
+            {"type":"mod:distance:distance","id":"d","fields":{"SOCKET":"D22","UNIT":"cm"}}}},
+            "next":{"block":{"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
+            {"type":"zonk_number","id":"n","fields":{"NUM":0.01}}}}}}}}}}"#,
+        );
+        let (sender, heard) = channel();
+        let mut lines = Vec::new();
+        let result = play(&text, 1, Arc::new(board.clone()), &heard, &mut |line| {
+            if line.starts_with("I can't hear the distance sensor on D22.") {
+                board.set_distance("D22", Ok(Some(10.0)));
+            }
+            if line == "The distance sensor on D22 answers again." {
+                sender.send(Heard::Stop).unwrap();
+            }
+            lines.push(line.to_owned());
+            Ok(())
+        });
+        assert_eq!(result, Ok(()));
+        assert!(
+            lines.contains(&"The distance sensor on D22 answers again.".to_owned()),
+            "{lines:?}"
+        );
+        assert_eq!(lines.last().map(String::as_str), Some("Stopped."));
+    }
+
+    #[test]
     fn a_mistake_names_the_block_and_starts_nothing() {
         let board = MemoryBoard::new();
         let (result, lines) = shown(&started(r#"{"type":"zonk_wait","id":"w"}"#), &board, false);
         assert_eq!(result, Err(BlockError::EmptySlot.into()));
         assert_eq!(lines, ["  block=w empty_slot"]);
         assert!(board.told().is_empty());
-    }
-
-    #[test]
-    fn reports_are_plain_lines() {
-        let line = |report| report_line(&report, |_| "D22");
-        assert_eq!(
-            line(Report::SensorBack(0)),
-            "The sensor on D22 answers again."
-        );
-        assert!(line(Report::LinesSkipped).starts_with("I left out"));
-        assert!(line(Report::PrintsSkipped).starts_with("I left out"));
-        assert_eq!(line(Report::Printed("hello".into())), "hello");
-        assert_eq!(line(Report::Wrote("note".into())), "  note");
-        let problem = Problem {
-            error: BlockError::DividedByZero.into(),
-            block: None,
-        };
-        let shown = line(Report::Problem(problem));
-        assert!(shown.starts_with("I can't divide by zero."));
-        assert!(shown.ends_with("block=none divided_by_zero"));
     }
 }

@@ -3,14 +3,18 @@
 mod error;
 #[cfg(any(test, feature = "memory"))]
 mod memory;
+mod socket;
 
 pub use error::HardwareError;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 #[cfg(any(test, feature = "memory"))]
 pub use memory::MemoryBoard;
-use zonk_errors::ZonkError;
+pub use socket::{SocketId, SocketKind};
+use zonk_errors::{Internal, ZonkError};
 
 /// One of the two signal wires in a socket.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Wire {
     /// The first, or yellow, wire.
     First,
@@ -19,21 +23,19 @@ pub enum Wire {
 }
 
 /// Where something is plugged in.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Place {
-    /// The name printed on the board.
-    pub socket: String,
+    /// The socket.
+    pub socket: SocketId,
     /// The wire in that socket.
     pub wire: Wire,
 }
 
 impl Place {
-    /// The wire in the socket with this name.
-    pub fn new(socket: impl Into<String>, wire: Wire) -> Self {
-        Self {
-            socket: socket.into(),
-            wire,
-        }
+    /// The wire in this socket.
+    #[must_use]
+    pub const fn new(socket: SocketId, wire: Wire) -> Self {
+        Self { socket, wire }
     }
 }
 
@@ -46,6 +48,22 @@ pub enum Pull {
     Down,
     /// Whatever the module's own parts make it.
     None,
+}
+
+/// How an input module is wired, given to its driver when it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputSettings {
+    /// What it reads when nothing drives it.
+    pub pull: Pull,
+    /// Whether low means on, for modules that are low when on.
+    pub invert: bool,
+}
+
+/// What kind of text screen a module is, given to its driver when it is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScreenSettings {
+    /// Whether its light can change color.
+    pub backlight: bool,
 }
 
 /// The names of a board's sockets, by the kind of module that fits each.
@@ -68,26 +86,30 @@ pub trait Board: Send + Sync {
     fn sockets(&self) -> Sockets;
     /// Something to turn on and off. Starts off.
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError>;
-    /// Something that is on or off. `invert` is for modules that are low when on.
+    /// Something that is on or off, such as a button.
     fn input(
         &self,
         place: &Place,
-        pull: Pull,
-        invert: bool,
+        settings: InputSettings,
     ) -> Result<Box<dyn Input>, HardwareError>;
     /// A buzzer. Starts silent.
     fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError>;
-    /// An ultrasonic distance sensor.
-    fn distance(&self, place: &Place) -> Result<Box<dyn Distance>, HardwareError>;
-    /// Something that gives a level, in an analog socket.
-    fn analog(&self, place: &Place) -> Result<Box<dyn Analog>, HardwareError>;
-    /// A text screen on the I2C bus. Starts blank. `backlight` is for screens whose light can
-    /// change color.
-    fn screen(&self, place: &Place, backlight: bool) -> Result<Box<dyn Screen>, HardwareError>;
+    /// An ultrasonic distance sensor. It measures in centimeters, up to [`FURTHEST_CM`].
+    fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError>;
+    /// Something that gives a level, in an analog socket, from 0 to [`HIGHEST_LEVEL`].
+    fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError>;
+    /// A text screen on the I2C bus. Starts blank.
+    fn screen(
+        &self,
+        place: &Place,
+        settings: ScreenSettings,
+    ) -> Result<Box<dyn Screen>, HardwareError>;
     /// A temperature and humidity sensor, read in the background.
-    fn climate(&self, place: &Place) -> Result<Box<dyn Climate>, HardwareError>;
+    fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError>;
     /// A servo. Starts limp, until it is told an angle.
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError>;
+    /// A strip of `leds` LEDs that can each be any color, such as a ring or a stick. Starts dark.
+    fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError>;
 }
 
 /// A light or relay.
@@ -124,6 +146,36 @@ pub trait Servo: Send {
     fn relax(&mut self) -> Result<(), HardwareError>;
 }
 
+/// A color, mixed from red, green and blue, each from 0 to 255.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rgb {
+    /// How much red.
+    pub red: u8,
+    /// How much green.
+    pub green: u8,
+    /// How much blue.
+    pub blue: u8,
+}
+
+impl Rgb {
+    /// No light at all.
+    pub const OFF: Self = Self::new(0, 0, 0);
+
+    /// A color from its three parts.
+    #[must_use]
+    pub const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+}
+
+/// LEDs in a row on one wire, each of which can be any color, such as the Grove RGB LED Ring or
+/// RGB LED Stick. A ring is a strip with its ends joined.
+pub trait Strip: Send {
+    /// Shows these colors, the first on the first light, in place of what was there. A list
+    /// shorter than the strip leaves the rest dark. It has happened when this returns.
+    fn show(&mut self, colors: &[Rgb]) -> Result<(), HardwareError>;
+}
+
 /// The furthest a distance sensor measures, in centimeters. It reads this when nothing is in
 /// range.
 pub const FURTHEST_CM: u16 = 350;
@@ -131,16 +183,20 @@ pub const FURTHEST_CM: u16 = 350;
 /// Levels, such as light or moisture, run from 0 to this.
 pub const HIGHEST_LEVEL: u16 = 100;
 
-/// A distance sensor that measures by itself in the background.
-pub trait Distance: Send {
-    /// The newest distance in centimeters, up to [`FURTHEST_CM`]. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
-}
+/// The lowest tone a buzzer plays, in hertz. Lower ones are clicks.
+pub const LOWEST_HZ: f64 = 20.0;
+/// The highest tone a buzzer plays, in hertz. Higher ones are too quiet and too shrill.
+pub const HIGHEST_HZ: f64 = 5_000.0;
 
-/// A sensor that gives a level, such as light or moisture, read in the background.
-pub trait Analog: Send {
-    /// The newest level, from 0 to [`HIGHEST_LEVEL`]. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<f64>, HardwareError>;
+/// A servo turns from 0 to this many degrees.
+pub const MOST_DEGREES: f64 = 180.0;
+
+/// A sensor that measures by itself in the background, such as a distance sensor, a light
+/// sensor or a temperature sensor. `T` is what it measures; the [`Board`] method that gives it
+/// says in what unit.
+pub trait Sensor<T>: Send {
+    /// The newest measurement. `None` before the first one.
+    fn latest(&mut self) -> Result<Option<T>, HardwareError>;
 }
 
 /// What a temperature and humidity sensor measured.
@@ -152,12 +208,6 @@ pub struct Air {
     pub humidity: f64,
 }
 
-/// A temperature and humidity sensor that measures by itself in the background.
-pub trait Climate: Send {
-    /// The newest measurement. `None` before the first one.
-    fn latest(&mut self) -> Result<Option<Air>, HardwareError>;
-}
-
 /// How many lines of text every screen Zonk drives has.
 pub const SCREEN_LINES: usize = 2;
 
@@ -167,8 +217,10 @@ pub fn screen_row(line: u8) -> Result<usize, ZonkError> {
     usize::from(line)
         .checked_sub(1)
         .filter(|row| *row < SCREEN_LINES)
-        .ok_or_else(|| ZonkError::Internal {
-            detail: format!("line {line} on a screen with {SCREEN_LINES} lines"),
+        .ok_or_else(|| {
+            ZonkError::from(Internal {
+                detail: format!("line {line} on a screen with {SCREEN_LINES} lines"),
+            })
         })
 }
 
@@ -189,10 +241,10 @@ mod tests {
 
     #[test]
     fn a_place_is_a_socket_and_a_wire() {
-        let place = Place::new("D16", Wire::Second);
-        assert_eq!(place.socket, "D16");
+        let place = Place::new(SocketId::D16, Wire::Second);
+        assert_eq!(place.socket.name(), "D16");
         assert_eq!(place.wire, Wire::Second);
-        assert_eq!(Place::new(String::from("D16"), Wire::Second), place);
+        assert_ne!(Place::new(SocketId::D16, Wire::First), place);
     }
 
     #[test]
@@ -201,7 +253,12 @@ mod tests {
         assert_eq!(screen_row(2), Ok(1));
         for line in [0, 3, u8::MAX] {
             assert!(
-                matches!(screen_row(line), Err(ZonkError::Internal { .. })),
+                matches!(
+                    screen_row(line)
+                        .as_ref()
+                        .map_err(ZonkError::downcast_ref::<Internal>),
+                    Err(Some(Internal { .. }))
+                ),
                 "line {line}"
             );
         }

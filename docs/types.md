@@ -42,7 +42,7 @@ Every block has its types. **Decided.**
 
 | Block | Takes | Gives |
 |---|---|---|
-| + − × ÷, remainder, round, random number | numbers | number |
+| + − × ÷, remainder, whole part, round, random number | numbers | number |
 | < ≤ ≥ > | two numbers, or two strings | boolean |
 | = ≠ | two values of the same type | boolean |
 | and, or, not | booleans | boolean |
@@ -54,6 +54,7 @@ Every block has its types. **Decided.**
 | (string) in lowercase | a string | string |
 | print [ ], log [ ] | any type | nothing |
 | if, repeat while or until, wait until | a boolean | nothing |
+| switch | a number or a string, and a case of the same type typed into each case | nothing |
 | repeat [ ] times, wait [ ] seconds, play note for [ ] seconds, start tone [ ] Hz, set tempo | a number | nothing |
 | show [ ] on line [ ] (LCD, later) | any type, and a number for the line | nothing |
 | distance, timer, light level and other readings | nothing | number |
@@ -105,7 +106,7 @@ Nothing is ever turned into another type without a block. **Decided.**
 
 | Drawer | Blocks |
 |---|---|
-| Operators | + − × ÷, remainder, round, random number, number as a string, format |
+| Operators | + − × ÷, remainder, whole part, round, random number, number as a string, format |
 | Operators, under "Strings" | string + string, string × number, length, in lowercase, as a number |
 | Logic | true, false, < ≤ = ≠ ≥ >, and, or, not, contains, is it a number?, boolean as a string |
 

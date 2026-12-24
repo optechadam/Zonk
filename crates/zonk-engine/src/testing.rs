@@ -1,22 +1,28 @@
-//! Short ways to write projects in tests.
+//! Short ways to write projects in tests, and a bench that runs them on pretend devices with a
+//! pretend clock. Built for tests, and for other crates' tests and this crate's own `tests/` with
+//! the `test-fixtures` feature.
 
 use std::{collections::BTreeMap, time::Duration};
 
-use zonk_board::HardwareError;
+use zonk_board::{HIGHEST_HZ, HardwareError, LOWEST_HZ, MOST_DEGREES};
 use zonk_errors::ZonkError;
 
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
     BlockError,
-    catalog::{Action, Catalog, ModuleBlock},
+    catalog::{
+        Catalog, ChangedBy, Choice, Command, Compare, Do, Field, ForATime, Give, Input, InputKind,
+        ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Span,
+        Tune, Undo, Watch, When,
+    },
     program::{DeviceId, Program},
     run::{Next, Run},
+    value::{Type, Value},
     world::{Act, Devices, Reading, Report},
 };
 
-/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
-/// sensor, a screen on I2C and a servo.
 /// The block error inside a [`ZonkError`]. Fails the test if it is another kind of error.
+#[expect(clippy::panic, reason = "a test that gets another kind of error fails")]
 pub fn block_error(error: &ZonkError) -> BlockError {
     error
         .downcast_ref::<BlockError>()
@@ -24,142 +30,660 @@ pub fn block_error(error: &ZonkError) -> BlockError {
         .unwrap_or_else(|| panic!("not a block error: {error}"))
 }
 
+/// Whether a button is pressed, as its driver gives it.
+pub const IS_ON: Give = Give {
+    field: 0,
+    gives: Type::Boolean,
+    changed_by: None,
+    places: Places::Exact,
+};
+/// A distance, in the block's unit, to a tenth.
+pub const DISTANCE: Give = Give {
+    field: 0,
+    gives: Type::Number,
+    changed_by: Some(ChangedBy::Unit),
+    places: Places::Tenths,
+};
+/// A level, to a whole number.
+pub const LEVEL: Give = Give {
+    field: 0,
+    gives: Type::Number,
+    changed_by: None,
+    places: Places::Whole,
+};
+/// A temperature, the first of two readings, in the block's scale, to a tenth.
+pub const TEMPERATURE: Give = Give {
+    field: 0,
+    gives: Type::Number,
+    changed_by: Some(ChangedBy::Scale),
+    places: Places::Tenths,
+};
+/// A humidity, the second of two readings, to a whole number.
+pub const HUMIDITY: Give = Give {
+    field: 1,
+    gives: Type::Number,
+    changed_by: None,
+    places: Places::Whole,
+};
+/// What a button reads: whether it is pressed.
+pub const BUTTON_READS: &[Field] = &[Field {
+    name: "on",
+    kind: Type::Boolean,
+    shown: &[],
+    range: None,
+}];
+/// What a distance sensor reads: centimeters, from 0 to 350.
+pub const RANGER_READS: &[Field] = &[Field {
+    name: "centimeters",
+    kind: Type::Number,
+    shown: &[],
+    range: Some(Span {
+        least: 0,
+        most: 350,
+        rearm: 2,
+    }),
+}];
+/// What a light sensor reads: a level from 0 to 100.
+pub const LEVEL_READS: &[Field] = &[Field {
+    name: "level",
+    kind: Type::Number,
+    shown: &[],
+    range: Some(Span {
+        least: 0,
+        most: 100,
+        rearm: 2,
+    }),
+}];
+/// What a temperature and humidity sensor reads: degrees Celsius from -40 to 80, then a humidity
+/// from 0 to 100.
+pub const AIR_READS: &[Field] = &[
+    Field {
+        name: "celsius",
+        kind: Type::Number,
+        shown: &[],
+        range: Some(Span {
+            least: -40,
+            most: 80,
+            rearm: 1,
+        }),
+    },
+    Field {
+        name: "humidity",
+        kind: Type::Number,
+        shown: &[],
+        range: Some(Span {
+            least: 0,
+            most: 100,
+            rearm: 2,
+        }),
+    },
+];
+
+/// When a button is pressed.
+pub const PRESSED: When = When {
+    field: 0,
+    watch: Watch::TurnsTrue,
+};
+/// When something comes closer than the block's limit, in the block's unit.
+pub const CLOSER: When = When {
+    field: 0,
+    watch: Watch::Passes {
+        compare: Some(Compare::Below),
+        changed_by: Some(ChangedBy::Unit),
+        start: 20,
+    },
+};
+/// When a level goes above or below the block's limit, as the block chooses.
+pub const LEVEL_PASSES: When = When {
+    field: 0,
+    watch: Watch::Passes {
+        compare: None,
+        changed_by: None,
+        start: 50,
+    },
+};
+/// When the second of two readings, a humidity, goes above the block's limit. No built-in driver
+/// has a block like it.
+pub const HUMID: When = When {
+    field: 1,
+    watch: Watch::Passes {
+        compare: Some(Compare::Above),
+        changed_by: None,
+        start: 60,
+    },
+};
+/// When a temperature goes above the block's limit, in the block's scale.
+pub const WARMER: When = When {
+    field: 0,
+    watch: Watch::Passes {
+        compare: Some(Compare::Above),
+        changed_by: Some(ChangedBy::Scale),
+        start: 25,
+    },
+};
+
+/// The angle a servo's "turn" block last sent it.
+pub const ANGLE: Remembered = Remembered {
+    sent_by: "turn",
+    gives: Type::Number,
+    places: Places::Tenths,
+    not_yet: NotYet {
+        code: "servo_angle_unknown",
+        says: "I don't know which way the servo points yet. Turn it to an angle first, then ask.",
+    },
+};
+
+/// A light's commands: on or off, and off undoes it.
+pub const LIGHT_COMMANDS: &[Command] = &[Command {
+    name: "set",
+    takes: &[Param {
+        kind: Type::Boolean,
+        range: None,
+        places: Places::Exact,
+    }],
+    undo: Some(Undo {
+        command: "set",
+        values: &[Value::Boolean(false)],
+    }),
+}];
+/// Undoes a buzzer.
+const QUIET: Option<Undo> = Some(Undo {
+    command: "quiet",
+    values: &[],
+});
+/// A buzzer's commands: a tone from 20 to 5,000 hertz, or quiet.
+pub const TONE_COMMANDS: &[Command] = &[
+    Command {
+        name: "tone",
+        takes: &[Param {
+            kind: Type::Number,
+            range: Some(Range {
+                least: LOWEST_HZ,
+                most: HIGHEST_HZ,
+                past: Past::Quietly,
+            }),
+            places: Places::Exact,
+        }],
+        undo: QUIET,
+    },
+    Command {
+        name: "quiet",
+        takes: &[],
+        undo: QUIET,
+    },
+];
+/// One part of a color, a whole number from 0 to 255.
+const COLOR_PART: Param = Param {
+    kind: Type::Number,
+    range: Some(Range {
+        least: 0.0,
+        most: 255.0,
+        past: Past::Quietly,
+    }),
+    places: Places::Whole,
+};
+/// Undoes a screen.
+const CLEAR: Option<Undo> = Some(Undo {
+    command: "clear",
+    values: &[],
+});
+/// A screen's commands: show text on a line, set the backlight's color, or clear it.
+pub const SCREEN_COMMANDS: &[Command] = &[
+    Command {
+        name: "show",
+        takes: &[
+            Param {
+                kind: Type::Number,
+                range: None,
+                places: Places::Exact,
+            },
+            Param {
+                kind: Type::String,
+                range: None,
+                places: Places::Exact,
+            },
+        ],
+        undo: CLEAR,
+    },
+    Command {
+        name: "color",
+        takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+        undo: CLEAR,
+    },
+    Command {
+        name: "clear",
+        takes: &[],
+        undo: CLEAR,
+    },
+];
+/// Undoes a servo.
+const RELAX: Option<Undo> = Some(Undo {
+    command: "relax",
+    values: &[],
+});
+/// A servo's commands: turn from 0 to 180 degrees, saying so past an end, or go limp.
+pub const SERVO_COMMANDS: &[Command] = &[
+    Command {
+        name: "turn",
+        takes: &[Param {
+            kind: Type::Number,
+            range: Some(Range {
+                least: 0.0,
+                most: MOST_DEGREES,
+                past: Past::Says(
+                    "The servo turns from 0 to 180 degrees, so it went to {went} instead of \
+                     {asked}.",
+                ),
+            }),
+            places: Places::Exact,
+        }],
+        undo: RELAX,
+    },
+    Command {
+        name: "relax",
+        takes: &[],
+        undo: RELAX,
+    },
+];
+/// Undoes a strip.
+const LEDS_OFF: Option<Undo> = Some(Undo {
+    command: "off",
+    values: &[],
+});
+/// A strip's commands: set one LED, as the blocks numbered it, or all of them, to a color, or
+/// turn them all off.
+pub const RING_COMMANDS: &[Command] = &[
+    Command {
+        name: "set_led",
+        takes: &[
+            Param {
+                kind: Type::Number,
+                range: None,
+                places: Places::Exact,
+            },
+            COLOR_PART,
+            COLOR_PART,
+            COLOR_PART,
+        ],
+        undo: LEDS_OFF,
+    },
+    Command {
+        name: "set_all",
+        takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+        undo: LEDS_OFF,
+    },
+    Command {
+        name: "off",
+        takes: &[],
+        undo: LEDS_OFF,
+    },
+    // No built-in driver has it, so it shows that any driver can declare its own inputs.
+    Command {
+        name: "spin",
+        takes: &[
+            Param {
+                kind: Type::Number,
+                range: Some(Range {
+                    least: 0.0,
+                    most: 10.0,
+                    past: Past::Quietly,
+                }),
+                places: Places::Whole,
+            },
+            Param {
+                kind: Type::Boolean,
+                range: None,
+                places: Places::Exact,
+            },
+        ],
+        undo: LEDS_OFF,
+    },
+];
+
+/// A number input, as a driver declares one.
+const fn number_input(name: &'static str, field: &'static str, start: f64) -> Slot {
+    Slot::Input(Input {
+        name,
+        field,
+        kind: InputKind::Number { start },
+    })
+}
+
+/// On or off, as the light's driver declares it.
+pub const ON_OFF: Slot = Slot::Input(Input {
+    name: "on_off",
+    field: "STATE",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "on",
+            id: "on",
+            value: Value::Boolean(true),
+        },
+        Choice {
+            shown: "off",
+            id: "off",
+            value: Value::Boolean(false),
+        },
+    ]),
+});
+/// The screen's line, as its driver declares it.
+pub const LINE: Slot = Slot::Input(Input {
+    name: "line",
+    field: "LINE",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "1",
+            id: "1",
+            value: Value::Number(1.0),
+        },
+        Choice {
+            shown: "2",
+            id: "2",
+            value: Value::Number(2.0),
+        },
+    ]),
+});
+/// The screen's text, as its driver declares it.
+pub const TEXT: Slot = Slot::Input(Input {
+    name: "text",
+    field: "TEXT",
+    kind: InputKind::Text { start: "hello" },
+});
+/// The buzzer's pitch, as its driver declares it.
+pub const HZ: Slot = number_input("hz", "HZ", 440.0);
+/// The servo's angle, as its driver declares it.
+pub const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
+/// Which LED of a ring, as its driver declares it.
+pub const LED: Slot = number_input("led", "LED", 0.0);
+/// How much red, as the screen's and ring's drivers declare it.
+pub const RED: Slot = number_input("red", "RED", 0.0);
+/// How much green, as the screen's and ring's drivers declare it.
+pub const GREEN: Slot = number_input("green", "GREEN", 128.0);
+/// How much blue, as the screen's and ring's drivers declare it.
+pub const BLUE: Slot = number_input("blue", "BLUE", 255.0);
+
+/// How many times the ring spins, an input no built-in driver has.
+const TURNS: Slot = number_input("turns", "TURNS", 3.0);
+/// Which way the ring spins, a list no built-in driver has.
+const WAY: Slot = Slot::Input(Input {
+    name: "way",
+    field: "WAY",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "clockwise",
+            id: "clockwise",
+            value: Value::Boolean(true),
+        },
+        Choice {
+            shown: "back",
+            id: "back",
+            value: Value::Boolean(false),
+        },
+    ]),
+});
+
+/// The blocks of one part of a module.
+struct Part {
+    module: &'static str,
+    name: &'static str,
+    signal: &'static str,
+    sockets: &'static [&'static str],
+    readings: &'static [Field],
+    commands: &'static [Command],
+    blocks: &'static [(&'static str, Pattern, &'static [Slot])],
+}
+
+const DIGITAL: &[&str] = &["D5", "D16", "D18", "D22"];
+
+/// The first three modules, a light sensor in the analog sockets, a temperature and humidity
+/// sensor, a screen on I2C, a servo and a ring of LEDs.
 pub fn catalog() -> Catalog {
-    let blocks = [
-        (
-            "led_button",
-            "LED button",
-            "light",
-            "set_light",
-            Action::Set,
-        ),
-        (
-            "led_button",
-            "LED button",
-            "light",
-            "flash_morse",
-            Action::FlashMorse,
-        ),
-        (
-            "led_button",
-            "LED button",
-            "button",
-            "is_pressed",
-            Action::IsOn,
-        ),
-        (
-            "led_button",
-            "LED button",
-            "button",
-            "when_pressed",
-            Action::TurnedOn,
-        ),
-        ("buzzer", "buzzer", "sound", "play_note", Action::PlayNote),
-        ("buzzer", "buzzer", "sound", "start", Action::StartTone),
-        ("buzzer", "buzzer", "sound", "stop", Action::StopTone),
-        ("buzzer", "buzzer", "sound", "play_tune", Action::PlayTune),
-        ("buzzer", "buzzer", "sound", "play_morse", Action::PlayMorse),
-        (
-            "ranger",
-            "distance sensor",
-            "echo",
-            "distance",
-            Action::Distance,
-        ),
-        (
-            "ranger",
-            "distance sensor",
-            "echo",
-            "when_closer",
-            Action::CloserThan,
-        ),
+    let parts = [
+        Part {
+            module: "led_button",
+            name: "LED button",
+            signal: "light",
+            sockets: DIGITAL,
+            readings: &[],
+            commands: LIGHT_COMMANDS,
+            blocks: &[
+                (
+                    "set_light",
+                    Pattern::Do(Do { command: "set" }),
+                    &[Slot::Socket, ON_OFF],
+                ),
+                (
+                    "flash_morse",
+                    Pattern::Morse(Morse {
+                        command: "set",
+                        values: &[Value::Boolean(true)],
+                    }),
+                    &[Slot::Socket, Slot::Code],
+                ),
+            ],
+        },
+        Part {
+            module: "led_button",
+            name: "LED button",
+            signal: "button",
+            sockets: DIGITAL,
+            readings: BUTTON_READS,
+            commands: &[],
+            blocks: &[
+                ("is_pressed", Pattern::Give(IS_ON), &[Slot::Socket]),
+                ("when_pressed", Pattern::When(PRESSED), &[Slot::Socket]),
+            ],
+        },
+        Part {
+            module: "buzzer",
+            name: "buzzer",
+            signal: "sound",
+            sockets: DIGITAL,
+            readings: &[],
+            commands: TONE_COMMANDS,
+            blocks: &[
+                (
+                    "play_note",
+                    Pattern::ForATime(ForATime { command: "tone" }),
+                    &[Slot::Socket, Slot::Note, Slot::Seconds],
+                ),
+                (
+                    "start",
+                    Pattern::Do(Do { command: "tone" }),
+                    &[Slot::Socket, HZ],
+                ),
+                (
+                    "stop",
+                    Pattern::Do(Do { command: "quiet" }),
+                    &[Slot::Socket],
+                ),
+                (
+                    "play_tune",
+                    Pattern::Tune(Tune { command: "tone" }),
+                    &[Slot::Socket, Slot::Tune],
+                ),
+                (
+                    "play_morse",
+                    Pattern::Morse(Morse {
+                        command: "tone",
+                        values: &[Value::Number(600.0)],
+                    }),
+                    &[Slot::Socket, Slot::Code],
+                ),
+            ],
+        },
+        Part {
+            module: "ranger",
+            name: "distance sensor",
+            signal: "echo",
+            sockets: DIGITAL,
+            readings: RANGER_READS,
+            commands: &[],
+            blocks: &[
+                (
+                    "distance",
+                    Pattern::Give(DISTANCE),
+                    &[Slot::Socket, Slot::Unit],
+                ),
+                (
+                    "when_closer",
+                    Pattern::When(CLOSER),
+                    &[Slot::Socket, Slot::Limit, Slot::Unit],
+                ),
+            ],
+        },
+        Part {
+            module: "light",
+            name: "light sensor",
+            signal: "light",
+            sockets: &["A0", "A2"],
+            readings: LEVEL_READS,
+            commands: &[],
+            blocks: &[
+                ("level", Pattern::Give(LEVEL), &[Slot::Socket]),
+                (
+                    "when_level",
+                    Pattern::When(LEVEL_PASSES),
+                    &[Slot::Socket, Slot::Compare, Slot::Limit],
+                ),
+            ],
+        },
+        Part {
+            module: "air",
+            name: "temperature and humidity sensor",
+            signal: "air",
+            sockets: &["D5", "D16"],
+            readings: AIR_READS,
+            commands: &[],
+            blocks: &[
+                (
+                    "temperature",
+                    Pattern::Give(TEMPERATURE),
+                    &[Slot::Socket, Slot::Scale],
+                ),
+                ("humidity", Pattern::Give(HUMIDITY), &[Slot::Socket]),
+                (
+                    "when_humid",
+                    Pattern::When(HUMID),
+                    &[Slot::Socket, Slot::Limit],
+                ),
+                (
+                    "when_warmer",
+                    Pattern::When(WARMER),
+                    &[Slot::Socket, Slot::Limit, Slot::Scale],
+                ),
+            ],
+        },
+        Part {
+            module: "screen",
+            name: "screen",
+            signal: "text",
+            sockets: &["I2C"],
+            readings: &[],
+            commands: SCREEN_COMMANDS,
+            blocks: &[
+                (
+                    "show",
+                    Pattern::Do(Do { command: "show" }),
+                    &[Slot::Socket, LINE, TEXT],
+                ),
+                (
+                    "clear",
+                    Pattern::Do(Do { command: "clear" }),
+                    &[Slot::Socket],
+                ),
+                (
+                    "color",
+                    Pattern::Do(Do { command: "color" }),
+                    &[Slot::Socket, RED, GREEN, BLUE],
+                ),
+            ],
+        },
+        Part {
+            module: "servo",
+            name: "servo",
+            signal: "arm",
+            sockets: &["PWM"],
+            readings: &[],
+            commands: SERVO_COMMANDS,
+            blocks: &[
+                (
+                    "turn",
+                    Pattern::Do(Do { command: "turn" }),
+                    &[Slot::Socket, DEGREES],
+                ),
+                ("angle", Pattern::Remembered(ANGLE), &[Slot::Socket]),
+            ],
+        },
+        Part {
+            module: "ring",
+            name: "LED ring",
+            signal: "lights",
+            sockets: &["PWM"],
+            readings: &[],
+            commands: RING_COMMANDS,
+            blocks: &[
+                (
+                    "set_led",
+                    Pattern::Do(Do { command: "set_led" }),
+                    &[Slot::Socket, LED, RED, GREEN, BLUE],
+                ),
+                (
+                    "set_all",
+                    Pattern::Do(Do { command: "set_all" }),
+                    &[Slot::Socket, RED, GREEN, BLUE],
+                ),
+                ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
+                (
+                    "spin",
+                    Pattern::Do(Do { command: "spin" }),
+                    &[Slot::Socket, TURNS, WAY],
+                ),
+            ],
+        },
     ];
-    blocks
-        .into_iter()
-        .map(|(module, name, signal, id, action)| {
-            let block = ModuleBlock {
-                module: module.into(),
-                name: name.into(),
-                signal: signal.into(),
-                action,
-                sockets: ["D5", "D16", "D18", "D22"].map(String::from).to_vec(),
-            };
-            (format!("mod:{module}:{id}"), block)
+    parts
+        .iter()
+        .flat_map(|part| {
+            part.blocks.iter().map(move |&(id, action, slots)| {
+                let block = ModuleBlock {
+                    module: part.module.into(),
+                    name: part.name.into(),
+                    signal: part.signal.into(),
+                    pattern: action,
+                    readings: part.readings,
+                    commands: part.commands,
+                    slots,
+                    sockets: part.sockets.iter().map(|&socket| socket.into()).collect(),
+                };
+                (format!("mod:{}:{id}", part.module), block)
+            })
         })
-        .chain(
-            [("level", Action::Level), ("when_level", Action::Passes)].map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "light".into(),
-                    name: "light sensor".into(),
-                    signal: "light".into(),
-                    action,
-                    sockets: ["A0", "A2"].map(String::from).to_vec(),
-                };
-                (format!("mod:light:{id}"), block)
-            }),
-        )
-        .chain(
-            [
-                ("temperature", Action::Temperature),
-                ("humidity", Action::Humidity),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "air".into(),
-                    name: "temperature and humidity sensor".into(),
-                    signal: "air".into(),
-                    action,
-                    sockets: ["D5", "D16"].map(String::from).to_vec(),
-                };
-                (format!("mod:air:{id}"), block)
-            }),
-        )
-        .chain(
-            [
-                ("show", Action::Show),
-                ("clear", Action::ClearScreen),
-                ("color", Action::ScreenColor),
-            ]
-            .map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "screen".into(),
-                    name: "screen".into(),
-                    signal: "text".into(),
-                    action,
-                    sockets: vec!["I2C".into()],
-                };
-                (format!("mod:screen:{id}"), block)
-            }),
-        )
-        .chain(
-            [("turn", Action::TurnServo), ("angle", Action::ServoAngle)].map(|(id, action)| {
-                let block = ModuleBlock {
-                    module: "servo".into(),
-                    name: "servo".into(),
-                    signal: "arm".into(),
-                    action,
-                    sockets: vec!["PWM".into()],
-                };
-                (format!("mod:servo:{id}"), block)
-            }),
-        )
         .collect()
 }
 
 /// Pretend devices that remember what they were told, and when.
 #[derive(Default)]
 pub struct Pretend {
+    /// Each device's socket, in the program's order.
     pub sockets: Vec<String>,
+    /// The pretend clock.
     pub now: Duration,
     /// Such as `500 D5 440`: at 500 ms, the buzzer on D5 got a 440 Hz tone.
     pub told: Vec<String>,
+    /// What the sensor in each socket reads. A socket that isn't here has no sensor.
     pub readings: BTreeMap<String, Result<Reading, ZonkError>>,
+    /// Every device fails when it is told to do something.
     pub broken: bool,
 }
 
 impl Pretend {
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "every device a program has is in the list"
+    )]
     fn socket(&self, device: DeviceId) -> &str {
-        &self.sockets[device]
+        &self.sockets[device.index()]
     }
 }
 
@@ -170,16 +694,20 @@ impl Devices for Pretend {
             let detail = "broken".into();
             return Err(HardwareError::PinFailed { socket, detail }.into());
         }
-        let what = match act {
-            Act::Light(true) => "on".into(),
-            Act::Light(false) => "off".into(),
-            Act::Tone(hz) => format!("{hz:.0}"),
-            Act::Silence => "quiet".into(),
-            Act::Show { line, text } => format!("line {line} {text}"),
-            Act::ScreenColor(red, green, blue) => format!("color {red} {green} {blue}"),
-            Act::ClearScreen => "clear".into(),
-            Act::Angle(degrees) => format!("{degrees:.1} degrees"),
-            Act::Relax => "relaxed".into(),
+        let what = match (act.command, act.values.as_slice()) {
+            ("set", [Value::Boolean(true)]) => "on".into(),
+            ("set", [Value::Boolean(false)]) => "off".into(),
+            ("tone", [Value::Number(hz)]) => format!("{hz:.0}"),
+            ("quiet", []) => "quiet".into(),
+            ("show", [line, text]) => format!("line {line} {text}"),
+            ("color", [red, green, blue]) => format!("color {red} {green} {blue}"),
+            ("clear", []) => "clear".into(),
+            ("turn", [Value::Number(degrees)]) => format!("{degrees:.1} degrees"),
+            ("relax", []) => "relaxed".into(),
+            ("set_led", [led, red, green, blue]) => format!("led {led} {red} {green} {blue}"),
+            ("set_all", [red, green, blue]) => format!("all {red} {green} {blue}"),
+            ("off", []) => "ring off".into(),
+            (command, values) => format!("{command} {values:?}"),
         };
         self.told
             .push(format!("{} {socket} {what}", self.now.as_millis()));
@@ -203,23 +731,33 @@ impl Devices for Pretend {
 
 /// A running project with pretend devices and a pretend clock.
 pub struct Bench {
+    /// The project running.
     pub run: Run,
+    /// What it runs on.
     pub devices: Pretend,
     /// What was reported, such as `500 Wrote("hi")`.
     pub reports: Vec<(u128, Report)>,
+    /// How many times the run was given a turn.
     pub turns: u32,
     next: Duration,
 }
 
 impl Bench {
+    /// A project made of these stacks, read with [`catalog`].
     pub fn new(stacks: &[String]) -> Self {
         Self::from_text(&project(stacks))
     }
 
+    /// A project saved as this text, read with [`catalog`]. Fails the test if it can't be read.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test whose project can't be read fails"
+    )]
     pub fn from_text(text: &str) -> Self {
         Self::from_program(Program::read(text, &catalog()).unwrap())
     }
 
+    /// A project read already, on pretend devices in its sockets.
     pub fn from_program(program: Program) -> Self {
         let sockets = program.devices.iter().map(|device| device.socket.clone());
         Self {
@@ -268,7 +806,11 @@ impl Bench {
         self.wake_at(millis);
     }
 
-    /// Presses Stop.
+    /// Presses Stop. Fails the test if the devices can't be made safe.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "a test whose devices fail to stop fails"
+    )]
     pub fn stop(&mut self) {
         self.run.stop(&mut self.devices).unwrap();
     }
@@ -285,6 +827,7 @@ impl Bench {
         self.next = self.next.min(Duration::from_millis(millis));
     }
 
+    /// Makes the sensor in `socket` read this from now on.
     pub fn set(&mut self, socket: &str, reading: Result<Reading, ZonkError>) {
         self.devices.readings.insert(socket.into(), reading);
     }

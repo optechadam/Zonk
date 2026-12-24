@@ -11,8 +11,9 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_runner::{Event, EventKind};
-use zonk_store::{Entry, Stamp, Store, StoreError};
+use zonk_store::{EntryKind, Store, StoreError};
+
+use crate::Event;
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);
@@ -63,16 +64,21 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
         );
         let (now, stuck) = match event {
             Ok(event) => {
-                let stuck = event.kind == EventKind::NotSafe;
+                let stuck = event.entry.kind == EntryKind::NotSafe;
                 let now = matches!(
-                    event.kind,
-                    EventKind::NotSafe
-                        | EventKind::Problem
-                        | EventKind::Stopped
-                        | EventKind::Finished
+                    event.entry.kind,
+                    EntryKind::NotSafe
+                        | EntryKind::Problem
+                        | EntryKind::Stopped
+                        | EntryKind::Finished
                 );
-                let project = event.project.clone();
-                store.hold(&project, entry(event));
+                // What is printed is for whoever watches, never for the log. A tune being tried
+                // out isn't a project, so it has no log.
+                if event.entry.kind != EntryKind::Printed
+                    && let Ok(project) = event.project.parse()
+                {
+                    store.hold(&project, event.entry);
+                }
                 (now, stuck)
             }
             Err(RecvTimeoutError::Timeout) => (true, false),
@@ -95,18 +101,7 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
 
 fn write(store: &Store) {
     for (project, error) in store.save_held() {
-        tracing::error!(%error, project, "a log couldn't be written");
-    }
-}
-
-fn entry(event: Event) -> Entry {
-    Entry {
-        seconds: event.seconds,
-        when: Stamp::now(),
-        kind: event.kind.name().into(),
-        text: event.text,
-        detail: event.detail,
-        block: event.block,
+        tracing::error!(%error, %project, "a log couldn't be written");
     }
 }
 
@@ -114,16 +109,25 @@ fn entry(event: Event) -> Entry {
 mod tests {
     use std::sync::mpsc::channel;
 
+    use zonk_store::{Entry, ProjectId, Stamp};
+
     use super::*;
 
-    fn event(project: &str, kind: EventKind) -> Event {
+    /// How long a test waits for the log thread before it gives up. Only a thread that hangs takes
+    /// this long; a busy disk can take seconds to write a log.
+    const PATIENCE: Duration = Duration::from_secs(60);
+
+    fn event(project: &str, kind: EntryKind) -> Event {
         Event {
             project: project.into(),
-            seconds: 1.0,
-            kind,
-            text: kind.name().into(),
-            detail: None,
-            block: None,
+            entry: Entry {
+                seconds: 1.0,
+                when: Stamp::now(),
+                kind,
+                text: kind.name().into(),
+                detail: None,
+                block: None,
+            },
         }
     }
 
@@ -135,23 +139,34 @@ mod tests {
         let (sender, events) = channel();
         let (stuck, was_stuck) = channel();
         let recorder = record(events, Arc::clone(&store), move || stuck.send(()).unwrap());
-        sender.send(event(&id, EventKind::Started)).unwrap();
-        sender.send(event("deleted", EventKind::Wrote)).unwrap();
-        sender.send(event(&id, EventKind::NotSafe)).unwrap();
-        was_stuck.recv_timeout(Duration::from_secs(5)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::Started)).unwrap();
+        // Printed lines are only for whoever watches, so they never reach the log.
+        sender.send(event(id.as_str(), EntryKind::Printed)).unwrap();
+        // Lines for a project that is gone, or for a tune being tried out, are dropped.
+        sender.send(event("deleted", EntryKind::Wrote)).unwrap();
+        sender.send(event("tune:page", EntryKind::Wrote)).unwrap();
+        let gone = ProjectId::random().unwrap();
+        sender.send(event(gone.as_str(), EntryKind::Wrote)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::NotSafe)).unwrap();
+        was_stuck.recv_timeout(PATIENCE).unwrap();
+        // "Not safe" is written before Zonk is told, so the log has it already, with the line
+        // held before it. That it is written at once is shown by this, not by how soon it came.
         let log = store.log(&id).unwrap();
         assert_eq!(log.newest(10).unwrap().len(), 2);
-        sender.send(event(&id, EventKind::Wrote)).unwrap();
+        sender.send(event(id.as_str(), EntryKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
         drop(sender);
         recorder.finish();
-        let kinds: Vec<String> = log
+        let kinds: Vec<EntryKind> = log
             .newest(10)
             .unwrap()
             .into_iter()
             .map(|e| e.kind)
             .collect();
-        assert_eq!(kinds, ["started", "not_safe", "wrote"]);
+        assert_eq!(
+            kinds,
+            [EntryKind::Started, EntryKind::NotSafe, EntryKind::Wrote]
+        );
     }
 }

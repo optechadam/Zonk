@@ -3,7 +3,6 @@ id = "servo"
 name = "servo"
 sockets = "pwm"
 icon = "servo"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # Turns its arm from 0 to 180 degrees and holds it there. It needs the Pi's PWM, which Zonk turns on

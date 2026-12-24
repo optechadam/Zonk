@@ -1,9 +1,11 @@
 //! The blocks the editor offers, in the form Blockly reads. Module blocks come from their files.
 
 use serde_json::{Map, Value as Json, json};
-use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, Sockets};
-use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type};
-use zonk_modules::{BlockText, Module, Modules, Part};
+use zonk_board::Sockets;
+use zonk_engine::{
+    self as engine, BuiltIn, Drawer, InputKind, Pattern, Slot, Takes, Type, Watch, When,
+};
+use zonk_modules::{BlockText, Module, Modules, Piece};
 
 /// The drawers that start with a button, and its words and what it does in the editor.
 const BUTTONS: [(Drawer, &str, &str); 2] = [
@@ -81,12 +83,12 @@ const LABELS: [(&str, &str); 1] = [("zonk_join", "Strings")];
 /// Everything the editor needs to know about blocks.
 pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
     let mut offers = built_in();
-    for module in &modules.modules {
+    for module in modules.modules() {
         offers.extend(
             module
-                .blocks
+                .blocks()
                 .iter()
-                .map(|block| module_block(module, block, module.sockets.names(sockets))),
+                .map(|block| module_block(module, block, module.sockets().names(sockets))),
         );
     }
     let drawers = Drawer::ALL.into_iter().filter_map(|drawer| {
@@ -118,16 +120,21 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
         })
     });
     let drawers: Vec<Json> = drawers.collect();
-    let mut definitions: Vec<&Json> = offers.iter().map(|offer| &offer.definition).collect();
+    let mut definitions: Vec<&Json> = offers
+        .iter()
+        .map(|offer| &offer.definition)
+        .filter(|definition| !definition.is_null())
+        .collect();
     // A block with several signs is offered once for each, and defined once.
     definitions.dedup();
     json!({
         "blocks": definitions,
         "toolbox": { "kind": "categoryToolbox", "contents": drawers },
-        "modules": modules.modules.iter().map(|module| json!({
-            "id": module.id,
-            "name": module.name,
-            "tested": module.tested,
+        "notes": note_names(),
+        "modules": modules.modules().iter().map(|module| json!({
+            "id": module.id(),
+            "name": module.name(),
+            "tested": module.tested(),
         })).collect::<Vec<_>>(),
     })
 }
@@ -264,23 +271,15 @@ fn control() -> Vec<Offer> {
             "Runs the blocks inside again and again, until the project stops or a \
              \"stop this loop\" inside it.",
         ),
-        step(
-            BuiltIn::If,
-            "if %1 then %2 %3",
-            vec![value("CONDITION"), new_line(), inside("DO")],
-            "Runs the blocks inside only if this is true.",
-        ),
-        step(
-            BuiltIn::IfElse,
-            "if %1 then %2 %3 else %4 %5",
-            vec![
-                value("CONDITION"),
-                new_line(),
-                inside("DO"),
-                new_line(),
-                inside("ELSE"),
-            ],
-            "Runs the first blocks if this is true, and the others if it isn't.",
+        // One "if": "+" adds an else if, and "+ else" adds the else.
+        drawn_by_page(BuiltIn::If, Drawer::Control, json!({})),
+        drawn_by_page(
+            BuiltIn::Switch,
+            Drawer::Control,
+            json!({
+                "extraState": { "cases": 1, "default": false, "type": "Number" },
+                "inputs": { "VALUE": { "shadow": { "type": "zonk_number", "fields": { "NUM": 1 } } } },
+            }),
         ),
         step(
             BuiltIn::WaitUntil,
@@ -327,13 +326,24 @@ fn math() -> Vec<Offer> {
         vec![value("A"), sums, value("B")],
         "Does a sum with two numbers. Pick the sign from the list.",
     );
-    offers.extend(one_for_each(&with_numbers(sum, &pair), "OP"));
+    // One of it, at +: the dropdown picks the sign, as with compare in the Logic drawer.
+    offers.push(with_numbers(sum, &pair));
     offers.push(with_numbers(
         gives(
             BuiltIn::Remainder,
             "remainder of %1 ÷ %2",
             vec![value("A"), value("B")],
             "What is left over after dividing. 7 ÷ 3 leaves 1.",
+        ),
+        &pair,
+    ));
+    offers.push(with_numbers(
+        gives(
+            BuiltIn::WholePart,
+            "whole part of %1 ÷ %2",
+            vec![value("A"), value("B")],
+            "How many whole times the second number fits in the first, rounded down. 7 ÷ 2 gives 3, \
+             and the remainder block gives the 1 left over.",
         ),
         &pair,
     ));
@@ -435,15 +445,13 @@ fn strings() -> Vec<Offer> {
 
 fn logic() -> Vec<Offer> {
     let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Logic), words, slots, tip);
-    let mut offers = one_for_each(
-        &gives(
-            BuiltIn::Boolean,
-            "%1",
-            vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
-            "True or false.",
-        ),
-        "BOOL",
-    );
+    // One of each: the dropdown picks true or false, and the sign.
+    let mut offers = vec![gives(
+        BuiltIn::Boolean,
+        "%1",
+        vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
+        "True or false.",
+    )];
     let signs = choices(
         "OP",
         &[
@@ -466,10 +474,7 @@ fn logic() -> Vec<Offer> {
         "extensions",
         json!(["zonk_same_type"]),
     );
-    offers.extend(one_for_each(
-        &with_numbers(compare, &[("A", 0.0), ("B", 0.0)]),
-        "OP",
-    ));
+    offers.push(with_numbers(compare, &[("A", 0.0), ("B", 0.0)]));
     offers.push(gives(
         BuiltIn::And,
         "%1 and %2",
@@ -608,9 +613,34 @@ fn variables() -> Vec<Offer> {
     ]
 }
 
+/// A "when" block's number for its reading to pass, kept inside the range the reading's driver
+/// declares.
+fn limit(block: &BlockText) -> Json {
+    let (start, range) = match block.pattern {
+        Pattern::When(When {
+            field,
+            watch: Watch::Passes { start, .. },
+        }) => (
+            start,
+            block.readings.get(field).and_then(|found| found.range),
+        ),
+        // The driver check lets only such a block have a limit.
+        _ => (0, None),
+    };
+    let mut limit = Map::new();
+    limit.insert("type".into(), json!("field_number"));
+    limit.insert("name".into(), json!("LIMIT"));
+    limit.insert("value".into(), json!(start));
+    if let Some(range) = range {
+        limit.insert("min".into(), json!(range.least));
+        limit.insert("max".into(), json!(range.most));
+    }
+    Json::Object(limit)
+}
+
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
-    let shape = Shape::from(block.action.shape());
+    let shape = Shape::from(block.pattern.shape());
     let mut words = String::new();
     let mut slots = Vec::new();
     let mut numbers = Vec::new();
@@ -618,18 +648,17 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let mut fields = Map::new();
     for part in &block.parts {
         let slot = match part {
-            Part::Words(text) => {
+            Piece::Words(text) => {
                 words.push_str(&escape(text));
                 continue;
             }
-            Part::Slot(slot) => *slot,
+            Piece::Slot(slot) => *slot,
         };
         slots.push(match slot {
             Slot::Socket => {
-                fields.insert("SOCKET".into(), json!(module.default_socket));
+                fields.insert("SOCKET".into(), json!(module.default_socket()));
                 socket(sockets)
             }
-            Slot::OnOff => choices("STATE", &[("on", "on"), ("off", "off")]),
             Slot::Unit => choices("UNIT", &[("cm", "cm"), ("inches", "in")]),
             Slot::Scale => choices("SCALE", &[("°C", "C"), ("°F", "F")]),
             Slot::Note => {
@@ -640,55 +669,37 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
             Slot::Code => {
                 json!({ "type": "field_zonk_morse", "name": "CODE", "text": "... --- ..." })
             }
-            Slot::Limit if block.action == Action::CloserThan => json!({
-                "type": "field_number", "name": "LIMIT",
-                "value": 20, "min": 0, "max": FURTHEST_CM,
-            }),
-            // A level, from 0 to 100.
-            Slot::Limit => json!({
-                "type": "field_number", "name": "LIMIT",
-                "value": 50, "min": 0, "max": HIGHEST_LEVEL,
-            }),
+            Slot::Limit => limit(block),
             Slot::Seconds => {
                 numbers.push(("SECONDS", 0.25));
                 number("SECONDS")
             }
-            Slot::Hz => {
-                numbers.push(("HZ", 440.0));
-                number("HZ")
-            }
-            // The middle, so the first try shows which way is which.
-            Slot::Degrees => {
-                numbers.push(("DEGREES", 90.0));
-                number("DEGREES")
-            }
-            Slot::Text => {
-                strings.push(("TEXT", "hello"));
-                any("TEXT")
-            }
-            Slot::Line => choices("LINE", &[("1", "1"), ("2", "2")]),
             Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
-            // A blue, so the first try shows that the numbers mix.
-            Slot::Red => {
-                numbers.push(("RED", 0.0));
-                number("RED")
-            }
-            Slot::Green => {
-                numbers.push(("GREEN", 128.0));
-                number("GREEN")
-            }
-            Slot::Blue => {
-                numbers.push(("BLUE", 255.0));
-                number("BLUE")
-            }
+            Slot::Input(input) => match input.kind {
+                InputKind::Number { start } => {
+                    numbers.push((input.field, start));
+                    number(input.field)
+                }
+                InputKind::Text { start } => {
+                    strings.push((input.field, start));
+                    any(input.field)
+                }
+                InputKind::Choice(list) => {
+                    let options: Vec<(&str, &str)> = list
+                        .iter()
+                        .map(|choice| (choice.shown, choice.id))
+                        .collect();
+                    choices(input.field, &options)
+                }
+            },
         });
         words.push_str(&format!("%{}", slots.len()));
     }
     let drawer = block.drawer;
-    let tip = format!("For the {}.", module.name);
+    let tip = format!("For the {}.", module.name());
     let mut made = offer(&block.kind, Some(drawer), shape, &words, slots, &tip);
     // The page draws it before the words, in their color.
-    let icon = module.icon.as_ref().map_or_else(
+    let icon = module.icon().as_ref().map_or_else(
         || format!("/brand/icons/drawers/{}.svg", drawer.id()),
         |icon| format!("/brand/icons/parts/{icon}.svg"),
     );
@@ -740,6 +751,20 @@ fn offer(
         definition,
         drawer,
         start: json!({ "kind": "block", "type": kind }),
+    }
+}
+
+/// A built-in block the page's script draws, so it has no definition here, offered in a drawer
+/// with these settings.
+fn drawn_by_page(built_in: BuiltIn, drawer: Drawer, settings: Json) -> Offer {
+    let mut start = json!({ "kind": "block", "type": built_in.kind() });
+    if let (Some(start), Json::Object(settings)) = (start.as_object_mut(), settings) {
+        start.extend(settings);
+    }
+    Offer {
+        definition: Json::Null,
+        drawer: Some(drawer),
+        start,
     }
 }
 
@@ -866,11 +891,17 @@ fn socket(sockets: &[String]) -> Json {
     json!({ "type": "field_zonk_socket", "name": "SOCKET", "options": options })
 }
 
-/// Every note from C3 to C7.
-fn notes() -> Json {
+/// Every note from C3 up to C7, the ones a block can play and a tune can have. The tune grid
+/// takes them from here too.
+fn note_names() -> Vec<String> {
     let named = (3..=6).flat_map(|octave| NOTES.map(|note| format!("{note}{octave}")));
-    let options: Vec<[String; 2]> = named
-        .chain(std::iter::once("C7".to_owned()))
+    named.chain(std::iter::once("C7".to_owned())).collect()
+}
+
+/// A choice of every note.
+fn notes() -> Json {
+    let options: Vec<[String; 2]> = note_names()
+        .into_iter()
         .map(|note| [note.replace('#', "♯"), note])
         .collect();
     json!({ "type": "field_dropdown", "name": "NOTE", "options": options })
@@ -878,7 +909,10 @@ fn notes() -> Json {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        sync::LazyLock,
+    };
 
     use zonk_engine::Program;
 
@@ -899,6 +933,11 @@ mod tests {
         json[key].as_array().unwrap()
     }
 
+    /// What the tests need to know of a step the page draws: its ends, and that it has no fields
+    /// until the page gives it some.
+    static PAGE_STEP: LazyLock<Json> =
+        LazyLock::new(|| json!({ "previousStatement": null, "nextStatement": null, "args0": [] }));
+
     /// Each block as it would be saved right after it is dragged out of its drawer.
     fn dragged_out(blocks: &Json) -> Vec<(Json, &Json)> {
         let drawers = array(&blocks["toolbox"], "contents").iter();
@@ -909,7 +948,13 @@ mod tests {
             .map(|(number, start)| {
                 let mut definitions = array(blocks, "blocks").iter();
                 let definition = definitions.find(|found| found["type"] == start["type"]);
-                let definition = definition.unwrap();
+                let definition = definition.unwrap_or_else(|| {
+                    let kind = start["type"].as_str().unwrap();
+                    let built_in = BuiltIn::from_kind(kind).unwrap();
+                    assert!(built_in.about().drawn_by_page, "{kind} has no definition");
+                    assert!(Shape::from(built_in.shape()) == Shape::Step, "{kind}");
+                    &PAGE_STEP
+                });
                 let mut saved = start.clone();
                 saved["id"] = json!(format!("b{number}"));
                 for field in array(definition, "args0") {
@@ -1037,9 +1082,7 @@ mod tests {
             );
         }
         // The relay and the servo are the only parts in Motion so far.
-        modules
-            .modules
-            .retain(|module| module.id != "relay" && module.id != "servo");
+        modules.retain(|module| module.id() != "relay" && module.id() != "servo");
         let without = names(&editor_blocks(&modules, &sockets()));
         let expected: Vec<&str> = all.into_iter().filter(|name| *name != "Motion").collect();
         assert_eq!(without, expected);
@@ -1132,9 +1175,9 @@ mod tests {
             }
         }
         let from_modules: BTreeSet<&str> = modules
-            .modules
+            .modules()
             .iter()
-            .flat_map(|module| module.blocks.iter().map(|block| block.kind.as_str()))
+            .flat_map(|module| module.blocks().iter().map(|block| block.kind.as_str()))
             .collect();
         for definition in definitions {
             let kind = definition["type"].as_str().unwrap();
@@ -1145,40 +1188,67 @@ mod tests {
         }
     }
 
+    /// The page's scripts that draw blocks.
+    const PAGE_SCRIPTS: [&str; 3] = ["functions.js", "switch.js", "if.js"];
+
+    /// Each block a script draws, with the part of the script from where it starts drawing it
+    /// to where the next one starts. A block is drawn as `Blockly.Blocks.kind = ` or as
+    /// `Blockly.Blocks[NAME] = `, where the script says `export const NAME = "kind"`.
+    fn drawn_in(script: &str) -> Vec<(String, &str)> {
+        let mut drawn = Vec::new();
+        for rest in script.split("Blockly.Blocks").skip(1) {
+            let kind = if let Some(after) = rest.strip_prefix('.') {
+                after.split_once(" =").map(|(kind, _)| kind.to_owned())
+            } else if let Some(after) = rest.strip_prefix('[') {
+                after.split_once("] =").and_then(|(name, _)| {
+                    let constant = format!("export const {name} = \"");
+                    let (_, value) = script.split_once(&constant)?;
+                    value.split_once('"').map(|(kind, _)| kind.to_owned())
+                })
+            } else {
+                None
+            };
+            if let Some(kind) = kind {
+                drawn.push((kind, rest));
+            }
+        }
+        drawn
+    }
+
     #[test]
     fn the_page_draws_the_blocks_the_engine_lists_for_it_with_their_slots() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/editor/functions.js");
-        let script = std::fs::read_to_string(path).unwrap();
-        let define = script
-            .split_once("export const DEFINE = \"")
-            .and_then(|(_, rest)| rest.split_once('"'))
-            .map(|(kind, _)| kind)
-            .unwrap();
-        assert!(script.contains("Blockly.Blocks[DEFINE] ="));
-        let drawn: BTreeSet<&str> = script
-            .split("Blockly.Blocks.")
-            .skip(1)
-            .filter_map(|rest| rest.split_once(" =").map(|(kind, _)| kind))
-            .chain([define])
+        let scripts: Vec<String> = PAGE_SCRIPTS
+            .iter()
+            .map(|name| {
+                let path = format!("{}/../../web/editor/{name}", env!("CARGO_MANIFEST_DIR"));
+                std::fs::read_to_string(path).unwrap()
+            })
             .collect();
+        let drawn: BTreeMap<String, &str> =
+            scripts.iter().flat_map(|script| drawn_in(script)).collect();
         let listed: BTreeSet<&str> = BuiltIn::ALL
             .into_iter()
             .filter(|built_in| built_in.about().drawn_by_page)
             .map(BuiltIn::kind)
             .collect();
-        assert_eq!(drawn, listed);
+        assert_eq!(
+            drawn.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+            listed
+        );
         for built_in in BuiltIn::ALL {
             let about = built_in.about();
-            if !about.drawn_by_page || about.slots.is_empty() {
+            if !about.drawn_by_page {
                 continue;
             }
-            let (_, from) = script
-                .split_once(&format!("Blockly.Blocks.{} =", about.kind))
-                .unwrap();
-            let own = from.split("Blockly.Blocks").next().unwrap();
+            let own = drawn[about.kind];
             for &(name, takes) in about.slots {
+                let shape = if takes == Takes::Stack {
+                    "statement"
+                } else {
+                    "value"
+                };
                 assert!(
-                    own.contains(&format!("[\"{name}\", \"value\"]")),
+                    own.contains(&format!("[\"{name}\", \"{shape}\"]")),
                     "{} {name}",
                     about.kind
                 );
@@ -1202,6 +1272,7 @@ mod tests {
             ("zonk_boolean", &b, vec![]),
             ("zonk_timer", &n, vec![]),
             ("zonk_math", &n, vec![slot("A", &n), slot("B", &n)]),
+            ("zonk_whole_part", &n, vec![slot("A", &n), slot("B", &n)]),
             ("zonk_round", &n, vec![slot("NUMBER", &n)]),
             ("zonk_number_as_string", &s, vec![slot("NUMBER", &n)]),
             (
@@ -1246,7 +1317,6 @@ mod tests {
         for (kind, takes) in [
             ("zonk_wait", vec![slot("SECONDS", &n)]),
             ("zonk_repeat", vec![slot("TIMES", &n)]),
-            ("zonk_if", vec![slot("CONDITION", &b)]),
             ("zonk_repeat_while_until", vec![slot("CONDITION", &b)]),
             ("zonk_forever", vec![]),
             ("variables_set", vec![slot("VALUE", &Json::Null)]),
@@ -1314,21 +1384,42 @@ mod tests {
             1
         );
         assert!(math[..label].contains(&"zonk_format".to_owned()));
+        // The whole part and the remainder of a division sit together.
+        let remainder = math
+            .iter()
+            .position(|item| item == "zonk_remainder")
+            .unwrap();
+        assert_eq!(math[remainder + 1], "zonk_whole_part");
         assert!(math[label..].contains(&"zonk_as_number".to_owned()));
         for moved in ["zonk_contains", "zonk_is_number"] {
             assert!(!math.contains(&moved.to_owned()), "{moved}");
         }
+        // One sum block, at +, and the dropdown picks the sign.
+        assert_eq!(math.iter().filter(|item| *item == "zonk_math").count(), 1);
+        let operators = drawers
+            .iter()
+            .find(|drawer| drawer["name"] == "Operators")
+            .unwrap();
+        let sum = array(operators, "contents")
+            .iter()
+            .find(|item| item["type"] == "zonk_math")
+            .unwrap();
+        assert_eq!(sum.get("fields"), None);
+        let sums = &definition(&blocks, "zonk_math")["args0"][1]["options"];
+        assert_eq!(
+            sums,
+            &json!([
+                ["+", "plus"],
+                ["−", "minus"],
+                ["×", "times"],
+                ["÷", "divide"]
+            ])
+        );
         let logic = drawer("Logic");
         assert_eq!(
             logic,
             [
                 "zonk_boolean",
-                "zonk_boolean",
-                "zonk_compare",
-                "zonk_compare",
-                "zonk_compare",
-                "zonk_compare",
-                "zonk_compare",
                 "zonk_compare",
                 "zonk_and",
                 "zonk_or",
@@ -1355,23 +1446,52 @@ mod tests {
                 [">", "more"]
             ])
         );
-        let shown: Vec<&Json> = array(found, "contents")
-            .iter()
-            .filter(|item| item["type"] == "zonk_compare")
-            .map(|item| &item["fields"]["OP"])
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                "less",
-                "less_or_equal",
-                "equal",
-                "not_equal",
-                "more_or_equal",
-                "more"
-            ]
-        );
+        // One of each, at the dropdown's first choice: < and true.
+        for kind in ["zonk_compare", "zonk_boolean"] {
+            let shown: Vec<&Json> = array(found, "contents")
+                .iter()
+                .filter(|item| item["type"] == kind)
+                .collect();
+            assert_eq!(shown.len(), 1, "{kind}");
+            assert_eq!(shown[0].get("fields"), None, "{kind}");
+        }
+        let values = &definition(&blocks, "zonk_boolean")["args0"][0]["options"];
+        assert_eq!(values, &json!([["true", "true"], ["false", "false"]]));
         assert_eq!(definition(&blocks, "zonk_and")["style"], "logic_blocks");
+    }
+
+    #[test]
+    fn the_notes_go_from_c3_to_c7_and_the_engine_plays_every_one() {
+        let (modules, blocks) = everything();
+        let notes: Vec<&str> = array(&blocks, "notes")
+            .iter()
+            .map(|note| note.as_str().unwrap())
+            .collect();
+        assert_eq!(notes.len(), 49);
+        assert_eq!((notes[0], notes[1], notes[48]), ("C3", "C#3", "C7"));
+        // The note block offers the same ones, with a sharp sign to read.
+        let choices = notes_choice();
+        assert_eq!(choices.len(), notes.len());
+        assert_eq!(choices[1], ["C♯3", "C#3"]);
+        // A tune with every one of them can be played.
+        let tune: Vec<String> = notes.iter().map(|note| format!("{note}:1")).collect();
+        let play = json!({
+            "type": "mod:buzzer:play_tune", "id": "play",
+            "fields": { "SOCKET": "D5", "TUNE": "tune" },
+        });
+        let start =
+            json!({ "type": "zonk_when_started", "id": "start", "next": { "block": play } });
+        let project = json!({
+            "blocks": { "blocks": [start] },
+            "zonk_tunes": [{ "id": "tune", "name": "every note", "notes": tune.join(" ") }],
+        });
+        let catalog = modules.catalog(&sockets());
+        let read = Program::read(&project.to_string(), &catalog);
+        assert!(read.is_ok(), "{read:?}");
+    }
+
+    fn notes_choice() -> Vec<[String; 2]> {
+        serde_json::from_value(notes()["options"].clone()).unwrap()
     }
 
     #[test]
@@ -1414,9 +1534,9 @@ mod tests {
     #[test]
     fn a_module_block_shows_its_parts_icon_or_else_its_drawers() {
         let (modules, blocks) = everything();
-        for module in &modules.modules {
-            let icon = module.icon.as_deref().unwrap();
-            for block in &module.blocks {
+        for module in modules.modules() {
+            let icon = module.icon().unwrap();
+            for block in module.blocks() {
                 assert_eq!(
                     definition(&blocks, &block.kind)["zonk_icon"],
                     format!("/brand/icons/parts/{icon}.svg"),
@@ -1426,9 +1546,7 @@ mod tests {
             }
         }
         let mut modules = modules;
-        for module in &mut modules.modules {
-            module.icon = None;
-        }
+        modules.forget_icons();
         let blocks = editor_blocks(&modules, &sockets());
         for (kind, drawer) in [
             ("mod:relay:set_relay", "motion"),
@@ -1450,6 +1568,33 @@ mod tests {
                 "{kind}"
             );
         }
+    }
+
+    #[test]
+    fn led_strip_blocks_take_an_led_number_from_0_and_three_color_numbers() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(block, _)| block["type"] == kind).unwrap();
+        let (led, definition) = find("mod:led_strip:set_led");
+        assert_eq!(
+            definition["message0"],
+            "set LED strip %1 LED %2 to red %3 green %4 blue %5"
+        );
+        assert_eq!(definition["style"], "lights_blocks");
+        assert_eq!(led["fields"]["SOCKET"], "PWM");
+        let shade = |slot: &str| led["inputs"][slot]["shadow"]["fields"]["NUM"].clone();
+        assert_eq!(
+            [shade("LED"), shade("RED"), shade("GREEN"), shade("BLUE")],
+            [json!(0.0), json!(0.0), json!(128.0), json!(255.0)]
+        );
+        let (_, all_of) = find("mod:led_strip:set_all");
+        assert_eq!(
+            all_of["message0"],
+            "set all of LED strip %1 to red %2 green %3 blue %4"
+        );
+        let (_, off) = find("mod:led_strip:off");
+        assert_eq!(off["message0"], "turn LED strip %1 off");
+        assert_eq!(off["zonk_icon"], "/brand/icons/parts/strip.svg");
     }
 
     #[test]
@@ -1515,6 +1660,131 @@ mod tests {
         let (_, button) = find("mod:led_button:is_pressed");
         let digital = button["args0"][0]["options"].as_array().unwrap();
         assert!(digital.iter().all(|option| option[0] != "A0"));
+    }
+
+    #[test]
+    fn a_limit_starts_where_its_block_says_inside_the_range_of_its_reading() {
+        use zonk_engine::{Compare, Field, Span};
+
+        const READINGS: &[Field] = &[Field {
+            name: "lux",
+            kind: Type::Number,
+            shown: &[],
+            range: Some(Span {
+                least: -10,
+                most: 900,
+                rearm: 5,
+            }),
+        }];
+        let text = |action| BlockText {
+            kind: "mod:meter:when_bright".into(),
+            drawer: Drawer::Events,
+            parts: Vec::new(),
+            signal: "lux".into(),
+            pattern: action,
+            readings: READINGS,
+            commands: &[],
+            slots: &[Slot::Socket, Slot::Limit],
+        };
+        let bright = When {
+            field: 0,
+            watch: Watch::Passes {
+                compare: Some(Compare::Above),
+                changed_by: None,
+                start: 400,
+            },
+        };
+        assert_eq!(
+            limit(&text(Pattern::When(bright))),
+            json!({ "type": "field_number", "name": "LIMIT", "value": 400, "min": -10, "max": 900 })
+        );
+        let elsewhere = When { field: 1, ..bright };
+        assert_eq!(
+            limit(&text(Pattern::When(elsewhere))),
+            json!({ "type": "field_number", "name": "LIMIT", "value": 400 }),
+            "a reading it hasn't has no range to keep inside"
+        );
+        assert_eq!(
+            limit(&text(Pattern::Do(zonk_engine::Do { command: "set" }))),
+            json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
+        );
+    }
+
+    #[test]
+    fn a_block_draws_the_inputs_its_driver_declares_even_ones_no_built_in_driver_has() {
+        use zonk_engine::{Choice, Input, Value};
+
+        const TURNS: Slot = Slot::Input(Input {
+            name: "turns",
+            field: "TURNS",
+            kind: InputKind::Number { start: 3.0 },
+        });
+        const WAY: Slot = Slot::Input(Input {
+            name: "way",
+            field: "WAY",
+            kind: InputKind::Choice(&[
+                Choice {
+                    shown: "clockwise",
+                    id: "right",
+                    value: Value::Boolean(true),
+                },
+                Choice {
+                    shown: "back",
+                    id: "left",
+                    value: Value::Boolean(false),
+                },
+            ]),
+        });
+        const NAME: Slot = Slot::Input(Input {
+            name: "name",
+            field: "NAME",
+            kind: InputKind::Text { start: "Ada" },
+        });
+        let (modules, _) = everything();
+        let module = modules.modules().first().unwrap();
+        let words = |text: &str| Piece::Words(text.into());
+        let spin = BlockText {
+            kind: "mod:fan:spin".into(),
+            drawer: Drawer::Sound,
+            parts: vec![
+                words("spin "),
+                Piece::Slot(TURNS),
+                words(" times "),
+                Piece::Slot(WAY),
+                words(" for "),
+                Piece::Slot(NAME),
+                words(" on "),
+                Piece::Slot(Slot::Socket),
+            ],
+            signal: "fan".into(),
+            pattern: Pattern::Do(zonk_engine::Do { command: "spin" }),
+            readings: &[],
+            commands: &[],
+            slots: &[Slot::Socket, TURNS, WAY, NAME],
+        };
+        let drawn = module_block(module, &spin, &["D5".into()]);
+        let definition = &drawn.definition;
+        assert_eq!(definition["message0"], "spin %1 times %2 for %3 on %4");
+        assert_eq!(
+            definition["args0"][0],
+            json!({ "type": "input_value", "name": "TURNS", "check": "Number" })
+        );
+        assert_eq!(
+            definition["args0"][1],
+            json!({ "type": "field_dropdown", "name": "WAY", "options": [["clockwise", "right"], ["back", "left"]] })
+        );
+        assert_eq!(
+            definition["args0"][2],
+            json!({ "type": "input_value", "name": "NAME" })
+        );
+        let start = &drawn.start;
+        assert_eq!(start["inputs"]["TURNS"]["shadow"]["fields"]["NUM"], 3.0);
+        assert_eq!(start["inputs"]["NAME"]["shadow"]["fields"]["TEXT"], "Ada");
+        assert_eq!(
+            start["fields"]["WAY"],
+            Json::Null,
+            "a list starts on its first choice"
+        );
     }
 
     #[test]

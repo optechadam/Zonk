@@ -3,15 +3,18 @@
 import { zonkBlockTextCss, zonkDark, zonkLight, injectZonkBlockText } from "/brand/blockly-theme.js";
 import { defineBlocks, definePlaceholder, shapeOf, useTunes } from "./fields.js";
 import { DEFINE, addFunctions, functionsDrawer, functionsUsedBy, useFunctions } from "./functions.js";
+import { kept } from "./kept.js";
 import { findMissing, longestStack, summarize } from "./opening.js";
 import { askFor, confirmWith, dialog, button, make } from "./page.js";
 import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./types.js";
 import { upgrade } from "./upgrade.js";
+import "./switch.js";
+import "./if.js";
 
 const Blockly = globalThis.Blockly;
-const CLIPBOARD = "zonk:clipboard";
-const SIZE = "zonk:size";
-const KEEP_OPEN = "zonk:keep-open";
+const CLIPBOARD = "clipboard";
+const SIZE = "size";
+const KEEP_OPEN = "keep-open";
 /** In slow motion, a trail fades over the time this many blocks take. */
 const TRAIL_BLOCKS = 3;
 const [SMALLEST, LARGEST] = [0.5, 2.5];
@@ -46,8 +49,8 @@ const deleteWords = (count) =>
 function countDeletes() {
   const registry = Blockly.ContextMenuRegistry.registry;
   registry.getItem("blockDelete").displayText = ({ block }) => {
-    const kept = new Set(staying(block)?.getDescendants(false));
-    return deleteWords(seen(block.getDescendants(false)).filter((inside) => !kept.has(inside)).length);
+    const stays = new Set(staying(block)?.getDescendants(false));
+    return deleteWords(seen(block.getDescendants(false)).filter((inside) => !stays.has(inside)).length);
   };
   const all = registry.getItem("workspaceDelete");
   all.displayText = ({ workspace }) => deleteWords(goingAll(workspace).count);
@@ -410,7 +413,7 @@ export class Blocks {
     toolbox.clearSelection = () => {
       if (!this.keepsOpen) close.call(toolbox);
     };
-    this.keepOpen(localStorage.getItem(KEEP_OPEN) === "yes");
+    this.keepOpen(kept.get(KEEP_OPEN) === "yes");
   }
 
   get keepsOpen() {
@@ -419,7 +422,7 @@ export class Blocks {
 
   /** Whether the drawer stays open after a block is dragged out. */
   keepOpen(on) {
-    localStorage.setItem(KEEP_OPEN, on ? "yes" : "no");
+    kept.set(KEEP_OPEN, on ? "yes" : "no");
     const toolbox = this.#workspace.getToolbox();
     toolbox.getFlyout().setAutoClose(!on);
     if (!on) toolbox.clearSelection();
@@ -456,11 +459,11 @@ export class Blocks {
 
   /** Opens with the size that was last chosen in this browser. */
   #rememberSize() {
-    const size = Number(localStorage.getItem(SIZE));
+    const size = Number(kept.get(SIZE));
     if (size >= SMALLEST && size <= LARGEST) this.#workspace.setScale(size);
     this.#workspace.addChangeListener((event) => {
       if (event.type === Blockly.Events.VIEWPORT_CHANGE && event.scale !== event.oldScale) {
-        localStorage.setItem(SIZE, event.scale);
+        kept.set(SIZE, event.scale);
       }
     });
   }
@@ -691,7 +694,7 @@ export class Blocks {
     registry.register({
       ...paste,
       preconditionFn: (workspace, ...rest) =>
-        (!workspace.isReadOnly() && localStorage.getItem(CLIPBOARD) !== null) ||
+        (!workspace.isReadOnly() && kept.get(CLIPBOARD) !== null) ||
         paste.preconditionFn(workspace, ...rest),
       callback: (...all) => this.#paste(this.#copied()) || paste.callback(...all),
     });
@@ -712,16 +715,12 @@ export class Blocks {
 
   #copy(block) {
     if (!block) return false;
-    localStorage.setItem(CLIPBOARD, JSON.stringify(this.#take(block)));
+    kept.setJson(CLIPBOARD, this.#take(block));
     return true;
   }
 
   #copied() {
-    try {
-      return JSON.parse(localStorage.getItem(CLIPBOARD));
-    } catch {
-      return null;
-    }
+    return kept.json(CLIPBOARD);
   }
 
   #duplicate(block) {

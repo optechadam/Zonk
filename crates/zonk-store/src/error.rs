@@ -169,37 +169,40 @@ impl Problem for StoreError {
     }
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<StoreError> {
+    let cause = || io::Error::from_raw_os_error(28);
+    zonk_errors::every![StoreError:
+        ProjectMissing,
+        CheckpointMissing,
+        NameTaken {
+            name: "Motion alarm".into(),
+        },
+        BadName { most: 40 },
+        TooManyProjects { most: 200 },
+        StorageFailed {
+            what: "projects/1/project.json".into(),
+            cause: cause(),
+        },
+        StorageFull {
+            what: "projects/1/project.json".into(),
+            cause: cause(),
+        },
+        ProjectChanged,
+        ProjectNewer { format: 2 },
+        TrashedProjectNewer { format: 2 },
+        NeverRun,
+        StartsChanged,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{ZonkError, every, testing::check_every};
+    use zonk_errors::{ZonkError, testing::check_every};
 
     use super::*;
-
-    fn every_error() -> Vec<StoreError> {
-        let cause = || io::Error::from_raw_os_error(28);
-        every![StoreError:
-            ProjectMissing,
-            CheckpointMissing,
-            NameTaken {
-                name: "Motion alarm".into(),
-            },
-            BadName { most: 40 },
-            TooManyProjects { most: 200 },
-            StorageFailed {
-                what: "projects/1/project.json".into(),
-                cause: cause(),
-            },
-            StorageFull {
-                what: "projects/1/project.json".into(),
-                cause: cause(),
-            },
-            ProjectChanged,
-            ProjectNewer { format: 2 },
-            TrashedProjectNewer { format: 2 },
-            NeverRun,
-            StartsChanged,
-        ]
-    }
 
     #[test]
     fn every_error_has_its_own_code_and_a_short_plain_message() {

@@ -21,8 +21,8 @@ pub struct Entry {
     pub seconds: f64,
     /// The date and time.
     pub when: Stamp,
-    /// What kind of line it is, such as `started` or `problem`.
-    pub kind: String,
+    /// What kind of line it is.
+    pub kind: EntryKind,
     /// The words to show.
     pub text: String,
     /// For a problem: its code and technical detail.
@@ -31,6 +31,49 @@ pub struct Entry {
     /// The block it is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block: Option<String>,
+}
+
+/// What sort of line it is. Its name is what the log file holds, so names never change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EntryKind {
+    /// It started.
+    Started,
+    /// Someone stopped it.
+    Stopped,
+    /// It had nothing left to do.
+    Finished,
+    /// A script stopped.
+    Problem,
+    /// An output may still be on. Only ending the program can make it safe.
+    NotSafe,
+    /// A lost sensor answers again.
+    SensorBack,
+    /// A "write in the log" block.
+    Wrote,
+    /// Lines were left out.
+    LinesSkipped,
+    /// A line printed in the console. It is for whoever is watching the run, and is never kept
+    /// in a log.
+    Printed,
+}
+
+impl EntryKind {
+    /// The name used in logs.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Started => "started",
+            Self::Stopped => "stopped",
+            Self::Finished => "finished",
+            Self::Problem => "problem",
+            Self::NotSafe => "not_safe",
+            Self::SensorBack => "sensor_back",
+            Self::Wrote => "wrote",
+            Self::LinesSkipped => "lines_skipped",
+            Self::Printed => "printed",
+        }
+    }
 }
 
 /// One project's log. It is at most 1 MB, plus one older file.
@@ -130,6 +173,48 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+
+    /// Lines as Zonk 0.3.0 wrote them, when a line's kind was text: one of each kind.
+    const SAVED: &str = r#"{"seconds":0.0,"when":{"time":1797000000,"sure":true},"kind":"started","text":"Started with ZONK!"}
+{"seconds":1.5,"when":{"time":1797000001,"sure":true},"kind":"wrote","text":"10"}
+{"seconds":2.0,"when":{"time":1797000002,"sure":true},"kind":"problem","text":"I can't hear the distance sensor on D22. Is it plugged in?","detail":"sensor_no_echo socket=\"D22\" misses=3","block":"ranger"}
+{"seconds":2.5,"when":{"time":1797000002,"sure":true},"kind":"sensor_back","text":"The distance sensor on D22 answers again."}
+{"seconds":3.0,"when":{"time":1797000003,"sure":false},"kind":"lines_skipped","text":"Some lines were left out."}
+{"seconds":3.5,"when":{"time":1797000003,"sure":false},"kind":"not_safe","text":"The buzzer may still be on."}
+{"seconds":4.0,"when":{"time":1797000004,"sure":false},"kind":"stopped","text":"Stopped."}
+{"seconds":4.0,"when":{"time":1797000004,"sure":false},"kind":"finished","text":"Finished."}"#;
+
+    #[test]
+    fn a_log_saved_before_kinds_were_an_enum_still_reads_and_writes_the_same() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("log.jsonl"), format!("{SAVED}\n")).unwrap();
+        let log = Log::in_folder(folder.path().to_path_buf());
+        let entries = log.newest(20).unwrap();
+        let kinds: Vec<EntryKind> = entries.iter().map(|entry| entry.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                EntryKind::Started,
+                EntryKind::Wrote,
+                EntryKind::Problem,
+                EntryKind::SensorBack,
+                EntryKind::LinesSkipped,
+                EntryKind::NotSafe,
+                EntryKind::Stopped,
+                EntryKind::Finished,
+            ]
+        );
+        assert_eq!(entries[2].block.as_deref(), Some("ranger"));
+        let names: Vec<&str> = kinds.iter().map(|kind| kind.name()).collect();
+        let written: Vec<String> = entries
+            .iter()
+            .map(|entry| serde_json::to_string(entry).unwrap())
+            .collect();
+        assert_eq!(written.join("\n"), SAVED);
+        for (line, name) in written.iter().zip(names) {
+            assert!(line.contains(&format!(r#""kind":"{name}""#)), "{line}");
+        }
+    }
 
     /// A file that counts how much is read from it.
     struct Counted {
@@ -240,7 +325,7 @@ mod tests {
         Entry {
             seconds: 1.5,
             when: Stamp::default(),
-            kind: "wrote".into(),
+            kind: EntryKind::Wrote,
             text: text.into(),
             detail: None,
             block: None,

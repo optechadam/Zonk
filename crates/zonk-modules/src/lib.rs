@@ -1,9 +1,15 @@
-//! Reads module files, which describe things to plug in, and connects their parts to a board.
+//! Reads module files, which describe things to plug in. `zonk-runner` connects their parts to a
+//! board while a project runs.
 
-mod connect;
+mod drivers;
 mod error;
 mod file;
 
-pub use connect::Connected;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use drivers::every_error as driver_errors;
+pub use drivers::{Driver, Part, Signal};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
 pub use error::{BlockFault, Fault, ModuleError};
-pub use file::{BlockText, Module, Modules, PART_ICONS, Part, Signal, SocketKind};
+pub use file::{BlockText, Module, Modules, PART_ICONS, Piece};
+pub use zonk_board::SocketKind;

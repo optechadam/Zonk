@@ -51,10 +51,15 @@ const FILES: &[File] = files! {
     "/editor/console.js", SCRIPT, "web/editor/console.js";
     "/editor/debugger.js", SCRIPT, "web/editor/debugger.js";
     "/editor/side.js", SCRIPT, "web/editor/side.js";
+    "/editor/resize.js", SCRIPT, "web/editor/resize.js";
+    "/editor/kept.js", SCRIPT, "web/editor/kept.js";
     "/editor/lessons.js", SCRIPT, "web/editor/lessons.js";
     "/editor/lessons-page.js", SCRIPT, "web/editor/lessons-page.js";
     "/editor/pointer.js", SCRIPT, "web/editor/pointer.js";
     "/editor/functions.js", SCRIPT, "web/editor/functions.js";
+    "/editor/grow.js", SCRIPT, "web/editor/grow.js";
+    "/editor/switch.js", SCRIPT, "web/editor/switch.js";
+    "/editor/if.js", SCRIPT, "web/editor/if.js";
     "/editor/workspace.js", SCRIPT, "web/editor/workspace.js";
     "/brand/tokens.css", CSS, "brand/tokens.css";
     "/brand/zonk.css", CSS, "brand/zonk.css";
@@ -89,6 +94,7 @@ const FILES: &[File] = files! {
     "/brand/icons/parts/temperature.svg", SVG, "brand/icons/parts/temperature.svg";
     "/brand/icons/parts/relay.svg", SVG, "brand/icons/parts/relay.svg";
     "/brand/icons/parts/servo.svg", SVG, "brand/icons/parts/servo.svg";
+    "/brand/icons/parts/strip.svg", SVG, "brand/icons/parts/strip.svg";
     "/brand/icons/parts/lcd.svg", SVG, "brand/icons/parts/lcd.svg";
     "/brand/icons/parts/color_lcd.svg", SVG, "brand/icons/parts/color_lcd.svg";
     "/brand/icons/parts/digital.svg", SVG, "brand/icons/parts/digital.svg";

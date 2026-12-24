@@ -48,14 +48,15 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 
 | Crate | Contents | Must not depend on |
 |---|---|---|
-| `zonk-errors` | `ZonkError`, the one error type | Any other Zonk crate |
+| `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns | Any other Zonk crate |
 | `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
 | `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
-| `zonk-modules` | Reads and checks module files; produces block definitions and device bindings | GPIO, the web |
+| `zonk-modules` | Reads and checks module files; produces block definitions; one driver for each type of signal, which reads its settings, says what its blocks can do, and connects the part through the board's traits | GPIO, the web, the runner |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
 | `zonk-hat` | Base HAT drivers | The web, the engine |
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
-| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now | GPIO, the web |
+| `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; holding a project's connected parts while it runs | GPIO, the web |
+| `zonk-wire` | What a running project is doing now, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
@@ -64,7 +65,7 @@ A crate is created at the milestone that needs it. Editor files live in `web/`, 
 
 ## Errors
 
-Every failure is a `ZonkError`, an enum with typed fields. Each error has two faces:
+Every failure is a `ZonkError`, which holds one area's error with its typed fields (see [Errors by area](#errors-by-area)). Each error has two faces:
 
 | Part | For | Example |
 |---|---|---|
@@ -74,11 +75,11 @@ Every failure is a `ZonkError`, an enum with typed fields. Each error has two fa
 - A message says what happened, then what to try, in plain words. It never blames the kid.
 - The place it happened (project, script, block, socket) is attached once, where the engine or web server catches it.
 - The browser gets the code, message, block and socket. It never gets the detail.
-- A test goes through every variant and checks that its message exists, is short and contains no technical words from a banned list.
+- A test goes through every error of every area and checks that its message exists, is short and contains no technical words from a banned list.
 
 ### Errors by area
 
-Agreed. The `Problem` trait, the kinds and the `Area` variant are built, and the areas move into their own types one at a time. Before the move, `ZonkError` was one enum of 77 errors in `zonk-errors`, below every other crate. That causes three problems:
+Built. Before it, `ZonkError` was one enum of 77 errors in `zonk-errors`, below every other crate. That caused three problems:
 
 - Every crate depends on it and every feature edits it, so a new error rebuilds everything.
 - It can't name the other crates' types, so their values become strings: `WrongType` holds the names of types, not the engine's `Type`.
@@ -96,35 +97,54 @@ The plan keeps `ZonkError` as the one type every crate shares and passes on, and
 
 Its `Display` text stays the log text, `code key=value …`, and `source()` gives the cause.
 
-**`ZonkError` holds one error from one area.** It becomes `ZonkError(Arc<dyn Problem>)`. Sharing it is cheap, since many pages and threads see the same error, and the area's error inside it keeps its typed fields and its cause. Any `Problem` turns into a `ZonkError` with `?`.
+**`ZonkError` holds one error from one area.** It is `ZonkError(Arc<dyn Problem>)`. Sharing it is cheap, since many pages and threads see the same error, and the area's error inside it keeps its typed fields and its cause. Any `Problem` turns into a `ZonkError` with `?`.
 
 **Each area's errors live in the crate that owns them:**
 
 | Area | Type | Crate | Errors |
 |---|---|---|---|
-| Hardware | `HardwareError` | `zonk-board` | 13: sockets, pins, sensors, the bus, the screen, PWM, a socket of the wrong kind |
+| Hardware | `HardwareError` | `zonk-board` | 15: sockets, pins, sensors, the bus, the screen, PWM, a socket of the wrong kind, a strip of LEDs and an LED it doesn't have |
 | Modules | `ModuleError` | `zonk-modules` | A module file that can't be read, with what is wrong as typed values, not text |
 | Blocks | `BlockError` | `zonk-engine` | 28: empty slots, types, functions, tunes, dividing by zero. It holds the engine's own `Type` |
 | Storage | `StoreError` | `zonk-store` | 12: missing projects and checkpoints, names, a full or failing card, with the `io::Error` as its cause |
 | Running | `RunError` | `zonk-runner` | 3: leased sockets, too many running, a run that broke, with why as its cause |
 | Web | `WebError` | `zonk-web` | 11: logging in, the class code, requests the editor would never send, the editor's port, one page at a time, starting with the Pi |
-| Program | `ProgramError` | `zonk` | 6: the command line, settings, the Pi's name, the terminal |
+| Program | `ProgramError` | `zonk` | 7: the command line, settings, the Pi's name, the terminal, an output left on after `zonk run` |
 | Shared | `ProjectError` and `Internal` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, and a mistake in Zonk itself |
 
 **Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, checkpoints and the log `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server, the command line, the store's calls that also read projects, and `Screen::show`, which can also find a mistake inside Zonk in the line it is given.
 
 **Looking for one error.** Code that must act on one particular error asks for its area's type: `error.downcast_ref::<StoreError>()`. This is rare; today it happens in a few places, such as a log line for a deleted project and the warning when a start clashes. Inside an area, matches stay exhaustive.
 
-**Comparing errors.** Area errors derive `PartialEq` where their fields allow, so most tests compare them directly. An error that holds a cause is compared with `matches!`. `ZonkError` itself isn't compared; a test asks for the area error inside it.
+**Comparing errors.** Area errors derive `PartialEq` where their fields allow, so most tests compare them directly. An error that holds a cause is compared with `matches!`. Two `ZonkError`s are equal when their codes and log text are; a test that looks for one error asks for the area error inside it with `downcast_ref`.
 
-**Tests.** Each area lists every one of its errors with the macro that fails to compile when one is left out. A test in `zonk`, which sees every crate, gathers every area's list and checks what the one-enum tests check today: codes are unique and lowercase, each code starts its log text, and messages are short and plain.
+**Tests.** Each area lists every one of its errors in `every_error`, with the macro that fails to compile when one is left out, and checks them with `check_every`. Each crate shares its list behind its `test-fixtures` feature. A test in `zonk`, which sees every crate, gathers every area's list and checks them all together: codes are unique across every area and lowercase, each code starts its log text, and messages are short and plain.
 
-**Moving to it one area at a time.** During the move, `ZonkError` stays an enum with one more variant, `Area(Arc<dyn Problem>)`. Each pull request moves one area's errors out of the enum into its own type, keeping every message, code and status. Once the last area has moved, the enum becomes the struct above.
+**How it was moved.** During the move, `ZonkError` stayed an enum with one more variant, `Area(Arc<dyn Problem>)`. Each pull request moved one area's errors out of the enum into its own type, keeping every message, code and status. Once the last area had moved, the enum became the struct above.
 
 **Other ways considered:**
 
 - Area enums inside `zonk-errors`, wrapped by a `ZonkError` enum. This groups the errors, but the fields stay strings and every new error still rebuilds everything.
 - Each crate's errors, with `ZonkError` as an enum of them all in a crate above the store and the runner. Every match would stay exhaustive, but crates below that one couldn't return `ZonkError`, and the switch would have to happen in one step.
+
+### Words people read
+
+Errors aren't the only sentences that come from Rust. A run says when it starts, stops and finishes, the console notes where a servo went, and `zonk run`, `zonk serve` and `zonk help` print lines of their own. Keeping them in one place makes it possible to check the voice of all of them, and to translate them later.
+
+- **Errors** stay in each area's `error.rs`, behind `Problem::message()`, beside their codes.
+- **Block words and tooltips** stay with their blocks: the catalog in `zonk-engine`, `blocks.rs` in `zonk-web` and each module file. Each belongs to one block, and the block tests check them.
+- **Every other sentence** comes from the `words` module in `zonk-errors`. That covers what a run says when it starts, stops, finishes or gets a sensor back, notes in the console, what `zonk run`, `zonk serve` and `zonk test` print, and the command-line hints and `zonk help`.
+- The pages' own text, in `web/editor/`, isn't covered here.
+
+**How a sentence is written.** Each one is a `const` if it takes no values, or a function that takes its values as named arguments and gives back the whole sentence: `words::answers_again(part)`. A call site never builds a sentence with `format!`. It may put whole sentences one after another, as `zonk help` does with its lines.
+
+**Checks.** `words::every()` gives back every sentence, filled in with sample values, and a test checks them by the same rules as error messages: short, in sentence case, with no technical words and no exclamation mark except in ZONK!.
+
+**Translating later.** The bodies of the `words` functions and of each `message()` would become lookups by language. No call site would change.
+
+**The cost.** `zonk-errors` is the crate every other crate uses, so changing a sentence rebuilds them all. Sentences change rarely, and one place to read them all is worth it.
+
+**Moving them.** The runner's lines, `zonk run` and the command line move first, unchanged. The console notes from the engine, `zonk serve`, the web server's fallback answer and the steps of `zonk test` follow.
 
 ## Engine
 
@@ -163,6 +183,12 @@ Counting instructions instead of time makes tests repeatable.
 
 **Loops.** "repeat while" and "repeat until" are one block, `zonk_repeat_while_until`, with a `MODE` choice; both check before each pass. Projects saved with the older `zonk_repeat_until` block are read as it with `until`, by the engine and by the editor's upgrade. "stop this loop" compiles to a jump past the closest loop around it, found while compiling, and a repeat's jump also drops its count. Outside a loop, including in a function whose loop is only around the block that uses it, it is a `stop_loop_outside` error. A `forever` that contains one, not inside an inner loop, can reach the blocks under it, so the check that a function always returns doesn't count such a forever as an end.
 
+**Switch.** A switch's value is worked out once, then one `Switch` step looks it up in the switch's table of cases, kept in the program beside its steps, and goes to the first step of the matching case's blocks, or of the default's. Each case's blocks end with a jump past the default's, so only one case runs. Its saved block has a field `CASEn` with each case's value and a slot `DOn` for its blocks, counting from 0, and `DEFAULT`; the engine counts the cases from the fields and doesn't need the block's saved shape. A case of the wrong type, two equal cases, or a switch on a boolean are errors before the run. A switch only counts as an end for the check that a function always returns when it has a default and every case returns.
+
+**If chains.** One "if" block holds "if", any number of "else if" and an optional "else". Its first part keeps the slots `CONDITION` and `DO` that "if" always had, so older projects read as they are, and the older `zonk_if_else` block, whose slots are the same, is read as it with an else, by the engine and by the editor's upgrade; each "else if" adds `CONDITION1` and `DO1`, and so on, and `ELSE` holds the else's blocks. Each condition is checked in turn with a `JumpIfFalse` to the next part, and each part's blocks end with a jump past the rest, so later conditions aren't checked once one is true. An empty condition counts as false, as an empty "if" always did; an "else if" with nothing in it saves no slot, so the engine counts the parts from the highest numbered slot. A chain counts as an end for the check that a function always returns only when it has an else and every part returns.
+
+**Blocks that grow.** `grow.js` gives a block a "−" and a "+" button on its last row, in the color of the block's words. Each is drawn small, on a row only 28 pixels tall, and its 44-pixel target reaches past the row into the block's padding. "+" adds a middle part, such as a case or an "else if", above the end part if there is one, and "−" takes off the last middle part, down to the parts the block always has. The end part, such as the switch's default or the "if"'s else, is never needed: a button with words, such as "+ else", sits beside "−" and "+" while the block has none, and once it is there its own row has a "−" that takes off only the end part. The block saves how many it has in its extra state, and each press is one undoable change. Blocks inside a part that is taken off are unplugged, not deleted, and undo puts them back.
+
 **Functions.** Each function that something uses is compiled once, after the stacks, as its own run of steps ending in a return; functions nothing uses are ignored like loose blocks. A call step pushes a frame holding the step to come back to, a copy of each input and how many loops were counting, then jumps to the function. A return pops the frame, drops any loops started inside the function, and pushes the answer, or the starting value of its type if there is none. At most 100 frames fit in one stack, so a function that uses itself forever stops that stack with a message instead of running out of memory. A function that gives something back is checked before the run to always reach a return. [functions.md](functions.md) has the design.
 
 **Waits are deadlines.** A wait that follows another wait or note counts from when the last one was due, so small delays don't add up and songs keep time. If a script is more than 50 ms late, it counts from now.
@@ -173,11 +199,12 @@ Counting instructions instead of time makes tests repeatable.
 
 ### Devices
 
-The engine sees named actions, never pins:
+The engine sees named commands, never pins:
 
 ```rust
 pub trait Devices {
-    /// Changes an output: a light on or off, a tone, or silence. Never waits.
+    /// Sends an output one of the commands its driver declares, such as `set` with `true` or
+    /// `tone` with 440. Never waits.
     fn act(&mut self, device: DeviceId, act: Act) -> Result<(), ZonkError>;
     /// The newest reading. Never waits.
     fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
@@ -186,7 +213,7 @@ pub trait Devices {
 }
 ```
 
-The engine itself remembers which note or flash is the newest on each output, so an old one's end can't cut off a newer one.
+The engine itself remembers which note or flash is the newest on each output, so an old one's end can't cut off a newer one. It undoes an output with the command its driver names for that, such as `quiet` for a buzzer or `relax` for a servo, so it needs no list of kinds of part.
 
 The caller also says what time it is, and so is the network (see [Network messages](#network-messages-later-revision)). A stage for sprites would be another set of actions.
 
@@ -242,6 +269,7 @@ The page is a remote control. Opening it again, on the same computer or another,
 
 - Every page shows the running projects, what each one is using, and a Stop button for each.
 - Opening a running project brings back its highlighting, live readings and any errors since it started.
+- Live readings come ready to show: each part's label, value and unit, worked out on the Pi from the readings its driver declares. Distances are in centimeters and inches, and temperatures in °C and °F. The page shows what it is sent, so a new sensor needs no JavaScript.
 - The Pi only ever runs what the blocks say. After each save of a running project, it reads the saved blocks and compares the program they make with the one that runs. If they differ, or the blocks can't run, it stops the run, and the page says "Stopped, because the blocks changed." Blocks that were only moved make the same program, so the run goes on. While a project runs, the page sends each change at once instead of a moment later, so it stops right after the change.
 - A project that started with the Pi runs the version last run with ZONK!. If the saved blocks are newer, the editor says "The Pi is running an earlier version. Press ZONK! to update it." Highlighting shows only on blocks that still exist.
 - A page that loses its connection says so and reconnects by itself. The page and Pi exchange a ping every 3 seconds, because a lost Wi-Fi connection gives no signal.
@@ -318,6 +346,7 @@ Autosave must never save a damaged copy. Tested in Blockly 13.5.1: one unknown b
 - `workspace` is exactly what Blockly saved.
 - A file with a newer `format` opens read-only with "This project was made with a newer Zonk."
 - Names are unique, ignoring capitals.
+- The store makes one change at a time. Its locks, in order: one for each project's log file, held while lines are added to it or it is read; `unsaved` for log lines not yet written; `known` for each change while it is written; and `listed` for the copy of the project list that pages read ten times a second. A thread that needs more than one takes them in that order, so two threads can never wait on each other. `unsaved` and `listed` are only held for a moment, never while the card writes. A log line stays in `unsaved` until it is in the file, so a page reading the log finds each line once; only a page reading the log being written waits for that write.
 
 ## Network messages (later revision)
 
@@ -383,7 +412,7 @@ What "print" writes goes to the run console, a panel under the blocks. It is nev
 - Each run keeps its newest 100 printed lines and a count of every line, in what live updates carry. A page adds the lines it hasn't shown yet, and keeps at most 1,000.
 - Each run starts with an empty console. The last run's lines stay until the next one starts.
 - "print" is limited to 50 lines a second. Past that, one line says some were left out.
-- `zonk run` writes printed lines in the terminal as they are, and log lines set in a little.
+- `zonk run` runs the file through the same runner as the editor, so it has the same leases, the same recovery from a crashed thread and the same words. It writes each event in the terminal as `zonk_runner::watch` gives it: printed lines as they are, log lines set in a little, and a problem with a second line for its block and details. If something can't be turned off at the end, it says so and fails with "Something may still be on. Try: zonk all-off".
 
 **Ask.** "ask" and "ask for a number" are value blocks, like Python's `input()`: the stack prints the question, waits, and the block gives the answer, a string or a number. The question and the answer are each cut to 200 letters, a console line. While it waits, the stack is `asking` to the debugger and is busy on that block, and live updates carry the oldest question still waiting as `inside.asking`: `{ "text": ..., "number": true }`. `POST /api/runs/{run}/answer` takes `{ "text": "..." }` for that question; questions are answered in the order they were asked, and an answer when nothing asks is left out. The answer goes into the console under the question. For a number, an answer that isn't one is followed by a line saying so, and the question stays. Only the stack that asked waits, so a run where nothing else is due is `Next::Asking`: its time goes on, and the answer wakes its thread. Stop, or the stack starting again, ends the wait. A project that starts with the Pi waits until someone opens it and answers. The page shows a line to type in under the console's lines while a question waits, unless it is only looking. A new question opens the console and flashes the line, and the line takes the typing if ZONK! was the last thing pressed. `zonk run` reads answers from the terminal, one a line, and doesn't print them again; if nothing is left to answer, it stops.
 
@@ -403,7 +432,7 @@ The editor's debugger pauses a running project, steps through it one block at a 
 
 ## Modules
 
-A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do.
+A module file describes one thing you can plug in. It names the module's parts, called signals, and its blocks. Rust supplies what each type of signal can do: one driver for each, in `crates/zonk-modules/src/drivers/`, listed once in `DRIVERS`. The plan to describe everything about a type in its driver is in [drivers.md](drivers.md).
 
 ```toml
 schema = 1
@@ -411,7 +440,6 @@ id = "led_button"
 name = "LED button"
 sockets = "digital"
 icon = "button"
-works_at = ["3.3V", "5V"]
 tested = true
 
 [signals]
@@ -446,14 +474,15 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 | `dht` | `temperature`, `humidity` | DHT11. DHT22 later |
 | `text_screen` | `show`, `clear`, and `color` with `backlight = true` | Grove 16 x 2 LCD, Grove LCD RGB Backlight |
 | `servo` | `turn`, `angle` | Servo, in the PWM socket |
-| `led_chain` | `set_one`, `set_all`, `clear` | LED ring. Later |
+| `led_strip` | `set_led`, `set_all`, `off` | A ring, stick or strip of WS2813 LEDs, in the PWM socket. `leds` says how many it can number, up to 255. The built-in LED strip says 255, so one set of blocks works for any length |
 
 - `is_on` on an output reads its pin back, so it says whether the pin is on. It can't tell whether a relay clicked or a light is plugged in.
 - `passes` is one event block with a choice of `>` or `<`, saved as `above` or `below` in its `COMPARE` field. It took the place of separate "goes above" and "goes below" blocks. Projects saved with those still open and run: the editor's `upgrade.js` and the engine both turn each into the new block with its choice.
+- A strip's LEDs are numbered from 0 to one less than its `leds`, in the order the data wire reaches them, as the hardware and most code count; a ring is a strip with its ends joined. `set_led` sets one and leaves the rest as they are; the runner keeps every LED's color and sends the whole strip each time, and the HAT passes it on only as far as the last LED lit now or before, as the LEDs past that are dark already and a long strip takes a while to send. When a project starts, the HAT darkens the whole strip once. A number that isn't a whole number in that range is a `no_such_led` mistake for that stack. Colors are numbers from 0 to 255, as on the color screen. The strip goes dark when the project ends. The HAT's strip sends the colors to the strip helper, described under the drivers. If the helper can't light them, the HAT says `strip_unavailable` and the helper's log says why.
 - `turn` takes an angle from 0 to 180 degrees. Angles past either end go to that end, as color numbers past 255 do, and each "turn servo" block that does this prints a line saying so in the console, once a run, so a loop doesn't fill it. The servo holds its angle until the project ends, then goes limp. `angle` gives the angle the engine last sent it in this run, kept in the run's world, since a servo can't report its arm. Before the first turn it is a `servo_angle_unknown` error for that stack.
 
-- `works_at` lists the module's supply voltages. A module without `3.3V` is refused, because that is what the sockets supply.
-- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `lcd`, `color_lcd`, `digital` or `analog`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
+- `works_at` lists the module's supply voltages, such as `["3.3V"]`. A module without `3.3V` is refused, because that is what the sockets supply. Left out, it is `["3.3V", "5V"]`, which fits Grove modules, so the built-in files leave it out.
+- `icon` names the picture at the start of each of the module's blocks, so blocks of one color can be told apart and matched to the part in hand. It is one of Zonk's part icons in `brand/icons/parts/`: `button`, `led`, `buzzer`, `distance`, `knob`, `light`, `moisture`, `motion`, `sound`, `touch`, `temperature`, `relay`, `servo`, `strip`, `lcd`, `color_lcd`, `digital` or `analog`. A new part picks the one it is most like, so it needs no new program. Without `icon`, each block shows its drawer's icon. Any other name is refused.
 - `pin = 1` is the socket's first signal wire and `pin = 2` its second. The board maps them to real pins.
 - IDs use small letters, digits and `_`. A saved block's type is `mod:led_button:set_light`. Wording can change freely; IDs can't change once released.
 - A bad file is skipped. The status page shows the file, the line and what to fix.
@@ -468,7 +497,6 @@ schema = 1
 id = "light_sensor"
 name = "light sensor"
 sockets = "analog"
-works_at = ["3.3V", "5V"]
 
 [signals]
 light = { type = "analog", pin = 1 }
@@ -505,9 +533,10 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Tone | One thread per buzzer in use, switching the pin at absolute deadlines. It alone owns the pin | Notes stay recognizable under load |
 | Distance | One thread for all rangers, taking turns, at least 60 ms apart | Kernel timestamps catch the start of the echo after the pin switches from output to input |
 | Servo | The Pi's PWM through `/sys/class/pwm`: a pulse every 20 ms, 0.6 ms at 0 degrees to 2.4 ms at 180. No thread, no timing work on the processor. Safe state: no pulses, so the arm goes limp | |
+| Strip of LEDs | WS2813 LEDs, lit by a helper service of their own with the Pi's PWM fed by DMA, so the Zonk service never gets the Pi's memory. It shares the PWM socket with the servo, and the lease keeps them apart. See [LED strips](#led-strips). Safe state: every LED dark | The colors are right and steady on a busy Pi, at 3.3 V |
 | Analog | One thread reads each analog sensor in use every 20 ms and keeps its newest level, so a block never waits for the bus. A chip that stops answering is an error for that sensor until it answers again | Levels follow the light, the knob and a clap |
 | Temperature and humidity | One thread per DHT11 in use. It holds the wire low for 20 ms to ask, then the kernel times the edges of the answer, with room kept for all of them. The 40 high pulses before the sensor lets go of the wire are the bits: longer than 48 µs is a 1. A busy kernel can lose an edge that comes within about 25 µs of the one before, and then reports the next one going the wrong way. It still numbers every edge, so the bits are found by counting back from the last edge, and a bit missing its rise or its fall is read from the time between two falls or two rises instead: longer than 100 µs is a 1. The first bit is often lost while the wire is set to listen; it is the top bit of the humidity, which is never over 100, so it is 0. An answer whose check byte doesn't match, or whose numbers can't be real, is thrown away and asked again a second later; five in a row is an error. A good reading comes every two seconds | Kernel timestamps on a Pi 4 are close enough to tell 27 µs from 70 µs pulses |
-| I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
+| I2C | One thread owns the bus, with a time limit on every request. Reads the analog chip and I2C sensors in turn. Each address that answers is opened once and kept open; one where nobody answers, or the bus fails, is opened again next time | **The bus works at all.** It once appeared stuck low. Checked first, with nothing plugged in |
 | LCD screen | Two chips on the I2C bus: one for text, one for the backlight color. Finds the version by which backlight address answers | Text and color on the version in hand |
 
 Distance rules:
@@ -538,6 +567,49 @@ The Grove 16 x 2 LCD (white on blue) and the Grove LCD RGB Backlight both have 2
 - With the RGB screen's blocks and a plain screen, text still works. Only a color block says the screen has no color light.
 - Both screens answer at `0x3E`, so one is plugged in at a time, and the screen is leased like a socket.
 - The setup steps, the waits and the backlight registers come from Seeed's library. They haven't been tried on a screen yet. `zonk test screen` and `zonk test color screen` check them on the Pi.
+
+### LED strips
+
+A strip, stick or ring of WS2813 LEDs goes in the PWM socket. Its colors cross a line that nothing else in Zonk crosses: the LEDs need the Pi's memory directly, which is close to root, so the Zonk service hands them to a helper service that has that access and nothing else.
+
+```text
+ Zonk service (user zonk)                        zonk-strip service (root, CAP_SYS_RAWIO only)
+ ┌──────────────────────────────┐                ┌──────────────────────────────────────────┐
+ │ engine: "set LED strip LED"  │                │ Helper (strip/helper.rs)                 │
+ │   │                          │                │   one project at a time                  │
+ │   ▼                          │  Unix socket   │   │                                      │
+ │ driver (led_strip.rs):       │  /run/zonk-    │   ▼                                      │
+ │   keeps every LED's color,   │  strip/socket  │ PwmDma (strip/pwm_dma.rs)                │
+ │   sends the whole list       │  (zonk group)  │   colors ─▶ PWM bits (strip/signal.rs)   │
+ │   │                          │                │   DMA keeps the PWM's queue full         │
+ │   ▼                          │ colors ──────▶ │   │                                      │
+ │ HelperStrip (strip/client.rs)│ ◀── done, or   │   ▼                                      │
+ │   one connection per run     │   a sentence   │ ThisPi (strip/pi.rs): registers through  │
+ └──────────────────────────────┘                │   /dev/mem, memory through /dev/vcio     │
+                                                 └──────────────────┬───────────────────────┘
+                                                                    ▼
+                                                    pin 12 (PWM socket) ─▶ LED 0, 1, 2 …
+```
+
+**What each part does.**
+
+| Part | File | Job | Tested with |
+|---|---|---|---|
+| Module | `modules/led_strip.toml` | Three blocks: set one LED, set all, off. `leds = 255`, so one module works for any length; an LED past the end of a shorter strip lights nothing, as on the hardware | Module tests |
+| Driver | `zonk-modules/src/drivers/led_strip.rs` | Keeps the color of every LED for the run, changes the ones a block sets, and sends the whole list each time. An LED number that isn't a whole number from 0 to `leds` − 1 is an error a kid can read. Stop, an error or the end of a run sends all dark | The in-memory board |
+| Board trait | `zonk-board`: `Strip::show` | Shows a list of colors in place of what was there, and returns once they are lit | The in-memory board |
+| Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends | A helper on a test socket |
+| Messages | `zonk-hat/src/strip/message.rs` | Colors out: the number of LEDs, then red, green and blue bytes. Answer back: one byte for shown, or failed with a sentence for the log | Round trips, and damaged or cut-off messages |
+| Helper | `zonk-hat/src/strip/helper.rs` and `zonk/src/strip_helper.rs` | Listens on the socket, serves one project at a time, and makes another wait a second before it is told the strip is busy. Takes the PWM with the first colors and gives it back, dark, when the project hangs up | A fake `Lights` |
+| Signal | `zonk-hat/src/strip/signal.rs` | Turns colors into the PWM's words: 3 PWM bits for each LED bit (100 for 0, 110 for 1), green, red, blue, highest bit first, then 320 µs low so they show | Exact bit patterns |
+| Driver | `zonk-hat/src/strip/pwm_dma.rs` | What `rpi_ws281x` does: sets the PWM's clock from the crystal to about 2.4 MHz, points DMA channel 10 at the words, and waits for it to finish. Saves what Linux had set for the PWM, its clock and pin 12 first, and puts it back after | A fake `Hardware` that records every register write |
+| Registers | `zonk-hat/src/strip/pi.rs` | The only file that touches the Pi: maps the registers through `/dev/mem` and asks the firmware for memory the DMA can reach through `/dev/vcio`. Refuses a Pi 5, whose pins are on another chip | Only on a Pi: `zonk test strip PWM 20`. Left out of `just coverage` |
+
+**Why a helper, and why it is safe.** Linux's PWM driver can't time pulses this short or keep them going without a gap, and the SPI data pin isn't on any socket's first wire, so only the PWM fed by DMA works. That needs `/dev/mem`. Giving it to the Zonk service would put the whole Pi in reach of anything that broke the web server, so the service that faces the network never has it. The helper has no network, a read-only system, only `CAP_SYS_RAWIO`, `/dev/mem` and `/dev/vcio`, and a socket only the `zonk` group can open. All it can be asked to do is show a list of colors.
+
+**Sharing the PWM socket with the servo.** The servo uses Linux's PWM driver on the same pin. The two never run at once, because both lease the PWM socket, so one project can't have both. The helper only takes the PWM while a strip is in use: it saves Linux's settings when a project sends its first colors and puts them back when the project lets go, so a servo works as before afterwards. It leaves DMA channel 10 alone if something else is using it.
+
+**Power.** The LEDs are made for 5 V and run dimmer at the socket's 3.3 V. A long strip at full white needs more current than a socket gives, so the module file says to keep the colors low or give the strip its own supply.
 
 ### When the bus doesn't answer
 
@@ -582,7 +654,7 @@ A bad project or setting must never need a terminal to fix.
 | `GET /api/lessons` | The user guide as lessons: its first words, each `##` section as HTML, and its last words. Block samples carry their blocks |
 | `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
 
-Live updates are combined and sent at most 10 times a second.
+Live updates are combined and sent at most 10 times a second. The runner, the store and the server each count changes to what pages see, over a `tokio::sync::watch` channel, so a page's connection looks again only after a change. While nothing changes, it only says every 3 seconds that the Pi is still there.
 
 ### Editor
 
@@ -591,9 +663,10 @@ Live updates are combined and sent at most 10 times a second.
 - Blockly starts only after Rubik has loaded, because it measures words once.
 - Blockly's `media` option points at our copy. Its default is a Google address.
 - Block definitions come from `/api/blocks`, each with the type it gives and the types its inputs take, as Blockly connection checks. JavaScript adds only what Blockly can't take as data: "New message", "New variable" with its type, placeholder blocks, the tune grid and the Morse buttons.
-- **One list of built-in blocks.** `BuiltIn` in `zonk-engine` lists every built-in block once: its type, its shape, its slots with their types, and the choices of its lists. The compiler fills slots and checks choices from it, and `/api/blocks` draws each block from it, adding only the words, tips and starting values. The blocks that use functions are listed too, marked as drawn by `functions.js`, because their slots follow the function. Tests check the list against the compiler and against both kinds of drawing, both ways.
+- **One list of built-in blocks.** `BuiltIn` in `zonk-engine` lists every built-in block once: its type, its shape, its slots with their types, and the choices of its lists. The compiler fills slots and checks choices from it, and `/api/blocks` draws each block from it, adding only the words, tips and starting values. The blocks that use functions are listed too, marked as drawn by `functions.js`, because their slots follow the function, and so are the switch and the "if", drawn by `switch.js` and `if.js`, because they grow. Tests check the list against the compiler and against both kinds of drawing, both ways.
 - **Functions.** `functions.js` keeps the project's functions beside its variables, saved as `zonk_functions`. A change to one is an undoable event, and every block that makes, uses or reads it is rebuilt from that list, so a renamed input or a new one shows up everywhere at once. The Functions drawer is drawn each time it opens. A function's block can't be deleted while something uses it, and copying a block that uses a function takes the function along.
 - **Types.** A small renderer based on zelos gives strings square ends; zelos already makes numbers round and booleans six-sided. A connection checker remembers why a block was refused, so dropping it near a space it doesn't fit says why. A variable's get and set blocks take the shape of the variable's type, and a compare block's other side follows the first.
+- **Kept in the browser.** Panel sizes and choices, breakpoints, the copied blocks and changes not sent yet go through `web/editor/kept.js`, under names that start with `zonk:`. Names that started with `zonk-` before are moved the first time they are read. The console and each side panel share one resizer, `web/editor/resize.js`, which fits them to the room again when the window changes size.
 - **The strip.** A strip of sideways buttons at the right edge opens one panel beside the blocks: the debugger or the lessons, never both, and more later. A button's arrow points the way its panel goes. Each panel's title is a grip, as the console's top edge is: dragged, or moved with the arrow keys, Home and End, the panel is from 260 pixels to 70% of the room wide. Below the title it scrolls. The page keeps which panel is open and each one's width in the browser. With no project open, the welcome takes the blocks' place and the strip stays beside it, so the lessons can open first; the debugger needs a project.
 - **Lessons.** `docs/user-guide.md` is built into the program. When Zonk starts, `pulldown-cmark` turns each `##` section into a lesson of HTML, with the guide's first and last words apart. Each ```` ```text ```` sample in the guide is read with the words of this Pi's blocks into a project, which the page draws as blocks that can't be moved or reached, at three quarters of the editor's size. The sample's text stays in the page for screen readers. A sample that the Pi's blocks can't read, such as one for a module it doesn't have, stays text, and the log says why. A test reads every sample with every module and runs it in the engine, so a block whose words change can't leave the guide behind. The way samples are written is in `CONTRIBUTING.md`.
 - **Pointing at parts.** A lesson's bold words that name a part of the editor, such as **ZONK!** or **Keep open**, become buttons that put a ring around that part. `web/editor/pointer.js` lists the parts by their words. Each has places to try in turn: the part itself, then the place that leads to it, so **Make a function** rings the Functions drawer until the drawer opens, then moves to its button. The ring is an `ink` outline with a gap, follows its part as the page moves, stays inside the window, and goes away when the part itself is pressed, another lesson opens or the lessons close. A part that isn't on the page says so under the words that named it. A numbered list can be gone through one step at a time, with Back and Next or by pressing a step, and each step rings the last part it names. The lessons page, in its own tab, sends the words to the editor's tab with a `BroadcastChannel`, so the ring shows there. A test checks that every part in the list is named in the guide and can be found on the page. HTML written in the guide becomes text. A lesson's name is made from its title as GitHub makes heading links, so `[the debugger](#find-bugs-with-the-debugger)` works on GitHub and in Zonk, and links to other files in `docs/` go to GitHub, marked as needing the internet. A test checks that every link goes to a lesson or the web. The panel keeps the open lesson in the browser, and its pop-out button opens the same lesson at `/lessons#name`, a page of its own that the browser's Back and Forward move through.
@@ -685,8 +758,9 @@ Who can open the editor is two separate choices:
 - `zonk serve` takes `--config` (`-c`) with another file to use in place of `/etc/zonk/zonk.toml`, `--listen` (`-l`) with an address, a port or both, and `--password` (`-p`), which asks for a password twice without showing it. They count for that run only, and the last two come before both files. The service uses none of them. A password typed as part of the command is refused, because it would stay in the terminal's history and show in the list of running programs.
 - Without `/etc/zonk/zonk.toml`, built-in defaults apply. Updating Zonk never overwrites changes made to it.
 - A small setup step with root access, `zonk set-name`, applies the name before the network starts. The main service has no root access.
+- A second service, `zonk-strip`, runs `zonk strip-helper`, which lights strips of LEDs. It runs as root, because the LEDs need the Pi's memory, but with nothing else: only that capability (`CAP_SYS_RAWIO`), `/dev/mem` and the firmware's `/dev/vcio`, no network, and the rest of the system read-only. It always runs and restarts if it stops. The Zonk service starts after it.
 - A name that a network can't use is left out, and the status page says so.
-- The package is built by `just package` from `packaging/`. It adds the program, both services, the `zonk` user and the two settings files, and turns on I2C the first time. It also adds `gpio=5,6=pd` to the Pi's `config.txt`, once: the Pi pulls pins 0 to 8 up as it turns on, so a buzzer on D5 would sound until Zonk takes the pin. It's a pull and not a low output, because a button pressed on D5 would short a pin that's driven low. It also adds `dtoverlay=pwm,pin=12,func=4` for servos, which works from the next start; until then a servo block says to restart the Pi. The Pi's headphone jack uses the same PWM, so its sound may stop working; Zonk's sound comes from the buzzer. Each line is added once, under a line saying what it is for, so one a teacher turns off with `#` stays off. Removing the package takes both lines out again. Updating or removing it never touches projects or the teacher's settings.
+- The package is built by `just package` from `packaging/`. It adds the program, its three services (`zonk`, `zonk-name` and `zonk-strip`), the `zonk` user and the two settings files, and turns on I2C the first time. It also adds `gpio=5,6=pd` to the Pi's `config.txt`, once: the Pi pulls pins 0 to 8 up as it turns on, so a buzzer on D5 would sound until Zonk takes the pin. It's a pull and not a low output, because a button pressed on D5 would short a pin that's driven low. It also adds `dtoverlay=pwm,pin=12,func=4` for servos, which works from the next start; until then a servo block says to restart the Pi. The Pi's headphone jack uses the same PWM, so its sound may stop working; Zonk's sound comes from the buzzer. Each line is added once, under a line saying what it is for, so one a teacher turns off with `#` stays off. Removing the package takes both lines out again. Updating or removing it never touches projects or the teacher's settings.
 - On Raspberry Pi OS set up with cloud-init, `/etc/hosts` gets the old name back at each start. Only the Pi itself looks there, and all it does is make `sudo` print a warning.
 
 ## Testing
@@ -698,7 +772,7 @@ Who can open the editor is two separate choices:
 | Project store | Interrupted saves, full disk, two pages, going back |
 | Supervisor and web | Real server with the in-memory board: lease clashes, leases released after a failure, closing and reopening a page |
 | Editor | `just test-editor` drives a real Firefox against a real server with the in-memory board. It covers building, saving, losing the connection, missing modules, long stacks, two pages, running, tunes, and whether words can be read and buttons can be tapped in both themes |
-| Package and services | `just test-package` looks inside the package and has systemd check both services. Installing, updating, crashing, hanging and removing were tried by hand in a Debian 13 container |
+| Package and services | `just test-package` looks inside the package and has systemd check every service, and that installing turns each on and removing turns each off. Installing, updating, crashing, hanging and removing were tried by hand in a Debian 13 container |
 | Drivers | On the Pi, with `zonk test` and a person pressing, looking and listening |
 
 Only two files can't be tested without a Pi: `hardware.rs`, which makes the pin and I2C calls and decides nothing, and the `zonk test` commands. Coverage leaves them out.
@@ -745,5 +819,4 @@ Not tried yet: setting the Pi's name, the class code prompt of `zonk serve --pas
 
 ## Open questions
 
-1. **LED ring.** The usual library needs root, which the service shouldn't have. Use a small separate helper, or another way to drive the ring?
-2. **Finding the Pi.** If a school blocks `.local` names, how does a student learn the IP address with no screen attached?
+1. **Finding the Pi.** If a school blocks `.local` names, how does a student learn the IP address with no screen attached?

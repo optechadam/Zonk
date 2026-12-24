@@ -3,7 +3,7 @@
 use thiserror::Error;
 use zonk_errors::Kind;
 
-use crate::Type;
+use crate::{NotYet, Type};
 
 /// A mistake in the blocks, or something a block can't do with the values it was given.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -62,9 +62,13 @@ pub enum BlockError {
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
-    /// A block asked for a servo's angle before the project turned it.
-    #[error("servo_angle_unknown")]
-    ServoAngleUnknown,
+    /// A block asked for the last value sent to a part, such as a servo's angle, before the
+    /// project sent one. Its driver gives the code and the words.
+    #[error("{}", not_yet.code)]
+    NotSentYet {
+        /// The code and the words, from the part's driver.
+        not_yet: NotYet,
+    },
     /// A block in a space for another type.
     #[error("wrong_type needs={needs} found={found}")]
     WrongType {
@@ -159,6 +163,23 @@ pub enum BlockError {
         /// The function's name.
         function: String,
     },
+    /// A switch on a boolean, which an "if" does better.
+    #[error("switch_on_boolean")]
+    SwitchOnBoolean,
+    /// A case of a different type from the value its switch checks.
+    #[error("case_wrong_type needs={needs} found={found}")]
+    CaseWrongType {
+        /// The type of the value the switch checks.
+        needs: Type,
+        /// The type of the case.
+        found: Type,
+    },
+    /// Two cases of one switch with the same value.
+    #[error("case_twice case={case:?}")]
+    CaseTwice {
+        /// The value, or the start of it.
+        case: String,
+    },
     /// Functions running inside each other, deeper than Zonk allows.
     #[error("too_deep most={most}")]
     TooDeep {
@@ -180,7 +201,7 @@ impl zonk_errors::Problem for BlockError {
             Self::BadTune { .. } => "bad_tune",
             Self::BadMorse { .. } => "bad_morse",
             Self::DividedByZero => "divided_by_zero",
-            Self::ServoAngleUnknown => "servo_angle_unknown",
+            Self::NotSentYet { not_yet } => not_yet.code,
             Self::WrongType { .. } => "wrong_type",
             Self::CannotOrder => "cannot_order",
             Self::ChangeNotNumber { .. } => "change_not_number",
@@ -197,6 +218,9 @@ impl zonk_errors::Problem for BlockError {
             Self::MissingReturn { .. } => "missing_return",
             Self::ReturnNeedsValue { .. } => "return_needs_value",
             Self::ReturnHasValue { .. } => "return_has_value",
+            Self::SwitchOnBoolean => "switch_on_boolean",
+            Self::CaseWrongType { .. } => "case_wrong_type",
+            Self::CaseTwice { .. } => "case_twice",
             Self::TooDeep { .. } => "too_deep",
         }
     }
@@ -229,10 +253,7 @@ impl zonk_errors::Problem for BlockError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
-            Self::ServoAngleUnknown => {
-                "I don't know which way the servo points yet. Turn it to an angle first, then ask."
-                    .into()
-            }
+            Self::NotSentYet { not_yet } => not_yet.says.into(),
             Self::WrongType { needs, found } => format!(
                 "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
             ),
@@ -286,6 +307,16 @@ impl zonk_errors::Problem for BlockError {
             Self::ReturnHasValue { function } => format!(
                 "{function} gives nothing back. Use the return block without a space."
             ),
+            Self::SwitchOnBoolean => {
+                "A switch checks a number or a string. To choose between true and false, use an if block."
+                    .into()
+            }
+            Self::CaseWrongType { needs, found } => format!(
+                "This switch checks a {needs}, but one of its cases is a {found}. Type a {needs} in that case."
+            ),
+            Self::CaseTwice { case } => {
+                format!("Two cases in this switch both check {case}. Change one of them.")
+            }
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
@@ -298,92 +329,109 @@ impl zonk_errors::Problem for BlockError {
     }
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<BlockError> {
+    let function = || "blink the light slowly".to_owned();
+    zonk_errors::every![BlockError:
+        StackTooLong { most: 500 },
+        NothingToStart,
+        EmptySlot,
+        UnknownBlock {
+            kind: "mod:x:y".into(),
+        },
+        UnknownChoice {
+            choice: "H9".into(),
+        },
+        SocketShared {
+            socket: "D5".into(),
+            first: "distance sensor".into(),
+            second: "buzzer".into(),
+        },
+        MissingTune,
+        BadTune {
+            name: "chorus".into(),
+            detail: "ERRNO 5".into(),
+        },
+        BadMorse { found: "S".into() },
+        DividedByZero,
+        NotSentYet {
+            not_yet: NotYet {
+                code: "not_sent_yet",
+                says: "I don't know that yet. Send the part a value first, then ask.",
+            },
+        },
+        WrongType {
+            needs: Type::Boolean,
+            found: Type::Number,
+        },
+        CannotOrder,
+        ChangeNotNumber {
+            variable: "my greeting".into(),
+            kind: Type::String,
+        },
+        NotANumber {
+            text: "twenty letters long…".into(),
+        },
+        AnswerNotANumber {
+            text: "twenty letters long…".into(),
+        },
+        StringTooLong { most: 10_000 },
+        UnknownFunction,
+        FunctionHasNoBlocks {
+            function: function(),
+        },
+        FunctionTwice {
+            function: function(),
+        },
+        GivesNothing {
+            function: function(),
+        },
+        InputOutside {
+            input: "times".into(),
+            function: "blink the light".into(),
+        },
+        ReturnOutside,
+        StopLoopOutside,
+        MissingReturn {
+            function: "average of two numbers".into(),
+            kind: Type::Boolean,
+        },
+        ReturnNeedsValue {
+            function: "average of two numbers".into(),
+            kind: Type::Boolean,
+        },
+        ReturnHasValue {
+            function: function(),
+        },
+        SwitchOnBoolean,
+        CaseWrongType {
+            needs: Type::String,
+            found: Type::Number,
+        },
+        CaseTwice {
+            case: "\"twenty letters long…\"".into(),
+        },
+        TooDeep { most: 100 },
+    ]
+}
+
+/// Names a kid or teacher chose, which can start a message as they wrote them.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub const CHOSEN_NAMES: [&str; 5] = [
+    "average of two numbers",
+    "blink the light",
+    "chorus",
+    "my greeting",
+    "times",
+];
+
 #[cfg(test)]
 mod tests {
-    use zonk_errors::{Problem as _, ZonkError, every, testing::check_every};
+    use zonk_errors::{Problem as _, ZonkError, testing::check_every};
 
     use super::*;
-
-    fn every_error() -> Vec<BlockError> {
-        let function = || "blink the light slowly".to_owned();
-        every![BlockError:
-            StackTooLong { most: 500 },
-            NothingToStart,
-            EmptySlot,
-            UnknownBlock {
-                kind: "mod:x:y".into(),
-            },
-            UnknownChoice {
-                choice: "H9".into(),
-            },
-            SocketShared {
-                socket: "D5".into(),
-                first: "distance sensor".into(),
-                second: "buzzer".into(),
-            },
-            MissingTune,
-            BadTune {
-                name: "chorus".into(),
-                detail: "ERRNO 5".into(),
-            },
-            BadMorse { found: "S".into() },
-            DividedByZero,
-            ServoAngleUnknown,
-            WrongType {
-                needs: Type::Boolean,
-                found: Type::Number,
-            },
-            CannotOrder,
-            ChangeNotNumber {
-                variable: "my greeting".into(),
-                kind: Type::String,
-            },
-            NotANumber {
-                text: "twenty letters long…".into(),
-            },
-            AnswerNotANumber {
-                text: "twenty letters long…".into(),
-            },
-            StringTooLong { most: 10_000 },
-            UnknownFunction,
-            FunctionHasNoBlocks {
-                function: function(),
-            },
-            FunctionTwice {
-                function: function(),
-            },
-            GivesNothing {
-                function: function(),
-            },
-            InputOutside {
-                input: "times".into(),
-                function: "blink the light".into(),
-            },
-            ReturnOutside,
-            StopLoopOutside,
-            MissingReturn {
-                function: "average of two numbers".into(),
-                kind: Type::Boolean,
-            },
-            ReturnNeedsValue {
-                function: "average of two numbers".into(),
-                kind: Type::Boolean,
-            },
-            ReturnHasValue {
-                function: function(),
-            },
-            TooDeep { most: 100 },
-        ]
-    }
-
-    /// Names a kid or teacher chose, which can start a message as they wrote them.
-    const CHOSEN_NAMES: [&str; 5] = [
-        "average of two numbers",
-        "blink the light",
-        "chorus",
-        "my greeting",
-        "times",
-    ];
 
     #[test]
     fn every_error_has_its_own_code_and_a_short_plain_message() {

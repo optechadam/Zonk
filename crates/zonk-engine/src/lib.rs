@@ -2,32 +2,37 @@
 //!
 //! [`Program::read`] turns a project into steps. [`Run`] runs them on some [`Devices`].
 
-#[cfg(test)]
-mod ask_tests;
 mod built_in;
 mod catalog;
 mod compile;
 mod error;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod fixtures;
-#[cfg(test)]
-mod function_tests;
 mod music;
 mod program;
 mod project;
 mod random;
 mod run;
 mod script;
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod testing;
 mod value;
+mod view;
 mod world;
 
 pub use built_in::{About, BuiltIn, Takes};
-pub use catalog::{Action, Catalog, Drawer, ModuleBlock, Shape, Slot};
+pub use catalog::{
+    Catalog, Change, ChangedBy, Choice, Command, Compare, Do, Drawer, Field, ForATime, Give, Input,
+    InputKind, ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Shape,
+    Shown, Slot, Span, Tune, Undo, Watch, When,
+};
 pub use error::BlockError;
-pub use program::{Device, DeviceId, Problem, Program};
-pub use project::{Block, Field, Function, Input, Project, Tune, Variable};
-pub use run::{Call, Doing, Inside, Next, Question, Run, Stack};
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::CHOSEN_NAMES;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use error::every_error;
+pub use program::{Device, DeviceId, Problem, Program, Scale, Unit};
+pub use run::{Next, Run};
 pub use value::{Type, Value};
+pub use view::{Call, Doing, Inside, Question, Stack};
 pub use world::{Act, Devices, Reading, Report};

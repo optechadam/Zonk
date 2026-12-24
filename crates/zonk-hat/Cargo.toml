@@ -21,4 +21,5 @@ zonk-errors.workspace = true
 zonk-util.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 zonk-util = { workspace = true, features = ["test-fixtures"] }

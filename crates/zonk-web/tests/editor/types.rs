@@ -15,7 +15,7 @@ fn variable(id: &str, var: &str) -> Json {
 
 /// Picks up a loose block inside its shape, moves it so its left end lands on a space in another
 /// block, and lets go.
-fn drop_into(browser: &Browser, block: &str, parent: &str, input: &str) {
+pub(crate) fn drop_into(browser: &Browser, block: &str, parent: &str, input: &str) {
     let spots = browser.run(&format!(
         "const ws = Blockly.getMainWorkspace();
          const screen = (connection) =>
@@ -547,7 +547,7 @@ fn an_old_project_opens_with_misfits_moved_out_beside_their_place() {
             .unwrap()
             .contains("checks types")
     );
-    assert!(!fitting.is_empty());
+    assert!(!fitting.as_str().is_empty());
 }
 
 #[test]
@@ -580,5 +580,71 @@ fn what_goes_with_each_type_needs_no_blockly() {
     assert!(
         note.contains("gives a boolean") && note.contains("a string"),
         "{note}"
+    );
+}
+
+/// What a "set" block's space holds: the kind of typing box, its value, the choices it offers,
+/// and what the space takes.
+fn set_space(browser: &Browser, block: &str) -> Json {
+    browser.run(&format!(
+        "const block = Blockly.getMainWorkspace().getBlockById({});
+         const space = block.getInput('VALUE');
+         const inside = space.connection.targetBlock();
+         const field = inside?.inputList.flatMap((input) => input.fieldRow).find((field) => field.name);
+         return [inside?.type ?? null, field?.getValue() ?? null,
+                 field?.getOptions?.(false).map(([words]) => words) ?? null, space.connection.getCheck()];",
+        json!(block)
+    ))
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn picking_a_boolean_variable_in_set_offers_true_or_false() {
+    let browser = Browser::logged_in();
+    let set = json!({ "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "n" } },
+        "inputs": { "VALUE": { "shadow": { "type": "zonk_number", "id": "ns", "fields": { "NUM": 3 } } } } });
+    let mut project = started(&[set]);
+    project["variables"] = json!([
+        { "name": "count", "id": "n", "type": "Number" },
+        { "name": "ready", "id": "b", "type": "Boolean" },
+        { "name": "word", "id": "s", "type": "String" },
+    ]);
+    browser.open_project("Flags", &project);
+    assert_eq!(
+        set_space(&browser, "set"),
+        json!(["zonk_number", 3, null, ["Number"]])
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('set').getField('VAR').setValue('b')");
+    assert_eq!(
+        set_space(&browser, "set"),
+        json!(["zonk_boolean", "true", ["true", "false"], ["Boolean"]])
+    );
+    // Every change of type works, not only to a boolean, and the editor keeps working.
+    browser.run("Blockly.getMainWorkspace().getBlockById('set').getField('VAR').setValue('s')");
+    assert_eq!(
+        set_space(&browser, "set"),
+        json!(["zonk_text", "", null, ["String"]])
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('set').getField('VAR').setValue('n')");
+    assert_eq!(
+        set_space(&browser, "set"),
+        json!(["zonk_number", 0, null, ["Number"]])
+    );
+    // A block put in the space stays, if it fits the new type.
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const yes = ws.newBlock('zonk_boolean'); yes.initSvg(); yes.render();
+         ws.getBlockById('set').getField('VAR').setValue('b');
+         ws.getBlockById('set').getInput('VALUE').connection.connect(yes.outputConnection);
+         ws.getBlockById('set').getField('VAR').setValue('n');",
+    );
+    assert_eq!(
+        set_space(&browser, "set"),
+        json!(["zonk_number", 0, null, ["Number"]])
+    );
+    assert_eq!(
+        browser.run("return Blockly.getMainWorkspace().getBlocksByType('zonk_boolean', false).filter((block) => !block.isShadow()).map((block) => block.getParent()?.id ?? null)"),
+        json!([null]),
+        "a boolean that doesn't fit a number variable is put beside the block"
     );
 }

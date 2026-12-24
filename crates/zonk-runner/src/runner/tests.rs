@@ -8,7 +8,7 @@ use zonk_engine::fixtures::started;
 use zonk_errors::Problem;
 
 use super::*;
-use crate::live::{CallNow, DoingNow, LiveProblem, Measured, ReadingNow, ValueNow, VariableNow};
+use zonk_wire::{CallNow, DoingNow, LiveProblem, Phase, ReadingNow, Shown, ValueNow, VariableNow};
 
 const FOREVER: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
     {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
@@ -88,10 +88,62 @@ impl Bench {
         }
     }
 
-    fn kinds(&self) -> Vec<(String, EventKind)> {
+    fn kinds(&self) -> Vec<(String, EntryKind)> {
         let events = self.events.try_iter();
-        events.map(|event| (event.project, event.kind)).collect()
+        events
+            .map(|event| (event.project, event.entry.kind))
+            .collect()
     }
+}
+
+/// Whether a change is heard of within this time. It waits without asking again and again.
+fn heard(changes: &mut watch::Receiver<u64>, within: Duration) -> bool {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        tokio::time::timeout(within, changes.changed())
+            .await
+            .is_ok()
+    })
+}
+
+#[test]
+fn pages_hear_of_each_change_without_asking() {
+    let bench = bench();
+    let mut changes = bench.runner.changes();
+    assert!(!heard(&mut changes, Duration::from_millis(50)));
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    assert!(heard(&mut changes, Duration::from_secs(5)), "the start");
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    // Its end may still be on its way.
+    heard(&mut changes, Duration::from_millis(200));
+    // Nothing happens now, so nothing wakes whoever waits.
+    assert!(!heard(&mut changes, Duration::from_millis(300)));
+    bench.start("b", &started(FOREVER)).unwrap();
+    assert!(
+        heard(&mut changes, Duration::from_secs(5)),
+        "the second start"
+    );
+    bench.runner.stop_everything(StoppedBy::StopEverything);
+    bench.wait_for("b", |live| live.phase == Phase::Stopped);
+    assert!(heard(&mut changes, Duration::from_secs(5)), "the stop");
+}
+
+#[test]
+fn a_paused_project_wakes_nobody_until_something_changes() {
+    let bench = bench();
+    let mut changes = bench.runner.changes();
+    let run = bench.start_stepping("a", &started(FOREVER));
+    bench.wait_for("a", is_paused);
+    // It still looks at itself ten times a second, but nothing it shows is new.
+    // Changes from getting ready are done in a moment; a page that kept hearing of them never
+    // would be.
+    let settled = (0..10).any(|_| !heard(&mut changes, Duration::from_millis(300)));
+    assert!(settled, "it kept waking whoever waits");
+    bench.runner.step(run);
+    assert!(heard(&mut changes, Duration::from_secs(5)), "the step");
 }
 
 #[test]
@@ -102,7 +154,10 @@ fn a_project_runs_to_its_end_and_frees_everything() {
     assert_eq!((live.run, live.lines.len()), (run, 1));
     assert!(bench.runner.running().is_empty());
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let words: Vec<&str> = events.iter().map(|event| event.text.as_str()).collect();
+    let words: Vec<&str> = events
+        .iter()
+        .map(|event| event.entry.text.as_str())
+        .collect();
     assert_eq!(words, ["Started with ZONK!", "hi", "Finished."]);
 }
 
@@ -162,10 +217,10 @@ fn zonk_again_replaces_the_run_and_keeps_its_sockets() {
     let second = bench.start("a", &started(&light("D16"))).unwrap();
     assert_ne!(first, second);
     assert_eq!(bench.runner.running().len(), 1);
-    let kinds: Vec<EventKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
+    let kinds: Vec<EntryKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(
         kinds,
-        [EventKind::Started, EventKind::Stopped, EventKind::Started]
+        [EntryKind::Started, EntryKind::Stopped, EntryKind::Started]
     );
 }
 
@@ -207,7 +262,11 @@ fn changing_what_a_running_project_does_stops_it() {
         live.ended.as_deref(),
         Some("Stopped, because the blocks changed.")
     );
-    let words: Vec<String> = bench.events.try_iter().map(|event| event.text).collect();
+    let words: Vec<String> = bench
+        .events
+        .try_iter()
+        .map(|event| event.entry.text)
+        .collect();
     assert_eq!(
         words,
         ["Started with ZONK!", "Stopped, because the blocks changed."]
@@ -263,7 +322,7 @@ fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
         [ReadingNow {
             socket: "A0".into(),
             module: "light sensor".into(),
-            value: Some(Measured::Level(37.4)),
+            shown: vec![Shown::new("37".into(), "").labeled("level")],
         }]
     );
     assert_eq!(bench.board.taken(), ["A0"]);
@@ -272,26 +331,52 @@ fn a_light_sensor_shows_its_level_and_is_leased_like_any_part() {
 }
 
 #[test]
-fn a_temperature_sensor_shows_temperature_and_humidity() {
+fn a_temperature_sensor_shows_temperature_in_both_scales_and_humidity() {
     let bench = bench();
     let air = zonk_board::Air {
         celsius: 22.5,
         humidity: 41.0,
     };
     bench.board.set_air("D5", Ok(Some(air)));
-    let humidity = r#"{"type":"mod:temp_humidity:humidity","id":"h","fields":{"SOCKET":"D5"}}"#;
-    let both = started(&log(humidity).replacen(
+    let fahrenheit = r#"{"type":"mod:temp_humidity:temperature","id":"t",
+        "fields":{"SOCKET":"D5","SCALE":"F"}}"#;
+    let both = started(&log(fahrenheit).replacen(
         r#""id":"log","#,
         &format!(r#""id":"log","next":{{"block":{FOREVER}}},"#),
         1,
     ));
     bench.start("a", &both).unwrap();
     let live = bench.wait_for("a", |live| live.blocks.contains("wait"));
-    let measured = Measured::Air {
-        celsius: 22.5,
-        humidity: 41.0,
-    };
-    assert_eq!(live.readings[0].value, Some(measured));
+    assert_eq!(
+        live.readings[0].shown,
+        [
+            Shown::new("22.5".into(), "°C"),
+            Shown::new("72.5".into(), "°F"),
+            Shown::new("41".into(), "%").labeled("humidity"),
+        ]
+    );
+}
+
+#[test]
+fn a_distance_is_shown_in_centimeters_and_inches() {
+    let bench = bench();
+    bench.board.set_distance("D22", Ok(Some(25.4)));
+    // Read in inches by the blocks, and shown in both units, as every distance is.
+    let inches = DISTANCE.replace(r#""UNIT":"cm""#, r#""UNIT":"in""#);
+    let both = started(&log(&inches).replacen(
+        r#""id":"log","#,
+        &format!(r#""id":"log","next":{{"block":{FOREVER}}},"#),
+        1,
+    ));
+    bench.start("a", &both).unwrap();
+    let live = bench.wait_for("a", |live| live.blocks.contains("wait"));
+    assert_eq!(
+        live.readings[0].shown,
+        [
+            Shown::new("25.4".into(), "cm"),
+            Shown::new("10.0".into(), "inches")
+        ]
+    );
 }
 
 #[test]
@@ -310,7 +395,10 @@ fn pages_see_busy_blocks_readings_and_problems() {
         [ReadingNow {
             socket: "D22".into(),
             module: "distance sensor".into(),
-            value: Some(Measured::Centimeters(42.0)),
+            shown: vec![
+                Shown::new("42.0".into(), "cm"),
+                Shown::new("16.5".into(), "inches")
+            ],
         }]
     );
     let lost = HardwareError::SensorNoEcho {
@@ -318,7 +406,7 @@ fn pages_see_busy_blocks_readings_and_problems() {
         misses: 3,
     };
     bench.board.set_distance("D22", Err(lost.clone()));
-    bench.wait_for("a", |live| live.readings[0].value.is_none());
+    bench.wait_for("a", |live| live.readings[0].shown.is_empty());
     bench.start("a", &both).unwrap();
     let live = bench.wait_for("a", |live| !live.problems.is_empty());
     assert_eq!(
@@ -331,13 +419,15 @@ fn pages_see_busy_blocks_readings_and_problems() {
     bench.board.set_distance("D22", Ok(Some(10.0)));
     bench.wait_for("a", |live| live.lines.contains(&"10".to_owned()));
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let problem = events.iter().find(|event| event.kind == EventKind::Problem);
-    assert_eq!(problem.unwrap().detail, Some(lost.to_string()));
+    let problem = events
+        .iter()
+        .find(|event| event.entry.kind == EntryKind::Problem);
+    assert_eq!(problem.unwrap().entry.detail, Some(lost.to_string()));
     let back = events
         .iter()
-        .find(|event| event.kind == EventKind::SensorBack);
+        .find(|event| event.entry.kind == EntryKind::SensorBack);
     assert_eq!(
-        back.unwrap().text,
+        back.unwrap().entry.text,
         "The distance sensor on D22 answers again."
     );
 }
@@ -351,8 +441,12 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
     bench.runner.stop_everything(StoppedBy::StopEverything);
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.problems.len(), 1);
-    let kinds = bench.kinds();
-    assert_eq!(kinds.last().unwrap().1, EventKind::NotSafe);
+    // The line that says how it ended comes last, after the output that stayed on.
+    let kinds: Vec<EntryKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
+    assert_eq!(
+        kinds[kinds.len() - 2..],
+        [EntryKind::NotSafe, EntryKind::Stopped]
+    );
 }
 
 #[test]
@@ -498,7 +592,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
     bench.runner.pause(run);
     bench.runner.set_breakpoints(run, BTreeSet::new());
     let first = bench.events.try_iter().next().unwrap();
-    assert_eq!(first.text, "Started, one step at a time.");
+    assert_eq!(first.entry.text, "Started, one step at a time.");
 }
 
 #[test]
@@ -625,6 +719,45 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
 }
 
 #[test]
+fn one_step_from_a_breakpoint_does_one_block_and_stays_paused_before_the_next() {
+    let bench = bench();
+    let blocks = started(
+        r#"{"type":"mod:led_button:set_light","id":"first",
+            "fields":{"SOCKET":"D16","STATE":"on"},"next":{"block":
+            {"type":"mod:led_button:set_light","id":"second",
+             "fields":{"SOCKET":"D16","STATE":"off"}}}}"#,
+    );
+    let run = bench
+        .runner
+        .start(Request {
+            project: "a",
+            name: "Project a",
+            workspace: &blocks,
+            by: StartedBy::Zonk,
+            seed: 1,
+            breakpoints: &BTreeSet::from(["first".to_owned()]),
+            slow: None,
+        })
+        .unwrap();
+    let paused_before =
+        |block: &'static str| move |live: &Live| is_paused(live) && next_block(live) == Some(block);
+    bench.wait_for("a", paused_before("first"));
+    assert!(bench.board.told().is_empty());
+    bench.runner.step(run);
+    bench.wait_for("a", paused_before("second"));
+    // A paused run looks again every few milliseconds, and no look goes on by itself.
+    thread::sleep(Duration::from_millis(300));
+    let live = bench.runner.live("a").unwrap();
+    assert_eq!(live.phase, Phase::Running);
+    assert!(paused_before("second")(&live), "{live:?}");
+    assert_eq!(bench.board.told(), ["D16 on"]);
+    bench.runner.keep_going(run);
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    // The second block, then the end of the run, which makes every output safe.
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off", "D16 off"]);
+}
+
+#[test]
 fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
     let bench = bench();
     let workspace = started(&light("D16"));
@@ -649,4 +782,66 @@ fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
     bench.runner.set_slow(run, None);
     bench.wait_for("a", |_| !bench.board.told().is_empty());
     bench.runner.stop(run, StoppedBy::Stop);
+}
+
+/// Starts this many projects at once on threads, each needing D16. Gives each project's result.
+fn race(runner: &Runner, racers: usize, round: usize) -> Vec<(String, Result<RunId, Refused>)> {
+    let ready = std::sync::Barrier::new(racers);
+    let workspace = started(&light("D16"));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..racers)
+            .map(|racer| {
+                let (ready, workspace) = (&ready, &workspace);
+                scope.spawn(move || {
+                    let project = format!("p{round}-{racer}");
+                    let name = format!("Project {project}");
+                    let breakpoints = BTreeSet::new();
+                    ready.wait();
+                    let result = runner.start(Request {
+                        project: &project,
+                        name: &name,
+                        workspace,
+                        by: StartedBy::Zonk,
+                        seed: 1,
+                        breakpoints: &breakpoints,
+                        slow: None,
+                    });
+                    (project, result)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|racer| racer.join().unwrap())
+            .collect()
+    })
+}
+
+#[test]
+fn of_several_starts_racing_for_one_socket_exactly_one_wins() {
+    let bench = bench();
+    // Each round can only show a missing lock by chance, so there are many. Without the lock
+    // that makes starts take turns, this failed 9 runs in 10.
+    for round in 0..150 {
+        let results = race(&bench.runner, 12, round);
+        let won: Vec<_> = results
+            .iter()
+            .filter(|(_, result)| result.is_ok())
+            .collect();
+        assert_eq!(won.len(), 1, "exactly one start gets the socket");
+        let (winner, run) = (&won[0].0, *won[0].1.as_ref().unwrap());
+        for (_, result) in results.iter().filter(|(_, result)| result.is_err()) {
+            let refused = result.as_ref().unwrap_err();
+            assert_eq!(refused.holder, Some(run));
+            assert_eq!(
+                refused.problem.error.message(),
+                format!(
+                    "Project {winner} is using the LED button on D16. Stop it first, or use \
+                     another socket."
+                )
+            );
+        }
+        assert_eq!(bench.board.taken(), ["D16"]);
+        bench.runner.stop_project(winner, StoppedBy::Stop).unwrap();
+    }
 }

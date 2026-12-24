@@ -1,15 +1,40 @@
 //! What a project becomes before it runs: a flat list of steps.
 
+use std::cmp::Ordering;
+
 use zonk_errors::ZonkError;
 
 use crate::{
     BlockError,
+    catalog::{Change, Command, NotYet, Places},
     music::{MorseStep, TuneNote},
+    random::Random,
     value::{Type, Value},
 };
 
 /// A device's place in [`Program::devices`].
-pub type DeviceId = usize;
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct DeviceId(usize);
+
+impl DeviceId {
+    /// The device at this place, counting from 0.
+    #[must_use]
+    pub const fn new(index: usize) -> Self {
+        Self(index)
+    }
+
+    /// Its place, counting from 0.
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self.0
+    }
+}
+
+impl std::fmt::Display for DeviceId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
 
 /// A project that is ready to run.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -28,6 +53,27 @@ pub struct Program {
     pub(crate) morse: Vec<Vec<MorseStep>>,
     /// The functions that something uses, in the order they were first used.
     pub(crate) functions: Vec<FunctionCode>,
+    /// Each switch's cases, in the order the switches were read.
+    pub(crate) switches: Vec<SwitchCode>,
+}
+
+/// Where a switch goes for each value.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct SwitchCode {
+    /// Each case's value, and the step its blocks start at.
+    pub(crate) cases: Vec<(Value, usize)>,
+    /// The step to go to when no case matches: the default's blocks, or the step after the switch.
+    pub(crate) otherwise: usize,
+}
+
+impl SwitchCode {
+    /// The step to go to for this value.
+    pub(crate) fn step_for(&self, value: &Value) -> usize {
+        self.cases
+            .iter()
+            .find(|(case, _)| case == value)
+            .map_or(self.otherwise, |&(_, step)| step)
+    }
 }
 
 /// A function, ready to run.
@@ -88,12 +134,26 @@ pub(crate) struct Script {
 pub(crate) enum Event {
     Started,
     Message(usize),
-    TurnedOn(DeviceId),
-    CloserThan(DeviceId, f64),
-    /// A level goes above this.
-    Above(DeviceId, f64),
-    /// A level goes below this.
-    Below(DeviceId, f64),
+    /// One of a device's readings, by its place in what its driver declares, does what the
+    /// trigger says.
+    Reading {
+        device: DeviceId,
+        field: usize,
+        trigger: Trigger,
+    },
+}
+
+/// What a reading does to start a script.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Trigger {
+    /// A boolean reading turns true.
+    TurnsTrue,
+    /// A number reading goes above the limit. It can start the script again once it has gone back
+    /// down to `rearm`.
+    Above { limit: f64, rearm: f64 },
+    /// A number reading goes below the limit. It can start the script again once it has gone back
+    /// up to `rearm`.
+    Below { limit: f64, rearm: f64 },
 }
 
 /// One step, and the block it came from.
@@ -119,56 +179,35 @@ pub(crate) enum Does {
     Variable(usize),
     /// Leaves the seconds since the start or the last reset.
     Timer,
-    /// Leaves the distance, in this unit.
-    Distance(DeviceId, Unit),
-    /// Leaves whether something is on or pressed.
-    IsOn(DeviceId),
-    /// Leaves a level from 0 to 100.
-    Level(DeviceId),
-    /// Leaves the temperature, in this scale.
-    Temperature(DeviceId, Scale),
-    /// Leaves the humidity, from 0 to 100 percent.
-    Humidity(DeviceId),
-    /// Takes a value and shows it on a screen's line.
-    Show(DeviceId, u8),
-    /// Clears a screen.
-    ClearScreen(DeviceId),
-    /// Takes three numbers, red, green and blue, and sets a screen's backlight to them.
-    ScreenColor(DeviceId),
-    /// Takes an angle and turns a servo to it.
-    TurnServo(DeviceId),
-    /// Leaves the angle a servo was last told.
-    ServoAngle(DeviceId),
+    /// Leaves one of a device's readings, changed and rounded as its block asks.
+    Read {
+        device: DeviceId,
+        /// Which reading, in the order its driver declares them.
+        field: usize,
+        /// Its type. A reading of another type is a mistake in the driver.
+        gives: Type,
+        change: Option<Change>,
+        places: Places,
+    },
+    /// Sends a device one of its commands. Each value it takes is in `fixed`, as a block's list
+    /// chose it, or taken in order from the values left by the steps before.
+    Send {
+        device: DeviceId,
+        command: &'static Command,
+        fixed: Vec<Option<Value>>,
+    },
+    /// Leaves the value a device was last sent by a command, such as the angle a servo was told,
+    /// rounded, or stops the stack with `not_yet` if it hasn't been sent one.
+    LastSent {
+        device: DeviceId,
+        command: &'static str,
+        places: Places,
+        not_yet: NotYet,
+    },
+    /// Takes a value and leaves the answer.
+    Unary(UnaryOp),
     /// Takes two values and leaves the answer.
-    Math(Math),
-    /// Takes a value and leaves the nearest whole number.
-    Round,
-    /// Takes two values and leaves whether it is true.
-    Compare(Comparison),
-    /// Takes two values and leaves whether both are true.
-    And,
-    /// Takes two values and leaves whether either is true.
-    Or,
-    /// Takes a value and leaves the opposite.
-    Not,
-    /// Takes two strings and leaves them joined.
-    Join,
-    /// Takes a string and a number, and leaves the string that many times.
-    RepeatString,
-    /// Takes two strings and leaves whether the second is in the first.
-    Contains,
-    /// Takes a string and leaves how many letters it has.
-    Length,
-    /// Takes a string and leaves it with no capitals.
-    Lowercase,
-    /// Takes a string and leaves the number written in it.
-    ToNumber,
-    /// Takes a string and leaves whether it is a number.
-    IsNumber,
-    /// Takes a value and leaves it written as a string.
-    Written,
-    /// Takes a number and how many decimal places, and leaves a string.
-    Format,
+    Binary(BinaryOp),
     /// Takes a value.
     SetVariable(usize),
     /// Takes a number to add.
@@ -207,6 +246,8 @@ pub(crate) enum Does {
     Jump(usize),
     /// Takes a value, and goes to another step if it is false.
     JumpIfFalse(usize),
+    /// Takes a value, and goes to the step of the matching case of this switch.
+    Switch(usize),
     /// Ends a loop's pass: goes back, and lets other scripts have a turn.
     NextPass(usize),
     /// Goes back to look again at the next tick.
@@ -225,29 +266,43 @@ pub(crate) enum Does {
         wait: bool,
     },
     Stop(Stop),
-    SetLight(DeviceId, bool),
-    /// Takes seconds, and plays this tone for that long.
-    PlayNote(DeviceId, f64),
-    /// Takes a tone.
-    StartTone(DeviceId),
-    StopTone(DeviceId),
-    PlayTune(DeviceId, usize),
-    PlayMorse(DeviceId, usize),
-    FlashMorse(DeviceId, usize),
+    /// Takes seconds, then sends a device one of its commands, as [`Does::Send`] does, and undoes
+    /// it after that long.
+    ForATime {
+        device: DeviceId,
+        command: &'static Command,
+        fixed: Vec<Option<Value>>,
+    },
+    /// Plays one of the project's tunes with a command that takes a pitch.
+    Tune {
+        device: DeviceId,
+        command: &'static Command,
+        tune: usize,
+    },
+    /// Sends one of the project's Morse codes with a command and these values for "on".
+    Morse {
+        device: DeviceId,
+        command: &'static Command,
+        on: &'static [Value],
+        code: usize,
+    },
     /// The stack is finished.
     End,
 }
 
 /// A unit of distance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unit {
+pub enum Unit {
+    /// Centimeters.
     Centimeters,
+    /// Inches.
     Inches,
 }
 
 impl Unit {
     /// How many centimeters are in one.
-    pub(crate) const fn centimeters(self) -> f64 {
+    #[must_use]
+    pub const fn centimeters(self) -> f64 {
         match self {
             Self::Centimeters => 1.0,
             Self::Inches => 2.54,
@@ -257,18 +312,114 @@ impl Unit {
 
 /// A temperature scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Scale {
+pub enum Scale {
+    /// Degrees Celsius.
     Celsius,
+    /// Degrees Fahrenheit.
     Fahrenheit,
 }
 
 impl Scale {
     /// The same temperature in this scale.
-    pub(crate) fn degrees(self, celsius: f64) -> f64 {
+    #[must_use]
+    pub fn degrees(self, celsius: f64) -> f64 {
         match self {
             Self::Celsius => celsius,
             Self::Fahrenheit => celsius.mul_add(1.8, 32.0),
         }
+    }
+
+    /// A temperature in this scale, in degrees Celsius.
+    #[must_use]
+    pub fn celsius(self, degrees: f64) -> f64 {
+        match self {
+            Self::Celsius => degrees,
+            Self::Fahrenheit => (degrees - 32.0) / 1.8,
+        }
+    }
+}
+
+/// An operation that takes one value and leaves one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UnaryOp {
+    /// The nearest whole number.
+    Round,
+    /// The opposite.
+    Not,
+    /// How many letters a string has.
+    Length,
+    /// A string with no capitals.
+    Lowercase,
+    /// The number written in a string.
+    ToNumber,
+    /// Whether a string is a number.
+    IsNumber,
+    /// A value written as a string.
+    Written,
+}
+
+impl UnaryOp {
+    /// The answer for this value.
+    pub(crate) fn apply(self, value: &Value) -> Result<Value, ZonkError> {
+        Ok(match self {
+            Self::Round => value.rounded(),
+            Self::Not => Value::Boolean(!value.as_boolean()),
+            Self::Length => value.length(),
+            Self::Lowercase => value.lowercase()?,
+            Self::ToNumber => value.to_number()?,
+            Self::IsNumber => value.is_number(),
+            Self::Written => value.written(),
+        })
+    }
+}
+
+/// An operation that takes two values and leaves one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BinaryOp {
+    /// The answer to a sum.
+    Math(Math),
+    /// Whether a comparison is true.
+    Compare(Comparison),
+    /// Whether both are true.
+    And,
+    /// Whether either is true.
+    Or,
+    /// Two strings joined.
+    Join,
+    /// A string that many times.
+    RepeatString,
+    /// Whether the second string is in the first.
+    Contains,
+    /// A number written with that many decimal places.
+    Format,
+}
+
+impl BinaryOp {
+    /// The answer for these values. `random` is for a random number between them.
+    pub(crate) fn apply(
+        self,
+        left: &Value,
+        right: &Value,
+        random: &mut Random,
+    ) -> Result<Value, ZonkError> {
+        Ok(match self {
+            Self::Math(Math::Plus) => left.plus(right),
+            Self::Math(Math::Minus) => left.minus(right),
+            Self::Math(Math::Times) => left.times(right),
+            Self::Math(Math::Divide) => left.divided_by(right)?,
+            Self::Math(Math::Remainder) => left.remainder_of(right)?,
+            Self::Math(Math::WholePart) => left.whole_part_of(right)?,
+            Self::Math(Math::Random) => {
+                Value::number(random.between(left.as_number(), right.as_number()))
+            }
+            Self::Compare(comparison) => Value::Boolean(comparison.holds(left.compare(right))),
+            Self::And => Value::Boolean(left.as_boolean() && right.as_boolean()),
+            Self::Or => Value::Boolean(left.as_boolean() || right.as_boolean()),
+            Self::Join => left.joined(right)?,
+            Self::RepeatString => left.repeated(right)?,
+            Self::Contains => left.contains(right),
+            Self::Format => left.formatted(right),
+        })
     }
 }
 
@@ -279,6 +430,7 @@ pub(crate) enum Math {
     Times,
     Divide,
     Remainder,
+    WholePart,
     Random,
 }
 
@@ -292,9 +444,80 @@ pub(crate) enum Comparison {
     More,
 }
 
+impl Comparison {
+    /// Whether it is true of two values in this order. `None` is for values that can't be put in
+    /// order, which are only ever not equal.
+    fn holds(self, order: Option<Ordering>) -> bool {
+        match self {
+            Self::Less => order == Some(Ordering::Less),
+            Self::LessOrEqual => order.is_some_and(Ordering::is_le),
+            Self::Equal => order == Some(Ordering::Equal),
+            Self::NotEqual => order != Some(Ordering::Equal),
+            Self::MoreOrEqual => order.is_some_and(Ordering::is_ge),
+            Self::More => order == Some(Ordering::Greater),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Stop {
     This,
     Others,
     All,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_operation_gives_its_answer() {
+        let mut random = Random::new(1);
+        let (two, three) = (Value::number(2.0), Value::number(3.0));
+        let math = |math, random: &mut Random| BinaryOp::Math(math).apply(&two, &three, random);
+        assert_eq!(math(Math::Plus, &mut random), Ok(Value::number(5.0)));
+        assert_eq!(math(Math::Minus, &mut random), Ok(Value::number(-1.0)));
+        let between = math(Math::Random, &mut random).unwrap().as_number();
+        assert!((2.0..=3.0).contains(&between));
+        let less = BinaryOp::Compare(Comparison::Less).apply(&two, &three, &mut random);
+        assert_eq!(less, Ok(Value::Boolean(true)));
+        let both = BinaryOp::And.apply(&Value::Boolean(true), &Value::Boolean(false), &mut random);
+        assert_eq!(both, Ok(Value::Boolean(false)));
+        assert_eq!(
+            UnaryOp::Not.apply(&Value::Boolean(true)),
+            Ok(Value::Boolean(false))
+        );
+        assert_eq!(
+            UnaryOp::Round.apply(&Value::number(2.5)),
+            Ok(Value::number(3.0))
+        );
+    }
+
+    #[test]
+    fn values_that_cant_be_put_in_order_are_only_not_equal() {
+        for comparison in [
+            Comparison::Less,
+            Comparison::LessOrEqual,
+            Comparison::Equal,
+            Comparison::NotEqual,
+            Comparison::MoreOrEqual,
+            Comparison::More,
+        ] {
+            assert_eq!(
+                comparison.holds(None),
+                comparison == Comparison::NotEqual,
+                "{comparison:?}"
+            );
+        }
+        assert!(Comparison::LessOrEqual.holds(Some(Ordering::Equal)));
+        assert!(!Comparison::More.holds(Some(Ordering::Equal)));
+    }
+
+    #[test]
+    fn a_device_is_its_place_in_the_list() {
+        let third = DeviceId::new(2);
+        assert_eq!(third.index(), 2);
+        assert_eq!(third.to_string(), "2");
+        assert!(DeviceId::new(0) < third);
+    }
 }

@@ -21,8 +21,8 @@ const REMOVE_LIMIT: Duration = Duration::from_millis(500);
 /// The newest reading: `None` until the first one.
 type Latest<T> = Arc<Mutex<Result<Option<T>, HardwareError>>>;
 
-/// A sensor the thread reads.
-pub(crate) trait Sensor: Send + 'static {
+/// Something the thread reads once each turn, such as a distance sensor.
+pub(crate) trait Probe: Send + 'static {
     type Value: Clone + Send + 'static;
 
     /// Reads once. The other sensors wait meanwhile, so this must be quick.
@@ -42,7 +42,7 @@ pub(crate) enum Turns {
     AllEvery(Duration),
 }
 
-enum Command<S: Sensor> {
+enum Command<S: Probe> {
     Add(S, Latest<S::Value>),
     /// Lets go of a sensor, then confirms.
     Remove(Latest<S::Value>, Sender<()>),
@@ -50,13 +50,13 @@ enum Command<S: Sensor> {
 
 /// The thread for one kind of sensor. It starts with the first sensor, starts again if it died,
 /// and ends once this and every sensor are dropped.
-pub(crate) struct Background<S: Sensor> {
+pub(crate) struct Background<S: Probe> {
     name: &'static str,
     turns: Turns,
     commands: Mutex<Option<Sender<Command<S>>>>,
 }
 
-impl<S: Sensor> fmt::Debug for Background<S> {
+impl<S: Probe> fmt::Debug for Background<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Background")
@@ -65,7 +65,7 @@ impl<S: Sensor> fmt::Debug for Background<S> {
     }
 }
 
-impl<S: Sensor> Background<S> {
+impl<S: Probe> Background<S> {
     pub(crate) const fn new(name: &'static str, turns: Turns) -> Self {
         Self {
             name,
@@ -112,25 +112,25 @@ impl<S: Sensor> Background<S> {
 }
 
 /// One sensor being read. The thread lets go of it once this is dropped.
-pub(crate) struct Polling<S: Sensor> {
+pub(crate) struct Polling<S: Probe> {
     latest: Latest<S::Value>,
     commands: Sender<Command<S>>,
 }
 
-impl<S: Sensor> fmt::Debug for Polling<S> {
+impl<S: Probe> fmt::Debug for Polling<S> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("Polling").finish_non_exhaustive()
     }
 }
 
-impl<S: Sensor> Polling<S> {
+impl<S: Probe> Polling<S> {
     /// The newest reading, `None` until the first one, or why there is none.
     pub(crate) fn latest(&self) -> Result<Option<S::Value>, HardwareError> {
         lock(&self.latest).clone()
     }
 }
 
-impl<S: Sensor> Drop for Polling<S> {
+impl<S: Probe> Drop for Polling<S> {
     fn drop(&mut self) {
         let (confirm, confirmed) = channel();
         let remove = Command::Remove(Arc::clone(&self.latest), confirm);
@@ -142,9 +142,9 @@ impl<S: Sensor> Drop for Polling<S> {
 }
 
 /// The sensors a thread reads. If the thread dies, each says so rather than keep an old reading.
-struct Reading<S: Sensor>(Vec<(S, Latest<S::Value>)>);
+struct Reading<S: Probe>(Vec<(S, Latest<S::Value>)>);
 
-impl<S: Sensor> Drop for Reading<S> {
+impl<S: Probe> Drop for Reading<S> {
     fn drop(&mut self) {
         if thread::panicking() {
             for (sensor, latest) in &self.0 {
@@ -158,7 +158,7 @@ impl<S: Sensor> Drop for Reading<S> {
 }
 
 /// The thread: reads the sensors in turn until everyone who could add one is gone.
-fn read_in_turn<S: Sensor>(inbox: &Receiver<Command<S>>, turns: Turns) {
+fn read_in_turn<S: Probe>(inbox: &Receiver<Command<S>>, turns: Turns) {
     let mut sensors = Reading(Vec::new());
     let mut turn = 0;
     let mut next = Instant::now();
@@ -217,7 +217,7 @@ mod tests {
         panic: Arc<AtomicBool>,
     }
 
-    impl Sensor for Counter {
+    impl Probe for Counter {
         type Value = u32;
 
         fn read(&mut self) -> Result<Option<u32>, HardwareError> {

@@ -17,22 +17,58 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Place, SCREEN_LINES, Screen, screen_row};
+use zonk_board::{Place, SCREEN_LINES, Screen, SocketId, screen_row};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
-use crate::bus::{Answer, Bus};
+use crate::bus::{Answer, Bus, I2cAddress};
 
 /// The text chip.
-const TEXT: u16 = 0x3E;
+const TEXT: I2cAddress = I2cAddress::new(0x3E);
 /// The light chip on version 5.0 of the RGB screen, and on version 4.0 and earlier.
-const LIGHT_V5: u16 = 0x30;
-const LIGHT_V4: u16 = 0x62;
+const LIGHT_V5: I2cAddress = I2cAddress::new(0x30);
+const LIGHT_V4: I2cAddress = I2cAddress::new(0x62);
 /// The socket name that the bus has in every module file.
-const SOCKET: &str = "I2C";
+const SOCKET: SocketId = SocketId::I2C;
 pub(crate) const WIDTH: usize = 16;
 /// The text chip shows this for a degree sign.
 const DEGREE: u8 = 0xDF;
+
+/// The first byte of each write to the text chip: whether a command or letters follow.
+const COMMAND_NEXT: u8 = 0x80;
+const LETTERS_NEXT: u8 = 0x40;
+/// The text chip's commands, from the HD44780's datasheet. Two lines of letters 5 dots wide and
+/// 8 high.
+const TWO_LINES: u8 = 0x28;
+/// It is sent four times at power-up so the chip catches it, with these waits after.
+const TWO_LINES_WAITS: [Duration; 4] = [
+    Duration::from_micros(4_500),
+    Duration::from_micros(150),
+    Duration::ZERO,
+    Duration::ZERO,
+];
+/// The display on, with no cursor and no blinking.
+const DISPLAY_ON: u8 = 0x0C;
+/// Clears the display, which takes the chip up to 2 ms.
+const CLEAR: u8 = 0x01;
+const AFTER_CLEAR: Duration = Duration::from_millis(2);
+/// Letters go left to right, and the text doesn't slide along.
+const LEFT_TO_RIGHT: u8 = 0x06;
+/// Goes to the start of the first line, or the second.
+const LINE_STARTS: [u8; SCREEN_LINES] = [0x80, 0xC0];
+
+/// The light chip on version 5.0: a register and a value to reset it, the time that takes, the
+/// setting that turns all three lights on, and the red, green and blue registers.
+const V5_RESET: [u8; 2] = [0x00, 0x07];
+const V5_AFTER_RESET: Duration = Duration::from_micros(200);
+const V5_ALL_ON: [u8; 2] = [0x04, 0x15];
+const V5_COLORS: [u8; 3] = [0x06, 0x07, 0x08];
+/// The PCA9633 light chip on version 4.0 and earlier: wake it, let each light follow its own
+/// brightness, set the group setting Seeed's library uses, and its red, green and blue registers.
+const V4_WAKE: [u8; 2] = [0x00, 0x00];
+const V4_EACH_OWN: [u8; 2] = [0x08, 0xFF];
+const V4_GROUP: [u8; 2] = [0x01, 0x20];
+const V4_COLORS: [u8; 3] = [0x04, 0x03, 0x02];
 const WHITE: (u8, u8, u8) = (255, 255, 255);
 const CLEAR_LIMIT: Duration = Duration::from_millis(500);
 /// Changes are written at most 5 times a second.
@@ -89,12 +125,12 @@ impl Lcds {
     /// Starts using the screen. `backlight` is for the RGB one.
     pub(crate) fn add(&self, place: &Place, backlight: bool) -> Result<Lcd, HardwareError> {
         if place.socket != SOCKET {
-            let name = place.socket.clone();
+            let name = place.socket.to_string();
             return Err(HardwareError::UnknownSocket { name });
         }
         let mut taken = lock(&self.taken);
         if *taken {
-            let socket = place.socket.clone();
+            let socket = place.socket.to_string();
             return Err(HardwareError::SocketBusy { socket });
         }
         let wanted = Arc::new(Mutex::new(Wanted::blank()));
@@ -163,7 +199,7 @@ impl Screen for Lcd {
 
     fn color(&mut self, red: u8, green: u8, blue: u8) -> Result<(), HardwareError> {
         if !self.backlight {
-            let socket = SOCKET.to_owned();
+            let socket = SOCKET.to_string();
             return Err(HardwareError::NoBacklight { socket });
         }
         self.change(|wanted| {
@@ -184,7 +220,7 @@ impl Lcd {
     fn settle(&self) -> Result<(), HardwareError> {
         let (confirm, confirmed) = channel();
         let missing = || HardwareError::ScreenMissing {
-            socket: SOCKET.to_owned(),
+            socket: SOCKET.to_string(),
         };
         self.commands
             .send(Command::Settle(confirm))
@@ -294,11 +330,12 @@ impl Writer {
             Some(written) => written,
             None => self.written.insert(set_up(&mut talk, self.backlight)?),
         };
-        for (number, (line, before)) in wanted.lines.iter().zip(&mut written.lines).enumerate() {
+        let lines = wanted.lines.iter().zip(&mut written.lines).zip(LINE_STARTS);
+        for ((line, before), start) in lines {
             if line != before {
-                talk.command(if number == 0 { 0x80 } else { 0xC0 })?;
+                talk.command(start)?;
                 // One control byte, then every letter: the chip takes letters until the write ends.
-                let mut letters = [0x40; WIDTH + 1];
+                let mut letters = [LETTERS_NEXT; WIDTH + 1];
                 letters[1..].copy_from_slice(line);
                 talk.send(TEXT, &letters)?;
                 *before = *line;
@@ -308,16 +345,17 @@ impl Writer {
         if self.backlight && written.chip == Light::Missing {
             // A screen without the light chip still shows text, until a block wants a color.
             if wanted.chosen {
-                let socket = SOCKET.to_owned();
+                let socket = SOCKET.to_string();
                 return Err(HardwareError::NoBacklight { socket });
             }
         } else if self.backlight && written.light != Some(light) {
             let (red, green, blue) = light;
             let registers = if written.chip == Light::V5 {
-                [(0x06, red), (0x07, green), (0x08, blue)]
+                V5_COLORS
             } else {
-                [(0x04, red), (0x03, green), (0x02, blue)]
+                V4_COLORS
             };
+            let registers = registers.into_iter().zip([red, green, blue]);
             let address = if written.chip == Light::V5 {
                 LIGHT_V5
             } else {
@@ -337,24 +375,24 @@ impl Writer {
 struct Talk<'a>(&'a Mutex<Bus>);
 
 impl Talk<'_> {
-    fn send(&mut self, address: u16, bytes: &[u8]) -> Result<(), HardwareError> {
+    fn send(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<(), HardwareError> {
         let answer = lock(self.0).write(address, bytes)?;
         match answer {
             Answer::Value(_) => Ok(()),
             Answer::Nobody | Answer::TimedOut | Answer::Fault(_) => {
                 Err(HardwareError::ScreenMissing {
-                    socket: SOCKET.to_owned(),
+                    socket: SOCKET.to_string(),
                 })
             }
         }
     }
 
     fn command(&mut self, command: u8) -> Result<(), HardwareError> {
-        self.send(TEXT, &[0x80, command])
+        self.send(TEXT, &[COMMAND_NEXT, command])
     }
 
     /// Whether a chip is at this address, by giving it its first setting.
-    fn answers(&mut self, address: u16, bytes: &[u8]) -> Result<bool, HardwareError> {
+    fn answers(&mut self, address: I2cAddress, bytes: &[u8]) -> Result<bool, HardwareError> {
         let answer = lock(self.0).write(address, bytes)?;
         Ok(matches!(answer, Answer::Value(_)))
     }
@@ -363,24 +401,23 @@ impl Talk<'_> {
 /// Sets up the text chip, and finds the light chip if there should be one. The steps and waits
 /// are the ones in Seeed's own library.
 fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, HardwareError> {
-    // Two lines of letters 5 dots wide and 8 high, sent a few times so the chip catches it.
-    for wait in [4_500, 150, 0, 0] {
-        talk.command(0x28)?;
-        thread::sleep(Duration::from_micros(wait));
+    for wait in TWO_LINES_WAITS {
+        talk.command(TWO_LINES)?;
+        thread::sleep(wait);
     }
-    talk.command(0x0C)?; // The display on, with no cursor.
-    talk.command(0x01)?; // Clear.
-    thread::sleep(Duration::from_millis(2));
-    talk.command(0x06)?; // Letters go left to right.
+    talk.command(DISPLAY_ON)?;
+    talk.command(CLEAR)?;
+    thread::sleep(AFTER_CLEAR);
+    talk.command(LEFT_TO_RIGHT)?;
     let mut chip = Light::Missing;
     if backlight {
-        if talk.answers(LIGHT_V5, &[0x00, 0x07])? {
-            thread::sleep(Duration::from_micros(200));
-            talk.send(LIGHT_V5, &[0x04, 0x15])?;
+        if talk.answers(LIGHT_V5, &V5_RESET)? {
+            thread::sleep(V5_AFTER_RESET);
+            talk.send(LIGHT_V5, &V5_ALL_ON)?;
             chip = Light::V5;
-        } else if talk.answers(LIGHT_V4, &[0x00, 0x00])? {
-            talk.send(LIGHT_V4, &[0x08, 0xFF])?;
-            talk.send(LIGHT_V4, &[0x01, 0x20])?;
+        } else if talk.answers(LIGHT_V4, &V4_WAKE)? {
+            talk.send(LIGHT_V4, &V4_EACH_OWN)?;
+            talk.send(LIGHT_V4, &V4_GROUP)?;
             chip = Light::V4;
         }
     }
@@ -394,6 +431,7 @@ fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, HardwareError
 #[cfg(test)]
 mod tests {
     use zonk_board::Wire;
+    use zonk_errors::Internal;
 
     use super::*;
     use crate::bus::testing::FakeBus;
@@ -403,7 +441,7 @@ mod tests {
     }
 
     /// The text written to the text chip since the last look, as words.
-    fn letters(written: &[(u16, Vec<u8>)]) -> String {
+    fn letters(written: &[(I2cAddress, Vec<u8>)]) -> String {
         written
             .iter()
             .filter(|(address, bytes)| *address == TEXT && bytes.first() == Some(&0x40))
@@ -412,7 +450,7 @@ mod tests {
             .collect()
     }
 
-    fn sent_to(written: &[(u16, Vec<u8>)], address: u16) -> Vec<Vec<u8>> {
+    fn sent_to(written: &[(I2cAddress, Vec<u8>)], address: I2cAddress) -> Vec<Vec<u8>> {
         written
             .iter()
             .filter(|(to, _)| *to == address)
@@ -434,12 +472,18 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.show(2, "Kept").unwrap();
         for line in [0, 3] {
             assert!(
-                matches!(screen.show(line, "Lost"), Err(ZonkError::Internal { .. })),
+                matches!(
+                    screen
+                        .show(line, "Lost")
+                        .as_ref()
+                        .map_err(ZonkError::downcast_ref::<Internal>),
+                    Err(Some(Internal { .. }))
+                ),
                 "line {line}"
             );
         }
@@ -451,7 +495,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.show(1, "Hello").unwrap();
         screen.settle().unwrap();
@@ -491,7 +535,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.settle().unwrap();
         fake.take_written();
@@ -515,7 +559,7 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         screen.settle().unwrap();
         fake.take_written();
@@ -533,7 +577,9 @@ mod tests {
         let fake = FakeBus::default();
         fake.listen(TEXT);
         let lcds = screens(&fake);
-        let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
+        let mut screen = lcds
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
         assert_eq!(
             screen.color(1, 2, 3),
             Err(HardwareError::NoBacklight {
@@ -541,15 +587,18 @@ mod tests {
             })
         );
         assert!(matches!(
-            lcds.add(&Place::new("I2C", Wire::First), true),
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), true),
             Err(HardwareError::SocketBusy { .. })
         ));
         assert!(matches!(
-            lcds.add(&Place::new("D5", Wire::First), false),
+            lcds.add(&Place::new(SocketId::D5, Wire::First), false),
             Err(HardwareError::UnknownSocket { .. })
         ));
         drop(screen);
-        assert!(lcds.add(&Place::new("I2C", Wire::First), true).is_ok());
+        assert!(
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), true)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -558,21 +607,26 @@ mod tests {
         fake.listen(TEXT);
         let bus = Arc::new(Mutex::new(fake.bus()));
         let lcds = Lcds::new(Arc::clone(&bus));
-        let mut screen = lcds.add(&Place::new("I2C", Wire::First), false).unwrap();
+        let mut screen = lcds
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
         // While the bus is busy, the writer waits for it with a change still to write.
         let busy = lock(&bus);
         screen.show(1, "Bye").unwrap();
         let dropping = thread::spawn(move || drop(screen));
         thread::sleep(Duration::from_millis(50));
         assert!(matches!(
-            lcds.add(&Place::new("I2C", Wire::First), false),
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), false),
             Err(HardwareError::SocketBusy { .. })
         ));
         drop(busy);
         dropping.join().unwrap();
         // The old writer finished its last change before the screen was free.
         assert_eq!(letters(&fake.take_written()).trim_end(), "Bye");
-        drop(lcds.add(&Place::new("I2C", Wire::First), false).unwrap());
+        drop(
+            lcds.add(&Place::new(SocketId::I2C, Wire::First), false)
+                .unwrap(),
+        );
         assert_eq!(fake.take_written(), []);
     }
 
@@ -582,7 +636,7 @@ mod tests {
         fake.listen(TEXT);
         let bus = Arc::new(Mutex::new(fake.bus()));
         let screen = Lcds::new(Arc::clone(&bus))
-            .add(&Place::new("I2C", Wire::First), false)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
             .unwrap();
         // The writer has sent its first step, and waits more than 4 ms before the next.
         while fake.take_written().is_empty() {
@@ -605,7 +659,7 @@ mod tests {
             fake.listen(TEXT);
             fake.listen(address);
             let mut screen = screens(&fake)
-                .add(&Place::new("I2C", Wire::First), true)
+                .add(&Place::new(SocketId::I2C, Wire::First), true)
                 .unwrap();
             screen.color(10, 20, 30).unwrap();
             screen.show(1, "lit").unwrap();
@@ -614,7 +668,7 @@ mod tests {
             let light = sent_to(&fake.take_written(), address);
             assert!(
                 light.contains(&vec![red_register, 10]),
-                "{address:#x}: {light:?}"
+                "{address}: {light:?}"
             );
             assert!(light.contains(&vec![red_register, 0]), "off when cleared");
         }
@@ -626,7 +680,7 @@ mod tests {
         fake.listen(TEXT);
         fake.listen(LIGHT_V5);
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), true)
+            .add(&Place::new(SocketId::I2C, Wire::First), true)
             .unwrap();
         screen.clear().unwrap();
         fake.take_written();
@@ -641,7 +695,7 @@ mod tests {
     fn a_missing_screen_or_light_is_said_when_it_is_next_used() {
         let fake = FakeBus::default();
         let mut screen = screens(&fake)
-            .add(&Place::new("I2C", Wire::First), true)
+            .add(&Place::new(SocketId::I2C, Wire::First), true)
             .unwrap();
         let missing = HardwareError::ScreenMissing {
             socket: "I2C".into(),

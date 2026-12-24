@@ -3,7 +3,7 @@
 use std::fmt;
 
 use thiserror::Error;
-use zonk_engine::{Drawer, Slot};
+use zonk_engine::Drawer;
 use zonk_errors::{Kind, Problem};
 
 use crate::{PART_ICONS, SocketKind, file::BOARD_VOLTAGE, file::SCHEMA};
@@ -111,6 +111,12 @@ pub enum Fault {
     /// Two signals use the same pin.
     #[error("two signals use the same pin")]
     PinShared,
+    /// A strip says it has no LEDs.
+    #[error("signal {signal}: leds must be at least 1")]
+    NoLeds {
+        /// The signal's name.
+        signal: String,
+    },
     /// A block has a mistake.
     #[error("block {block}: {fault}")]
     Block {
@@ -163,10 +169,10 @@ pub enum BlockFault {
         name: String,
     },
     /// The text is missing a slot the block needs.
-    #[error("the text needs the slot {{{}}}", slot.name())]
+    #[error("the text needs the slot {{{name}}}")]
     MissingSlot {
-        /// The slot.
-        slot: Slot,
+        /// The slot's name.
+        name: String,
     },
     /// The text has a } before any {.
     #[error("the text has a }} without a {{")]
@@ -184,6 +190,17 @@ fn module_drawers() -> String {
     drawers.map(Drawer::id).collect::<Vec<_>>().join(", ")
 }
 
+/// Every error of this area, for the tests that check them all. A module file has one error,
+/// whatever is wrong in it.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<ModuleError> {
+    vec![ModuleError {
+        file: "lamp.toml".into(),
+        fault: Fault::EmptyName,
+    }]
+}
+
 #[cfg(test)]
 mod tests {
     use zonk_errors::{ZonkError, testing::check_every};
@@ -199,8 +216,10 @@ mod tests {
 
     #[test]
     fn a_bad_module_has_a_short_plain_message_and_the_fault_in_the_log() {
+        let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
+        check_every(&errors, &[]);
         let error = ZonkError::from(bad(Fault::EmptyName));
-        check_every(std::slice::from_ref(&error), &[]);
+        assert_eq!(errors, std::slice::from_ref(&error));
         assert_eq!(
             error.message(),
             "I can't read the module file lamp.toml. Ask your teacher to check it."
@@ -239,8 +258,8 @@ mod tests {
                     icon: "lamp".into(),
                 },
                 "icon must be one of button, led, buzzer, distance, knob, light, moisture, \
-                 motion, sound, touch, temperature, relay, servo, lcd, color_lcd, digital, \
-                 analog",
+                 motion, sound, touch, temperature, relay, servo, strip, lcd, color_lcd, \
+                 digital, analog",
             ),
             (
                 Fault::WrongVoltage,
@@ -267,6 +286,12 @@ mod tests {
                 "signal moved needs sockets = \"digital\"",
             ),
             (Fault::PinShared, "two signals use the same pin"),
+            (
+                Fault::NoLeds {
+                    signal: "lights".into(),
+                },
+                "signal lights: leds must be at least 1",
+            ),
             (
                 Fault::BlockTwice {
                     kind: "mod:lamp:set".into(),
@@ -305,7 +330,9 @@ mod tests {
                 "block set: the slot {note} isn't needed, or is there twice",
             ),
             (
-                block(BlockFault::MissingSlot { slot: Slot::OnOff }),
+                block(BlockFault::MissingSlot {
+                    name: "on_off".into(),
+                }),
                 "block set: the text needs the slot {on_off}",
             ),
             (

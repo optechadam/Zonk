@@ -12,9 +12,9 @@ use zonk_board::{Board, Sockets};
 use zonk_errors::ZonkError;
 use zonk_hat::Hat;
 use zonk_modules::Modules;
-use zonk_runner::Runner;
+use zonk_runner::{Recorder, Runner, record};
 use zonk_store::Store;
-use zonk_web::{Access, App, Recorder, Setup, WebError, record};
+use zonk_web::{Access, App, Setup, WebError};
 
 use crate::{
     error::ProgramError,
@@ -24,6 +24,10 @@ use crate::{
     starts::{Moment, Start},
     systemd::Systemd,
 };
+
+/// The web server's threads. Pages ask for little, and each running project has a thread of its
+/// own, so two leave the Pi 4's other cores to the projects.
+const WEB_THREADS: usize = 2;
 
 /// Serves the editor. Ctrl+C or systemd stops it.
 pub fn run(options: Options) -> Result<(), ZonkError> {
@@ -101,7 +105,7 @@ fn serve(
     let (app, recorder) = app(machine, password, board, sockets, store)?;
     let start = Start::begin(&machine.data_folder, &Moment::now());
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(WEB_THREADS)
         .enable_all()
         .build()
         .map_err(|error| WebError::WebUnavailable {

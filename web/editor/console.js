@@ -4,15 +4,17 @@
 // type it in shows under the printed lines.
 
 import { post } from "./api.js";
+import { kept } from "./kept.js";
 import { make } from "./page.js";
+import { Resizer } from "./resize.js";
 import { sign } from "./side.js";
 
-const SIZE = "zonk-console-size";
-const OPEN = "zonk-console-open";
+const SIZE = "console-size";
+const OPEN = "console-open";
 const SMALLEST = 150;
 const STARTING = 240;
-/** How much one press of an arrow key changes the size. */
-const STEP = 40;
+/** On a short screen it starts smaller: this share of the room. */
+const STARTING_SHARE = 0.4;
 /** The page keeps this many lines. Older ones go, so a chatty project can't slow it down. */
 const MOST_LINES = 1000;
 /** Within this much of the end, the list counts as following the newest line. */
@@ -24,7 +26,7 @@ const TO_CLOSE = "M5 9l7 7 7-7";
 
 export class ConsolePanel {
   #panel;
-  #edge;
+  #height;
   #list;
   #toggle;
   #run = null;
@@ -50,16 +52,7 @@ export class ConsolePanel {
       "aria-controls": "console-lines",
       onclick: () => this.show(!this.isOpen),
     }, sign(TO_OPEN), "Console");
-    this.#edge = make("div", {
-      id: "console-edge",
-      role: "separator",
-      tabindex: "0",
-      "aria-orientation": "horizontal",
-      "aria-label": "Console size",
-      "aria-valuemin": String(SMALLEST),
-      onkeydown: (event) => this.#key(event),
-      onpointerdown: (event) => this.#grab(event),
-    });
+    const edge = make("div", { id: "console-edge", "aria-label": "Console size" });
     this.#list = make("ol", { id: "console-lines", class: "console", role: "log" });
     this.#typed = make("input", {
       id: "console-answer-text", autocomplete: "off", spellcheck: "false", maxlength: 200,
@@ -79,13 +72,21 @@ export class ConsolePanel {
       // The strip lies under the title, so the title row takes no room of its own, and grabbing
       // the row beside the title works too.
       make("div", { class: "row console-head" },
-        this.#edge,
+        edge,
         make("h2", { id: "console-title" }, this.#toggle),
         make("p", {}, "What your project prints while it runs. It isn't saved.")),
       this.#list,
       this.#answer);
-    addEventListener("resize", () => {
-      if (this.isOpen) this.#resize(this.#size());
+    const tallest = () => this.#panel.parentElement?.clientHeight || SMALLEST;
+    this.#height = new Resizer({
+      panel: this.#panel,
+      edge,
+      size: "height",
+      key: SIZE,
+      least: SMALLEST,
+      most: tallest,
+      starting: () => Math.min(STARTING, tallest() * STARTING_SHARE),
+      isOpen: () => this.isOpen,
     });
     this.#clear();
   }
@@ -109,7 +110,7 @@ export class ConsolePanel {
     this.#clear();
     this.#ask(null);
     this.#panel.hidden = !id;
-    if (id && localStorage.getItem(OPEN) === "true") this.#open();
+    if (id && kept.get(OPEN) === "true") this.#open();
     else this.#close();
   }
 
@@ -118,7 +119,7 @@ export class ConsolePanel {
    * opens by itself the first time a project prints.
    */
   show(open) {
-    localStorage.setItem(OPEN, String(open));
+    kept.set(OPEN, open);
     if (open) this.#open();
     else this.#close();
   }
@@ -136,7 +137,7 @@ export class ConsolePanel {
     const fresh = Math.min(live.printed - this.#printed, live.console.length);
     this.#printed = live.printed;
     if (fresh <= 0) return;
-    if (!this.isOpen && localStorage.getItem(OPEN) === null) this.#open();
+    if (!this.isOpen && kept.get(OPEN) === null) this.#open();
     const list = this.#list;
     const following = list.scrollHeight - list.scrollTop - list.clientHeight < NEAR_END;
     if (list.querySelector(".is-empty")) list.replaceChildren();
@@ -191,7 +192,7 @@ export class ConsolePanel {
     this.#panel.classList.remove("is-closed");
     this.#toggle.setAttribute("aria-expanded", "true");
     this.#toggle.querySelector("path").setAttribute("d", TO_CLOSE);
-    this.#resize(this.#size());
+    this.#height.fit();
     this.#list.scrollTop = this.#list.scrollHeight;
   }
 
@@ -201,58 +202,5 @@ export class ConsolePanel {
     this.#panel.style.height = "";
     this.#toggle.setAttribute("aria-expanded", "false");
     this.#toggle.querySelector("path").setAttribute("d", TO_OPEN);
-  }
-
-  /** The size it was given in this browser. On a short screen it starts smaller. */
-  #size() {
-    return Number(localStorage.getItem(SIZE)) || Math.min(STARTING, this.#tallest() * 0.4);
-  }
-
-  #tallest() {
-    return this.#panel.parentElement?.clientHeight || SMALLEST;
-  }
-
-  #resize(wanted) {
-    const tallest = Math.max(SMALLEST, this.#tallest());
-    const size = Math.round(Math.min(Math.max(wanted, SMALLEST), tallest));
-    this.#panel.style.height = `${size}px`;
-    this.#edge.setAttribute("aria-valuemax", String(tallest));
-    this.#edge.setAttribute("aria-valuenow", String(size));
-    return size;
-  }
-
-  #keep(wanted) {
-    localStorage.setItem(SIZE, String(this.#resize(wanted)));
-  }
-
-  #key(event) {
-    const now = this.#panel.getBoundingClientRect().height;
-    const sizes = {
-      ArrowUp: now + STEP,
-      ArrowDown: now - STEP,
-      Home: SMALLEST,
-      End: this.#tallest(),
-    };
-    if (!(event.key in sizes)) return;
-    event.preventDefault();
-    this.#keep(sizes[event.key]);
-  }
-
-  #grab(event) {
-    event.preventDefault();
-    const edge = this.#edge;
-    edge.setPointerCapture(event.pointerId);
-    const { top, bottom } = this.#panel.getBoundingClientRect();
-    // Keeps the spot that was grabbed under the pointer.
-    const below = event.clientY - top;
-    const move = (moved) => this.#keep(bottom - (moved.clientY - below));
-    const done = () => {
-      edge.removeEventListener("pointermove", move);
-      edge.removeEventListener("pointerup", done);
-      edge.removeEventListener("pointercancel", done);
-    };
-    edge.addEventListener("pointermove", move);
-    edge.addEventListener("pointerup", done);
-    edge.addEventListener("pointercancel", done);
   }
 }

@@ -3,7 +3,6 @@ id = "led"
 name = "LED"
 sockets = "digital"
 icon = "led"
-works_at = ["3.3V", "5V"]
 tested = false
 
 [signals]

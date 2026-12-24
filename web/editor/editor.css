@@ -261,6 +261,15 @@ small{font-size:15px;color:var(--ink-muted)}
 .zonk-part{fill:var(--on-deep)}
 .zonk-part.is-bright{fill:var(--on-bright)}
 .zonk-part mask{mask-type:alpha}
+/* The "+" and "−" buttons of a block that grows: a ring and a sign in the color of its words.
+   The whole square around them can be tapped. A button with words, such as "+ else", is a pill. */
+.zonk-grow{cursor:pointer;--grow:var(--on-deep)}
+.zonk-grow.is-bright{--grow:var(--on-bright)}
+.zonk-grow-target{fill:transparent;pointer-events:all}
+.zonk-grow-ring{fill:transparent;stroke:var(--grow);stroke-width:1.5}
+.zonk-grow:hover .zonk-grow-ring{fill:var(--grow);fill-opacity:.2}
+.zonk-grow-sign{fill:none;stroke:var(--grow);stroke-width:2;stroke-linecap:round}
+.zonk-grow .zonk-grow-words{fill:var(--grow)}
 :is(#blocks,.lesson-blocks-drawn) .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}

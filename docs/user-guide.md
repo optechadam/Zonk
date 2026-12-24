@@ -4,77 +4,108 @@
 
 With Zonk you build a program by snapping blocks together, and real things happen: lights turn on, buzzers play and sensors tell you what's going on around them.
 
-Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You build them on a web page.
+Your blocks run on a small computer called a Raspberry Pi, or Pi for short. You build them on a web page that the Pi shows. Zonk starts by itself when the Pi turns on, so there's no program to open.
 
-## Get started
+To open Zonk on the Pi itself, open its web browser and go to `http://localhost`. To open it from another computer, go to your Pi's name, such as `http://zonk-07.local`. That only works if your Pi has been set up to let other computers in.
 
-1. **Plug in your parts.** Each socket has a name printed next to it, such as `D5`. Start with these three:
+Each lesson below builds on the one before it. The lessons open at the right of the blocks too, so you can read and build at the same time.
 
-   | Part | Socket |
-   |---|---|
-   | Button with a light | `D16` |
-   | Buzzer | `D5` |
-   | Distance sensor | `D22` |
+## Hello Zonk
 
-2. **Turn on the Pi.**
-3. **Open Zonk.** On your computer, open a web browser and type your Pi's address. Your teacher will give it to you. It looks like `http://zonk-07.local`.
-4. **Type the class code** if Zonk asks for one. Your teacher will give it to you.
-5. Press **Pick a project**, then **New project**, and give it a name.
+The first program in any language says hello. Yours will too, and it needs no parts plugged in.
 
-You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
-
-## Make your first project
-
-Let's make a doorbell. Snap these blocks together:
+1. Press **Pick a project**, then **New project**, and give it a name, such as "Hello".
+2. Open the **Events** drawer and drag **when started** into the empty space.
+3. Open the **Variables** drawer. **print** is at the top. Drag it under **when started** until it snaps on.
+4. Click the word `hello` in **print** and change it to `hello Zonk`.
+5. Press **ZONK!**.
 
 ```text
-when button [D16] pressed
-  play note [E5] for [0.3] seconds on [D5]
-  play note [C5] for [0.5] seconds on [D5]
+when started
+  print ["hello Zonk"]
 ```
 
-Press **ZONK!**, then press the button on `D16`. You should hear two notes.
+Your words show in the **console**, the panel under your blocks. The console shows what your project prints while it runs. Its title opens and closes it, and you can drag its top edge to make it taller.
 
 ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
 
-Press **Stop** when you're done. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
+This project is done as soon as it has printed, so ZONK! comes back by itself. A project that keeps going, such as the doorbell you make later, runs until you press **Stop**.
 
-**Try this:** change the notes, or add a third one.
+**Try this:** add a second **print** under the first, with your own name in it. Each one prints a new line.
 
-## How a project starts
+## Do things in order
+
+Blocks under an event block run from the top down, one after another. Programmers call this a **sequence**. This one starts a race, with a second between each line. **wait** is in the **Control** drawer:
+
+```text
+when started
+  print ["Ready"]
+  wait [1] seconds
+  print ["Steady"]
+  wait [1] seconds
+  print ["Go"]
+```
+
+Swap two of the print blocks and they print the other way round.
+
+### Events start stacks
 
 Every stack needs an event block on top. It tells Zonk when to run the blocks under it.
 
 | Event block | When it runs |
 |---|---|
 | when started | When you press ZONK! |
-| when button pressed | Each time you press the button |
-| when distance is less than | When something gets closer than the number you pick |
 | when I receive | When another stack broadcasts that message |
+| when button pressed | Each time you press the button. See [Digital pins](#digital-pins) |
+| when distance is less than | When something gets closer than the number you pick. See [Measure distance](#measure-distance) |
 
 A stack with no event block on top doesn't run. That makes it a handy place to keep blocks you aren't using yet.
 
+### Stacks run at the same time
+
 You can have lots of stacks, and they all run at the same time. While they run, the blocks that are busy get a thick outline. When a block is done, its outline fades away over a second, so you can see the path your project took even when it runs fast.
 
-## Measure distance
-
-The distance sensor sends out a sound too high for you to hear, then listens for the echo. You can measure in **cm** or **inches**. Pick one on the block.
-
-This alarm beeps when something gets close:
+These two stacks start together and take turns:
 
 ```text
 when started
-  forever
-    if distance [D22] in [cm] < [20] then
-      play note [A5] for [0.1] seconds on [D5]
-    wait [0.1] seconds
+  print ["tick"]
+  wait [1] seconds
+  print ["tick"]
+when started
+  wait [0.5] seconds
+  print ["tock"]
+  wait [1] seconds
+  print ["tock"]
 ```
 
-It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
+The console shows tick, tock, tick, tock.
 
-## Loops
+### Send a message
 
-A loop runs the blocks inside it again and again. Zonk has three:
+A stack can start other stacks with a message. **broadcast** starts every **when I receive** stack with that message, and goes straight on. **broadcast and wait** waits until those stacks are done before it goes on. All three are in the **Events** drawer.
+
+```text
+when started
+  print ["Knock knock"]
+  broadcast [who] and wait
+  print ["Zonk"]
+when I receive [who]
+  wait [1] seconds
+  print ["Who's there?"]
+```
+
+The console shows "Knock knock", then "Who's there?", then "Zonk". Change **broadcast and wait** to **broadcast**, and "Zonk" comes before "Who's there?", because the first stack doesn't wait any more.
+
+**Try this:** make a countdown that prints 3, 2 and 1, a second apart, and then ZONK!.
+
+## Loops and choices
+
+Loops let your project do things again and again, and choices let it decide what to do. Nothing needs plugging in for this lesson: everything shows in the console.
+
+### Loops
+
+A loop runs the blocks inside it again and again. Zonk has three, in the **Control** drawer:
 
 | Loop | Runs the blocks inside |
 |---|---|
@@ -82,45 +113,370 @@ A loop runs the blocks inside it again and again. Zonk has three:
 | repeat [while] < > | Again and again, as long as the space is true. Pick **until** to go on until it's true instead |
 | forever | Again and again, until the project stops |
 
-"repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
+```text
+when started
+  repeat [3]
+    print ["Hip hip hooray"]
+```
 
-This waits until something comes close, then beeps:
+### Count with a variable
+
+A **variable** is a name for something you want Zonk to remember, such as a count or a score. Press **New variable** in the **Variables** drawer, pick **number**, and call it `count`. Then **set** gives it a value, and **change by** adds to it:
 
 ```text
 when started
-  repeat [while] distance [D22] in [cm] > [20]
-    wait [0.1] seconds
-  play note [A5] for [0.5] seconds on [D5]
+  set [count] to [1]
+  repeat [while] count < [6]
+    print [count]
+    change [count] by [1]
 ```
+
+This prints 1, 2, 3, 4 and 5. "repeat while" is a **while loop**, the same as `while` in Python and JavaScript. It checks before each time round, so if the space is already false, the blocks inside don't run at all. "repeat until" is the same loop turned around: "until it's true" means "while it isn't".
+
+A number variable starts at 0 each time you press ZONK!. Every variable holds one type of thing: a number, a string of letters, or true or false. [Types](#types) tells you more.
+
+### Leave a loop early
 
 To leave a loop in the middle, use **stop [this loop]**. Programmers call this **break**. It leaves the closest loop around it, and the project goes on with the blocks under that loop. Inside a loop that is inside another loop, it leaves only the inner one. So a forever can end too:
 
 ```text
 when started
   forever
-    if distance [D22] in [cm] < [20] then
+    change [count] by [1]
+    if count > [3] then
       stop [this loop]
-    wait [0.1] seconds
-  play note [A5] for [0.5] seconds on [D5]
+    print [count]
+  print ["Done"]
 ```
 
-"Stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
+This prints 1, 2 and 3, then "Done". "Stop this loop" only works inside a loop. Anywhere else, Zonk won't run the project and marks the block. Inside a function, it only leaves loops in that function.
 
-## More parts
+### Make choices
+
+**if** runs the blocks inside it only when its space is true. It's in the **Control** drawer. Press **+ else** on it to add an **else**, with a second set of blocks for when it's false. The **−** beside the word else takes it off again. The compare block, in the **Logic** drawer, gives true or false. It can check `=`, `≠`, `<`, `≤`, `>` or `≥`.
+
+```text
+when started
+  repeat [5]
+    change [count] by [1]
+    if count = [3] then
+      print ["three"]
+    else
+      print [count]
+```
+
+This prints 1, 2, "three", 4 and 5.
+
+Press **+** to add an **else if**. It checks something else when everything above it was false, and it always goes above the else. Add as many as you need, with or without an else, and **−** takes the last one off.
+
+```text
+when started
+  repeat [5]
+    change [count] by [1]
+    if count < [2] then
+      print ["small"]
+    else if count < [4] then
+      print ["medium"]
+    else
+      print ["big"]
+```
+
+This prints "small", "medium", "medium", "big" and "big". Zonk checks each part in order and runs only the first one that is true, so 1 is "small" even though 1 is less than 4 too. Python writes **else if** as `elif`.
+
+To check more than one thing at once, put them together with the other blocks in the **Logic** drawer:
+
+| Block | Gives true when |
+|---|---|
+| < > and < > | Both are true |
+| < > or < > | At least one is true |
+| not < > | It's false |
+
+```text
+when started
+  repeat [6]
+    change [count] by [1]
+    if (count > [2]) and (count < [5]) then
+      print [count]
+```
+
+This prints only 3 and 4.
+
+### Choose with a switch
+
+When one value picks between many choices, a **switch** is easier to read than a row of **if** blocks. It's in the **Control** drawer. It checks its value once, then runs the blocks of the **case** that matches it. Each case has a number or a string typed in, the same type as the value. Put a string, or a string variable, in the switch and its cases turn into strings. Number cases have round ends and string cases square ones, like the blocks of each type. A number case can have decimals, such as 2.5.
+
+Press **+** to add more cases, and **−** to take the last one off. Press **+ default** to add a **default**, which runs when no case matches, and the **−** beside the word default takes it off again. A switch doesn't need a default. If you take off a case or the default with blocks in it, the blocks stay on your building space.
+
+```text
+when started
+  repeat [4]
+    change [count] by [1]
+    switch count
+    case [1]
+      print ["one"]
+    case [2]
+      print ["two"]
+    default
+      print ["lots"]
+```
+
+This prints "one", "two", "lots" and "lots". Only one case runs each time. If no case matches and there's no default, nothing in the switch runs. Strings match only if they are exactly the same, capital letters and spaces too.
+
+Two cases can't check the same value, and a switch can't check a boolean, because an **if** does that. Zonk tells you before anything runs. Many languages have a switch: JavaScript, Java and C call it `switch`, and Python calls it `match`.
+
+### Ask a question
+
+Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
+
+```text
+when started
+  set [name] to [ask ["What's your name?"]]
+  print ["Hi " + name]
+  print [(ask for a number ["How old are you?"]) + 1]
+```
+
+The console opens by itself when a question is asked, and the line to type in flashes so you see it's waiting for you. Only the stack that asked waits: the others keep going. If two stacks ask at once, the first question is answered first. Stop ends the wait. A project that runs when the Pi turns on waits until someone opens it in Zonk and answers. Python's `input()` works the same way.
+
+### Project: a guessing game
+
+Now put it all together. Zonk picks a secret number from 1 to 100, and you guess until you get it. After each guess it tells you to go higher or lower. Make two number variables first, `secret` and `guess`. **random number from** is in the **Operators** drawer.
+
+```text
+when started
+  set [secret] to [random number from [1] to [100]]
+  repeat [until] guess = secret
+    set [guess] to [ask for a number ["Guess my number"]]
+    if guess < secret then
+      print ["Higher"]
+    if guess > secret then
+      print ["Lower"]
+  print ["You got it"]
+```
+
+`guess` starts at 0, and the secret is never 0, so the loop always runs at least once. Here's a trick: guess 50 first, then halfway between the numbers that are still possible each time. That way you never need more than 7 guesses. Programmers call it a **binary search**.
+
+**Try this:** count your guesses with a third variable, and print how many it took at the end.
+
+## Find bugs with the debugger
+
+Every programmer writes **bugs**: blocks that don't do what they meant. Finding and fixing them is called **debugging**, and the **debugger** helps by letting you watch your project one block at a time.
+
+Here is a project with a bug hidden in it. It's meant to add up the numbers from 1 to 10, which makes 55. Make two number variables, `count` and `total`, and build it:
+
+```text
+when started
+  set [count] to [0]
+  repeat [10]
+    change [total] by [count]
+    change [count] by [1]
+  print [total]
+```
+
+### Guess, then run
+
+Before you press ZONK!, guess what it prints. Then press it. The console says 45, not 55. The blocks look right, so where did 10 go? Time to debug.
+
+### Watch it in slow motion
+
+Press **Debugger** at the right edge of the page to open it beside your blocks. Turn on **Slow motion** and press ZONK! again. Every block turns gray except the one running now, so you can follow the path round the loop. Watch the **Variables** list in the debugger: `count` and `total` change as each block runs.
+
+### Pause at a breakpoint and step
+
+Turn slow motion off. Right-click **change total by count**, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. Press ZONK!, and your project pauses just before that block, the first time round the loop.
+
+Look at `count` in Variables. It's 0, so the first number added to `total` is 0. Press **Step** to do one block, and guess what will change before each press. Press **Continue** to run on to the breakpoint again, the next time round. The loop adds 0, 1, 2 and so on up to 9. It never adds 10.
+
+### Fix it
+
+The bug is in **set count to 0**: the counter starts in the wrong place. Change the 0 to 1. Changing the blocks stops the paused run. Click the stop sign to take the breakpoint off, and press ZONK!. Now it prints 55.
+
+**Try this:** add up the numbers from 1 to 100 instead. Guess first: it's more than you might think.
+
+### What the debugger can do
+
+- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
+- **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
+- **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
+- **Continue:** runs on until the next breakpoint.
+- **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade, and the slower Rev runs: one stride for each block. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
+
+The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
+
+The debugger also shows:
+
+| Part | What it shows |
+|---|---|
+| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
+| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block |
+| Timer | The project's timer, in seconds |
+| Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
+
+Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. When your project reaches a breakpoint, the debugger opens by itself, even if it was closed.
+
+Zonk remembers your breakpoints, slow motion and the debugger's size in this web browser. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
+
+Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
+
+The debugger has two more buttons for functions, **Step over** and **Step out**. [Make your own blocks with functions](#make-your-own-blocks-with-functions) shows them.
+
+## Digital pins
+
+Now let's make something happen in the real world. Your parts plug into the sockets on your Pi. Each socket has a name printed next to it, such as `D5`. The sockets whose names start with **D** are **digital**: each pin in them is either on or off, like a light switch, with nothing in between.
+
+Plug in these four parts:
+
+| Part | Socket |
+|---|---|
+| Touch sensor | `D24` |
+| LED | `D18` |
+| Button with a light | `D16` |
+| Buzzer | `D5` |
+
+You can use other sockets too. Every block for a part has a list where you pick the socket it's plugged into. A new block starts on `D5` for a digital part, `A0` for an analog part and `I2C` for a screen, so change it if your part is somewhere else. Two parts can't share a socket.
 
 Every block for a part starts with a small picture of that part, so you can match the block to the part in your hand. The button's blocks start with a button and the buzzer's with a buzzer, even when they sit beside other blocks of the same color.
 
-These parts plug into a digital socket, like the button. Pick the socket on the block.
+### Read a pin
+
+Reading a digital pin gives a boolean: true when it's on, false when it's off. **read digital** is in the **Sensors** drawer, and it reads any digital socket, whatever is plugged in:
+
+```text
+when started
+  forever
+    print [read digital [D24]]
+    wait [0.5] seconds
+```
+
+Press ZONK!, then touch the touch sensor's pad and watch false turn to true. Let go and it's false again.
+
+Now take the **read digital** block out, and put **touch sensor [D24] touched?** in its place. It reads the same pin, and its name says what the pin means. A socket holds one part, so the two can't be in your project at once.
+
+```text
+when started
+  forever
+    print [touch sensor [D24] touched?]
+    wait [0.5] seconds
+```
+
+### Turn a pin on and off
+
+A part can turn a pin on and off too. **turn LED** is in the **Lights** drawer:
+
+```text
+when started
+  turn LED [D18] [on]
+  wait [1] seconds
+  turn LED [D18] [off]
+```
+
+Put it in a loop with a wait after each turn, and it blinks:
+
+```text
+when started
+  forever
+    turn LED [D18] [on]
+    wait [0.5] seconds
+    turn LED [D18] [off]
+    wait [0.5] seconds
+```
+
+Without the waits, it would blink so fast that it looks on all the time.
+
+### Make a doorbell
+
+A forever loop can check a pin again and again, but an event block is easier: **when button [D16] pressed** starts its stack each time the button's pin turns on. Make a new project and snap these blocks together:
+
+```text
+when button [D16] pressed
+  play note [E5] for [0.3] seconds on [D5]
+  play note [C5] for [0.5] seconds on [D5]
+```
+
+Press **ZONK!**, then press the button on `D16`. You should hear two notes. Pressing the button again while the notes are still playing does nothing, so the tune never gets mixed up.
+
+This project keeps going, waiting for the next press, until you press **Stop**. Stop turns off your lights and sounds too, and the button says ZONK! again, ready for the next run.
+
+**Try this:** make the LED stay on while you hold the button down, and go off when you let go. You need **forever**, **if** with **else**, and **button [D16] pressed?**.
+
+### Digital parts
+
+These parts plug into a digital socket. Pick the socket on the block.
 
 | Part | Blocks | What it does |
 |---|---|---|
+| Button with a light | when button pressed, button pressed?, turn button light on or off, button light on? | A button to press, with a light inside it |
 | Touch sensor | when touch sensor touched, touch sensor touched? | Notices a finger on its pad. Nothing needs to move |
 | Motion sensor | when motion sensor sees movement, motion sensor sees movement? | Notices a person or animal moving in front of it, up to a few meters away |
 | LED | turn LED on or off, LED on?, flash Morse on LED | A light on its own |
 | Relay | turn relay on or off, relay on?, in the Motion drawer | A switch that Zonk flips, for a fan, a pump or a lamp with its own battery |
-| Temperature and humidity sensor | temperature in °C or °F, humidity | How warm the air is, and how much water is in it, from 0 to 100 percent |
+| Buzzer | play note, start tone, stop buzzer, play tune, play Morse | Plays notes and tunes. [Make music](#make-music) shows how |
 
-These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number from 0 to 100.
+"read digital [D5]" is false when nothing is plugged in.
+
+"LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
+
+The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
+
+Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+
+## Analog pins
+
+A digital pin is on or off. An **analog** pin gives a number, so it can tell you how much: how bright, how wet, how loud, or how far a knob is turned. The sockets whose names start with **A** are analog: `A0`, `A2`, `A4` and `A6`. Zonk gives each reading as a number from 0 to 100.
+
+Plug a light sensor into `A0`, and keep the LED on `D18`.
+
+### Read a level
+
+**read analog** is in the **Sensors** drawer. It reads any analog socket, whatever is plugged in:
+
+```text
+when started
+  forever
+    print [read analog [A0]]
+    wait [0.5] seconds
+```
+
+Press ZONK!, then cover the sensor with your hand. Watch the number go down. Shine a light on it and watch it go up. Write down the number you see in the dark, and the one you see in the light.
+
+Now put **light level [A0]** in place of **read analog**. It's the same number from the same pin, with a name that says what it means:
+
+```text
+when started
+  forever
+    print [light level [A0]]
+    wait [0.5] seconds
+```
+
+### Project: a night light
+
+Pick a number between your dark one and your light one. Here it's 30. **when light level** starts its stack when the level goes past your number: pick `<` for below it, and `>` for above it. Two stacks make a night light:
+
+```text
+when light level [A0] [<] [30]
+  turn LED [D18] [on]
+when light level [A0] [>] [30]
+  turn LED [D18] [off]
+```
+
+Press ZONK!, then cover the sensor. The LED turns on, and when you take your hand away it turns off. A level has to move a little way back past your number before its stack can start again, so a flicker around 30 doesn't switch it on and off.
+
+If it's already dark when you press ZONK!, the `<` stack starts straight away, so the LED comes on. After that, each stack starts once each time the level goes past 30, not again and again while it stays there. Another way to write it checks the level again and again in a forever loop:
+
+```text
+when started
+  forever
+    if light level [A0] < [30] then
+      turn LED [D18] [on]
+    else
+      turn LED [D18] [off]
+    wait [0.1] seconds
+```
+
+**Try this:** plug a knob into `A2`, and make it pick how fast the LED blinks. "wait" takes a number of seconds, so try "knob position" divided by 100.
+
+### Analog parts
+
+These plug into an analog socket. Each gives a number from 0 to 100.
 
 | Part | Blocks | What the number means |
 |---|---|---|
@@ -129,13 +485,30 @@ These plug into an analog socket: `A0`, `A2`, `A4` or `A6`. Each gives a number 
 | Sound sensor | sound level, when sound level > or < a number | 0 when it's quiet. A clap jumps up for a moment |
 | Knob (rotary angle sensor) | knob position, when knob > or < a number | 0 turned all the way one way, 100 all the way the other |
 
-Try `print` with a level block in a `forever` loop to see the numbers your sensor gives. Then pick the number for your "when" block, and pick `>` to start when the level goes above it, or `<` to start when it goes below.
+For any of them, print the level in a forever loop first to see the numbers your sensor gives. Then pick the number for your "when" block.
 
-Two blocks in the Sensors drawer read any socket, whatever is plugged in. "read digital [D5]" is true when the pin is on and false when it's off, or when nothing is plugged in. "read analog [A0]" gives a number from 0 to 100. Try one beside a part's own block, such as "read analog" next to "light level" on the same kind of sensor: the number is what the sensor really sends, and the named block puts words on it. A socket still holds one part, so a reader can't share a socket with another block in your project.
+"read analog [A0]" gives what the sensor really sends, and a part's own block puts words on it. A socket holds one part, so a reader can't share a socket with another block in your project.
 
-"LED on?" and "relay on?" tell you whether Zonk has turned that pin on, so your blocks can check before they switch it. They can't tell whether the relay really clicked, or whether anything is plugged in.
+Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
+
+## More parts
+
+The temperature and humidity sensor plugs into a digital socket too, but it sends numbers, not just on or off. "temperature in °C or °F" tells you how warm the air is, and "humidity" how much water is in it, from 0 to 100 percent.
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
+
+An LED ring, stick or strip plugs into the `PWM` socket too, and the same LED strip blocks work for all of them. Each LED can be any color you mix from red, green and blue, each from 0 to 255. The ring has 20 LEDs, numbered 0 to 19, not 1 to 20: most code counts from 0, so the first LED is LED 0 and the last is LED 19. "set LED strip LED" sets one and leaves the others as they are, so you can light them one at a time:
+
+```text
+when started
+  set [n] to [0]
+  repeat [20]
+    set LED strip [PWM] LED [n] to red [0] green [128] blue [255]
+    change [n] by [1]
+    wait [0.1] seconds
+```
+
+"set all of LED strip" sets every LED at once, and "turn LED strip off" turns them all off. An LED number past the end of your strip, such as LED 20 on the ring, lights nothing, because there's no LED there. When your project stops, the strip goes dark.
 
 "servo [PWM] angle" gives the angle your project last told the servo, so you can sweep it a step at a time with "turn servo to (servo angle + 10)". A servo can't tell Zonk where its arm really is, so this is where the arm was sent: it may still be on its way, or something may be in the way. Ask for it before your project has turned the servo, and Zonk stops that stack and says to turn it first.
 
@@ -159,8 +532,6 @@ The color screen mixes its light from red, green and blue, each from 0 to 255. R
 
 What you show stays on the screen while your project runs. Stop clears it.
 
-Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
-
 The temperature and humidity sensor measures once every two seconds, so give it a moment to catch up. Breathe on it and watch the humidity go up. To switch on a fan when it gets warm, use `forever` and `if`:
 
 ```text
@@ -172,9 +543,43 @@ when started
       turn relay [D26] [off]
 ```
 
-The motion sensor needs about a minute to settle after the Pi turns on, and it stays on for a few seconds after the movement stops.
+The relay is only for things with their own battery. Never connect it to a wall socket.
 
-Never connect the relay to a wall socket. Mains power can kill. Ask your teacher before you wire anything to it.
+## Measure distance
+
+The distance sensor sends out a sound too high for you to hear, then listens for the echo. You can measure in **cm** or **inches**. Pick one on the block.
+
+This alarm beeps when something gets close:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      play note [A5] for [0.1] seconds on [D5]
+    wait [0.1] seconds
+```
+
+It can measure up to 350 cm, which is about 138 inches. If nothing is in the way, it says 350 cm.
+
+To wait until something comes close, use a while loop. This beeps once when something comes closer than 20 cm:
+
+```text
+when started
+  repeat [while] distance [D22] in [cm] > [20]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
+
+Or leave a forever loop when it happens, with **stop [this loop]**:
+
+```text
+when started
+  forever
+    if distance [D22] in [cm] < [20] then
+      stop [this loop]
+    wait [0.1] seconds
+  play note [A5] for [0.5] seconds on [D5]
+```
 
 ## Make music
 
@@ -217,33 +622,23 @@ when button [D16] pressed
 
 The block shows what your code spells. This one says SOS. Tap the code to get buttons for dots, dashes and spaces.
 
-## Remember things
+## Types
 
-A **variable** is a name for something you want Zonk to remember, such as a score.
-
-```text
-when button [D16] pressed
-  change [score] by [1]
-  print [score]
-```
+You've already met three kinds of value without their names. "read analog" in [Analog pins](#analog-pins) gives a **number**. "read digital" in [Digital pins](#digital-pins) gives true or false. And `"hello Zonk"` in [Hello Zonk](#hello-zonk) is text. The kind of value is called its **type**. Real programming languages have types too, with the same names.
 
 ### Shapes and types
 
-Look at the ends of a block that gives a value. Its shape tells you what kind of value it gives, and it only fits a space with the same shape.
+Look at the ends of a block that gives a value. Its shape tells you its type, and it only fits a space with the same shape.
 
 | Shape | Type | What it holds | Examples |
 |---|---|---|---|
-| Round ends | **number** | Any number, whole or with decimals | `7`, `-2.5`, distance, timer |
-| Square ends | **string** | Text: letters, digits, spaces and symbols in a row | `"hello"`, `"D5"`, `"42"` |
-| Pointed ends | **boolean** | `true` or `false` | button pressed?, distance < 20 |
-
-The kind of value is called its **type**. Real programming languages have types too, with the same names.
-
-If you drop a block near a space that doesn't fit, Zonk tells you why, such as "That space needs a number, and this block gives a string."
+| Round ends | **number** | Any number, whole or with decimals | `7`, `-2.5`, read analog, distance, timer |
+| Square ends | **string** | Text: letters, digits, spaces and symbols in a row | `"hello Zonk"`, `"D5"`, `"42"` |
+| Pointed ends | **boolean** | `true` or `false` | read digital, button pressed?, distance < 20 |
 
 ### Make a variable
 
-Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. A variable keeps its type for good. If you need another type, make another variable.
+A **variable** is a name for something you want Zonk to remember, such as a score. You met a number variable in [Loops and choices](#loops-and-choices). Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. A variable keeps its type for good. If you need another type, make another variable.
 
 Each time your project starts, number variables go back to 0, strings go back to empty, and booleans go back to false. If you want to start from something else, use a "set" block under "when started".
 
@@ -251,7 +646,7 @@ Only number variables have a "change by" block. For the others, use "set".
 
 ### Turn one type into another
 
-Zonk never changes a value's type by itself. You use a block for it, so you can see it happen.
+Some languages change a value's type by themselves, and each guesses differently: `"3" + 4` gives `"34"` in one and 7 in another. Zonk never guesses. A space that needs a number takes only a number, and if you drop a block there that doesn't fit, Zonk tells you why, such as "That space needs a number, and this block gives a string." When you want another type, you use a block for it, so you can see it happen.
 
 | Block | Gives | Example |
 |---|---|---|
@@ -261,23 +656,30 @@ Zonk never changes a value's type by itself. You use a block for it, so you can 
 | is [string] a number? | boolean | `is "4x" a number?` gives false |
 | [boolean] as a string | string | `true as a string` gives `"true"` |
 
-**Try this:** make the doorbell count. Make a number variable called `presses`, and print a string that says how many:
+`+` with two strings joins them. So to print a reading with words in front, turn the number into a string first. With the light sensor still on `A0`:
 
 ```text
-when button [D16] pressed
-  change [presses] by [1]
-  print ["Pressed " + ((presses as a string) + " times")]
+when started
+  forever
+    print ["Light is " + (light level [A0] as a string)]
+    wait [1] seconds
 ```
 
-One + block joins two strings, so put one inside the other to join three.
+A distance has decimals. "format" rounds it as it turns it into a string, so `format 12.3456 with 2 decimal places` gives `"12.35"`.
 
-`+` with two strings joins them, and `×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Operators drawer, under **Strings**. "contains" and "is it a number?" give true or false, so they're in the Logic drawer.
-
-The compare block in the Logic drawer has < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) and > (more than). Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
-
-Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
+`×` with a string and a number repeats it: `"ha" × 3` gives `"hahaha"`. Those blocks are in the Operators drawer, under **Strings**. "contains" and "is it a number?" give true or false, so they're in the Logic drawer.
 
 You may see numbers like `0.30000000000000004` when you write `0.1 + 0.2` as a string. That's real: computers store most decimals as a number very close to them. Use "format" to round it.
+
+### Compare strings
+
+The Logic drawer has one compare block. Pick its sign from the dropdown: < (less than), ≤ (at most), = (equal), ≠ (not equal), ≥ (at least) or > (more than). The true block works the same way: its dropdown turns it into false. Most programming languages write ≤, ≠ and ≥ as `<=`, `!=` and `>=`.
+
+The sum block in the Operators drawer works the same way. It starts as +, and its dropdown turns it into − (minus), × (times) or ÷ (divide). Most programming languages write × and ÷ as `*` and `/`.
+
+÷ gives decimals: 7 ÷ 2 is 3.5. To share things out whole, use the two blocks under it. **whole part of** 7 ÷ 2 gives 3, how many whole times 2 fits in 7, and **remainder of** 7 ÷ 2 gives the 1 left over. Python writes them as `7 // 2` and `7 % 2`. The whole part rounds down, so the whole part of −7 ÷ 2 is −4, and the remainder is 1.
+
+Strings are compared exactly, so `"Yes" = "yes"` is false. To ignore capitals, use "in lowercase" first: `(answer in lowercase) = "yes"`.
 
 ### Print and log
 
@@ -294,38 +696,118 @@ The console is a bar under your blocks. It opens the first time your project pri
 
 The **log** is your project's diary. Press **Log** at the top to see what your project did, even when you weren't watching. It shows when the project started and stopped, any problems, and what your log blocks wrote.
 
-## Ask a question
-
-Two blocks in the Variables drawer let someone type into your project while it runs. **ask [ ]** prints a question in the console and waits for an answer, typed in the line under it. Press **Enter** or **Answer** to send it. **ask** gives the answer as a string, and **ask for a number [ ]** gives a number. If the answer isn't a number, it says so and asks again.
+**Try this:** make the doorbell count. Make a number variable called `presses`, and print a string that says how many:
 
 ```text
-when started
-  set [name] to [ask ["What's your name?"]]
-  print ["Hi " + name]
-  print [(ask for a number ["How old are you?"]) + 1]
+when button [D16] pressed
+  change [presses] by [1]
+  print ["Pressed " + ((presses as a string) + " times")]
 ```
 
-The console opens by itself when a question is asked, and the line to type in flashes so you see it's waiting for you. Only the stack that asked waits: the others keep going. If two stacks ask at once, the first question is answered first. Stop ends the wait. A project that runs when the Pi turns on waits until someone opens it in Zonk and answers. Python's `input()` works the same way.
+One + block joins two strings, so put one inside the other to join three.
 
 ## Make your own blocks with functions
 
-When you build the same blocks in more than one place, make them a **function** once and use it wherever you need it. Programmers do this all the time. If you change a function, every place that uses it changes too.
+When you build the same blocks in more than one place, make them a **function** once and use it wherever you need it. Programmers do this all the time.
+
+### Blocks built twice
+
+Here the button blinks the LED three times, and the touch sensor blinks it once. The blinking blocks are built twice:
+
+```text
+when button [D16] pressed
+  repeat [3]
+    turn LED [D18] [on]
+    wait [0.2] seconds
+    turn LED [D18] [off]
+    wait [0.2] seconds
+when touch sensor [D24] touched
+  repeat [1]
+    turn LED [D18] [on]
+    wait [0.2] seconds
+    turn LED [D18] [off]
+    wait [0.2] seconds
+```
+
+To make both blink slower, you'd have to change four waits, and it's easy to miss one. A function puts the blinking in one place.
+
+### Make a function
 
 1. Open the **Functions** drawer and press **Make a function**.
 2. Type a name, such as `blink`.
 3. Add any **inputs** the function needs, such as a number called `times`. Each input has a name and a type. A function can have no inputs at all.
 4. Pick what it **gives back**: nothing, a number, a string or a boolean. Most functions give back nothing.
-5. Press **Make it**. A **function blink (times: number)** block appears. Build the function's blocks under it.
+5. Press **Make it**. A **function blink** block appears, with a round **times** piece on it. Build the function's blocks under it.
 
-The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. To start a project with a function called `main`, put **call main** under **when started**. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
+Each input is drawn on the function block in the shape of its type: round for a number, square for a string and six-sided for a boolean. What a function gives back comes after **gives**, in the same way. The samples here write the function block as text, with each input and its type in brackets, such as `function blink (times: number)`.
 
-An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this passing by value.
+The drawer now has a **call blink times** block. Using a function is called **calling** it. A function never runs by itself: something has to call it. Put the call block in any stack, fill in its input, and the stack runs `blink`'s blocks, then carries on below. The drawer also has a block for each input, such as **times**. Those only work inside the function's own blocks.
 
-A function that gives something back has a call block with the shape of its type, so `call average a (2) b (4)` fits anywhere a number does. It also has a call block for a stack, which runs the function and ignores its answer. Inside it, **return** ends the function and gives back the answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
+Move one copy of the blinking blocks under the function block, put **times** in the repeat, and call it from both stacks:
+
+```text
+function blink (times: number)
+  repeat [times]
+    turn LED [D18] [on]
+    wait [0.2] seconds
+    turn LED [D18] [off]
+    wait [0.2] seconds
+when button [D16] pressed
+  call blink times [3]
+when touch sensor [D24] touched
+  call blink times [1]
+```
+
+Now change a wait in `blink`, and both stacks blink slower. If you change a function, every place that uses it changes too. To start a project with a function called `main`, put **call main** under **when started**.
+
+### Inputs are copies
+
+An input is a **copy** of what you put in. If you put a variable in it, the function gets the variable's value. The function can change its copy with **set times to** or **change times by**, and your variable stays the same. Programmers call this **passing by value**.
+
+```text
+function countdown (from: number)
+  repeat [while] from > [0]
+    print [from]
+    change [from] by [-1]
+when started
+  set [start] to [3]
+  call countdown from [start]
+  print [start]
+```
+
+This prints 3, 2 and 1, then 3 again: `countdown` changed its copy, and `start` is still 3.
+
+### Give back a value
+
+A function can work something out and give back the answer. Pick a type under **gives back** when you make it. Inside it, **return** ends the function and gives back the answer:
+
+```text
+function average (a: number, b: number) gives number
+  return [(a + b) ÷ [2]]
+when started
+  print [call average a [2] b [4]]
+```
+
+This prints 3. A function that gives something back has a call block with the shape of its type, so `call average a (2) b (4)` fits anywhere a number does. It also has a call block for a stack, which runs the function and ignores its answer. If your function can reach its end without a return, Zonk tells you when you press ZONK!. In a function that gives nothing back, **return** ends it early.
+
+### Change or delete a function
 
 Right-click the function block and pick **Change name or inputs** to rename it or change its inputs. Every block that uses it changes too. An input's type, and what the function gives back, can't change: remove the input and add a new one instead. A function that something still uses can't go in the trash. Pick **Delete function** to delete it together with the blocks that use it, and press Undo if you didn't mean to.
 
 A function can use other functions, and even itself. If functions go more than 100 deep inside each other, Zonk stops that stack, because it probably never stops on its own.
+
+### Debug a function
+
+[The debugger](#find-bugs-with-the-debugger) works inside functions too. Add a breakpoint to **call countdown from**, and press ZONK!. When your project pauses there, press **Step**: it goes into `countdown` and pauses before its first block. Two more buttons help:
+
+- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
+- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
+
+While a stack is inside a function, the debugger's **Blocks** list also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first.
+
+Step into `countdown` and watch its call stack: `from` goes down with each round, while `start` in Variables stays at 3.
+
+**Try this:** make a function called `is dark` that gives back a boolean: whether the light level is below 30. Then use it in the night light from [Analog pins](#analog-pins), in place of the compare block.
 
 ## Set up your building space
 
@@ -345,7 +827,7 @@ If you change your mind:
 
 You can also save a checkpoint yourself and give it a name, such as "works great".
 
-If the page can't reach the Pi, keep building. Your blocks are safe on your computer, and Zonk sends them when the Pi is back.
+If the page can't reach the Pi, keep building. Your blocks are safe in your web browser, and Zonk sends them when the Pi is back.
 
 ## Copy, rename and delete
 
@@ -397,35 +879,6 @@ If nothing happens at all:
 
 Finding out why something doesn't work is called debugging. Everyone who writes programs does it, every day. The [debugger](#find-bugs-with-the-debugger) helps you do it.
 
-## Find bugs with the debugger
-
-The debugger lets you watch your project one block at a time. Press **Debugger** at the right edge of the page to open it beside your blocks, and press it again to close it.
-
-- **Breakpoint:** right-click a block, or hold your finger on it, and pick **Add breakpoint**. A stop sign shows on the block. When your project gets there, it pauses before that block. Click the sign, or pick **Remove breakpoint**, to take it off. Any block can have one. On an event block such as **when started**, the stack pauses each time it starts, before the first block under it. On a block that fits into a space, such as **+**, your project pauses before it works out the answer. In **wait until**, it pauses the first time it checks.
-- **Step:** does one block, then pauses again. If your project isn't running, Step starts it paused before its first block. When several stacks are running, they take turns.
-- **Step over:** like Step, but a function that the block uses runs all at once, and your project pauses after it.
-- **Step out:** runs the rest of the function your project is paused in, and pauses after the block that used it. You can press it only inside a function.
-- **Pause:** pauses a running project. A stack that is waiting or playing a note finishes that block first.
-- **Continue:** runs on until the next breakpoint.
-- **Slow motion:** turn it on, then press ZONK!. Your project waits a moment before each block, so you can follow it. The slider sets how long, from 0.1 to 2 seconds, and you can move it while your project runs. Every block turns gray except the one each stack is doing now, which keeps its color and its outline. As a stack moves on, the blocks it just did fade back to gray, so you can see the path it took. The slower your project goes, the slower they fade, and the slower Rev runs: one stride for each block. Waits and notes keep their own length, and breakpoints still pause. Slow motion is on only while the debugger is open: close it and your project goes back to full speed.
-
-The block that runs next has a dashed outline. While your project is paused, time stands still for it: waits and the timer don't move on.
-
-The debugger also shows:
-
-| Part | What it shows |
-|---|---|
-| Variables | The value of each variable right now, and its type. When a value changes, its row flashes the color of the variable blocks and the value pops |
-| Blocks | The block each stack is doing: running, paused, waiting and for how long, or playing a note. **Show** finds the block. A stack inside a function also shows its **call stack**: the function it is in, the value of each input, and the block that used it. A function inside a function shows both, the innermost first |
-| Timer | The project's timer, in seconds |
-| Breakpoints | Every breakpoint in this project. **Show** finds the block and **Remove** takes it off |
-
-Drag the debugger's title left or right to make it wider or narrower, or move to it with Tab and use the arrow keys. What doesn't fit scrolls under the title. When your project reaches a breakpoint, the debugger opens by itself, even if it was closed.
-
-Zonk remembers your breakpoints, slow motion and the debugger's size on this computer. They don't change your project, and a project that starts with the Pi never pauses at them or goes slowly.
-
-Before you press Step, guess what will change. If a variable shows a value you didn't expect, the block just before it is a good place to look.
-
 ## Words to know
 
 | Word | What it means |
@@ -448,6 +901,8 @@ Before you press Step, guess what will change. If a variable shows a value you d
 | Call | Using a function: its blocks run, then the stack carries on |
 | Input | A value a function gets each time it's used |
 | Return | Ends a function and gives back its answer |
+| Else if | A part of an **if** that checks something else, only when everything above it was false |
+| Switch | A block that runs the blocks of the case that matches its value |
 | Call stack | The functions a stack is inside right now, each inside the one that used it |
 
 ---

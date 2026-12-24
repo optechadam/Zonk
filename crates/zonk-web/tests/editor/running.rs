@@ -265,7 +265,11 @@ fn a_project_that_keeps_things_on_or_has_a_problem_shows_it() {
     browser.open_project("Divide", &started(&[sum]));
     browser.click("#run");
     browser.wait_for_words("I can't divide by zero.");
-    browser.wait_for("return !document.querySelector('#run').classList.contains('is-starting')");
+    // The problem can reach the page a moment before the news that the run has ended.
+    browser.wait_for(
+        "return !document.querySelector('#run').classList.contains('is-starting')
+             && !document.body.classList.contains('is-running')",
+    );
     assert_eq!(zonk_button(&browser)["look"], "ready");
     browser.open_project(
         "Empty",
@@ -460,7 +464,13 @@ fn a_clash_names_the_other_project_and_offers_to_stop_it() {
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn temperature_and_humidity_are_shown_in_both_scales() {
-    let browser = Browser::logged_in();
+    for dark in [false, true] {
+        temperature_and_humidity_shown(dark);
+    }
+}
+
+fn temperature_and_humidity_shown(dark: bool) {
+    let browser = Browser::logged_in_with(dark);
     let air = zonk_board::Air {
         celsius: 22.5,
         humidity: 41.4,
@@ -478,7 +488,11 @@ fn temperature_and_humidity_are_shown_in_both_scales() {
     browser.open_project("Weather", &started(&[weather]));
     browser.click("#run");
     browser.wait_for_words("22.5°C, 72.5°F, humidity 41%");
-    browser.take_picture("air-readings");
+    browser.take_picture(if dark {
+        "air-readings-dark"
+    } else {
+        "air-readings"
+    });
 }
 
 #[test]

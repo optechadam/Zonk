@@ -23,10 +23,16 @@ impl Stamp {
     /// The time now.
     #[must_use]
     pub fn now() -> Self {
-        let since = SystemTime::now().duration_since(UNIX_EPOCH);
+        Self::from_clock(SystemTime::now(), Path::new(CLOCK_SET))
+    }
+
+    /// The time a clock says, sure if the file the system makes once the clock is set is there.
+    /// A time before 1970 is 0.
+    fn from_clock(time: SystemTime, set_mark: &Path) -> Self {
+        let since = time.duration_since(UNIX_EPOCH);
         Self {
             time: since.map_or(0, |since| since.as_secs()),
-            sure: Path::new(CLOCK_SET).exists(),
+            sure: set_mark.exists(),
         }
     }
 }
@@ -35,8 +41,36 @@ impl Stamp {
 mod tests {
     use super::*;
 
+    use std::time::Duration;
+
     #[test]
     fn now_is_after_this_was_written() {
         assert!(Stamp::now().time > 1_780_000_000);
+    }
+
+    #[test]
+    fn a_clock_is_sure_once_the_system_has_set_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let mark = folder.path().join("synchronized");
+        let time = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let unsure = Stamp::from_clock(time, &mark);
+        assert_eq!(
+            unsure,
+            Stamp {
+                time: 1_800_000_000,
+                sure: false
+            }
+        );
+        std::fs::write(&mark, "").unwrap();
+        assert!(Stamp::from_clock(time, &mark).sure);
+    }
+
+    #[test]
+    fn a_clock_before_1970_says_0() {
+        let before = UNIX_EPOCH - Duration::from_secs(5);
+        assert_eq!(
+            Stamp::from_clock(before, Path::new("/no/such/mark")).time,
+            0
+        );
     }
 }

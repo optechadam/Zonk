@@ -14,7 +14,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Air, Climate};
+use zonk_board::{Air, Sensor};
 use zonk_util::sync::lock;
 
 use crate::{
@@ -319,7 +319,7 @@ impl Measuring {
     }
 }
 
-impl Climate for Measuring {
+impl Sensor<Air> for Measuring {
     fn latest(&mut self) -> Result<Option<Air>, HardwareError> {
         lock(&self.latest).clone()
     }
@@ -338,6 +338,8 @@ impl Drop for Measuring {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use zonk_board::SocketId;
+
     use zonk_board::{Place, Wire};
     use zonk_util::log::logged;
 
@@ -525,9 +527,10 @@ pub(crate) mod tests {
 
     fn dht(pins: &FakePins) -> Result<Dht, HardwareError> {
         let gpio = Gpio::new(pins.clone());
-        Ok(Dht::new(
-            gpio.open(&Place::new("D5", Wire::First), Setup::Pulses)?,
-        ))
+        Ok(Dht::new(gpio.open(
+            &Place::new(SocketId::D5, Wire::First),
+            Setup::Pulses,
+        )?))
     }
 
     #[test]

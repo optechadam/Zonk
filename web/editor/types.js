@@ -54,6 +54,23 @@ export function matchShadow(connection, type) {
   if (shadow && SHADOW_TYPES[shadow.type] !== type) connection.setShadowState(SHADOWS[type] ?? null);
 }
 
+/**
+ * Makes a space take one type, or any type for `null`, and gives it a typing box of that type in
+ * place of one of another type. With `fillEmpty`, a space with no typing box gets one too. The
+ * old box comes out first and the new one goes in last: Blockly refuses a box of the old type in
+ * a space for the new one, and the new box in a space that still takes the old type. While a
+ * project opens, its boxes stay as saved.
+ */
+export function retypeSpace(input, type, { fillEmpty = false } = {}) {
+  const connection = input.connection;
+  const shadow = connection.getShadowState(true);
+  const wanted = opening || !type ? null : SHADOWS[type];
+  const change = wanted && (shadow ? SHADOW_TYPES[shadow.type] !== type : fillEmpty);
+  if (change && shadow) connection.setShadowState(null);
+  input.setCheck(type);
+  if (change) connection.setShadowState(wanted);
+}
+
 /** A variable, which tells its block when it changes so the block can take its shape. */
 class FieldTypedVariable extends Blockly.FieldVariable {
   doValueUpdate_(id) {
@@ -75,10 +92,7 @@ extension("zonk_typed_variable", function () {
     const type = typeOfVariable(variable);
     if (this.outputConnection) this.setOutput(true, type);
     const value = this.getInput("VALUE");
-    if (value) {
-      if (!opening) matchShadow(value.connection, type);
-      value.setCheck(type);
-    }
+    if (value) retypeSpace(value, type);
   };
   this.setTooltip(() => {
     const variable = this.getField("VAR")?.getVariable();
@@ -119,7 +133,7 @@ function whyNot(input, output) {
   const found = typeOfBlock(output.getSourceBlock());
   const needs = input.getCheck();
   if (needs && found && !needs.includes(found)) {
-    return `That space needs a ${nameOf(needs[0])}, and this block gives a ${nameOf(found)}.`;
+    return `That space needs a ${needs.map(nameOf).join(" or a ")}, and this block gives a ${nameOf(found)}.`;
   }
   if (parent.type !== "zonk_compare" || !found) return null;
   if (found === "Boolean" && inOrder(parent.getFieldValue("OP"))) {

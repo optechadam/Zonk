@@ -149,51 +149,55 @@ impl Problem for WebError {
     }
 }
 
+/// Every error of this area, one of each, for the tests that check them all.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<WebError> {
+    let socket = || "D5".to_owned();
+    zonk_errors::every![WebError:
+        ClassCodeUnknown,
+        WrongCode,
+        TooManyGuesses { seconds: 30 },
+        NotLoggedIn,
+        BadRequest {
+            detail: "ERRNO 5".into(),
+        },
+        WebUnavailable {
+            port: 80,
+            detail: "ERRNO 98".into(),
+        },
+        OpenElsewhere,
+        NotStarted {
+            project: "Motion alarm".into(),
+            reason: zonk_store::StoreError::NeverRun.into(),
+        },
+        StartsSkipped {
+            projects: "Motion alarm and Doorbell".into(),
+        },
+        StartClash {
+            project: "motion alarm".into(),
+            module: "distance sensor".into(),
+            socket: socket(),
+        },
+        StartBlocked {
+            project: "doorbell".into(),
+            module: "buzzer".into(),
+            socket: socket(),
+        },
+    ]
+}
+
+/// Project names that start a message, written in lowercase as a kid may write them.
+#[cfg(any(test, feature = "test-fixtures"))]
+pub const CHOSEN_NAMES: [&str; 2] = ["motion alarm", "doorbell"];
+
 #[cfg(test)]
 mod tests {
     use zonk_board::HardwareError;
-    use zonk_errors::{every, testing::check_every};
+    use zonk_errors::testing::check_every;
     use zonk_store::StoreError;
 
     use super::*;
-
-    fn every_error() -> Vec<WebError> {
-        let socket = || "D5".to_owned();
-        every![WebError:
-            ClassCodeUnknown,
-            WrongCode,
-            TooManyGuesses { seconds: 30 },
-            NotLoggedIn,
-            BadRequest {
-                detail: "ERRNO 5".into(),
-            },
-            WebUnavailable {
-                port: 80,
-                detail: "ERRNO 98".into(),
-            },
-            OpenElsewhere,
-            NotStarted {
-                project: "Motion alarm".into(),
-                reason: StoreError::NeverRun.into(),
-            },
-            StartsSkipped {
-                projects: "Motion alarm and Doorbell".into(),
-            },
-            StartClash {
-                project: "motion alarm".into(),
-                module: "distance sensor".into(),
-                socket: socket(),
-            },
-            StartBlocked {
-                project: "doorbell".into(),
-                module: "buzzer".into(),
-                socket: socket(),
-            },
-        ]
-    }
-
-    /// Project names that start a message, written in lowercase as a kid may write them.
-    const CHOSEN_NAMES: [&str; 2] = ["motion alarm", "doorbell"];
 
     #[test]
     fn every_error_has_its_own_code_and_a_short_plain_message() {

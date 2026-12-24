@@ -33,7 +33,8 @@ fn morse_is_tidied_and_spelled() {
 fn notes_are_read_written_and_placed() {
     let browser = page();
     let found = browser.run(
-        "const { NOTES, freeName, place, readNotes, writeNotes } = await import('/editor/tunes.js');
+        "const { NOTES, freeName, place, readNotes, useNotes, writeNotes } = await import('/editor/tunes.js');
+         useNotes((await (await fetch('/api/blocks')).json()).notes);
          const again = (text) => { const notes = readNotes(text); return notes && writeNotes(notes); };
          const put = (text, note) => writeNotes(place(readNotes(text), note));
          return {
@@ -60,16 +61,66 @@ fn notes_are_read_written_and_placed() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn what_the_page_keeps_is_named_zonk_colon_and_old_names_move_over() {
+    let browser = page();
+    let found = browser.run(
+        "const { Kept } = await import('/editor/kept.js');
+         const held = new Map([['zonk-side', 'debugger'], ['zonk-size', 'old'], ['zonk:size', 'new'],
+                               ['zonk-gone', 'x'], ['zonk:gone', 'y'], ['zonk-redone', 'a']]);
+         const kept = new Kept({
+            getItem: (key) => held.get(key) ?? null,
+            setItem: (key, value) => held.set(key, value),
+            removeItem: (key) => held.delete(key),
+         });
+         const out = {};
+         // An old name is read, and moved to the new one.
+         out.moved = kept.get('side');
+         // The new name wins over an old one.
+         out.newer = kept.get('size');
+         out.missing = kept.get('nothing');
+         kept.remove('gone');
+         kept.set('redone', 2);
+         kept.setJson('list', ['a', 'b']);
+         out.list = kept.json('list');
+         held.set('zonk:broken', '{');
+         out.broken = kept.json('broken');
+         out.none = kept.json('nothing');
+         out.held = Object.fromEntries(held);
+         return out;",
+    );
+    assert_eq!(found["moved"], "debugger");
+    assert_eq!(found["newer"], "new");
+    assert_eq!(found["missing"], json!(null));
+    assert_eq!(found["list"], json!(["a", "b"]));
+    assert_eq!(found["broken"], json!(null));
+    assert_eq!(found["none"], json!(null));
+    assert_eq!(
+        found["held"],
+        json!({
+            "zonk:side": "debugger",
+            "zonk-size": "old",
+            "zonk:size": "new",
+            "zonk:redone": "2",
+            "zonk:list": "[\"a\",\"b\"]",
+            "zonk:broken": "{",
+        })
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn saving_keeps_changes_until_the_pi_has_them() {
     let browser = page();
     let found = browser.run(
         "const { Saver, unsent } = await import('/editor/saving.js');
-         const kept = new Map();
-         const storage = {
-            getItem: (key) => kept.get(key) ?? null,
-            setItem: (key, value) => kept.set(key, value),
-            removeItem: (key) => kept.delete(key),
+         const { Kept } = await import('/editor/kept.js');
+         const held = new Map();
+         const raw = {
+            getItem: (key) => held.get(key) ?? null,
+            setItem: (key, value) => held.set(key, value),
+            removeItem: (key) => held.delete(key),
          };
+         const storage = new Kept(raw);
          const sent = [];
          const shown = [];
          const lost = [];
@@ -97,7 +148,7 @@ fn saving_keeps_changes_until_the_pi_has_them() {
          saver.changed({ n: 4 });
          await saver.flush().catch(() => {});
          out.refused = unsent('a', storage);
-         storage.setItem('zonk:unsent:b', 'not json');
+         raw.setItem('zonk:unsent:b', 'not json');
          out.broken = unsent('b', storage);
          return { ...out, sent, shown, lost };",
     );

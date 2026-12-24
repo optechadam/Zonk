@@ -24,7 +24,10 @@ fi
 
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    systemctl enable --quiet zonk-name.service zonk.service
+    systemctl enable --quiet zonk-name.service zonk-strip.service zonk.service
+    # The helper first, so an update's Zonk finds the helper of the same version.
+    systemctl restart zonk-strip.service ||
+        echo "The helper for LED strips didn't start. To see why, run: sudo journalctl -u zonk-strip"
     if systemctl restart zonk.service; then
         echo "Zonk is running. On this Pi, open http://localhost in a web browser."
     else

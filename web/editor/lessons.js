@@ -3,12 +3,13 @@
 // Zonk's own, never a kid's, so it can go in as HTML.
 
 import { get } from "./api.js";
-import { button, make } from "./page.js";
+import { kept } from "./kept.js";
+import { bringIntoSight, button, make } from "./page.js";
 import { namesPart } from "./pointer.js";
 import { SidePanel, sign } from "./side.js";
 
 /** The lesson open in the panel, kept in this browser. */
-const PLACE = "zonk-lesson";
+const PLACE = "lesson";
 /** A box with an arrow out of it. */
 const POP_OUT = "M14 4h6v6M20 4l-9 9M18 14v5H5V6h5";
 
@@ -221,7 +222,7 @@ export class LessonView {
     count.textContent = `Step ${at + 1} of ${items.length}`;
     back.disabled = at === 0;
     next.textContent = at === items.length - 1 ? "Done" : "Next";
-    items[at].scrollIntoView({ block: "nearest" });
+    bringIntoSight(items[at]);
     const part = [...items[at].querySelectorAll(".lesson-part")].at(-1);
     if (part) {
       this.#point(part);
@@ -262,7 +263,7 @@ export class LessonsPanel {
 
   constructor({ popOut, draw, pointer }) {
     const body = make("div", { class: "lesson-body" });
-    this.#view = new LessonView(body, { moved: (slug) => localStorage.setItem(PLACE, slug ?? ""), draw, pointer });
+    this.#view = new LessonView(body, { moved: (slug) => kept.set(PLACE, slug ?? ""), draw, pointer });
     const out = make("button", {
       type: "button",
       class: "z-btn z-plain z-icon",
@@ -279,7 +280,7 @@ export class LessonsPanel {
         if (!open) this.#view.leave();
         if (!open || this.#started) return;
         this.#started = true;
-        this.#view.show(localStorage.getItem(PLACE) || null);
+        this.#view.show(kept.get(PLACE) || null);
       },
     });
   }

@@ -19,10 +19,12 @@ Status: second draft, revised after an adversarial review.
 | Control | repeat [10] | same |
 | Control | repeat [while, until] < > | repeat until ("while" **added**) |
 | Control | forever | same, but blocks can go under it, for "stop this loop" |
-| Control | if, if/else | same |
+| Control | if, with + for else if and "+ else" for else | if, if/else ("else if" **added**). "+" adds an "else if" and "−" takes the last one off; "+ else" adds the else, and its own "−" takes it off |
+| Control | switch, with case and default | none (**added**). "+" adds a case and "−" takes the last one off; "+ default" adds the default, and its own "−" takes it off |
 | Control | stop [this stack, this loop, other stacks, everything] | stop [this script, other scripts, all] ("other stacks" and "this loop" **added**) |
-| Operators | + − × ÷ | same |
+| Operators | [number] + [number], with + − × ÷ in its dropdown | + − × ÷ as four blocks |
 | Operators | remainder of [ ] ÷ [ ] | mod (**added**) |
+| Operators | whole part of [ ] ÷ [ ] | none (**added**) |
 | Operators | round [ ] | same (**added**) |
 | Operators | random number from [1] to [10] | pick random |
 | Operators | [number] as a string | none (**added**) |
@@ -32,8 +34,8 @@ Status: second draft, revised after an adversarial review.
 | Operators, under "Strings" | length of [string] | same |
 | Operators, under "Strings" | [string] in lowercase | none (**added**) |
 | Operators, under "Strings" | [string] as a number | none (**added**) |
-| Logic | true, false | none (**added**) |
-| Logic | < ≤ = ≠ ≥ > | < = > ("≤", "≠" and "≥" **added**) |
+| Logic | true or false, picked from its dropdown | none (**added**) |
+| Logic | [number] < [number], with < ≤ = ≠ ≥ > in its dropdown | < = > as three blocks ("≤", "≠" and "≥" **added**) |
 | Logic | and, or, not | same |
 | Logic | [string] contains [string] | same |
 | Logic | is [string] a number? | none (**added**) |
@@ -54,13 +56,13 @@ Status: second draft, revised after an adversarial review.
 | Sound | set Morse dot to [0.15] seconds | none (**added**) |
 | Lights | flash Morse [... --- ...] on [D16] | none (**added**) |
 | Functions | **Make a function** button | Make a Block |
-| Functions | function [blink] ([times]: number) gives number | define (gives a value: **added**) |
+| Functions | function [blink] (times) gives (number), each input and the answer drawn in its type's shape | define (gives a value: **added**) |
 | Functions | call [blink] [times] [3], in a stack for any function, or in a space for what it gives back | the custom block (giving a value: **added**) |
 | Functions, inside a function | [times] | the input's reporter |
 | Functions, inside a function | set [times] to [ ], change [times] by [1] | none (**added**) |
 | Functions, inside a function | return [ ], and return with no space | none (**added**) |
 
-The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, and remainder and round cover "every third time" and whole-number readings. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
+The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, remainder and round cover "every third time" and whole-number readings, and whole part shares things out evenly. "else if" and the switch choose between many things without nesting one "if" inside another. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
 
 The Operators drawer is Scratch's name for it too. Logic holds the blocks that give true or false. "print" and "log" are at the top of the Variables drawer, so a long list of variables never pushes them out of sight.
 
@@ -121,6 +123,7 @@ Each comes with Zonk as a module file. They work in the tests. Only the light se
 | Lights | flash Morse [... --- ...] on LED [D24] | Grove LED |
 | Motion | turn relay [D26] [on], relay [D26] on? | Grove relay |
 | Motion | turn servo [PWM] to [90] degrees, servo [PWM] angle | Grove servo |
+| Lights | set LED strip [PWM] LED [0] to red [0] green [128] blue [255], set all of LED strip [PWM] to red [0] green [128] blue [255], turn LED strip [PWM] off | Any strip of WS2813 LEDs up to 255 long: the Grove RGB LED Ring (20 LEDs), RGB LED Stick and WS2813 strips |
 | Events | when light level [A0] [>, <] [50] | Grove light sensor |
 | Events | when moisture level [A2] [>, <] [50] | Grove moisture sensor |
 | Events | when sound level [A4] [>, <] [50] | Grove sound sensor |
@@ -141,9 +144,11 @@ The relay is in Motion because in class it mostly switches a fan, a pump or a mo
 
 The servo only fits the PWM socket, where the Pi's own PWM sends it a steady pulse without a thread timing it, so it doesn't twitch when the Pi is busy. "turn servo" takes a number of degrees from 0 to 180; past either end it goes to that end, like color numbers past 255, and the console says so once for each block in a run: "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The number is where the arm points, not how far it turns. It doesn't wait for the arm to arrive. The arm holds its angle until the project ends, then goes limp. "servo angle" gives the angle the servo was last told in this run, to one decimal place, because a hobby servo has no wire that says where its arm is. Asked before the first turn, it stops the stack with "I don't know which way the servo points yet." The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V too, with less strength.
 
+One set of LED strip blocks works for the ring, the stick and the strips, which all take their colors the same way. A strip only fits the PWM socket, because its colors go down one wire as pulses too short for anything but the Pi's PWM to time. Its LEDs are numbered from 0, starting at the end the cable plugs into, as the hardware and most code count, so a ring's are 0 to 19. "set LED strip LED" takes any number block, so a loop with a variable can light them one after another. Each LED keeps its color until it is set again. The blocks don't know how long the strip is: a number past its end lights nothing, as on the real hardware, and "set all" and "turn off" reach every LED there is. A number that isn't a whole number from 0 to 254 stops the stack with "The LEDs on PWM are numbered 0 to 254, so there's no LED 300." Color numbers run from 0 to 255, as on the color screen. The strip goes dark when the project ends. The LEDs are made for 5 V and may be dimmer at the sockets' 3.3 V, and a long strip lit brightly needs more power than a socket has.
+
 A screen shows two lines of 16 letters. "show" takes any type, like "print", so a number or true or false fits without a conversion block. Text longer than the line is cut off, and letters the screen doesn't have show as "?", except "°", which it has. Each color number runs from 0 to 255, so kids mix red, green and blue the way a real screen does. The plain screen's light is always on, so it has no color block. The two screens have different words on their blocks, so a block always says which screen it is for. Only one screen can be plugged in at a time, because both answer at the same I2C address.
 
-The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. Each has one "when" block with a choice of `>` or `<`, like the comparison blocks, in place of separate "goes above" and "goes below" blocks; projects that have those still open and run. It starts when the level crosses the number, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over.
+The four analog parts go in the A sockets, and their blocks only offer those. Each gives a whole number from 0 to 100. Each has one "when" block with a choice of `>` or `<`, like the comparison blocks, in place of separate "goes above" and "goes below" blocks; projects that have those still open and run. It starts when the level crosses the number, or straight away if the level is already past it when the project starts, then again only after it has gone at least 2 back past it, so a level that wobbles near the line doesn't start the stack over and over.
 
 The temperature and humidity sensor goes in a D socket. "temperature" offers °C or °F and gives one decimal place; "humidity" gives a whole number from 0 to 100, in percent. The sensor measures about once every two seconds, so a reading can be up to two seconds old. It has no event blocks yet: a "forever" with an "if" does the same job, and shows kids how an event works inside.
 
@@ -152,7 +157,7 @@ The temperature and humidity sensor goes in a D socket. "temperature" offers °C
 | Module | Blocks | Needs |
 |---|---|---|
 | Simple I2C sensors | value, when above, when below | The I2C driver, then a module file each |
-| LED ring | set one light, set all, turn off | The LED chain driver |
+| LED strip | set one light, set all, turn off | The LED chain driver |
 | Thermal camera | hottest, coldest and middle temperature | Its own driver. Later |
 
 ## Later, without sprites
@@ -189,7 +194,7 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 |---|---|
 | "when started" or "when I receive" fires while its script is running | The script restarts from the top |
 | A button or distance event fires while its script is running | Ignored |
-| "when distance is less than" | Fires once on crossing the line, then again only after the distance has gone at least 2 cm back above it. "Above" and "below" events on other sensors work the same way |
+| "when distance is less than" | Fires once on crossing the line, or straight away if something is already that close when the project starts, then again only after the distance has gone at least 2 cm back above it. A button held down at the start isn't a press, though: it has to be let go first. "Above" and "below" events on other sensors work the same way |
 | A project starts | **Differs.** Every number variable is 0, every string is empty and every boolean is false, so a project behaves the same each time. Scratch keeps the old values |
 | A script starts again while the project is running | Variables keep their values |
 | "stop this loop" | **Zonk only.** Leaves the closest loop around it, like `break`. Inside a function it only leaves loops in that function. Outside a loop, the project doesn't run and the block is marked |
@@ -205,9 +210,10 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | A string × a fraction | Rounded down. 0 or less gives an empty string |
 | Random between two whole numbers | A whole number, both ends included |
 | Remainder | Takes the sign of the divisor, as in Scratch |
+| Whole part | Rounded down, as Python's `//` does, so it fits with the remainder: −7 ÷ 2 has whole part −4 and remainder 1 |
 | repeat with a fraction | Rounded |
 | A negative wait | No wait |
-| Dividing by zero, or the remainder of it | **Differs.** The script stops and says "I can't divide by zero." Scratch gives "Infinity" |
+| Dividing by zero, or its remainder or whole part | **Differs.** The script stops and says "I can't divide by zero." Scratch gives "Infinity" |
 | Loose blocks, with no event block on top | Ignored |
 | A function nothing uses | Ignored, even if it isn't finished |
 | A function that uses itself | Allowed. More than 100 functions running inside each other stops that stack with a message |

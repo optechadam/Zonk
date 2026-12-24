@@ -2,8 +2,11 @@
 //!
 //! [`ZonkError::message`] is for the kid. The `Display` text is for the log.
 //!
-//! Errors are moving out of [`ZonkError`]'s own list into one type for each area, in the crate
-//! that owns it. Each implements [`Problem`] and travels inside [`ZonkError::Area`].
+//! Each area has its own error type, in the crate that owns it. Each implements [`Problem`] and
+//! travels inside a [`ZonkError`]. The errors no one area owns are here: [`ProjectError`] and
+//! [`Internal`].
+//!
+//! The other sentences people read are in [`words`].
 
 use std::{fmt, sync::Arc};
 
@@ -11,6 +14,7 @@ use thiserror::Error;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
+pub mod words;
 
 /// What kind of failure an error is. The web server gives each kind its own status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,68 +47,42 @@ pub trait Problem: std::error::Error + Send + Sync + 'static {
     fn kind(&self) -> Kind;
 }
 
-/// An error from one area, shared cheaply between the threads and pages that see it.
+/// Everything that can go wrong in Zonk: one error from one area, shared cheaply between the
+/// threads and pages that see it. The area's error inside keeps its typed fields and its cause.
 #[derive(Clone)]
-pub struct AreaError(Arc<dyn Problem>);
+pub struct ZonkError(Arc<dyn Problem>);
 
-impl fmt::Debug for AreaError {
+impl fmt::Debug for ZonkError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&*self.0, formatter)
     }
 }
 
-impl fmt::Display for AreaError {
+impl fmt::Display for ZonkError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&*self.0, formatter)
     }
 }
 
-impl std::error::Error for AreaError {
+impl std::error::Error for ZonkError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.0.source()
     }
 }
 
 /// Two errors are the same when their codes and log text are, whatever caused them.
-impl PartialEq for AreaError {
+impl PartialEq for ZonkError {
     fn eq(&self, other: &Self) -> bool {
         self.0.code() == other.0.code() && self.0.to_string() == other.0.to_string()
     }
 }
 
-impl Eq for AreaError {}
-
-/// Everything that can go wrong in Zonk.
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-pub enum ZonkError {
-    /// A saved project is damaged.
-    #[error("project_unreadable detail={detail:?}")]
-    ProjectUnreadable {
-        /// What was wrong with it.
-        detail: String,
-    },
-    /// A project is over a size limit.
-    #[error("project_too_big detail={detail:?}")]
-    ProjectTooBig {
-        /// The limit it passed.
-        detail: String,
-    },
-    /// Zonk found itself in a state its own code should never reach, such as a sensor giving the
-    /// wrong kind of reading. A bug in Zonk, never the project's fault.
-    #[error("internal detail={detail:?}")]
-    Internal {
-        /// What went wrong, for whoever fixes Zonk.
-        detail: String,
-    },
-    /// An error from one area, with its own type.
-    #[error(transparent)]
-    Area(AreaError),
-}
+impl Eq for ZonkError {}
 
 /// Any area's error becomes a `ZonkError` with `?`.
 impl<P: Problem> From<P> for ZonkError {
     fn from(problem: P) -> Self {
-        Self::Area(AreaError(Arc::new(problem)))
+        Self(Arc::new(problem))
     }
 }
 
@@ -113,70 +91,113 @@ impl ZonkError {
     /// it, so it never changes. It is also the first word of the `Display` text.
     #[must_use]
     pub fn code(&self) -> &'static str {
-        match self {
-            Self::Area(area) => area.0.code(),
-            Self::ProjectUnreadable { .. } => "project_unreadable",
-            Self::ProjectTooBig { .. } => "project_too_big",
-            Self::Internal { .. } => "internal",
-        }
+        self.0.code()
     }
 
     /// What kind of failure it is.
     #[must_use]
     pub fn kind(&self) -> Kind {
-        match self {
-            Self::Area(area) => area.0.kind(),
-            // Nothing a page sends can cause this: Zonk itself failed.
-            Self::Internal { .. } => Kind::PiFailed,
-            // What a page sends can cause these: the project needs changing.
-            Self::ProjectUnreadable { .. } | Self::ProjectTooBig { .. } => Kind::Mistake,
-        }
-    }
-
-    /// The area's error inside, if it is one of type `P`.
-    #[must_use]
-    pub fn downcast_ref<P: Problem>(&self) -> Option<&P> {
-        let Self::Area(area) = self else {
-            return None;
-        };
-        let inside: &(dyn std::error::Error + 'static) = &*area.0;
-        inside.downcast_ref()
+        self.0.kind()
     }
 
     /// What happened and what to try, in words a 10 year old can read.
     #[must_use]
     pub fn message(&self) -> String {
+        self.0.message()
+    }
+
+    /// The area's error inside, if it is one of type `P`.
+    #[must_use]
+    pub fn downcast_ref<P: Problem>(&self) -> Option<&P> {
+        let inside: &(dyn std::error::Error + 'static) = &*self.0;
+        inside.downcast_ref()
+    }
+}
+
+/// A project file that can't be used. Both the store, which reads projects, and the engine,
+/// which reads what a page sends, find these.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProjectError {
+    /// A saved project is damaged.
+    #[error("project_unreadable detail={detail:?}")]
+    Unreadable {
+        /// What was wrong with it.
+        detail: String,
+    },
+    /// A project is over a size limit.
+    #[error("project_too_big detail={detail:?}")]
+    TooBig {
+        /// The limit it passed.
+        detail: String,
+    },
+}
+
+impl Problem for ProjectError {
+    fn code(&self) -> &'static str {
         match self {
-            Self::Area(area) => area.0.message(),
-            Self::ProjectUnreadable { .. } => {
+            Self::Unreadable { .. } => "project_unreadable",
+            Self::TooBig { .. } => "project_too_big",
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            Self::Unreadable { .. } => {
                 "I can't read this project. Try going back to an earlier copy.".into()
             }
-            Self::ProjectTooBig { .. } => {
+            Self::TooBig { .. } => {
                 "This project is too big for me. Try splitting it into two projects.".into()
-            }
-            Self::Internal { .. } => {
-                "Something inside me went wrong with this block. Press ZONK! to try again.".into()
             }
         }
     }
+
+    /// What a page sends can cause these: the project needs changing.
+    fn kind(&self) -> Kind {
+        Kind::Mistake
+    }
+}
+
+/// Zonk found itself in a state its own code should never reach, such as a sensor giving the
+/// wrong kind of reading. A bug in Zonk, never the project's fault.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("internal detail={detail:?}")]
+pub struct Internal {
+    /// What went wrong, for whoever fixes Zonk.
+    pub detail: String,
+}
+
+impl Problem for Internal {
+    fn code(&self) -> &'static str {
+        "internal"
+    }
+
+    fn message(&self) -> String {
+        "Something inside me went wrong with this block. Press ZONK! to try again.".into()
+    }
+
+    /// Nothing a page sends can cause this: Zonk itself failed.
+    fn kind(&self) -> Kind {
+        Kind::PiFailed
+    }
+}
+
+/// Every error this crate has, one of each, for the test that checks every area's errors.
+#[cfg(any(test, feature = "test-fixtures"))]
+#[must_use]
+pub fn every_error() -> Vec<ZonkError> {
+    let detail = || "ERRNO 5".to_owned();
+    let projects = crate::every![ProjectError:
+        Unreadable { detail: detail() },
+        TooBig { detail: detail() },
+    ];
+    let mut errors: Vec<ZonkError> = projects.into_iter().map(ZonkError::from).collect();
+    errors.push(Internal { detail: detail() }.into());
+    errors
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn every_error() -> Vec<ZonkError> {
-        let detail = || "ERRNO 5".to_owned();
-        crate::every![ZonkError:
-            Internal { detail: detail() },
-            ProjectUnreadable { detail: detail() },
-            ProjectTooBig { detail: detail() },
-            // A tuple variant, written with its field's number.
-            Area {
-                0: AreaError(Arc::new(sample("the card said no")))
-            },
-        ]
-    }
 
     /// An area's error, as one in another crate would be.
     #[derive(Debug, Error)]
@@ -264,9 +285,9 @@ mod tests {
             )
         );
         assert!(
-            ZonkError::Internal {
+            ZonkError::from(Internal {
                 detail: "bug".into()
-            }
+            })
             .downcast_ref::<SampleFailed>()
             .is_none()
         );
@@ -281,9 +302,9 @@ mod tests {
         assert_ne!(error, ZonkError::from(OtherFailed));
         assert_ne!(
             error,
-            ZonkError::Internal {
+            ZonkError::from(Internal {
                 detail: "full".into()
-            }
+            })
         );
         assert!(format!("{error:?}").contains("SampleFailed"));
     }
@@ -292,15 +313,21 @@ mod tests {
     fn each_error_has_a_kind() {
         for (error, kind) in [
             (
-                ZonkError::Internal {
+                ZonkError::from(Internal {
                     detail: "bug".into(),
-                },
+                }),
                 Kind::PiFailed,
             ),
             (
-                ZonkError::ProjectTooBig {
+                ZonkError::from(ProjectError::TooBig {
                     detail: "1 MB".into(),
-                },
+                }),
+                Kind::Mistake,
+            ),
+            (
+                ZonkError::from(ProjectError::Unreadable {
+                    detail: "not JSON".into(),
+                }),
                 Kind::Mistake,
             ),
             (ZonkError::from(OtherFailed), Kind::Mistake),
@@ -316,10 +343,16 @@ mod tests {
 
     #[test]
     fn log_text_keeps_the_detail() {
-        let error = ZonkError::ProjectTooBig {
+        let error = ZonkError::from(ProjectError::TooBig {
             detail: "over 1 MB".into(),
-        };
+        });
         assert_eq!(error.to_string(), r#"project_too_big detail="over 1 MB""#);
         assert_eq!(error.code(), "project_too_big");
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&ProjectError::TooBig {
+                detail: "over 1 MB".into()
+            })
+        );
     }
 }

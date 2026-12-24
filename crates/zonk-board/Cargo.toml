@@ -13,8 +13,11 @@ workspace = true
 [features]
 # A board in memory, for other crates' tests.
 memory = ["dep:zonk-util"]
+# `every_error`, for the test that checks every area's errors together.
+test-fixtures = ["zonk-errors/test-fixtures"]
 
 [dependencies]
+serde.workspace = true
 thiserror.workspace = true
 zonk-errors.workspace = true
 zonk-util = { workspace = true, optional = true }

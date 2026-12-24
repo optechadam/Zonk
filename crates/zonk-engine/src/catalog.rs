@@ -3,10 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use crate::value::Type;
+use crate::{
+    program::{Scale, Unit},
+    value::{Type, Value},
+};
 
 /// A block that a module file describes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModuleBlock {
     /// The module's ID.
     pub module: String,
@@ -15,54 +18,36 @@ pub struct ModuleBlock {
     /// The part of the module it uses.
     pub signal: String,
     /// What it does with that part.
-    pub action: Action,
+    pub pattern: Pattern,
+    /// What that part reads, as its driver declares it.
+    pub readings: &'static [Field],
+    /// What that part can be told, as its driver declares it.
+    pub commands: &'static [Command],
+    /// The block's slots, in the order its driver lists them. The slots after the socket fill a
+    /// command's values in this order.
+    pub slots: &'static [Slot],
     /// The sockets the module can be plugged into.
     pub sockets: Vec<String>,
 }
 
-/// What a module's block can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// Turns a light or relay on or off.
-    Set,
-    /// Flashes Morse code.
-    FlashMorse,
-    /// Says whether something is on or pressed.
-    IsOn,
-    /// Starts a stack when something turns on.
-    TurnedOn,
-    /// Plays a note for a time.
-    PlayNote,
-    /// Starts a tone.
-    StartTone,
-    /// Stops the sound.
-    StopTone,
-    /// Plays a tune.
-    PlayTune,
-    /// Plays Morse code.
-    PlayMorse,
-    /// Measures distance.
-    Distance,
-    /// Starts a stack when something comes closer.
-    CloserThan,
-    /// Gives a level from 0 to 100.
-    Level,
-    /// Gives the temperature.
-    Temperature,
-    /// Gives the humidity.
-    Humidity,
-    /// Starts a stack when a level goes above or below a number, as the block's choice says.
-    Passes,
-    /// Shows text on a screen's line.
-    Show,
-    /// Clears a screen.
-    ClearScreen,
-    /// Sets a screen's backlight color.
-    ScreenColor,
-    /// Turns a servo to an angle.
-    TurnServo,
-    /// Gives the angle a servo was last told.
-    ServoAngle,
+/// How a module's block works: one of the engine's few patterns, with what it needs from its
+/// part's driver. A new kind of part uses these, so the engine knows no kind of part by name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pattern {
+    /// Sends its part a command for the block's seconds, then undoes it.
+    ForATime(ForATime),
+    /// Plays a tune with a command that takes a pitch.
+    Tune(Tune),
+    /// Sends Morse code with a command for "on".
+    Morse(Morse),
+    /// Sends its part a command now.
+    Do(Do),
+    /// Gives one of its part's readings.
+    Give(Give),
+    /// Gives the last value this run sent its part with a command.
+    Remembered(Remembered),
+    /// Starts a stack when one of its part's readings turns true, or goes past a limit.
+    When(When),
 }
 
 /// Where a block goes in a stack.
@@ -79,57 +64,19 @@ pub enum Shape {
     Step,
 }
 
-impl Action {
-    /// Every action, for checking each one.
-    pub const ALL: [Self; 20] = [
-        Self::Set,
-        Self::FlashMorse,
-        Self::IsOn,
-        Self::TurnedOn,
-        Self::PlayNote,
-        Self::StartTone,
-        Self::StopTone,
-        Self::PlayTune,
-        Self::PlayMorse,
-        Self::Distance,
-        Self::CloserThan,
-        Self::Level,
-        Self::Temperature,
-        Self::Humidity,
-        Self::Passes,
-        Self::Show,
-        Self::ClearScreen,
-        Self::ScreenColor,
-        Self::TurnServo,
-        Self::ServoAngle,
-    ];
-
-    /// Where a block with this action goes. The compiler and the drawers both ask this.
+impl Pattern {
+    /// Where a block with this pattern goes. The compiler and the drawers both ask this.
     #[must_use]
     pub const fn shape(self) -> Shape {
         match self {
-            Self::TurnedOn | Self::CloserThan | Self::Passes => Shape::Event,
-            Self::IsOn => Shape::Gives(Type::Boolean),
-            Self::Distance
-            | Self::Level
-            | Self::Temperature
-            | Self::Humidity
-            | Self::ServoAngle => Shape::Gives(Type::Number),
-            Self::Set
-            | Self::FlashMorse
-            | Self::PlayNote
-            | Self::StartTone
-            | Self::StopTone
-            | Self::PlayTune
-            | Self::PlayMorse
-            | Self::Show
-            | Self::ClearScreen
-            | Self::ScreenColor
-            | Self::TurnServo => Shape::Step,
+            Self::When(_) => Shape::Event,
+            Self::Give(give) => Shape::Gives(give.gives),
+            Self::Remembered(remembered) => Shape::Gives(remembered.gives),
+            Self::Do(_) | Self::ForATime(_) | Self::Tune(_) | Self::Morse(_) => Shape::Step,
         }
     }
 
-    /// The type of value a block with this action gives, if it gives one.
+    /// The type of value a block with this pattern gives, if it gives one.
     #[must_use]
     pub const fn gives(self) -> Option<Type> {
         match self.shape() {
@@ -137,6 +84,294 @@ impl Action {
             Shape::Event | Shape::Step | Shape::GivesNamed => None,
         }
     }
+}
+
+/// One thing a part reads, such as a distance in centimeters, as its driver declares it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Field {
+    /// Its name, such as `centimeters`.
+    pub name: &'static str,
+    /// The type of its value.
+    pub kind: Type,
+    /// How a number is shown live, once for each unit it is shown in. A boolean is shown as on or
+    /// off.
+    pub shown: &'static [Shown],
+    /// The numbers a number reading can be. `None` for a boolean or a string.
+    pub range: Option<Span>,
+}
+
+/// The numbers a reading can be, such as 0 to 100 for a level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    /// The lowest.
+    pub least: i32,
+    /// The highest.
+    pub most: i32,
+    /// How far it must go back past a "when" block's limit before that block can start its stack
+    /// again, so a reading that wobbles near the limit doesn't start it over and over.
+    pub rearm: u16,
+}
+
+/// One way a reading is shown live, such as a distance in inches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    /// What it is changed into first, if anything.
+    pub change: Option<Change>,
+    /// How closely it is shown.
+    pub places: Places,
+    /// The unit written after it, such as `cm`.
+    pub unit: &'static str,
+    /// The word written before it, such as `level`, if any.
+    pub label: Option<&'static str>,
+}
+
+/// What a reading is changed into: a distance in centimeters into another unit, or a temperature
+/// in degrees Celsius into another scale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// A distance in centimeters, in this unit.
+    Length(Unit),
+    /// A temperature in degrees Celsius, in this scale.
+    Heat(Scale),
+}
+
+impl Change {
+    /// The reading, changed.
+    #[must_use]
+    pub fn of(self, number: f64) -> f64 {
+        match self {
+            Self::Length(unit) => number / unit.centimeters(),
+            Self::Heat(scale) => scale.degrees(number),
+        }
+    }
+
+    /// A number in the changed unit, changed back into the reading's own, such as a limit in
+    /// inches into centimeters.
+    #[must_use]
+    pub fn back(self, number: f64) -> f64 {
+        match self {
+            Self::Length(unit) => number * unit.centimeters(),
+            Self::Heat(scale) => scale.celsius(number),
+        }
+    }
+}
+
+/// How closely a number is given or shown, as closer than that is only noise to a kid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Places {
+    /// As it is.
+    Exact,
+    /// The nearest whole number.
+    Whole,
+    /// The nearest tenth.
+    Tenths,
+}
+
+impl Places {
+    /// The number, rounded.
+    #[must_use]
+    pub fn round(self, number: f64) -> f64 {
+        match self {
+            Self::Exact => number,
+            Self::Whole => number.round(),
+            Self::Tenths => (number * 10.0).round() / 10.0,
+        }
+    }
+
+    /// The value, rounded if it is a number.
+    #[must_use]
+    pub fn value(self, value: Value) -> Value {
+        match value {
+            Value::Number(number) => Value::number(self.round(number)),
+            other => other,
+        }
+    }
+}
+
+/// A block that gives one of its part's readings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Give {
+    /// Which reading, counted from 0 in the order its driver declares them.
+    pub field: usize,
+    /// Its type.
+    pub gives: Type,
+    /// Which of the block's slots changes it, if any.
+    pub changed_by: Option<ChangedBy>,
+    /// How closely it is given.
+    pub places: Places,
+}
+
+/// A slot that changes a reading before a block gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangedBy {
+    /// The `unit` slot: centimeters or inches.
+    Unit,
+    /// The `scale` slot: degrees Celsius or Fahrenheit.
+    Scale,
+}
+
+/// A block that gives the last value this run sent its part with a command, as for a part that
+/// can't be read, such as a servo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Remembered {
+    /// The command whose last value it gives, by its name.
+    pub sent_by: &'static str,
+    /// Its type.
+    pub gives: Type,
+    /// How closely it is given.
+    pub places: Places,
+    /// The mistake before anything was sent: a code for the log and a sentence for the kid.
+    pub not_yet: NotYet,
+}
+
+/// Something a part can be told, as its driver declares it, such as a servo's `turn`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Command {
+    /// Its name, such as `turn`.
+    pub name: &'static str,
+    /// The values it takes, in order.
+    pub takes: &'static [Param],
+    /// The command that undoes it, when a note ends or the part isn't used any more. `None` if
+    /// there is nothing to undo.
+    pub undo: Option<Undo>,
+}
+
+/// One value a command takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Param {
+    /// Its type. A string takes a value of any type, written as the console would.
+    pub kind: Type,
+    /// For a number, the numbers it can be, if not any.
+    pub range: Option<Range>,
+    /// For a number, how closely it is sent.
+    pub places: Places,
+}
+
+/// The numbers a command's value can be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Range {
+    /// The lowest.
+    pub least: f64,
+    /// The highest.
+    pub most: f64,
+    /// What happens to a number past either end. It goes to that end either way.
+    pub past: Past,
+}
+
+/// What a command says when a block gives it a number past an end of its range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Past {
+    /// Nothing, as for a color.
+    Quietly,
+    /// These words in the console, once for each block in a run, so a loop doesn't fill it.
+    /// `{went}` becomes the end it went to and `{asked}` the number it was given.
+    Says(&'static str),
+}
+
+impl Past {
+    /// What it says when a number past the end went to `went` instead of `asked`, if anything.
+    #[must_use]
+    pub fn words(self, asked: f64, went: f64) -> Option<String> {
+        let Self::Says(words) = self else {
+            return None;
+        };
+        let (asked, went) = (Value::Number(asked), Value::Number(went));
+        Some(
+            words
+                .replace("{went}", &went.to_string())
+                .replace("{asked}", &asked.to_string()),
+        )
+    }
+}
+
+/// The command, and its values, that undoes another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Undo {
+    /// Its name, such as `relax`.
+    pub command: &'static str,
+    /// Its values, such as `false` for a light's `set`.
+    pub values: &'static [Value],
+}
+
+/// A block that sends its part one command now, with the values its slots give, in order. What
+/// the command does stays until the part is undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Do {
+    /// The command, by its name.
+    pub command: &'static str,
+}
+
+/// A block that sends its part one command, with the values its slots give, for as many seconds as
+/// its `seconds` slot says, then undoes it, as "play note" does. The end of a sound is quiet for a
+/// moment, so repeated notes sound separate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForATime {
+    /// The command, by its name.
+    pub command: &'static str,
+}
+
+/// A block that plays a tune: each note is a command that takes its pitch in hertz, undone at
+/// the note's end, and a rest sends nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tune {
+    /// The command, by its name.
+    pub command: &'static str,
+}
+
+/// A block that sends Morse code: a command with these values for each dot or dash, and the
+/// command that undoes it for each gap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Morse {
+    /// The command, by its name.
+    pub command: &'static str,
+    /// Its values, such as the pitch of a buzzer's Morse.
+    pub values: &'static [Value],
+}
+
+/// A block that starts its stack when one of its part's readings changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct When {
+    /// Which reading, counted from 0 in the order its driver declares them.
+    pub field: usize,
+    /// What it waits for.
+    pub watch: Watch,
+}
+
+/// What a "when" block waits for its reading to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    /// A boolean reading turns true, such as a button being pressed. One that is already true at
+    /// the start must first be seen false, so a button held down at the start isn't a press.
+    TurnsTrue,
+    /// A number reading goes past the block's `limit` slot, kept inside the reading's range. One
+    /// already past it at the start counts straight away, so a night light started in the dark
+    /// comes on.
+    Passes {
+        /// Above or below. `None` if the block's `compare` slot chooses.
+        compare: Option<Compare>,
+        /// Which of the block's slots the limit is in, if not the reading's own unit.
+        changed_by: Option<ChangedBy>,
+        /// The limit a new block starts with.
+        start: i32,
+    },
+}
+
+/// Which way a reading goes past a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compare {
+    /// Higher than the limit.
+    Above,
+    /// Lower than the limit.
+    Below,
+}
+
+/// What a block says when it asks for a value that hasn't been sent yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotYet {
+    /// The code in the log, such as `servo_angle_unknown`.
+    pub code: &'static str,
+    /// What happened and what to try, in a kid's words.
+    pub says: &'static str,
 }
 
 /// A drawer of blocks in the editor, in the order they are shown.
@@ -258,65 +493,44 @@ impl Drawer {
     }
 }
 
-/// A slot in a module block's words, such as `{socket}`. Each kind of block needs its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A slot in a module block's words, such as `{socket}`. The engine names only the slots that
+/// mean something to a pattern; every other value a block sends is an input its driver declares.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Slot {
     /// Which socket the module is in.
     Socket,
-    /// On or off.
-    OnOff,
     /// Morse code.
     Code,
     /// A note, such as C4.
     Note,
     /// How long, in seconds.
     Seconds,
-    /// A pitch in hertz.
-    Hz,
     /// A tune.
     Tune,
     /// Centimeters or inches.
     Unit,
-    /// A distance or level to pass.
+    /// A number for a reading to go past.
     Limit,
     /// Above or below.
     Compare,
     /// Celsius or Fahrenheit.
     Scale,
-    /// Text to show.
-    Text,
-    /// A screen's line.
-    Line,
-    /// How much red.
-    Red,
-    /// How much green.
-    Green,
-    /// How much blue.
-    Blue,
-    /// A servo's angle.
-    Degrees,
+    /// A value the block sends, as its driver declares it.
+    Input(Input),
 }
 
 impl Slot {
-    /// Every slot.
-    pub const ALL: [Self; 17] = [
+    /// Every slot a pattern needs. Inputs are each driver's own.
+    pub const ALL: [Self; 9] = [
         Self::Socket,
-        Self::OnOff,
         Self::Code,
         Self::Note,
         Self::Seconds,
-        Self::Hz,
         Self::Tune,
         Self::Unit,
         Self::Limit,
         Self::Compare,
         Self::Scale,
-        Self::Text,
-        Self::Line,
-        Self::Red,
-        Self::Green,
-        Self::Blue,
-        Self::Degrees,
     ];
 
     /// Its name between braces in a module file.
@@ -324,30 +538,77 @@ impl Slot {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Socket => "socket",
-            Self::OnOff => "on_off",
             Self::Code => "code",
             Self::Note => "note",
             Self::Seconds => "seconds",
-            Self::Hz => "hz",
             Self::Tune => "tune",
             Self::Unit => "unit",
             Self::Limit => "limit",
             Self::Compare => "compare",
             Self::Scale => "scale",
-            Self::Text => "text",
-            Self::Line => "line",
-            Self::Red => "red",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Degrees => "degrees",
+            Self::Input(input) => input.name,
         }
     }
 
-    /// The slot with this name.
+    /// The pattern slot with this name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|slot| slot.name() == name)
     }
+}
+
+/// A value a block sends its part, declared by the part's driver. The editor draws every input
+/// from this alone, so a new part's block needs no code in the editor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Input {
+    /// Its name between braces in a module file, such as `degrees`.
+    pub name: &'static str,
+    /// The name the editor gives its socket or list, such as `DEGREES`.
+    pub field: &'static str,
+    /// What goes in it.
+    pub kind: InputKind,
+}
+
+impl Input {
+    /// The type of value it sends: none for a list with no choices, which the driver check turns
+    /// down.
+    #[must_use]
+    pub fn gives(self) -> Option<Type> {
+        match self.kind {
+            InputKind::Number { .. } => Some(Type::Number),
+            InputKind::Text { .. } => Some(Type::String),
+            InputKind::Choice(choices) => choices.first().map(|choice| choice.value.kind()),
+        }
+    }
+}
+
+/// What goes in an input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InputKind {
+    /// A socket for a number block, which starts holding this number. The command it fills says
+    /// how far the number may go.
+    Number {
+        /// The number it starts with.
+        start: f64,
+    },
+    /// A socket for a block of any type, sent as text. It starts holding this text.
+    Text {
+        /// The text it starts with.
+        start: &'static str,
+    },
+    /// A list to pick from. The first choice is picked to begin with.
+    Choice(&'static [Choice]),
+}
+
+/// One choice in an input's list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The words the list shows.
+    pub shown: &'static str,
+    /// The name a saved project keeps.
+    pub id: &'static str,
+    /// The value the block sends when it is picked.
+    pub value: Value,
 }
 
 /// The module blocks that are available, by block type.
@@ -357,36 +618,110 @@ pub type Catalog = BTreeMap<String, ModuleBlock>;
 mod tests {
     use super::*;
 
+    const SET: Do = Do { command: "set" };
+
+    const PRESSED: When = When {
+        field: 0,
+        watch: Watch::TurnsTrue,
+    };
+
     #[test]
-    fn every_action_is_listed_once() {
-        for action in Action::ALL {
-            // A new action makes this match fail to compile until it is added to ALL too.
-            let listed = match action {
-                Action::Set
-                | Action::FlashMorse
-                | Action::IsOn
-                | Action::TurnedOn
-                | Action::PlayNote
-                | Action::StartTone
-                | Action::StopTone
-                | Action::PlayTune
-                | Action::PlayMorse
-                | Action::Distance
-                | Action::CloserThan
-                | Action::Level
-                | Action::Temperature
-                | Action::Humidity
-                | Action::Passes
-                | Action::Show
-                | Action::ClearScreen
-                | Action::ScreenColor
-                | Action::TurnServo
-                | Action::ServoAngle => {
-                    Action::ALL.iter().filter(|other| **other == action).count()
-                }
-            };
-            assert_eq!(listed, 1, "{action:?}");
+    fn a_block_that_gives_a_reading_or_what_was_sent_gives_its_type() {
+        let give = Give {
+            field: 1,
+            gives: Type::Number,
+            changed_by: None,
+            places: Places::Whole,
+        };
+        assert_eq!(Pattern::Give(give).shape(), Shape::Gives(Type::Number));
+        let on = Give {
+            gives: Type::Boolean,
+            ..give
+        };
+        assert_eq!(Pattern::Give(on).gives(), Some(Type::Boolean));
+        let not_yet = NotYet {
+            code: "angle_unknown",
+            says: "Turn it first.",
+        };
+        let sent = Remembered {
+            sent_by: "turn",
+            gives: Type::Number,
+            places: Places::Tenths,
+            not_yet,
+        };
+        assert_eq!(Pattern::Remembered(sent).gives(), Some(Type::Number));
+        assert_eq!(Pattern::Do(SET).gives(), None);
+        assert_eq!(Pattern::When(PRESSED).shape(), Shape::Event);
+    }
+
+    #[test]
+    fn a_reading_is_changed_and_rounded_as_asked() {
+        assert_eq!(Change::Length(Unit::Inches).of(25.4), 10.0);
+        assert_eq!(Change::Length(Unit::Centimeters).of(25.4), 25.4);
+        assert_eq!(Change::Heat(Scale::Fahrenheit).of(21.5), 70.7);
+        assert_eq!(Change::Heat(Scale::Celsius).of(21.5), 21.5);
+        assert_eq!(Places::Exact.round(2.345), 2.345);
+        assert_eq!(Places::Whole.round(62.5), 63.0);
+        assert_eq!(Places::Tenths.round(118.11), 118.1);
+        assert_eq!(Places::Whole.value(Value::number(2.6)), Value::number(3.0));
+        assert_eq!(
+            Places::Whole.value(Value::Boolean(true)),
+            Value::Boolean(true)
+        );
+    }
+
+    #[test]
+    fn a_number_past_an_end_says_where_it_went_in_the_driver_s_words_or_nothing() {
+        let says = Past::Says("It goes from 0 to 9, so it went to {went} instead of {asked}.");
+        assert_eq!(
+            says.words(12.5, 9.0).as_deref(),
+            Some("It goes from 0 to 9, so it went to 9 instead of 12.5.")
+        );
+        assert_eq!(Past::Quietly.words(300.0, 255.0), None);
+    }
+
+    #[test]
+    fn a_limit_in_a_block_s_unit_is_changed_back_into_the_reading_s() {
+        assert_eq!(Change::Length(Unit::Inches).back(10.0), 25.4);
+        assert_eq!(Change::Length(Unit::Centimeters).back(25.4), 25.4);
+        assert_eq!(Change::Heat(Scale::Fahrenheit).back(212.0), 100.0);
+        assert_eq!(Change::Heat(Scale::Celsius).back(21.5), 21.5);
+        for celsius in [-40.0, 0.0, 21.5, 37.0] {
+            let there = Change::Heat(Scale::Fahrenheit).of(celsius);
+            assert!((Change::Heat(Scale::Fahrenheit).back(there) - celsius).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn an_input_gives_the_type_of_what_goes_in_it_and_is_named_as_its_driver_says() {
+        let input = |kind| Input {
+            name: "speed",
+            field: "SPEED",
+            kind,
+        };
+        let number = input(InputKind::Number { start: 3.0 });
+        assert_eq!(number.gives(), Some(Type::Number));
+        assert_eq!(Slot::Input(number).name(), "speed");
+        assert_eq!(
+            Slot::from_name("speed"),
+            None,
+            "inputs are each driver's own"
+        );
+        assert_eq!(
+            input(InputKind::Text { start: "hi" }).gives(),
+            Some(Type::String)
+        );
+        let fast = Choice {
+            shown: "fast",
+            id: "fast",
+            value: Value::Boolean(true),
+        };
+        let choices: &'static [Choice] = Box::leak(Box::new([fast]));
+        assert_eq!(
+            input(InputKind::Choice(choices)).gives(),
+            Some(Type::Boolean)
+        );
+        assert_eq!(input(InputKind::Choice(&[])).gives(), None);
     }
 
     #[test]
@@ -437,16 +772,28 @@ mod tests {
 
     #[test]
     fn only_a_block_that_gives_a_value_has_a_type() {
-        assert_eq!(Action::IsOn.gives(), Some(Type::Boolean));
-        assert_eq!(Action::Distance.gives(), Some(Type::Number));
-        assert_eq!(Action::Passes.shape(), Shape::Event);
-        assert_eq!(Action::Set.shape(), Shape::Step);
-        for action in Action::ALL {
-            assert_eq!(
-                action.gives().is_some(),
-                matches!(action.shape(), Shape::Gives(_)),
-                "{action:?}"
-            );
+        let passes = When {
+            field: 1,
+            watch: Watch::Passes {
+                compare: None,
+                changed_by: None,
+                start: 50,
+            },
+        };
+        assert_eq!(Pattern::When(passes).shape(), Shape::Event);
+        assert_eq!(Pattern::Do(SET).shape(), Shape::Step);
+        for action in [
+            Pattern::Do(SET),
+            Pattern::When(PRESSED),
+            Pattern::When(passes),
+            Pattern::ForATime(ForATime { command: "tone" }),
+            Pattern::Tune(Tune { command: "tone" }),
+            Pattern::Morse(Morse {
+                command: "set",
+                values: &[Value::Boolean(true)],
+            }),
+        ] {
+            assert_eq!(action.gives(), None, "{action:?}");
         }
     }
 }

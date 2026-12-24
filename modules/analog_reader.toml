@@ -3,7 +3,6 @@ id = "analog_reader"
 name = "analog reader"
 sockets = "analog"
 icon = "analog"
-works_at = ["3.3V", "5V"]
 tested = false
 
 # Reads the level on an analog socket from 0 to 100, whatever is plugged in, for a part Zonk has no

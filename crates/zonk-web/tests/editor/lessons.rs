@@ -40,7 +40,7 @@ fn the_strip_opens_the_debugger_or_the_lessons_never_both() {
         assert_eq!(before, json!([true, false]));
         // The lessons open beside the welcome, which takes the rest of the room.
         browser.click("#lessons");
-        lesson_says(&browser, "Get started");
+        lesson_says(&browser, "Hello Zonk");
         let beside = browser.run(
             "const welcome = document.querySelector('#notices').getBoundingClientRect();
              const panel = document.querySelector('#lessons-panel').getBoundingClientRect();
@@ -80,12 +80,36 @@ fn the_strip_opens_the_debugger_or_the_lessons_never_both() {
             if dark { "dark" } else { "light" }
         ));
         browser.click("#lessons");
-        lesson_says(&browser, "Get started");
+        lesson_says(&browser, "Hello Zonk");
         assert_eq!(
             open_panels(&browser),
             json!([[false, "false"], [true, "true"]])
         );
         browser.take_picture(&format!("lessons-{}", if dark { "dark" } else { "light" }));
+        // The first lesson, with its steps and its blocks.
+        browser.press("Hello Zonk");
+        lesson_says(&browser, "Lesson 1 of");
+        browser.wait_for("return !!document.querySelector('.lesson-blocks.is-drawn');");
+        browser
+            .run("document.querySelector('.lesson-blocks').scrollIntoView({ block: 'center' });");
+        browser.take_picture(&format!(
+            "lesson-hello-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        // The next one has two stacks side by side in one sample.
+        browser.press("Next: Do things in order");
+        lesson_says(&browser, "Lesson 2 of");
+        browser.wait_for(
+            "const all = [...document.querySelectorAll('.lesson-blocks')];
+             return all.length === 3 && all.every((figure) => figure.classList.contains('is-drawn'));",
+        );
+        browser.run(
+            "document.querySelectorAll('.lesson-blocks')[2].scrollIntoView({ block: 'center' });",
+        );
+        browser.take_picture(&format!(
+            "lesson-order-{}",
+            if dark { "dark" } else { "light" }
+        ));
         // Opening the debugger closes the lessons, and the other way round.
         browser.click("#debugger");
         assert_eq!(
@@ -118,25 +142,25 @@ fn a_lesson_turns_to_the_next_and_back_and_its_place_is_kept() {
          return picks.length > 0 && picks.map((pick) => pick.textContent);",
     );
     assert_eq!(list.as_array().unwrap().len(), count);
-    assert_eq!(list[0], "Get started");
+    assert_eq!(list[0], "Hello Zonk");
     lesson_says(&browser, "snapping blocks together");
     lesson_says(&browser, "CC BY-SA 4.0");
-    browser.press("Get started");
+    browser.press("Hello Zonk");
     lesson_says(&browser, &format!("Lesson 1 of {count}"));
     assert_eq!(
         browser.run("return document.activeElement.textContent;"),
-        json!("Get started")
+        json!("Hello Zonk")
     );
     // There is nothing before the first lesson.
     assert_eq!(
         browser.run(
             "return [...document.querySelectorAll('.lesson-turn button')].map((go) => go.textContent);"
         ),
-        json!(["Next: Make your first project"])
+        json!(["Next: Do things in order"])
     );
-    browser.press("Next: Make your first project");
+    browser.press("Next: Do things in order");
     lesson_says(&browser, &format!("Lesson 2 of {count}"));
-    browser.press("Back: Get started");
+    browser.press("Back: Hello Zonk");
     lesson_says(&browser, &format!("Lesson 1 of {count}"));
     browser.press("All lessons");
     browser.wait_for("return !!document.querySelector('.lesson-list');");
@@ -168,7 +192,7 @@ fn a_lesson_turns_to_the_next_and_back_and_its_place_is_kept() {
         "const goes = [...document.querySelectorAll('.lesson-turn button')];
          return goes.length > 0 && goes.map((go) => go.textContent);",
     );
-    assert_eq!(turn, json!(["Back: Find bugs with the debugger"]));
+    assert_eq!(turn, json!(["Back: When something isn't right"]));
     browser.press("All lessons");
     let web = browser.wait_for(
         "const link = document.querySelector('.lesson-footer a');
@@ -204,24 +228,16 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
         browser.open_project("Samples", &started(&[light("light", "on")]));
         let areas = browser.run(AREAS);
         browser.click("#lessons");
-        browser.press("Remember things");
+        browser.press("Loops and choices");
         browser.wait_for(
             "const all = [...document.querySelectorAll('.lesson-blocks')];
-             return all.length === 2 && all.every((figure) => figure.classList.contains('is-drawn'));",
+             return all.length === 9 && all.every((figure) => figure.classList.contains('is-drawn'));",
         );
         let samples = browser.run(SAMPLES);
         let first = &samples[0];
         assert_eq!(first[0], json!(true));
         let words = first[1].as_str().unwrap();
-        for part in [
-            "when button",
-            "D16",
-            "pressed",
-            "change",
-            "score",
-            "by",
-            "print",
-        ] {
+        for part in ["when started", "repeat", "3", "print", "Hip hip hooray"] {
             assert!(words.contains(part), "{part} in {words}");
         }
         let (width, height) = (first[2].as_i64().unwrap(), first[3].as_i64().unwrap());
@@ -231,28 +247,32 @@ fn samples_in_a_lesson_are_blocks_that_cant_be_moved() {
             (&json!(true), &json!(true)),
             "{first}"
         );
-        // The longest sample is wider than the panel, so it scrolls on its own.
-        let second = browser.run(
-            "const figure = document.querySelectorAll('.lesson-blocks')[1];
-             return [getComputedStyle(figure).overflowX, figure.scrollWidth >= figure.clientWidth];",
+        // The widest sample is wider than the panel, so it scrolls on its own.
+        let widest = browser.run(
+            "const all = [...document.querySelectorAll('.lesson-blocks')];
+             const figure = all.reduce((wide, next) => next.scrollWidth > wide.scrollWidth ? next : wide);
+             return [getComputedStyle(figure).overflowX, figure.scrollWidth > figure.clientWidth];",
         );
-        assert_eq!(second, json!(["auto", true]));
+        assert_eq!(widest, json!(["auto", true]));
         // The editor keeps its keys: the blocks it acts on are still the project's.
         let main = browser
             .run("return !!Blockly.getMainWorkspace().getInjectionDiv().closest('#blocks');");
         assert_eq!(main, json!(true));
         assert_eq!(
             browser.run(AREAS).as_i64().unwrap(),
-            areas.as_i64().unwrap() + 2
+            areas.as_i64().unwrap() + 9
         );
         browser.take_picture(&format!("lesson-samples-{look}"));
-        // Another lesson puts the blocks away: two lessons on, as the next has a sample of its own.
-        browser.press("Next: Ask a question");
-        lesson_says(&browser, "Ask a question");
-        browser.press("Next: Make your own blocks with functions");
-        lesson_says(&browser, "Make your own blocks with functions");
-        browser.wait_for(&format!("{} === {areas};", AREAS.trim_end_matches(';')));
-        assert_eq!(browser.run(SAMPLES), json!([]));
+        // The lesson ends in a game made of everything it taught.
+        browser.run(
+            "document.querySelectorAll('.lesson-blocks')[8].scrollIntoView({ block: 'center' });",
+        );
+        browser.take_picture(&format!("lesson-game-{look}"));
+        // Another lesson puts the blocks away. The next one has only one sample.
+        browser.press("Next: Find bugs with the debugger");
+        lesson_says(&browser, "Find bugs with the debugger");
+        browser.wait_for(&format!("{} === {areas} + 1;", AREAS.trim_end_matches(';')));
+        assert_eq!(browser.run(SAMPLES).as_array().unwrap().len(), 1);
     }
 }
 
@@ -437,6 +457,18 @@ fn numbered_steps_go_one_at_a_time_and_ring_their_parts() {
                  .find((button) => button.textContent.trim() === 'Make a function')",
         )
     });
+    // The steps are low in the lesson, and the drawer low in its list. Each scrolls into sight in
+    // its own box, and the page around them stays still.
+    assert_eq!(
+        browser.run(
+            "const body = document.querySelector('.lesson-body');
+             const step = document.querySelector('ol.is-stepping > li.is-current').getBoundingClientRect();
+             const box = body.getBoundingClientRect();
+             return [document.scrollingElement.scrollTop, body.scrollTop > 0,
+                     step.top >= box.top && step.bottom <= box.bottom];"
+        ),
+        json!([0, true, true])
+    );
     // A step with no part has no ring.
     browser.click(".lesson-steps [data-go=next]");
     assert_eq!(
@@ -604,7 +636,7 @@ fn a_breakpoint_opens_the_debugger_in_place_of_the_lessons() {
     right_click(&browser, "first");
     browser.press("Add breakpoint");
     browser.click("#lessons");
-    lesson_says(&browser, "Get started");
+    lesson_says(&browser, "Hello Zonk");
     // Opening the project again keeps the lessons open.
     browser.reopen(&id);
     browser.wait_for("return !document.querySelector('#lessons-panel').hidden;");
@@ -617,5 +649,208 @@ fn a_breakpoint_opens_the_debugger_in_place_of_the_lessons() {
     browser.press("Continue");
     // The lessons are where they were.
     browser.click("#lessons");
-    lesson_says(&browser, "Get started");
+    lesson_says(&browser, "Hello Zonk");
+}
+
+/// The id of the block in the main area whose words start with these.
+fn block_saying(browser: &Browser, words: &str) -> String {
+    let id = browser.run(&format!(
+        "const block = Blockly.getMainWorkspace().getAllBlocks(false)
+             .find((block) => block.toString().startsWith({}));
+         return block?.id ?? null;",
+        json!(words)
+    ));
+    id.as_str()
+        .unwrap_or_else(|| panic!("no block says {words}"))
+        .to_owned()
+}
+
+/// Presses a button in the debugger. The lesson beside it has buttons with the same words, which
+/// ring that part of the editor.
+fn in_debugger(browser: &Browser, words: &str) {
+    browser.run(&format!(
+        "[...document.querySelectorAll('#debugger-panel button')]
+             .find((button) => button.textContent === {}).click();",
+        json!(words)
+    ));
+}
+
+/// The lines in the console.
+fn printed(browser: &Browser) -> Json {
+    browser.run(
+        "return [...document.querySelectorAll('#console-panel .console li:not(.is-empty)')].map((line) => line.textContent);",
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_lesson_finds_its_planted_bug_with_a_breakpoint() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        browser.click("#lessons");
+        browser.press("Find bugs with the debugger");
+        browser.wait_for("return !!document.querySelector('.lesson-blocks')?.dataset.blocks;");
+        // The project is the lesson's own sample.
+        let sample = browser
+            .run("return JSON.parse(document.querySelector('.lesson-blocks').dataset.blocks);");
+        browser.open_project("Add up", &sample);
+        // Guess, then run: it prints 45, not 55.
+        browser.click("#run");
+        browser.until("it prints 45", || printed(&browser) == json!(["45"]));
+        browser.wait_for("return document.querySelector('#state').textContent === 'Finished.';");
+        // A breakpoint pauses before the first number is added, and count is 0.
+        let add = block_saying(&browser, "change total by");
+        right_click(&browser, &add);
+        browser.press("Add breakpoint");
+        browser.click("#run");
+        browser.wait_for(&format!(
+            "return document.querySelector('.zonk-paused')?.dataset.id === {};",
+            json!(add)
+        ));
+        browser.wait_for(
+            "const panel = document.querySelector('#debugger-panel');
+             return !panel.hidden && panel.textContent.includes('count number0')
+                 && panel.textContent.includes('total number0');",
+        );
+        browser.wait_for_words("Paused");
+        // The picture shows the whole stack and the variables, with the console folded away.
+        browser.click("#console");
+        browser.wait_for(
+            "return document.querySelector('#console').getAttribute('aria-expanded') === 'false';",
+        );
+        browser.run(
+            "Blockly.getMainWorkspace().scrollCenter();
+             [...document.querySelectorAll('#debugger-panel h3, #debugger-panel h2')]
+                 .find((title) => title.textContent === 'Variables')?.scrollIntoView({ block: 'start' });",
+        );
+        browser.take_picture(&format!("lesson-debug-{look}"));
+        // Continue runs round the loop to the breakpoint again.
+        in_debugger(&browser, "Continue");
+        browser.wait_for(
+            "return document.querySelector('#debugger-panel').textContent.includes('count number1');",
+        );
+        // Fixed, it prints 55.
+        let set = block_saying(&browser, "set count to");
+        browser.run(&format!(
+            "Blockly.getMainWorkspace().getBlockById({}).getInputTargetBlock('VALUE').setFieldValue(1, 'NUM');",
+            json!(set)
+        ));
+        browser.wait_for_words("Stopped, because the blocks changed.");
+        in_debugger(&browser, "Remove");
+        browser.click("#run");
+        browser.wait_for(
+            "return [...document.querySelectorAll('#console-panel .console li')].some((line) => line.textContent === '55');",
+        );
+    }
+}
+
+/// Opens a lesson about parts and waits until its samples are drawn as blocks. Gives each one's
+/// words.
+fn parts_lesson(browser: &Browser, title: &str, count: usize) -> Vec<String> {
+    browser.open_project("Parts", &started(&[light("light", "on")]));
+    browser.click("#lessons");
+    browser.press(title);
+    browser.wait_for(&format!(
+        "const all = [...document.querySelectorAll('.lesson-blocks')];
+         return all.length === {count} && all.every((figure) => figure.classList.contains('is-drawn'));"
+    ));
+    let samples = browser.run(SAMPLES);
+    samples
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|sample| sample[1].as_str().unwrap().to_owned())
+        .collect()
+}
+
+/// Takes a picture with each of these samples in the middle of the lesson.
+fn sample_pictures(browser: &Browser, look: &str, pictures: &[(usize, &str)]) {
+    for (at, name) in pictures {
+        browser.run(&format!(
+            "document.querySelectorAll('.lesson-blocks')[{at}].scrollIntoView({{ block: 'center' }});
+             document.scrollingElement.scrollTop = 0;"
+        ));
+        browser.take_picture(&format!("lesson-{name}-{look}"));
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_digital_pins_lesson_draws_its_samples_as_blocks() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Digital pins", 5);
+        for (at, part) in [
+            (0, "read digital"),
+            (1, "touch sensor"),
+            (2, "turn LED"),
+            (3, "forever"),
+            (4, "when button"),
+        ] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        sample_pictures(&browser, look, &[(0, "digital"), (4, "doorbell")]);
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_analog_pins_lesson_draws_its_samples_as_blocks() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Analog pins", 4);
+        for (at, part) in [
+            (0, "read analog"),
+            (1, "light level"),
+            (2, "when light level"),
+            (3, "else"),
+        ] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        sample_pictures(&browser, look, &[(0, "analog"), (2, "night-light")]);
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_types_lesson_draws_its_samples_as_blocks() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Types", 2);
+        for (at, part) in [(0, "Light is"), (0, "as a string"), (1, "Pressed")] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        sample_pictures(&browser, look, &[(0, "types")]);
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_functions_lesson_draws_function_blocks_with_their_inputs() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let words = parts_lesson(&browser, "Make your own blocks with functions", 4);
+        for (at, part) in [
+            (1, "function blink times"),
+            (1, "call blink times"),
+            (2, "function countdown from"),
+            (2, "change from by"),
+            (3, "function average a b gives number"),
+            (3, "return"),
+            (3, "call average"),
+        ] {
+            assert!(words[at].contains(part), "{part} in {}", words[at]);
+        }
+        // Each sample has its own functions: the project's drawer has none.
+        let functions = browser.run(
+            "return Blockly.getMainWorkspace().getAllBlocks(false).some((block) => block.type.startsWith('zonk_function'));",
+        );
+        assert_eq!(functions, json!(false));
+        sample_pictures(&browser, look, &[(1, "function"), (3, "average")]);
+    }
 }

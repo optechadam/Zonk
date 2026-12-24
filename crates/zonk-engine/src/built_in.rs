@@ -28,8 +28,8 @@ pub struct About {
     pub slots: &'static [(&'static str, Takes)],
     /// Its fields with a list to pick from, and what each choice is saved as.
     pub choices: &'static [(&'static str, &'static [&'static str])],
-    /// Drawn by the page's own script, because it changes to fit a function. The rest are drawn
-    /// from this list.
+    /// Drawn by the page's own script, because it changes to fit a function or grows. The rest
+    /// are drawn from this list.
     pub drawn_by_page: bool,
 }
 
@@ -54,16 +54,19 @@ pub enum BuiltIn {
     RepeatWhileUntil,
     /// Runs its blocks again and again.
     Forever,
-    /// Runs its blocks if something is true.
+    /// Runs its blocks if something is true. It can hold a chain: each "else if" adds a slot
+    /// `CONDITIONn` and `DOn`, counting from 1, and an `ELSE` slot runs when nothing is true.
     If,
-    /// Runs one set of blocks or the other.
-    IfElse,
+    /// Runs the blocks of the case that matches a value, or of the default.
+    Switch,
     /// Stops a stack, a loop, the other stacks or everything.
     Stop,
     /// Adds, takes away, multiplies or divides.
     Math,
     /// What is left after dividing.
     Remainder,
+    /// How many whole times one number goes into another, rounded down.
+    WholePart,
     /// The nearest whole number.
     Round,
     /// A random number.
@@ -164,7 +167,7 @@ const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 52] = [
+    pub const ALL: [Self; 53] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -175,10 +178,11 @@ impl BuiltIn {
         Self::RepeatWhileUntil,
         Self::Forever,
         Self::If,
-        Self::IfElse,
+        Self::Switch,
         Self::Stop,
         Self::Math,
         Self::Remainder,
+        Self::WholePart,
         Self::Round,
         Self::Random,
         Self::NumberAsString,
@@ -248,21 +252,21 @@ impl BuiltIn {
                 &[("MODE", &["while", "until"])],
             ),
             Self::Forever => about("zonk_forever", Step, &[("DO", Takes::Stack)], &[]),
-            Self::If => about(
+            // Each "else if" adds a slot `CONDITIONn` and `DOn`, counting from 1.
+            Self::If => by_page(
                 "zonk_if",
-                Step,
-                &[("CONDITION", Takes::Condition), ("DO", Takes::Stack)],
-                &[],
-            ),
-            Self::IfElse => about(
-                "zonk_if_else",
                 Step,
                 &[
                     ("CONDITION", Takes::Condition),
                     ("DO", Takes::Stack),
                     ("ELSE", Takes::Stack),
                 ],
-                &[],
+            ),
+            // Each case adds a field `CASEn` with its value and a slot `DOn` for its blocks.
+            Self::Switch => by_page(
+                "zonk_switch",
+                Step,
+                &[("VALUE", Takes::AnyValue), ("DEFAULT", Takes::Stack)],
             ),
             Self::Stop => about(
                 "zonk_stop",
@@ -277,6 +281,7 @@ impl BuiltIn {
                 &[("OP", &["plus", "minus", "times", "divide"])],
             ),
             Self::Remainder => about("zonk_remainder", Gives(Number), &NUMBER_PAIR, &[]),
+            Self::WholePart => about("zonk_whole_part", Gives(Number), &NUMBER_PAIR, &[]),
             Self::Round => about("zonk_round", Gives(Number), &ONE_NUMBER, &[]),
             Self::Random => about(
                 "zonk_random",
@@ -440,7 +445,8 @@ const fn about(
     }
 }
 
-/// A block the page's script draws: a function's blocks, whose slots follow the function.
+/// A block the page's script draws: a function's blocks, whose slots follow the function, and
+/// blocks that grow, whose slots follow what the student added.
 const fn by_page(
     kind: &'static str,
     shape: Shape,

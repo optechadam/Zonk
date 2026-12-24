@@ -9,11 +9,12 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post},
 };
-use serde::Deserialize;
-use serde_json::{json, value::RawValue};
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
-use zonk_runner::{RunId, StartedBy, StoppedBy};
-use zonk_store::{Entry, Kind, StoreError};
+use zonk_runner::{Runner, StartedBy, StoppedBy};
+use zonk_store::{Entry, Kind, ProjectId, StoreError};
+use zonk_wire::RunId;
 
 use crate::{
     WebError,
@@ -55,15 +56,10 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         )
         .route("/api/trash", get(trash))
         .route("/api/trash/{id}/restore", post(restore))
-        .route("/api/runs/{run}/stop", post(stop))
-        .route("/api/runs/{run}/pause", post(pause))
-        .route("/api/runs/{run}/step", post(step))
-        .route("/api/runs/{run}/step-over", post(step_over))
-        .route("/api/runs/{run}/step-out", post(step_out))
         .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
         .route("/api/runs/{run}/slow", post(set_slow))
         .route("/api/runs/{run}/answer", post(give_answer))
-        .route("/api/runs/{run}/keep-going", post(keep_going))
+        .route("/api/runs/{run}/{action}", post(act))
         .route("/api/stop-everything", post(stop_everything))
         .route("/api/tune/play", post(play_tune))
         .route("/api/tune/stop", post(stop_tune))
@@ -83,11 +79,11 @@ async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
 }
 
 async fn hello(State(app): Shared, headers: HeaderMap) -> Answer {
-    answer(&json!({
-        "name": app.name,
-        "locked": *app.class_code.access() == Access::Locked,
-        "logged_in": is_allowed(&app, &headers),
-    }))
+    answer(&Hello {
+        name: &app.name,
+        locked: *app.class_code.access() == Access::Locked,
+        logged_in: is_allowed(&app, &headers),
+    })
 }
 
 #[derive(Deserialize)]
@@ -101,7 +97,7 @@ async fn log_in(
     Body(login): Body<Login>,
 ) -> Answer {
     let cookie = app.class_code.log_in(from.ip(), &login.code)?;
-    Ok(([(header::SET_COOKIE, cookie)], axum::Json(json!({}))).into_response())
+    Ok(([(header::SET_COOKIE, cookie)], axum::Json(Done {})).into_response())
 }
 
 async fn blocks(State(app): Shared) -> Answer {
@@ -117,17 +113,17 @@ async fn lessons(State(app): Shared) -> Answer {
 async fn status(State(app): Shared) -> Answer {
     let problems = app.problems().into_iter();
     let problems: Vec<_> = problems
-        .map(|(message, detail)| json!({ "message": message, "detail": detail }))
+        .map(|(message, detail)| Trouble { message, detail })
         .collect();
-    answer(&json!({
-        "name": app.name,
-        "version": env!("CARGO_PKG_VERSION"),
-        "source": env!("CARGO_PKG_REPOSITORY"),
-        "license": env!("CARGO_PKG_LICENSE"),
-        "on_network": app.on_network,
-        "class_code": matches!(app.class_code.access(), Access::Code(_)),
-        "problems": problems,
-    }))
+    answer(&Status {
+        name: &app.name,
+        version: env!("CARGO_PKG_VERSION"),
+        source: env!("CARGO_PKG_REPOSITORY"),
+        license: env!("CARGO_PKG_LICENSE"),
+        on_network: app.on_network,
+        class_code: matches!(app.class_code.access(), Access::Code(_)),
+        problems,
+    })
 }
 
 async fn list(State(app): Shared) -> Answer {
@@ -157,6 +153,7 @@ struct Page {
 }
 
 async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let id = project_id(&id)?;
     let opened = work(app, move |app| app.open(&id, &page.page, page.take_over));
     let (project, editor) = opened.await?;
     let summary = project.summary();
@@ -176,8 +173,9 @@ struct Opened<'a> {
 }
 
 async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let id = project_id(&id)?;
     app.close(&id, &page.page);
-    answer(&json!({}))
+    done()
 }
 
 #[derive(Deserialize)]
@@ -188,15 +186,19 @@ struct Save {
 }
 
 async fn save(State(app): Shared, Path(id): Path<String>, Body(save): Body<Save>) -> Answer {
+    let id = project_id(&id)?;
     let saved = work(app, move |app| {
         app.save(&id, &save.page, save.revision, &save.workspace)
     });
-    answer(&json!({ "revision": saved.await? }))
+    answer(&Saved {
+        revision: saved.await?,
+    })
 }
 
 async fn remove(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+    let id = project_id(&id)?;
     work(app, move |app| app.delete(&id, &page.page)).await?;
-    answer(&json!({}))
+    done()
 }
 
 #[derive(Deserialize)]
@@ -206,12 +208,13 @@ struct Name {
 }
 
 async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name>) -> Answer {
+    let id = project_id(&id)?;
     work(app, move |app| {
         app.check_editor(&id, &new.page)?;
         app.store.rename(&id, &new.name)
     })
     .await?;
-    answer(&json!({}))
+    done()
 }
 
 #[derive(Deserialize)]
@@ -224,9 +227,15 @@ async fn start_with_pi(
     Path(id): Path<String>,
     Body(switch): Body<Switch>,
 ) -> Answer {
+    let id = project_id(&id)?;
     let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
     let (warning, clash) = warning_words(warning);
-    answer(&json!({ "warning": warning, "clash": clash }))
+    answer(&Warned { warning, clash })
+}
+
+/// The project a page's address names. Anything that isn't an ID names no project.
+fn project_id(text: &str) -> Result<ProjectId, ZonkError> {
+    Ok(text.parse::<ProjectId>()?)
 }
 
 /// What may keep projects from starting with the Pi, and whether it's about sharing a socket.
@@ -238,12 +247,13 @@ fn warning_words(warning: Option<ZonkError>) -> (Option<String>, bool) {
     (warning.map(|warning| warning.message()), clash)
 }
 
-fn starts_json(starts: &[Start]) -> serde_json::Value {
-    let starts = starts.iter().map(|start| {
-        let problem = start.problem.as_ref().map(ZonkError::message);
-        json!({ "id": start.id, "name": start.name, "problem": problem })
+fn starts_json(starts: &[Start]) -> Vec<StartNow<'_>> {
+    let starts = starts.iter().map(|start| StartNow {
+        id: start.id.as_str(),
+        name: &start.name,
+        problem: start.problem.as_ref().map(ZonkError::message),
     });
-    serde_json::Value::Array(starts.collect())
+    starts.collect()
 }
 
 async fn starts(State(app): Shared) -> Answer {
@@ -257,7 +267,10 @@ struct Order {
 }
 
 async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
-    let starts = work(app, move |app| app.set_start_order(&order.ids)).await?;
+    // An ID that isn't one can't be a project that starts with the Pi.
+    let ids: Result<Vec<ProjectId>, _> = order.ids.iter().map(|id| id.parse()).collect();
+    let ids = ids.map_err(|_not_an_id| ZonkError::from(StoreError::StartsChanged))?;
+    let starts = work(app, move |app| app.set_start_order(&ids)).await?;
     answer(&starts_json(&starts))
 }
 
@@ -272,6 +285,7 @@ struct HowToRun {
 }
 
 async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
+    let id = project_id(&id)?;
     let by = if start.step {
         StartedBy::Step
     } else {
@@ -283,7 +297,11 @@ async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowTo
     };
     let (run, warning) = work(app, move |app| app.run(&id, by, &watching)).await?;
     let (warning, clash) = warning_words(warning);
-    answer(&json!({ "run": run, "warning": warning, "clash": clash }))
+    answer(&Started {
+        run,
+        warning,
+        clash,
+    })
 }
 
 #[derive(Deserialize)]
@@ -298,7 +316,7 @@ async fn set_breakpoints(
     Body(breakpoints): Body<Breakpoints>,
 ) -> Answer {
     app.runner.set_breakpoints(run, breakpoints.blocks);
-    answer(&json!({}))
+    done()
 }
 
 /// Slow motion: the seconds before each block, or nothing for full speed.
@@ -310,7 +328,7 @@ struct Slow {
 
 async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
     app.runner.set_slow(run, gap(slow.seconds)?);
-    answer(&json!({}))
+    done()
 }
 
 /// An answer typed in the console, for the oldest question a run's "ask" printed.
@@ -326,7 +344,7 @@ async fn give_answer(
     Body(typed): Body<Typed>,
 ) -> Answer {
     app.runner.answer(run, typed.text);
-    answer(&json!({}))
+    done()
 }
 
 /// The wait before each block in slow motion. A number of seconds that isn't one is refused.
@@ -342,42 +360,67 @@ fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
         .transpose()
 }
 
-async fn pause(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.pause(run);
-    answer(&json!({}))
+/// Something a page asks a run to do, named by the end of the address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunAction {
+    Stop,
+    Pause,
+    Step,
+    StepOver,
+    StepOut,
+    KeepGoing,
 }
 
-async fn step(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.step(run);
-    answer(&json!({}))
+impl RunAction {
+    /// Every action, with the word that names it.
+    const ALL: [(&str, Self); 6] = [
+        ("stop", Self::Stop),
+        ("pause", Self::Pause),
+        ("step", Self::Step),
+        ("step-over", Self::StepOver),
+        ("step-out", Self::StepOut),
+        ("keep-going", Self::KeepGoing),
+    ];
+
+    fn named(word: &str) -> Option<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|(name, _)| *name == word)
+            .map(|(_, action)| action)
+    }
+
+    /// Asks the run. A run that has ended has nothing to do.
+    fn ask(self, runner: &Runner, run: RunId) {
+        match self {
+            Self::Stop => runner.stop(run, StoppedBy::Stop),
+            Self::Pause => runner.pause(run),
+            Self::Step => runner.step(run),
+            Self::StepOver => runner.step_over(run),
+            Self::StepOut => runner.step_out(run),
+            Self::KeepGoing => runner.keep_going(run),
+        }
+    }
 }
 
-async fn step_over(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.step_over(run);
-    answer(&json!({}))
+async fn act(State(app): Shared, Path((run, action)): Path<(RunId, String)>) -> Answer {
+    let action = RunAction::named(&action).ok_or_else(no_such_address)?;
+    action.ask(&app.runner, run);
+    done()
 }
 
-async fn step_out(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.step_out(run);
-    answer(&json!({}))
-}
-
-async fn keep_going(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.keep_going(run);
-    answer(&json!({}))
-}
-
-async fn stop(State(app): Shared, Path(run): Path<RunId>) -> Answer {
-    app.runner.stop(run, StoppedBy::Stop);
-    answer(&json!({}))
+/// The answer to an address that isn't one.
+pub(crate) fn no_such_address() -> Failure {
+    Failure::from(WebError::BadRequest {
+        detail: "no such address".into(),
+    })
 }
 
 async fn stop_everything(State(app): Shared) -> Answer {
     app.runner.stop_everything(StoppedBy::StopEverything);
-    answer(&json!({}))
+    done()
 }
 
 async fn checkpoints(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let id = project_id(&id)?;
     answer(&work(app, move |app| app.store.checkpoints(&id)).await?)
 }
 
@@ -391,13 +434,16 @@ async fn checkpoint(
     Path(id): Path<String>,
     Body(new): Body<NewCheckpoint>,
 ) -> Answer {
+    let id = project_id(&id)?;
     let made = work(app, move |app| {
         let name = new.name.filter(|name| !name.trim().is_empty());
         // One that was asked for is kept like a named one, so it needs a name.
         let name = name.unwrap_or_else(|| "Saved by you".into());
         app.store.checkpoint(&id, Kind::Asked, Some(&name))
     });
-    answer(&json!({ "number": made.await? }))
+    answer(&Made {
+        number: made.await?,
+    })
 }
 
 async fn go_back(
@@ -405,12 +451,13 @@ async fn go_back(
     Path((id, number)): Path<(String, u64)>,
     Body(page): Body<Page>,
 ) -> Answer {
+    let id = project_id(&id)?;
     work(app, move |app| {
         app.check_editor(&id, &page.page)?;
         app.store.go_back(&id, number).map(|_project| ())
     })
     .await?;
-    answer(&json!({}))
+    done()
 }
 
 async fn trash(State(app): Shared) -> Answer {
@@ -418,6 +465,7 @@ async fn trash(State(app): Shared) -> Answer {
 }
 
 async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let id = project_id(&id)?;
     answer(&work(app, move |app| app.store.undelete(&id)).await?)
 }
 
@@ -433,6 +481,7 @@ async fn read_log(
     Path(id): Path<String>,
     Query(form): Query<LogForm>,
 ) -> Answer {
+    let id = project_id(&id)?;
     let lines = work(app, move |app| app.store.newest_lines(&id, MOST_LOG_LINES)).await?;
     if !form.file {
         return answer(&lines);
@@ -482,10 +531,86 @@ async fn play_tune(State(app): Shared, Body(tune): Body<TryTune>) -> Answer {
             tune.tempo,
         )
     });
-    answer(&json!({ "run": run.await? }))
+    answer(&Trying { run: run.await? })
 }
 
 async fn stop_tune(State(app): Shared, Body(page): Body<Page>) -> Answer {
     work(app, move |app| app.stop_tune(&page.page)).await?;
-    answer(&json!({}))
+    done()
+}
+
+/// The reply to a request that worked and has nothing more to say: `{}`.
+#[derive(Serialize)]
+struct Done {}
+
+fn done() -> Answer {
+    answer(&Done {})
+}
+
+/// Who the editor is, and whether this page may use it.
+#[derive(Serialize)]
+struct Hello<'a> {
+    name: &'a str,
+    locked: bool,
+    logged_in: bool,
+}
+
+/// What the status page shows.
+#[derive(Serialize)]
+struct Status<'a> {
+    name: &'a str,
+    version: &'static str,
+    source: &'static str,
+    license: &'static str,
+    on_network: bool,
+    class_code: bool,
+    problems: Vec<Trouble>,
+}
+
+/// A problem on the status page, in a kid's words and for whoever fixes it.
+#[derive(Serialize)]
+struct Trouble {
+    message: String,
+    detail: String,
+}
+
+/// A project's revision after it was saved.
+#[derive(Serialize)]
+struct Saved {
+    revision: u64,
+}
+
+/// What may keep projects from starting with the Pi, and whether it is about sharing a socket.
+#[derive(Serialize)]
+struct Warned {
+    warning: Option<String>,
+    clash: bool,
+}
+
+/// A project in the list of those that start with the Pi.
+#[derive(Serialize)]
+struct StartNow<'a> {
+    id: &'a str,
+    name: &'a str,
+    problem: Option<String>,
+}
+
+/// A run that started, and what may keep it from starting with the Pi.
+#[derive(Serialize)]
+struct Started {
+    run: RunId,
+    warning: Option<String>,
+    clash: bool,
+}
+
+/// The number of a checkpoint that was made.
+#[derive(Serialize)]
+struct Made {
+    number: u64,
+}
+
+/// The run that plays a tune being tried out.
+#[derive(Serialize)]
+struct Trying {
+    run: RunId,
 }

@@ -231,6 +231,41 @@ mod tests {
         Samples::new(&[])
     }
 
+    /// The lessons a student goes through, in order: the language with nothing plugged in, then
+    /// finding bugs, then the parts, then types and functions. Then the sections to look things
+    /// up in.
+    const LESSONS: [&str; 18] = [
+        "Hello Zonk",
+        "Do things in order",
+        "Loops and choices",
+        "Find bugs with the debugger",
+        "Digital pins",
+        "Analog pins",
+        "More parts",
+        "Measure distance",
+        "Make music",
+        "Send Morse code",
+        "Types",
+        "Make your own blocks with functions",
+        "Set up your building space",
+        "Your work is saved for you",
+        "Copy, rename and delete",
+        "Keep it running",
+        "When something isn't right",
+        "Words to know",
+    ];
+
+    #[test]
+    fn the_lessons_go_from_the_language_to_the_parts_to_types_and_functions() {
+        let lessons = read(GUIDE, &no_samples());
+        let found: Vec<&str> = lessons
+            .lessons
+            .iter()
+            .map(|lesson| lesson.title.as_str())
+            .collect();
+        assert_eq!(found, LESSONS);
+    }
+
     #[test]
     fn each_section_of_the_guide_is_a_lesson_in_order() {
         let lessons = read(GUIDE, &no_samples());
@@ -257,9 +292,12 @@ mod tests {
         let first = &lessons.lessons[0];
         assert_eq!(
             (first.slug.as_str(), first.title.as_str()),
-            ("get-started", "Get started")
+            ("hello-zonk", "Hello Zonk")
         );
-        assert!(first.html.contains("<table>"), "{}", first.html);
+        assert!(first.html.contains("<ol>"), "{}", first.html);
+        assert!(first.html.contains("hello Zonk"), "{}", first.html);
+        let doorbell = &lessons.lessons[1].html;
+        assert!(doorbell.contains("<table>"), "{doorbell}");
         assert!(
             !lessons.intro.contains("<h1>"),
             "the page has its own title"
@@ -375,7 +413,7 @@ mod tests {
         let first = lessons.lessons.first().unwrap();
         assert_eq!(
             json["lessons"][0],
-            json!({"slug": "get-started", "title": first.title, "html": first.html})
+            json!({"slug": "hello-zonk", "title": first.title, "html": first.html})
         );
     }
 
@@ -461,9 +499,9 @@ mod tests {
     #[test]
     fn without_the_blocks_samples_are_text() {
         let json: Json = serde_json::from_str(&lessons_json(&serde_json::json!({}))).unwrap();
-        let first = json["lessons"][1]["html"].as_str().unwrap();
+        let first = json["lessons"][0]["html"].as_str().unwrap();
         assert!(
-            first.contains("<code class=\"language-text\">when button"),
+            first.contains("<code class=\"language-text\">when started"),
             "{first}"
         );
     }

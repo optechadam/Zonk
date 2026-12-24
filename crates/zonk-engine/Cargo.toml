@@ -11,8 +11,9 @@ publish.workspace = true
 workspace = true
 
 [features]
-# `fixtures`, for writing projects in other crates' tests.
-test-fixtures = []
+# `fixtures` and `testing`, for writing and running projects in tests outside this crate's own
+# code, and `every_error`.
+test-fixtures = ["zonk-errors/test-fixtures"]
 
 [dependencies]
 serde.workspace = true
@@ -22,4 +23,5 @@ zonk-board.workspace = true
 zonk-errors.workspace = true
 
 [dev-dependencies]
+zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }

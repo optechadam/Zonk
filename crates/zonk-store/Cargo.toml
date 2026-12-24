@@ -10,6 +10,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# `every_error`, for the test that checks every area's errors together.
+test-fixtures = ["zonk-errors/test-fixtures"]
+
 [dependencies]
 getrandom.workspace = true
 serde.workspace = true

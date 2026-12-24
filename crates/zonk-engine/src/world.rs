@@ -6,9 +6,11 @@ use std::{
     time::Duration,
 };
 
-use zonk_errors::ZonkError;
+use zonk_board::Rgb;
+use zonk_errors::{Internal, ZonkError};
 
 use crate::{
+    catalog::Field,
     program::{DeviceId, Problem},
     random::Random,
     value::Value,
@@ -22,63 +24,158 @@ pub(crate) const LONGEST_LINE: usize = 200;
 const LINES_PER_SECOND: u32 = 10;
 /// Printing isn't saved on the SD card, so it may be faster than the log.
 const PRINTS_PER_SECOND: u32 = 50;
+/// The shortest and longest wait before each block in slow motion.
+const SLOW_LEAST: Duration = Duration::from_millis(100);
+const SLOW_MOST: Duration = Duration::from_secs(2);
 
-/// What an output should do.
+/// What an output should do: one of the commands its driver declares, with its values.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Act {
-    /// Turns on or off.
-    Light(bool),
-    /// Makes a tone, in hertz, until told otherwise.
-    Tone(f64),
-    /// Makes no sound.
-    Silence,
-    /// Shows text on a screen's line, counted from 1.
-    Show {
-        /// The line.
-        line: u8,
-        /// What to show.
-        text: String,
-    },
-    /// Sets a screen's backlight color: red, green and blue, each from 0 to 255.
-    ScreenColor(u8, u8, u8),
-    /// Clears a screen and turns its color backlight off.
-    ClearScreen,
-    /// Turns a servo to an angle from 0 to 180 degrees, and holds it there.
-    Angle(f64),
-    /// Lets a servo go limp.
-    Relax,
+pub struct Act {
+    /// The command, by the name its driver gives it, such as `turn`.
+    pub command: &'static str,
+    /// Its values, in order, each of the type the command takes.
+    pub values: Vec<Value>,
+}
+
+impl Act {
+    /// A command with these values.
+    #[must_use]
+    pub const fn new(command: &'static str, values: Vec<Value>) -> Self {
+        Self { command, values }
+    }
+
+    /// The number in this place.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one, as the engine sends what the command takes.
+    pub fn number(&self, place: usize) -> Result<f64, ZonkError> {
+        match self.values.get(place) {
+            Some(&Value::Number(number)) => Ok(number),
+            _ => Err(self.missing("number", place)),
+        }
+    }
+
+    /// The boolean in this place.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one.
+    pub fn truth(&self, place: usize) -> Result<bool, ZonkError> {
+        match self.values.get(place) {
+            Some(&Value::Boolean(truth)) => Ok(truth),
+            _ => Err(self.missing("boolean", place)),
+        }
+    }
+
+    /// The string in this place.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one.
+    pub fn text(&self, place: usize) -> Result<&str, ZonkError> {
+        match self.values.get(place) {
+            Some(Value::String(text)) => Ok(text),
+            _ => Err(self.missing("string", place)),
+        }
+    }
+
+    /// The whole number from 0 to 255 in this place, as in a color.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one.
+    pub fn byte(&self, place: usize) -> Result<u8, ZonkError> {
+        let number = self.number(place)?;
+        // The workspace allows no `as` casts, and there are only 256 to try.
+        let byte = (0..=u8::MAX).find(|byte| f64::from(*byte).total_cmp(&number).is_eq());
+        byte.ok_or_else(|| self.missing("whole number from 0 to 255", place))
+    }
+
+    /// The color whose red, green and blue are in this place and the two after it.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if they aren't whole numbers from 0 to 255.
+    pub fn color(&self, place: usize) -> Result<Rgb, ZonkError> {
+        let red = self.byte(place)?;
+        let green = self.byte(place.saturating_add(1))?;
+        let blue = self.byte(place.saturating_add(2))?;
+        Ok(Rgb::new(red, green, blue))
+    }
+
+    fn missing(&self, kind: &str, place: usize) -> ZonkError {
+        Internal {
+            detail: format!(
+                "{} has no {kind} in place {place}: {:?}",
+                self.command, self.values
+            ),
+        }
+        .into()
+    }
 }
 
 /// What a sensor says.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Reading {
     /// It hasn't answered for the first time yet.
     NotReady,
-    /// On or pressed.
-    On(bool),
-    /// A distance in centimeters.
-    Distance(f64),
-    /// A level from 0 to 100, such as light or moisture.
-    Level(f64),
-    /// A temperature and humidity.
-    Air {
-        /// Degrees Celsius.
-        celsius: f64,
-        /// Relative humidity, from 0 to 100 percent.
-        humidity: f64,
-    },
+    /// What it reads, in the order its driver declares its readings.
+    Ready(Vec<Value>),
+}
+
+impl Reading {
+    /// One reading that is true or false, such as whether a button is pressed.
+    #[must_use]
+    pub fn truth(on: bool) -> Self {
+        Self::Ready(vec![Value::Boolean(on)])
+    }
+
+    /// One reading that is a number, such as a level.
+    #[must_use]
+    pub fn number(number: f64) -> Self {
+        Self::number_list(&[number])
+    }
+
+    /// Readings that are all numbers, such as a temperature and a humidity.
+    #[must_use]
+    pub fn number_list(numbers: &[f64]) -> Self {
+        Self::Ready(
+            numbers
+                .iter()
+                .map(|number| Value::Number(*number))
+                .collect(),
+        )
+    }
+
+    /// One of its readings, if it has it.
+    pub(crate) fn get(&self, field: usize) -> Option<&Value> {
+        match self {
+            Self::NotReady => None,
+            Self::Ready(values) => values.get(field),
+        }
+    }
 }
 
 /// A part gave a kind of reading that its block or event can't use, such as on or off for a
 /// level. The program was made for the part, so this is a bug, and nothing is converted.
 pub(crate) fn wrong_reading(
     device: DeviceId,
-    reading: Reading,
+    reading: &Reading,
     wanted: &dyn fmt::Debug,
 ) -> ZonkError {
-    ZonkError::Internal {
+    Internal {
         detail: format!("device {device} gave {reading:?} for {wanted:?}"),
     }
+    .into()
+}
+
+/// The program has no variable in this place. It was made with its variables, so this is a bug.
+fn no_variable(place: usize) -> ZonkError {
+    Internal {
+        detail: format!("no variable {place}"),
+    }
+    .into()
 }
 
 /// The things plugged in. A [`DeviceId`] is a place in [`Program::devices`](crate::Program).
@@ -89,6 +186,10 @@ pub trait Devices {
     fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
     /// Whether this is something to read, not to change.
     fn is_sensor(&self, device: DeviceId) -> bool;
+    /// What a device reads, as its driver declares it, so its readings can be shown.
+    fn fields(&self, _device: DeviceId) -> &'static [Field] {
+        &[]
+    }
     /// Turns every output off, and waits until that is certain.
     fn all_safe(&mut self) -> Result<(), ZonkError>;
 }
@@ -127,31 +228,39 @@ pub(crate) struct Use {
     number: u64,
 }
 
+#[cfg(test)]
+impl Use {
+    pub(crate) const fn new(device: DeviceId, number: u64) -> Self {
+        Self { device, number }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct World {
-    pub(crate) now: Duration,
-    pub(crate) tick: u128,
-    pub(crate) steps_left: u32,
-    pub(crate) variables: Vec<Value>,
-    pub(crate) timer_start: Duration,
-    pub(crate) beats_per_minute: f64,
-    pub(crate) morse_dot: f64,
-    pub(crate) random: Random,
-    pub(crate) reports: Vec<Report>,
+    now: Duration,
+    tick: u128,
+    steps_left: u32,
+    variables: Vec<Value>,
+    timer_start: Duration,
+    beats_per_minute: f64,
+    morse_dot: f64,
+    random: Random,
+    reports: Vec<Report>,
     /// Which steps were taken since someone last asked.
-    pub(crate) taken: Vec<bool>,
+    taken: Vec<bool>,
     /// Whether scripts wait before each block until they are told to do it.
-    pub(crate) stepping: bool,
+    stepping: bool,
     /// The blocks to pause before, even when not going step by step.
-    pub(crate) breakpoints: BTreeSet<String>,
+    breakpoints: BTreeSet<String>,
     /// In slow motion, how long each stack waits before each block in it.
-    pub(crate) slow: Option<Duration>,
-    /// The angle each servo was last told in this run. A servo can't say where its arm is.
-    pub(crate) angles: BTreeMap<DeviceId, f64>,
+    slow: Option<Duration>,
+    /// The value each part was last sent by each action in this run, such as the angle a servo
+    /// was told, for a part that can't say it back.
+    sent: BTreeMap<(DeviceId, &'static str), Value>,
     /// The "turn servo" steps that have said, in this run, that their angle was past an end.
-    pub(crate) servo_ends_said: BTreeSet<usize>,
+    ends_said: BTreeSet<usize>,
     /// How many questions have been asked, so they are answered in order.
-    pub(crate) asked: u64,
+    asked: u64,
     on: BTreeMap<DeviceId, Output>,
     uses: u64,
     lines: Allowance,
@@ -177,8 +286,8 @@ impl World {
             stepping: false,
             breakpoints: BTreeSet::new(),
             slow: None,
-            angles: BTreeMap::new(),
-            servo_ends_said: BTreeSet::new(),
+            sent: BTreeMap::new(),
+            ends_said: BTreeSet::new(),
             asked: 0,
             on: BTreeMap::new(),
             uses: 0,
@@ -187,6 +296,154 @@ impl World {
             problems_second: 0,
             problems: BTreeSet::new(),
         }
+    }
+
+    /// The time since the run began.
+    pub(crate) const fn now(&self) -> Duration {
+        self.now
+    }
+
+    /// Which tick it is: the time since the run began, counted in ticks.
+    pub(crate) const fn tick(&self) -> u128 {
+        self.tick
+    }
+
+    /// How many steps are left in this tick.
+    pub(crate) const fn steps_left(&self) -> u32 {
+        self.steps_left
+    }
+
+    /// Whether scripts wait before each block until they are told to do it.
+    pub(crate) const fn is_stepping(&self) -> bool {
+        self.stepping
+    }
+
+    pub(crate) const fn set_stepping(&mut self, stepping: bool) {
+        self.stepping = stepping;
+    }
+
+    pub(crate) fn set_breakpoints(&mut self, blocks: BTreeSet<String>) {
+        self.breakpoints = blocks;
+    }
+
+    pub(crate) fn is_breakpoint(&self, block: &str) -> bool {
+        self.breakpoints.contains(block)
+    }
+
+    /// In slow motion, how long each stack waits before each block in it.
+    pub(crate) const fn slow(&self) -> Option<Duration> {
+        self.slow
+    }
+
+    /// Runs in slow motion, or at full speed. The wait is kept between a tenth of a second and
+    /// two seconds.
+    pub(crate) fn set_slow(&mut self, gap: Option<Duration>) {
+        self.slow = gap.map(|gap| gap.clamp(SLOW_LEAST, SLOW_MOST));
+    }
+
+    /// Notes that a step was taken, for the blocks that light up.
+    pub(crate) fn take_step(&mut self, step: usize) {
+        if let Some(taken) = self.taken.get_mut(step) {
+            *taken = true;
+        }
+    }
+
+    /// Which steps were taken since the last call.
+    pub(crate) fn steps_taken(&mut self) -> Vec<bool> {
+        let none = vec![false; self.taken.len()];
+        std::mem::replace(&mut self.taken, none)
+    }
+
+    /// Every variable's value, in the order the program lists them.
+    pub(crate) fn variables(&self) -> &[Value] {
+        &self.variables
+    }
+
+    pub(crate) fn variable(&self, place: usize) -> Result<Value, ZonkError> {
+        let value = self.variables.get(place).cloned();
+        value.ok_or_else(|| no_variable(place))
+    }
+
+    pub(crate) fn set_variable(&mut self, place: usize, value: Value) -> Result<(), ZonkError> {
+        let variable = self.variables.get_mut(place);
+        *variable.ok_or_else(|| no_variable(place))? = value;
+        Ok(())
+    }
+
+    /// Adds to a variable, the way the "change by" block does.
+    pub(crate) fn change_variable(&mut self, place: usize, by: &Value) -> Result<(), ZonkError> {
+        let variable = self.variables.get_mut(place);
+        let variable = variable.ok_or_else(|| no_variable(place))?;
+        *variable = variable.plus(by);
+        Ok(())
+    }
+
+    /// The time since the timer was last reset, or since the run began.
+    pub(crate) const fn timer(&self) -> Duration {
+        self.now.saturating_sub(self.timer_start)
+    }
+
+    pub(crate) const fn reset_timer(&mut self) {
+        self.timer_start = self.now;
+    }
+
+    /// Where random numbers come from. It is seeded, so a test can know them.
+    pub(crate) const fn random(&mut self) -> &mut Random {
+        &mut self.random
+    }
+
+    /// Asks a question. Gives its place in line, so questions are answered in order.
+    pub(crate) const fn ask(&mut self) -> u64 {
+        self.asked = self.asked.saturating_add(1);
+        self.asked
+    }
+
+    /// Shows an answer typed in the console under its question.
+    pub(crate) fn answered(&mut self, text: String) {
+        self.reports.push(Report::Answered(text));
+    }
+
+    /// What happened since the last call, oldest first.
+    pub(crate) fn take_reports(&mut self) -> Vec<Report> {
+        std::mem::take(&mut self.reports)
+    }
+
+    pub(crate) const fn set_tempo(&mut self, beats_per_minute: f64) {
+        self.beats_per_minute = beats_per_minute;
+    }
+
+    /// How long this many beats last at the tempo.
+    pub(crate) fn beats_last(&self, beats: f64) -> f64 {
+        beats * 60.0 / self.beats_per_minute
+    }
+
+    pub(crate) const fn set_morse_dot(&mut self, seconds: f64) {
+        self.morse_dot = seconds;
+    }
+
+    /// How long this many Morse code units last, a dot being one.
+    pub(crate) fn units_last(&self, units: u8) -> f64 {
+        f64::from(units) * self.morse_dot
+    }
+
+    /// Notes the value a part was sent by an action, such as the angle a servo was told.
+    pub(crate) fn sent(&mut self, device: DeviceId, action: &'static str, value: Value) {
+        self.sent.insert((device, action), value);
+    }
+
+    /// The value a part was last sent by an action in this run.
+    pub(crate) fn last_sent(&self, device: DeviceId, action: &str) -> Option<&Value> {
+        let found = self
+            .sent
+            .iter()
+            .find(|((to, by), _)| *to == device && *by == action);
+        found.map(|(_, value)| value)
+    }
+
+    /// Whether this step has yet to say, in this run, that a number it sent was past an end of
+    /// its range. Asking marks it as said.
+    pub(crate) fn first_past_end(&mut self, step: usize) -> bool {
+        self.ends_said.insert(step)
     }
 
     /// Moves the clock. Returns whether a new tick began.
@@ -222,18 +479,14 @@ impl World {
     }
 
     /// Turns something on. It stays on until it is turned off, replaced or ended.
+    /// Sends an output a command, and keeps the one that undoes it for when it is used no more.
     pub(crate) fn turn_on(
         &mut self,
         devices: &mut dyn Devices,
         device: DeviceId,
         act: Act,
+        off: Act,
     ) -> Result<Use, ZonkError> {
-        let off = match act {
-            Act::Light(_) => Act::Light(false),
-            Act::Tone(_) | Act::Silence => Act::Silence,
-            Act::Show { .. } | Act::ScreenColor(..) | Act::ClearScreen => Act::ClearScreen,
-            Act::Angle(_) | Act::Relax => Act::Relax,
-        };
         devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);
         let number = self.uses;
@@ -247,6 +500,7 @@ impl World {
         Ok(Use { device, number })
     }
 
+    /// Sends an output the command that undoes it, and forgets that it is on.
     pub(crate) fn turn_off(
         &mut self,
         devices: &mut dyn Devices,
@@ -355,5 +609,149 @@ impl Allowance {
         } else {
             Allowed::No
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> World {
+        World::new(vec![Value::number(1.0)], 3, 1)
+    }
+
+    #[test]
+    fn a_driver_takes_each_value_of_its_command_by_its_place_and_type() {
+        let act = Act::new(
+            "show",
+            vec![
+                Value::number(2.0),
+                Value::String("hi".into()),
+                Value::Boolean(true),
+                Value::number(255.0),
+                Value::number(0.0),
+                Value::number(12.0),
+            ],
+        );
+        assert_eq!(act.number(0), Ok(2.0));
+        assert_eq!(act.text(1), Ok("hi"));
+        assert_eq!(act.truth(2), Ok(true));
+        assert_eq!(act.byte(3), Ok(255));
+        assert_eq!(act.color(3), Ok(Rgb::new(255, 0, 12)));
+        let missing = |kind: &str, place: usize| -> Result<(), ZonkError> {
+            Err(Internal {
+                detail: format!("show has no {kind} in place {place}: {:?}", act.values),
+            }
+            .into())
+        };
+        assert_eq!(act.number(1).map(drop), missing("number", 1));
+        assert_eq!(act.text(0).map(drop), missing("string", 0));
+        assert_eq!(act.truth(9).map(drop), missing("boolean", 9));
+        assert_eq!(act.byte(0).map(drop), Ok(()));
+        let past = Act::new("color", vec![Value::number(256.0), Value::number(2.5)]);
+        let byte = |place: usize| -> Result<(), ZonkError> {
+            Err(Internal {
+                detail: format!(
+                    "color has no whole number from 0 to 255 in place {place}: {:?}",
+                    past.values
+                ),
+            }
+            .into())
+        };
+        assert_eq!(past.byte(0).map(drop), byte(0));
+        assert_eq!(past.byte(1).map(drop), byte(1));
+        assert_eq!(past.color(0).map(drop), byte(0));
+    }
+
+    #[test]
+    fn devices_that_declare_no_readings_have_none_to_show() {
+        let devices = crate::testing::Pretend::default();
+        assert!(devices.fields(DeviceId::new(0)).is_empty());
+    }
+
+    #[test]
+    fn slow_motion_is_kept_between_a_tenth_of_a_second_and_two_seconds() {
+        let mut world = world();
+        world.set_slow(Some(Duration::from_millis(5)));
+        assert_eq!(world.slow(), Some(SLOW_LEAST));
+        world.set_slow(Some(Duration::from_secs(9)));
+        assert_eq!(world.slow(), Some(SLOW_MOST));
+        world.set_slow(Some(Duration::from_millis(500)));
+        assert_eq!(world.slow(), Some(Duration::from_millis(500)));
+        world.set_slow(None);
+        assert_eq!(world.slow(), None);
+    }
+
+    #[test]
+    fn steps_taken_are_given_once() {
+        let mut world = world();
+        world.take_step(1);
+        world.take_step(7);
+        assert_eq!(world.steps_taken(), [false, true, false]);
+        assert_eq!(world.steps_taken(), [false, false, false]);
+    }
+
+    #[test]
+    fn a_variable_the_program_does_not_have_is_a_bug() {
+        let mut world = world();
+        world.change_variable(0, &Value::number(2.0)).unwrap();
+        assert_eq!(world.variable(0).unwrap(), Value::number(3.0));
+        world.set_variable(0, Value::number(5.0)).unwrap();
+        assert_eq!(world.variables(), [Value::number(5.0)]);
+        for error in [
+            world.variable(1).unwrap_err(),
+            world.set_variable(1, Value::number(1.0)).unwrap_err(),
+            world.change_variable(1, &Value::number(1.0)).unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("no variable 1"), "{error}");
+        }
+    }
+
+    #[test]
+    fn the_timer_counts_from_its_last_reset() {
+        let mut world = world();
+        world.set_time(Duration::from_millis(300));
+        assert_eq!(world.timer(), Duration::from_millis(300));
+        world.reset_timer();
+        world.set_time(Duration::from_millis(450));
+        assert_eq!(world.timer(), Duration::from_millis(150));
+    }
+
+    #[test]
+    fn beats_and_morse_units_last_as_long_as_the_settings_say() {
+        let mut world = world();
+        assert!((world.beats_last(2.0) - 1.0).abs() < f64::EPSILON);
+        world.set_tempo(60.0);
+        assert!((world.beats_last(2.0) - 2.0).abs() < f64::EPSILON);
+        world.set_morse_dot(0.2);
+        assert!((world.units_last(3) - 0.6).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_servo_remembers_its_angle_and_says_past_an_end_once() {
+        let mut world = world();
+        let servo = DeviceId::new(2);
+        assert_eq!(world.last_sent(servo, "turn"), None);
+        world.sent(servo, "turn", Value::Number(45.0));
+        assert_eq!(world.last_sent(servo, "turn"), Some(&Value::Number(45.0)));
+        assert_eq!(
+            world.last_sent(servo, "spin"),
+            None,
+            "only what that action sent"
+        );
+        assert_eq!(world.last_sent(DeviceId::new(3), "turn"), None);
+        assert!(world.first_past_end(4));
+        assert!(!world.first_past_end(4));
+        assert!(world.first_past_end(5));
+    }
+
+    #[test]
+    fn questions_are_numbered_in_the_order_they_are_asked() {
+        let mut world = world();
+        assert_eq!(world.ask(), 1);
+        assert_eq!(world.ask(), 2);
+        world.answered("Sam".into());
+        assert_eq!(world.take_reports(), [Report::Answered("Sam".into())]);
+        assert!(world.take_reports().is_empty());
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "zonk-util"
-description = "Small helpers every part of Zonk shares: whole-file writes, locks that survive a crash, and notes in the log"
+description = "Small helpers every part of Zonk shares: whole-file writes, locks that survive a crash, word of changes, and notes in the log"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -15,6 +15,7 @@ workspace = true
 test-fixtures = ["dep:tracing-subscriber"]
 
 [dependencies]
+tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 

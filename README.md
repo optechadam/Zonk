@@ -6,7 +6,9 @@
 
 Zonk is block coding for real buttons, buzzers, lights and sensors on a Raspberry Pi. It's intended to be a learning language for kids and adults. Zonk attempts to be simple to pick up, while still allowing for more complex programming topics. Snap blocks together in a web browser, press ZONK!, and the things plugged into the Pi do what your blocks say.
 
-> **Version 0.2.0, early development, not ready for classrooms.** Download it from [Releases](https://github.com/optechadam/Zonk/releases), and see [Install](#install).
+> **Version 0.4.0, early development, not ready for classrooms.** Download it from [Releases](https://github.com/optechadam/Zonk/releases), and see [Install](#install).
+>
+> Until version 1.0, Zonk is under heavy development. Its architecture and design may change in ways that break what worked in an earlier version.
 
 ![The Zonk editor with a doorbell project, and the lesson on measuring distance open beside the blocks](docs/images/editor-lessons.png)
 
@@ -38,7 +40,7 @@ Zonk needs a Raspberry Pi 4 with the 64-bit Raspberry Pi OS based on Debian 13. 
 
 ```sh
 sha256sum --check --ignore-missing SHA256SUMS
-sudo dpkg -i zonk_0.3.0_arm64.deb
+sudo dpkg -i zonk_0.4.0_arm64.deb
 ```
 
 It turns on I2C for the analog and I2C sockets, and adds two lines to `/boot/firmware/config.txt`: one keeps a buzzer on `D5` quiet while the Pi starts, and one lets a servo use the `PWM` socket. Restart the Pi once for those to work.
@@ -49,21 +51,23 @@ To update Zonk, install a newer package the same way. Projects and settings stay
 
 The package installs Zonk as a systemd service called `zonk`. There's no program to open: it starts as soon as it's installed, and again every time the Pi turns on, before anyone logs in. It serves the editor on port 80 and runs the projects, so a project set to "Run when the Pi turns on" works with no screen or keyboard. If it ever stops, systemd starts it again within a second.
 
-The service runs as its own user, `zonk`, which may use only the pins, I2C, the network and its own folder, `/var/lib/zonk`, where projects, checkpoints and logs are kept. Its settings are in `/etc/zonk/zonk.toml`, and the Pi's name and class code in `zonk/settings.toml` on the boot partition. See the [teacher guide](docs/teacher-guide.md) for both.
+The service runs as its own user, `zonk`, which may use only the pins, I2C, the network and its own folder, `/var/lib/zonk`, where projects, checkpoints and logs are kept. A second service, `zonk-strip`, lights strips of LEDs such as the LED ring. Their timing needs the Pi's memory directly, so that small helper does it and the main service never gets that access. Its settings are in `/etc/zonk/zonk.toml`, and the Pi's name and class code in `zonk/settings.toml` on the boot partition. See the [teacher guide](docs/teacher-guide.md) for both.
 
 | To | Run |
 |---|---|
 | See whether it's running | `systemctl status zonk` |
 | Read what it says | `sudo journalctl -u zonk` |
+| Read what the LED strip helper says | `sudo journalctl -u zonk-strip` |
 | Restart it, after changing `/etc/zonk/zonk.toml` | `sudo systemctl restart zonk` |
 | Stop it until the next start, to free the pins | `sudo systemctl stop zonk` |
 | Check the parts plugged in, with the service stopped | `zonk test` |
 
 ## What it does
 
-- **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
+- **Real parts:** a button with a light, a buzzer, an LED, a relay, a servo, LED rings and strips, two LCD screens, and sensors for distance, light, moisture, touch, motion, sound, temperature and humidity, plus a knob. Blocks such as "relay on?" tell you what a part is doing, and "read digital" and "read analog" read any socket, whatever is plugged in.
 - **Sensor events:** "when light level > 50" starts a stack when a level crosses your number, with a choice of `>` or `<`. A level that wobbles near the line doesn't start it over and over.
 - **Blocks like Scratch's:** events, loops, math, variables and messages, without the sprites.
+- **Choices:** an "if" that grows "else if" and "else" parts with + and −, and a switch that picks a case by a number or a string.
 - **Loops you can leave:** "repeat", "repeat while", "repeat until" and "forever", and "stop this loop" to get out of the closest one.
 - **Real types:** numbers, strings and booleans each have their own block shape, so a block only fits where its type belongs. Turning one into another takes a block, so nothing changes behind your back.
 - **Functions:** name a group of blocks and use it like one block, with typed inputs and a value it can give back.
