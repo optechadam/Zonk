@@ -1249,5 +1249,14 @@ fn the_control_drawer_offers_for_with_two_empty_spaces() {
          return ['VAR', 'LIST'].map((name) => block.getInputTargetBlock(name)?.type ?? null);"
     ));
     assert_eq!(spaces, json!([null, null]));
+    // With no list yet, the first space takes a variable of any type that isn't a list. It is
+    // drawn round, and not with the six sides that mean a boolean.
+    let shapes = browser.run(&format!(
+        "const block = {FOR_IN_DRAWER};
+         const constants = block.workspace.getRenderer().getConstants();
+         const shape = constants.shapeFor(block.getInput('VAR').connection).type;
+         return [shape === constants.SHAPES.ROUND, shape === constants.SHAPES.HEXAGONAL];"
+    ));
+    assert_eq!(shapes, json!([true, false]));
     browser.take_picture("control-drawer-for");
 }
