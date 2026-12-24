@@ -91,6 +91,10 @@ class Constants extends Blockly.zelos.ConstantProvider {
       if (checks?.length === 1 && checks[0] === "String") return this.SQUARED;
       // A space for a list of any item type lists all three.
       if (checks?.length && checks.every(isList)) return this.LIST;
+      // Six sides mean a boolean and nothing else. Zelos draws them for any space that takes a
+      // boolean among other types, such as the first space of "for" before it has a list, so a
+      // space that takes more than one type is round here.
+      if (checks?.length > 1) return this.ROUNDED;
     }
     return super.shapeFor(connection);
   }
