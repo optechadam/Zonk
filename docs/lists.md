@@ -49,6 +49,10 @@ A project that remembers its last ten distance readings, or the steps of a memor
 | A block that isn't a list, where a list goes | This space needs a list, but that block gives a number. Swap in a list. |
 | A variable that isn't a list, on a block that changes a list | count is a number, not a list. Pick a list variable on this block. |
 | A `by` of 0 | Counting by 0 never gets anywhere. Use a number that isn't 0. |
+| "insert" at a position past the length | scores has 5 items, so a new one can go at 0 to 5, not at 7. |
+| "letter of" at a position the string doesn't reach | The string has 5 letters (0–4), so there's no letter 7. |
+| "letter of" at a position that isn't whole or is negative | There's no letter 1.5. Positions are whole numbers: 0, 1, 2 and so on. |
+| "sort" with a list of booleans, shown before anything runs | A list of booleans has no order, so it can't be sorted. Sort a list of numbers or strings. |
 
 A message names the list when the block names a variable or a function's input. When the list comes from another block, it says "The list", and a list block with a wrong item says "This".
 
@@ -167,6 +171,8 @@ None of them changes the list it is given.
 
 **Decided:** the list blocks get their own **Lists** drawer, after Variables, to start with. "for" goes in Control, after "repeat". If the drawer doesn't work well in use, its blocks move to Variables, Operators and Logic, the way the string blocks are split.
 
+The drawer has the blocks every list project uses at the top: the three list blocks, the core blocks and "numbers from". The rest come under three headings, as "Strings" is a heading in Operators: **More with lists**, **Strings and lists**, and **Number lists and order**. "letter of" takes and gives a string, so it is with the string blocks in Operators.
+
 The drawer's color is `cat-lists`, a steel blue `#2a6f97` with white words, in the brand's `tokens.json`. It is told from the Sound drawer's bright blue and the Logic drawer's sky blue, and it is the same in light and dark, as every block color is.
 
 ## How it's saved
@@ -214,6 +220,6 @@ when started
 ## Done when
 
 - [ ] This document is agreed
-- [ ] The engine, the page and the samples have tests for every block, every mistake, the cap, copies, the snapshot, and counting up, down and by a step
-- [ ] The guides teach counting with "for" and keeping a list
+- [x] The engine, the page and the samples have tests for every block, every mistake, the cap, copies, the snapshot, and counting up, down and by a step
+- [x] The guides teach counting with "for" and keeping a list
 - [ ] It has been tried on a real Pi
