@@ -343,6 +343,37 @@ impl Value {
         Ok(Self::String(joined))
     }
 
+    /// This list's items in order as a new list: numbers by size and strings in dictionary
+    /// order with capitals counting, as `<` compares them. `down` puts the largest first. A
+    /// list of booleans, which has no order students learn, stays as it is.
+    #[must_use]
+    pub fn sorted(&self, down: bool) -> Self {
+        let Some(list) = self.as_list() else {
+            return self.clone();
+        };
+        let mut items: Vec<Self> = (0..list.len()).filter_map(|at| list.get(at)).collect();
+        if list.item() != Item::Boolean {
+            items.sort_by(|left, right| {
+                let order = left.compare(right).unwrap_or(Ordering::Equal);
+                if down { order.reverse() } else { order }
+            });
+        }
+        List::of(list.item(), &items).map_or_else(|Full| self.clone(), Self::List)
+    }
+
+    /// This list's items from last to first, as a new list.
+    #[must_use]
+    pub fn reversed(&self) -> Self {
+        let Some(list) = self.as_list() else {
+            return self.clone();
+        };
+        let items: Vec<Self> = (0..list.len())
+            .rev()
+            .filter_map(|at| list.get(at))
+            .collect();
+        List::of(list.item(), &items).map_or_else(|Full| self.clone(), Self::List)
+    }
+
     /// This value as a message shows it: a string in quotes, cut short if it is long.
     #[must_use]
     pub fn shown(&self) -> String {
@@ -606,6 +637,40 @@ mod tests {
             long.ends_with("…\"") && long.chars().count() < 100,
             "{long}"
         );
+    }
+
+    #[test]
+    fn a_list_is_sorted_or_reversed_into_a_new_one() {
+        let numbers = list(&[3.0, -1.5, 10.0, 3.0]);
+        assert_eq!(numbers.sorted(false), list(&[-1.5, 3.0, 3.0, 10.0]));
+        assert_eq!(numbers.sorted(true), list(&[10.0, 3.0, 3.0, -1.5]));
+        assert_eq!(numbers.reversed(), list(&[3.0, 10.0, -1.5, 3.0]));
+        assert_eq!(numbers, list(&[3.0, -1.5, 10.0, 3.0]));
+        // Strings go in the order `<` gives: capitals first, and "10" before "9".
+        let strings = words(&["pear", "Fig", "apple", "10", "9"]);
+        assert_eq!(
+            strings.sorted(false),
+            words(&["10", "9", "Fig", "apple", "pear"])
+        );
+        assert_eq!(
+            strings.sorted(true),
+            words(&["pear", "apple", "Fig", "9", "10"])
+        );
+        assert_eq!(
+            strings.reversed(),
+            words(&["9", "10", "apple", "Fig", "pear"])
+        );
+        let flags = [Value::Boolean(true), Value::Boolean(false)];
+        let flags = Value::List(List::of(Item::Boolean, &flags).unwrap());
+        assert_eq!(flags.sorted(false), flags);
+        assert_eq!(flags.reversed().to_string(), "[false, true]");
+        for empty in [list(&[]), words(&[])] {
+            assert_eq!(empty.sorted(false), empty);
+            assert_eq!(empty.reversed(), empty);
+        }
+        assert_eq!(list(&[7.0]).sorted(true), list(&[7.0]));
+        assert_eq!(number(1.0).sorted(false), number(1.0));
+        assert_eq!(number(1.0).reversed(), number(1.0));
     }
 
     fn words(items: &[&str]) -> Value {

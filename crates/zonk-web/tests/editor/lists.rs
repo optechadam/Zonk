@@ -253,6 +253,13 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
             "zonk_split",
             "zonk_list_to_string",
             "zonk_letters",
+            "Number lists and order",
+            "zonk_list_sum",
+            "zonk_list_average",
+            "zonk_list_smallest",
+            "zonk_list_largest",
+            "zonk_list_sort",
+            "zonk_list_reverse",
         ]);
         assert_eq!(drawer(&browser), json!(without));
         browser.take_picture(&format!("lists-drawer-empty-{look}"));
@@ -280,6 +287,13 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
             "zonk_split",
             "zonk_list_to_string",
             "zonk_letters",
+            "Number lists and order",
+            "zonk_list_sum",
+            "zonk_list_average",
+            "zonk_list_smallest",
+            "zonk_list_largest",
+            "zonk_list_sort",
+            "zonk_list_reverse",
         ]);
         assert_eq!(drawer(&browser), json!(with));
         let found = browser.run(&format!(
@@ -321,6 +335,12 @@ fn the_lists_drawer_offers_its_blocks_in_order() {
                     "split red,green,blue by ,",
                     "join nums with ,",
                     "letters of hello",
+                    "sum of nums",
+                    "average of nums",
+                    "smallest of nums",
+                    "largest of nums",
+                    "sort nums up",
+                    "reverse nums",
                 ],
                 "style": true,
                 "builders": [
@@ -615,6 +635,142 @@ fn every_block_that_works_with_lists_runs_and_opens_again_as_it_was() {
     assert_eq!(is_damaged(&browser), json!(false));
     assert_eq!(browser.run(count), before);
     assert_eq!(browser.saved(&id), saved, "opening it changes nothing");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_number_list_tools_and_sort_and_reverse_run_and_open_again() {
+    let browser = Browser::logged_in();
+    let (nums, strs) = ("ln", "ls");
+    let sort = |id: &str, var: &str, order: &str| {
+        json!({ "type": "zonk_list_sort", "id": id, "fields": { "ORDER": order },
+                "inputs": { "LIST": block(&variable(var)) } })
+    };
+    let project = with_variables(started(&[
+        set(
+            nums,
+            &list("made", "Number", &[number(3.0), number(1.0), number(4.0)]),
+        ),
+        set(
+            strs,
+            &list("names", "String", &[text("pear"), text("apple")]),
+        ),
+        print("p1", &read("zonk_list_sum", nums, json!({}))),
+        print("p2", &read("zonk_list_average", nums, json!({}))),
+        print("p3", &read("zonk_list_smallest", nums, json!({}))),
+        print("p4", &read("zonk_list_largest", nums, json!({}))),
+        print("p5", &sort("up", nums, "up")),
+        print("p6", &sort("down", strs, "down")),
+        print("p7", &read("zonk_list_reverse", strs, json!({}))),
+        print("p8", &variable(nums)),
+    ]));
+    let id = browser.open_project("Number lists", &project);
+    assert_eq!(is_damaged(&browser), json!(false));
+    let types = browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         await new Promise((done) => setTimeout(done, 50));
+         const first = (type) => ws.getAllBlocks(false).find((block) => block.type === type);
+         const takes = (type) => first(type).getInput('LIST').connection.getCheck();
+         return {
+            takes: ['zonk_list_sum', 'zonk_list_average', 'zonk_list_smallest', 'zonk_list_largest',
+                    'zonk_list_sort', 'zonk_list_reverse'].map(takes),
+            gives: [ws.getBlockById('up'), ws.getBlockById('down'), first('zonk_list_reverse')]
+                .map((block) => block.outputConnection.getCheck()),
+         };",
+    );
+    let numbers = json!(["ListOfNumber"]);
+    assert_eq!(
+        types,
+        json!({
+            "takes": [numbers, numbers, numbers, numbers,
+                      ["ListOfNumber", "ListOfString"],
+                      ["ListOfNumber", "ListOfString", "ListOfBoolean"]],
+            "gives": [["ListOfNumber"], ["ListOfString"], ["ListOfString"]],
+        })
+    );
+    runs_and_prints(
+        &browser,
+        &[
+            "8",
+            "2.6666666666666665",
+            "1",
+            "4",
+            "[1, 3, 4]",
+            r#"["pear", "apple"]"#,
+            r#"["apple", "pear"]"#,
+            "[3, 1, 4]",
+        ],
+    );
+    browser.take_picture("lists-number-tools");
+    let count = "return Blockly.getMainWorkspace().getAllBlocks(false).length;";
+    let before = browser.run(count);
+    let saved = browser.saved(&id);
+    browser.reopen(&id);
+    assert_eq!(is_damaged(&browser), json!(false));
+    assert_eq!(browser.run(count), before);
+    assert_eq!(browser.saved(&id), saved, "opening it changes nothing");
+    // A list of strings doesn't go in "sum of", and a list of booleans doesn't go in "sort".
+    let fits = browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const first = (type) => ws.getAllBlocks(false).find((block) => block.type === type);
+         const loose = (id) => {
+            const block = ws.newBlock('variables_get');
+            block.getField('VAR').setValue(id);
+            block.initSvg();
+            return block.outputConnection;
+         };
+         const can = (type, id) =>
+            ws.connectionChecker.canConnect(first(type).getInput('LIST').connection, loose(id), false);
+         ws.getVariableMap().createVariable('flags', 'ListOfBoolean', 'lb');
+         return [can('zonk_list_sum', 'ls'), can('zonk_list_sum', 'ln'),
+                 can('zonk_list_sort', 'lb'), can('zonk_list_sort', 'ls'), can('zonk_list_reverse', 'lb')];",
+    );
+    assert_eq!(fits, json!([false, true, false, true, true]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_block_that_takes_only_some_lists_starts_with_a_variable_that_fits() {
+    let browser = Browser::logged_in();
+    // The only list variable holds strings, so the number tools keep their list of numbers.
+    let mut project = with_variables(started(&[]));
+    project["variables"] = json!([{ "name": "names", "id": "ls", "type": "ListOfString" }]);
+    browser.open_project("Strings only", &project);
+    browser.open_drawer("Lists");
+    let starts = "const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+         return ['zonk_list_length', 'zonk_list_sum', 'zonk_list_largest', 'zonk_list_sort', 'zonk_list_reverse']
+            .map((type) => flyout.getTopBlocks(true).find((block) => block.type === type))
+            .map((block) => block.getInputTargetBlock('LIST').type);";
+    assert_eq!(
+        browser.run(starts),
+        json!([
+            "variables_get",
+            "zonk_list",
+            "zonk_list",
+            "variables_get",
+            "variables_get"
+        ])
+    );
+    // The blocks that change a list name it, and start with a typing box for a string.
+    let boxes = browser.run(
+        "const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+         return ['zonk_list_add', 'zonk_list_replace', 'zonk_list_remove', 'zonk_list_insert',
+                 'zonk_list_contains', 'zonk_list_position']
+            .map((type) => flyout.getTopBlocks(true).find((block) => block.type === type))
+            .map((block) => [block.getField('VAR')?.getText() ?? null, block.getInputTargetBlock('ITEM').type]);",
+    );
+    assert_eq!(
+        boxes,
+        json!([
+            ["names", "zonk_text"],
+            ["names", "zonk_text"],
+            ["names", "zonk_text"],
+            ["names", "zonk_text"],
+            [null, "zonk_text"],
+            [null, "zonk_text"]
+        ])
+    );
+    browser.take_picture("lists-drawer-tools");
 }
 
 #[test]

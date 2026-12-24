@@ -1239,3 +1239,141 @@ fn join_with_stops_at_the_longest_string() {
     );
     assert!(lines.is_empty(), "the stack stopped: {lines:?}");
 }
+
+/// One of "sum of", "average of", "smallest of" and "largest of".
+pub(crate) fn tool(kind: &str, list: &str) -> String {
+    with(&format!("zonk_list_{kind}"), kind, "", &[("LIST", list)])
+}
+
+pub(crate) fn sort(list: &str, order: &str) -> String {
+    let fields = format!(r#""ORDER":"{order}""#);
+    with("zonk_list_sort", "sort", &fields, &[("LIST", list)])
+}
+
+pub(crate) fn reverse(list: &str) -> String {
+    with("zonk_list_reverse", "reverse", "", &[("LIST", list)])
+}
+
+/// What each number-list tool gives for these numbers: sum, average, smallest, largest.
+fn tools(items: &[f64]) -> Vec<String> {
+    let mut blocks = vec![set("a", &numbers(items))];
+    for kind in ["sum", "average", "smallest", "largest"] {
+        blocks.push(log_value(&tool(kind, &variable("a"))));
+    }
+    written(&blocks)
+}
+
+#[test]
+fn the_number_list_tools_work_one_number_out_from_a_list() {
+    assert_eq!(tools(&[3.0, 1.0, 4.0, 2.0]), ["10", "2.5", "1", "4"]);
+    assert_eq!(tools(&[7.0]), ["7", "7", "7", "7"]);
+    assert_eq!(
+        tools(&[-2.0, 0.5, -7.25]),
+        ["-8.75", "-2.9166666666666665", "-7.25", "0.5"]
+    );
+    assert_eq!(tools(&[2.0, 2.0]), ["4", "2", "2", "2"]);
+    // A list with no name works the same way.
+    assert_eq!(
+        written(&[
+            log_value(&tool("sum", &numbers(&[1.5, 2.5]))),
+            log_value(&tool("largest", &count(1.0, 100.0, None))),
+            log_value(&tool("sum", &count(1.0, 100.0, None))),
+        ]),
+        ["4", "100", "5050"]
+    );
+}
+
+#[test]
+fn the_sum_of_an_empty_list_is_0_and_the_others_stop_the_stack() {
+    assert_eq!(
+        written(&[
+            log_value(&tool("sum", &variable("a"))),
+            log_value(&tool("sum", &list_of("Number", &[]))),
+        ]),
+        ["0", "0"]
+    );
+    for (kind, wanted) in [
+        ("average", "average"),
+        ("smallest", "smallest item"),
+        ("largest", "largest item"),
+    ] {
+        let (lines, said) = run(&[
+            log_value(&tool(kind, &variable("a"))),
+            log_value(&text("t", "not reached")),
+        ]);
+        assert_eq!(
+            said,
+            [format!(
+                "a is empty, so there's no {wanted}. Check with \"is empty?\" first."
+            )]
+        );
+        assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+        assert_eq!(
+            mistake(&[log_value(&tool(kind, &list_of("Number", &[])))]),
+            format!("The list is empty, so there's no {wanted}. Check with \"is empty?\" first.")
+        );
+    }
+}
+
+#[test]
+fn sort_and_reverse_give_a_new_list_and_leave_theirs_alone() {
+    assert_eq!(
+        written(&[
+            set("a", &numbers(&[3.0, -1.5, 10.0, 3.0])),
+            log_value(&sort(&variable("a"), "up")),
+            log_value(&sort(&variable("a"), "down")),
+            log_value(&reverse(&variable("a"))),
+            log_value(&variable("a")),
+            set("b", &sort(&variable("a"), "up")),
+            add("b", &num(99.0)),
+            log_value(&variable("a")),
+            log_value(&variable("b")),
+        ]),
+        [
+            "[-1.5, 3, 3, 10]",
+            "[10, 3, 3, -1.5]",
+            "[3, 10, -1.5, 3]",
+            "[3, -1.5, 10, 3]",
+            "[3, -1.5, 10, 3]",
+            "[-1.5, 3, 3, 10, 99]",
+        ]
+    );
+    assert_eq!(
+        written(&[
+            set("words", &strings(&["pear", "Fig", "apple"])),
+            log_value(&sort(&variable("words"), "up")),
+            log_value(&sort(&variable("words"), "down")),
+            log_value(&reverse(&variable("words"))),
+            log_value(&variable("words")),
+            log_value(&reverse(&list_of("Boolean", &[truth(true), truth(false)]))),
+            log_value(&sort(&variable("a"), "up")),
+            log_value(&reverse(&variable("a"))),
+            log_value(&sort(&numbers(&[5.0]), "down")),
+        ]),
+        [
+            r#"["Fig", "apple", "pear"]"#,
+            r#"["pear", "apple", "Fig"]"#,
+            r#"["apple", "Fig", "pear"]"#,
+            r#"["pear", "Fig", "apple"]"#,
+            "[false, true]",
+            "[]",
+            "[]",
+            "[5]",
+        ]
+    );
+}
+
+#[test]
+fn the_debugger_sees_where_the_smallest_and_largest_numbers_are() {
+    let mut bench = stepped(&[
+        set("a", &numbers(&[3.0, 1.0, 4.0, 1.0, 4.0])),
+        log_value(&tool("smallest", &variable("a"))),
+        log_value(&tool("largest", &variable("a"))),
+        log_value(&tool("sum", &variable("a"))),
+        log_value(&variable("n")),
+    ]);
+    assert_eq!(touched_after_step(&mut bench), None);
+    assert_eq!(touched_after_step(&mut bench), Some(("a".into(), 1)));
+    assert_eq!(touched_after_step(&mut bench), Some(("a".into(), 2)));
+    assert_eq!(touched_after_step(&mut bench), None);
+}

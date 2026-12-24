@@ -186,6 +186,18 @@ pub enum BuiltIn {
     Letters,
     /// The letter at a position in a string.
     Letter,
+    /// The numbers of a list added up.
+    ListSum,
+    /// The average of a list's numbers.
+    ListAverage,
+    /// The smallest number in a list.
+    ListSmallest,
+    /// The largest number in a list.
+    ListLargest,
+    /// A list's numbers or strings in order, as a new list.
+    ListSort,
+    /// A list's items from last to first, as a new list.
+    ListReverse,
     /// The numbers from one number to another, as a list. A slot `BY` is how far apart they are.
     Numbers,
     /// Runs its blocks once for each item of a list, with a variable set to the item.
@@ -212,10 +224,11 @@ const ANY_VALUE: [(&str, Takes); 1] = [("VALUE", Takes::AnyValue)];
 const DELTA: [(&str, Takes); 1] = [("DELTA", Takes::Value(Type::Number))];
 const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
 const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
+const NUMBER_LIST: [(&str, Takes); 1] = [("LIST", Takes::Value(Type::List(Item::Number)))];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 74] = [
+    pub const ALL: [Self; 80] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -288,6 +301,12 @@ impl BuiltIn {
         Self::ListToString,
         Self::Letters,
         Self::Letter,
+        Self::ListSum,
+        Self::ListAverage,
+        Self::ListSmallest,
+        Self::ListLargest,
+        Self::ListSort,
+        Self::ListReverse,
         Self::Numbers,
         Self::For,
     ];
@@ -536,6 +555,17 @@ impl BuiltIn {
                 ],
                 &[],
             ),
+            Self::ListSum => about("zonk_list_sum", Gives(Number), &NUMBER_LIST, &[]),
+            Self::ListAverage => about("zonk_list_average", Gives(Number), &NUMBER_LIST, &[]),
+            Self::ListSmallest => about("zonk_list_smallest", Gives(Number), &NUMBER_LIST, &[]),
+            Self::ListLargest => about("zonk_list_largest", Gives(Number), &NUMBER_LIST, &[]),
+            Self::ListSort => about(
+                "zonk_list_sort",
+                GivesNamed,
+                &ONE_LIST,
+                &[("ORDER", &["up", "down"])],
+            ),
+            Self::ListReverse => about("zonk_list_reverse", GivesNamed, &ONE_LIST, &[]),
             Self::For => about(
                 "zonk_for",
                 Step,

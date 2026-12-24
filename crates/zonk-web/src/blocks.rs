@@ -82,10 +82,11 @@ struct Offer {
 }
 
 /// Where a heading goes in a drawer: before the first block of this type.
-const LABELS: [(&str, &str); 3] = [
+const LABELS: [(&str, &str); 4] = [
     ("zonk_join", "Strings"),
     ("zonk_list_join", "More with lists"),
     ("zonk_split", "Strings and lists"),
+    ("zonk_list_sum", "Number lists and order"),
 ];
 
 /// Everything the editor needs to know about blocks.
@@ -826,6 +827,54 @@ fn lists() -> Vec<Offer> {
                 "Each letter of the string, as a list of strings.",
             ),
             &[("TEXT", "hello")],
+        ),
+    ]);
+    let tool = |kind, words, tip| reads(plain(kind, words, vec![value("LIST")], tip));
+    offers.extend([
+        tool(
+            BuiltIn::ListSum,
+            "sum of %1",
+            "All the numbers in the list added up. An empty list gives 0.",
+        ),
+        tool(
+            BuiltIn::ListAverage,
+            "average of %1",
+            "The sum of the list's numbers divided by how many there are. The list can't be \
+             empty.",
+        ),
+        tool(
+            BuiltIn::ListSmallest,
+            "smallest of %1",
+            "The smallest number in the list. The list can't be empty.",
+        ),
+        tool(
+            BuiltIn::ListLargest,
+            "largest of %1",
+            "The largest number in the list. The list can't be empty.",
+        ),
+        with_extension(
+            reads(plain(
+                BuiltIn::ListSort,
+                "sort %1 %2",
+                vec![
+                    value("LIST"),
+                    choices("ORDER", &[("up", "up"), ("down", "down")]),
+                ],
+                "A new list with the items in order. Up puts the smallest first, and down the \
+                 largest. Strings go in dictionary order, with capitals first. The list you \
+                 give it stays as it was.",
+            )),
+            "zonk_list_sort",
+        ),
+        with_extension(
+            reads(plain(
+                BuiltIn::ListReverse,
+                "reverse %1",
+                vec![value("LIST")],
+                "A new list with the items from last to first. The list you give it stays as \
+                 it was.",
+            )),
+            "zonk_list_same",
         ),
     ]);
     offers
@@ -1760,9 +1809,21 @@ mod tests {
                 "zonk_list_random"
             ]
         );
+        let tools = heading("Number lists and order");
         assert_eq!(
-            lists[strings + 1..],
+            lists[strings + 1..tools],
             ["zonk_split", "zonk_list_to_string", "zonk_letters"]
+        );
+        assert_eq!(
+            lists[tools + 1..],
+            [
+                "zonk_list_sum",
+                "zonk_list_average",
+                "zonk_list_smallest",
+                "zonk_list_largest",
+                "zonk_list_sort",
+                "zonk_list_reverse"
+            ]
         );
         for moved in ["zonk_contains", "zonk_is_number"] {
             assert!(!math.contains(&moved.to_owned()), "{moved}");
