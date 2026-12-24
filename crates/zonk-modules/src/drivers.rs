@@ -22,8 +22,9 @@ mod servo;
 mod text_screen;
 mod tone;
 
-/// Every kind of part Zonk can use.
-pub(crate) const DRIVERS: [&Driver; 9] = [
+/// Every kind of part that comes with Zonk. A test can read module files with these and a
+/// driver of its own, with [`Modules::read_with`](crate::Modules::read_with).
+pub const DRIVERS: [&Driver; 9] = [
     &digital_out::DRIVER,
     &digital_in::DRIVER,
     &tone::DRIVER,
@@ -163,13 +164,15 @@ pub trait Part: Send {
     }
 }
 
-/// The driver for signals of this `type`.
+/// The built-in driver for signals of this `type`, for tests.
+#[cfg(test)]
 pub(crate) fn driver(kind: &str) -> Option<&'static Driver> {
     DRIVERS.into_iter().find(|driver| driver.kind == kind)
 }
 
 /// Reads a signal from its module file: its `type` picks the driver, which reads the rest.
 pub(crate) fn read_signal(
+    drivers: &Drivers,
     name: &str,
     mut settings: toml::Table,
 ) -> Result<(&'static Driver, Box<dyn Signal>), Fault> {
@@ -184,13 +187,25 @@ pub(crate) fn read_signal(
         }
         None => return Err(not_toml(name, "missing field `type`")),
     };
-    let Some(driver) = driver(&kind) else {
-        let known = DRIVERS
+    let Some(driver) = drivers.find(&kind) else {
+        if let Some((_, why)) = drivers.refused.iter().find(|(refused, _)| *refused == kind) {
+            return Err(Fault::BrokenDriver {
+                signal: name.to_owned(),
+                kind,
+                why: why.clone(),
+            });
+        }
+        let known: Vec<String> = drivers
+            .good
+            .iter()
             .map(|driver| format!("`{}`", driver.kind))
-            .join(", ");
+            .collect();
         return Err(not_toml(
             name,
-            &format!("unknown variant `{kind}`, expected one of {known}"),
+            &format!(
+                "unknown variant `{kind}`, expected one of {}",
+                known.join(", ")
+            ),
         ));
     };
     Ok((driver, (driver.read)(name, settings)?))
@@ -235,9 +250,44 @@ pub(crate) fn wrong_part(socket: &str) -> ZonkError {
     .into()
 }
 
-/// What is wrong with the list of drivers, if anything: two with the same `type`, a driver that
-/// offers one action or command twice, a command that doesn't fit what undoes it or its range, or
-/// an action that doesn't fit the driver's readings, commands or slots.
+/// The drivers Zonk can use, and the ones it refused, each with why.
+#[derive(Debug, Default)]
+pub(crate) struct Drivers {
+    /// The ones that agree with themselves, in order.
+    pub(crate) good: Vec<&'static Driver>,
+    /// The `type` of each one refused, and what is wrong with it.
+    pub(crate) refused: Vec<(&'static str, String)>,
+}
+
+impl Drivers {
+    /// Checks each driver, as Zonk does before it reads any module file, so a driver that
+    /// doesn't agree with itself is refused before a project can use it. A second driver for
+    /// the same `type` is refused too.
+    pub(crate) fn sort(drivers: &[&'static Driver]) -> Self {
+        let mut sorted = Self::default();
+        for &driver in drivers {
+            let taken = sorted.good.iter().any(|good| good.kind == driver.kind);
+            let checked = if taken {
+                Err(format!("another driver is for {}", driver.kind))
+            } else {
+                check_driver(driver)
+            };
+            match checked {
+                Ok(()) => sorted.good.push(driver),
+                Err(why) => sorted.refused.push((driver.kind, why)),
+            }
+        }
+        sorted
+    }
+
+    /// The driver for signals of this `type`.
+    fn find(&self, kind: &str) -> Option<&'static Driver> {
+        self.good.iter().copied().find(|driver| driver.kind == kind)
+    }
+}
+
+/// What is wrong with the list of drivers, if anything: two with the same `type`, or one that
+/// doesn't agree with itself.
 #[cfg(test)]
 pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
     use std::collections::BTreeSet;
@@ -247,28 +297,37 @@ pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
         if !kinds.insert(driver.kind) {
             return Err(format!("two drivers are for {}", driver.kind));
         }
-        let mut commands = BTreeSet::new();
-        for command in driver.commands {
-            if !commands.insert(command.name) {
-                return Err(format!("{} has two {} commands", driver.kind, command.name));
-            }
-            check_command(driver, command)
-                .map_err(|why| format!("{} {}: {why}", driver.kind, command.name))?;
+        check_driver(driver)?;
+    }
+    Ok(())
+}
+
+/// What is wrong with one driver, if anything: an action or command it offers twice, a command
+/// that doesn't fit what undoes it or its range, or an action that doesn't fit the driver's
+/// readings, commands or slots. The words name the driver and the action or command.
+pub(crate) fn check_driver(driver: &Driver) -> Result<(), String> {
+    use std::collections::BTreeSet;
+
+    let mut commands = BTreeSet::new();
+    for command in driver.commands {
+        if !commands.insert(command.name) {
+            return Err(format!("{} has two {} commands", driver.kind, command.name));
         }
-        let mut actions = BTreeSet::new();
-        for &(name, action, slots) in driver.actions {
-            if !actions.insert(name) {
-                return Err(format!("{} offers {name} twice", driver.kind));
-            }
-            check_action(driver, action, slots)
-                .map_err(|why| format!("{} {name}: {why}", driver.kind))?;
+        check_command(driver, command)
+            .map_err(|why| format!("{} {}: {why}", driver.kind, command.name))?;
+    }
+    let mut actions = BTreeSet::new();
+    for &(name, action, slots) in driver.actions {
+        if !actions.insert(name) {
+            return Err(format!("{} offers {name} twice", driver.kind));
         }
+        check_action(driver, action, slots)
+            .map_err(|why| format!("{} {name}: {why}", driver.kind))?;
     }
     Ok(())
 }
 
 /// What is wrong with one of a driver's commands, if anything.
-#[cfg(test)]
 fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
     use zonk_engine::Value;
 
@@ -313,7 +372,6 @@ fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
 }
 
 /// The type of the value a slot gives a command, if it gives one.
-#[cfg(test)]
 fn gives(slot: Slot) -> Option<Type> {
     match slot {
         Slot::Input(input) => input.gives(),
@@ -331,7 +389,6 @@ fn gives(slot: Slot) -> Option<Type> {
 
 /// What is wrong with a block's inputs, if anything. Each has a name of its own that no pattern
 /// slot has, a field of its own, and a list has choices of one type with names of their own.
-#[cfg(test)]
 fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
     let inputs: Vec<Input> = slots
         .iter()
@@ -396,7 +453,6 @@ fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
 }
 
 /// What is wrong with one of a driver's actions, if anything.
-#[cfg(test)]
 fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), String> {
     use zonk_engine::{ChangedBy, Watch, When};
 
@@ -526,7 +582,6 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
 
 /// What is wrong with how a step block's slots fill its command's values, if anything. Each slot
 /// after the socket, but for how many seconds, gives one value, in order.
-#[cfg(test)]
 fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
     let values: Vec<Slot> = slots
         .iter()
@@ -587,7 +642,7 @@ pub(crate) mod testing {
     use zonk_board::{MemoryBoard, SocketId};
     use zonk_engine::{Act, Value};
 
-    use super::{Part, read_signal};
+    use super::{DRIVERS, Drivers, Part, read_signal};
 
     /// A command whose values are these numbers.
     pub(crate) fn numbers(command: &'static str, numbers: &[f64]) -> Act {
@@ -605,11 +660,58 @@ pub(crate) mod testing {
     /// Connects a part, written as a module file writes its signal, to a socket of the board.
     pub(crate) fn connect(board: &MemoryBoard, socket: &str, signal: &str) -> Box<dyn Part> {
         let settings: toml::Table = toml::from_str(signal).unwrap();
-        let (_, signal) = read_signal("test", settings).unwrap();
+        let (_, signal) = read_signal(&Drivers::sort(&DRIVERS), "test", settings).unwrap();
         let id: SocketId = socket.parse().unwrap();
         let place = zonk_board::Place::new(id, signal.wire());
         signal.connect(board, &place, socket.into()).unwrap()
     }
+}
+
+/// What the table of signal types in `docs/architecture.md` leaves out: each driver it doesn't
+/// name, and each action of a named driver that its row doesn't list. A row for a type with no
+/// driver must say it is not built yet.
+#[cfg(test)]
+fn missing_from_docs(docs: &str, drivers: &[&Driver]) -> Vec<String> {
+    let quoted = |cell: &str| -> Vec<String> {
+        cell.split('`')
+            .skip(1)
+            .step_by(2)
+            .map(String::from)
+            .collect()
+    };
+    let rows: Vec<(String, Vec<String>, String)> = docs
+        .lines()
+        .skip_while(|line| !line.starts_with("| Signal type | Actions |"))
+        .skip(2)
+        .take_while(|line| line.starts_with('|'))
+        .filter_map(|line| {
+            let mut cells = line.split('|').skip(1);
+            let kind = quoted(cells.next()?).into_iter().next()?;
+            let actions = quoted(cells.next()?);
+            Some((kind, actions, cells.next()?.trim().to_owned()))
+        })
+        .collect();
+    let mut missing = Vec::new();
+    for driver in drivers {
+        let Some((_, listed, _)) = rows.iter().find(|(kind, _, _)| kind == driver.kind) else {
+            missing.push(driver.kind.to_owned());
+            continue;
+        };
+        for (action, _, _) in driver.actions {
+            if !listed.iter().any(|listed| listed == action) {
+                missing.push(format!("{} {action}", driver.kind));
+            }
+        }
+    }
+    for (kind, _, good_for) in &rows {
+        let built = drivers.iter().any(|driver| driver.kind == kind);
+        if !built && !good_for.starts_with("Not built yet") {
+            missing.push(format!(
+                "{kind} has no driver and doesn't say it is not built yet"
+            ));
+        }
+    }
+    missing
 }
 
 #[cfg(test)]
@@ -619,10 +721,42 @@ mod tests {
     const SET: Pattern = Pattern::Do(zonk_engine::Do { command: "set" });
 
     #[test]
+    fn the_docs_name_every_driver_and_every_action_it_offers() {
+        const DOCS: &str = include_str!("../../../docs/architecture.md");
+        assert_eq!(missing_from_docs(DOCS, &DRIVERS), Vec::<String>::new());
+        let without_morse = DOCS.replace("`set`, `morse`, `is_on`", "`set`, `is_on`");
+        assert_eq!(
+            missing_from_docs(&without_morse, &DRIVERS),
+            ["digital_out morse"]
+        );
+        let servo_row = DOCS
+            .lines()
+            .find(|line| line.starts_with("| `servo` |"))
+            .unwrap();
+        let without_servo = DOCS.replace(&format!("{servo_row}\n"), "");
+        assert_eq!(missing_from_docs(&without_servo, &DRIVERS), ["servo"]);
+        let built = DOCS.replace("| Not built yet. I2C", "| I2C");
+        assert_eq!(
+            missing_from_docs(&built, &DRIVERS),
+            ["i2c_value has no driver and doesn't say it is not built yet"]
+        );
+    }
+
+    #[test]
     fn every_driver_has_its_own_type_and_offers_each_action_once() {
         assert_eq!(check(&DRIVERS), Ok(()));
         let twice = [&digital_out::DRIVER, &digital_out::DRIVER];
         assert_eq!(check(&twice), Err("two drivers are for digital_out".into()));
+        let sorted = Drivers::sort(&twice);
+        assert_eq!(sorted.good.len(), 1);
+        assert_eq!(
+            sorted.refused,
+            [(
+                "digital_out",
+                "another driver is for digital_out".to_owned()
+            )]
+        );
+        assert_eq!(Drivers::sort(&DRIVERS).good.len(), DRIVERS.len());
         let doubled = Driver {
             actions: &[
                 ("set", SET, &[Slot::Socket, digital_out::ON_OFF]),
@@ -1168,7 +1302,13 @@ mod tests {
 
     #[test]
     fn a_signal_s_type_picks_its_driver_and_a_wrong_one_says_what_there_is() {
-        let read = |text: &str| read_signal("lamp", toml::from_str(text).unwrap());
+        let read = |text: &str| {
+            read_signal(
+                &Drivers::sort(&DRIVERS),
+                "lamp",
+                toml::from_str(text).unwrap(),
+            )
+        };
         let (driver, signal) = read("type = \"digital_out\"\npin = 2").unwrap();
         assert_eq!((driver.kind, signal.wire()), ("digital_out", Wire::Second));
         let fault = |text: &str| match read(text) {

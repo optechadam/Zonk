@@ -111,6 +111,16 @@ pub enum Fault {
     /// Two signals use the same pin.
     #[error("two signals use the same pin")]
     PinShared,
+    /// A signal's `type` has a driver with a mistake, so Zonk refused it.
+    #[error("signal {signal}: Zonk can't use type {kind}, because its driver has a mistake: {why}")]
+    BrokenDriver {
+        /// The signal's name.
+        signal: String,
+        /// Its `type`.
+        kind: String,
+        /// What the driver check found.
+        why: String,
+    },
     /// A strip says it has no LEDs.
     #[error("signal {signal}: leds must be at least 1")]
     NoLeds {
@@ -286,6 +296,15 @@ mod tests {
                 "signal moved needs sockets = \"digital\"",
             ),
             (Fault::PinShared, "two signals use the same pin"),
+            (
+                Fault::BrokenDriver {
+                    signal: "bulb".into(),
+                    kind: "dimmer".into(),
+                    why: "dimmer glow: there is no glow command".into(),
+                },
+                "signal bulb: Zonk can't use type dimmer, because its driver has a mistake: \
+                 dimmer glow: there is no glow command",
+            ),
             (
                 Fault::NoLeds {
                     signal: "lights".into(),
