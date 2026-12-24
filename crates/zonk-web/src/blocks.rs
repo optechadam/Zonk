@@ -3,7 +3,7 @@
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
 use zonk_engine::{
-    self as engine, BuiltIn, Drawer, InputKind, Pattern, Slot, Takes, Type, Watch, When,
+    self as engine, BuiltIn, Drawer, InputKind, Item, Pattern, Slot, Takes, Type, Watch, When,
 };
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
@@ -33,6 +33,8 @@ enum Kind {
     Number,
     String,
     Boolean,
+    /// A list, of one of the three item types.
+    List(Item),
     /// Any type: a variable's block takes the type of its variable, and the log writes anything.
     Any,
 }
@@ -43,6 +45,7 @@ impl From<Type> for Kind {
             Type::Number => Self::Number,
             Type::String => Self::String,
             Type::Boolean => Self::Boolean,
+            Type::List(item) => Self::List(item),
         }
     }
 }
@@ -64,6 +67,7 @@ impl Kind {
             Self::Number => json!("Number"),
             Self::String => json!("String"),
             Self::Boolean => json!("Boolean"),
+            Self::List(item) => json!(Type::List(item).check()),
             Self::Any => Json::Null,
         }
     }
@@ -983,11 +987,14 @@ mod tests {
 
     #[test]
     fn each_engine_type_has_its_own_check() {
+        let lists = Item::ALL.map(Type::List);
         let checks: BTreeSet<String> = [Type::Number, Type::String, Type::Boolean]
-            .map(|kind| Kind::from(kind).check().to_string())
             .into_iter()
+            .chain(lists)
+            .map(|kind| Kind::from(kind).check().to_string())
             .collect();
-        assert_eq!(checks.len(), 3, "{checks:?}");
+        assert_eq!(checks.len(), 6, "{checks:?}");
+        assert_eq!(Kind::List(Item::String).check(), json!("ListOfString"));
         assert!(!checks.contains(&Kind::Any.check().to_string()));
     }
 

@@ -742,8 +742,12 @@ impl<'a> Compiler<'a> {
                 };
                 let left = self.any_value(block, "A")?;
                 let in_order = !matches!(comparison, Comparison::Equal | Comparison::NotEqual);
-                if in_order && left == Type::Boolean {
-                    return Err(at(block, BlockError::CannotOrder));
+                match left {
+                    Type::Boolean if in_order => return Err(at(block, BlockError::CannotOrder)),
+                    Type::List(_) if in_order => {
+                        return Err(at(block, BlockError::CannotOrderLists));
+                    }
+                    Type::Number | Type::String | Type::Boolean | Type::List(_) => {}
                 }
                 self.value(block, "B", left)?;
                 (Does::Binary(BinaryOp::Compare(comparison)), None)
@@ -952,8 +956,10 @@ impl<'a> Compiler<'a> {
     fn switch(&mut self, block: &'a Block) -> Outcome {
         let checked = self.inside_slot(block, "VALUE")?;
         let kind = self.expression(checked)?;
-        if kind == Type::Boolean {
-            return Err(at(checked, BlockError::SwitchOnBoolean));
+        match kind {
+            Type::Boolean => return Err(at(checked, BlockError::SwitchOnBoolean)),
+            Type::List(_) => return Err(at(checked, BlockError::SwitchOnList)),
+            Type::Number | Type::String => {}
         }
         let values = cases(block, kind)?;
         let place = self.program.switches.len();
@@ -1383,6 +1389,7 @@ fn scale(block: &Block) -> Outcome<Scale> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Item;
     use crate::catalog::{Command, Places};
     use crate::testing::{
         LIGHT_COMMANDS, RING_COMMANDS, SCREEN_COMMANDS, SERVO_COMMANDS, TONE_COMMANDS, block,
@@ -2468,6 +2475,175 @@ mod tests {
             let print = with("zonk_print", "p", "", &[("TEXT", &value)]);
             assert!(steps(&[print]).contains(&Does::Print));
         }
+    }
+
+    const LISTS: &str = r#"{"id":"nums","name":"scores","type":"ListOfNumber"},
+                           {"id":"more","name":"more scores","type":"ListOfNumber"},
+                           {"id":"strs","name":"names","type":"ListOfString"},
+                           {"id":"bools","name":"flags","type":"ListOfBoolean"}"#;
+
+    fn set_to(id: &str, value: &str) -> String {
+        with(
+            "variables_set",
+            "set",
+            &format!(r#""VAR":{{"id":"{id}"}}"#),
+            &[("VALUE", value)],
+        )
+    }
+
+    fn get(id: &str) -> String {
+        block(
+            "variables_get",
+            "get",
+            &format!(r#""VAR":{{"id":"{id}"}}"#),
+            "",
+        )
+    }
+
+    fn list_problem(blocks: &[String]) -> (BlockError, Option<String>) {
+        let problem = with_variables(LISTS, blocks).unwrap_err();
+        (block_error(&problem.error), problem.block)
+    }
+
+    #[test]
+    fn a_list_variable_starts_empty_and_only_holds_its_own_list_type() {
+        let program = with_variables(
+            LISTS,
+            &[
+                set_to("nums", &get("more")),
+                set_to("strs", &get("strs")),
+                set_to("bools", &get("bools")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            program.variables,
+            [
+                Value::starting(Type::List(Item::Number)),
+                Value::starting(Type::List(Item::Number)),
+                Value::starting(Type::List(Item::String)),
+                Value::starting(Type::List(Item::Boolean)),
+            ]
+        );
+        let numbers = Type::List(Item::Number);
+        for (value, found) in [
+            (get("strs"), Type::List(Item::String)),
+            (get("bools"), Type::List(Item::Boolean)),
+            (num("n", 1.0), Type::Number),
+            (text("t", "hello"), Type::String),
+        ] {
+            assert_eq!(
+                list_problem(&[set_to("nums", &value)]).0,
+                wrong(numbers, found)
+            );
+        }
+        // A list is no number, string or boolean either.
+        assert_eq!(
+            list_problem(&[set_to("n", &get("nums"))]),
+            (wrong(Type::Number, numbers), Some("get".into()))
+        );
+        let wait = with("zonk_wait", "w", "", &[("SECONDS", &get("nums"))]);
+        assert_eq!(list_problem(&[wait]).0, wrong(Type::Number, numbers));
+        let length = with("zonk_length", "len", "", &[("TEXT", &get("strs"))]);
+        assert_eq!(
+            list_problem(&[log_of(&length)]).0,
+            wrong(Type::String, Type::List(Item::String))
+        );
+    }
+
+    #[test]
+    fn a_list_cant_change_by_an_amount_or_be_switched_on() {
+        let change = with(
+            "math_change",
+            "change",
+            r#""VAR":{"id":"nums"}"#,
+            &[("DELTA", &num("n", 1.0))],
+        );
+        assert_eq!(
+            list_problem(&[change]).0,
+            BlockError::ChangeNotNumber {
+                variable: "scores".into(),
+                kind: Type::List(Item::Number),
+            }
+        );
+        let switch = with("zonk_switch", "sw", "", &[("VALUE", &get("nums"))]);
+        assert_eq!(
+            list_problem(&[switch]),
+            (BlockError::SwitchOnList, Some("get".into()))
+        );
+    }
+
+    #[test]
+    fn lists_can_be_equal_but_not_in_order() {
+        for op in ["less", "less_or_equal", "more_or_equal", "more"] {
+            let compared = compare(op, &get("nums"), &get("more"));
+            assert_eq!(
+                list_problem(&[log_of(&compared)]),
+                (BlockError::CannotOrderLists, Some("c".into()))
+            );
+        }
+        for op in ["equal", "not_equal"] {
+            let compared = compare(op, &get("nums"), &get("more"));
+            assert!(with_variables(LISTS, &[log_of(&compared)]).is_ok());
+            let mixed = compare(op, &get("nums"), &get("strs"));
+            assert_eq!(
+                list_problem(&[log_of(&mixed)]).0,
+                wrong(Type::List(Item::Number), Type::List(Item::String))
+            );
+        }
+    }
+
+    #[test]
+    fn print_and_the_log_take_a_list() {
+        let print = with("zonk_print", "p", "", &[("TEXT", &get("nums"))]);
+        let program = with_variables(LISTS, &[print, log_of(&get("strs"))]).unwrap();
+        let does: Vec<&Does> = program.steps.iter().map(|step| &step.does).collect();
+        assert!(does.contains(&&Does::Print) && does.contains(&&Does::Log));
+    }
+
+    #[test]
+    fn a_function_takes_a_list_and_gives_one_back() {
+        let functions = r#""zonk_functions":[{"id":"f","name":"copy","inputs":[
+            {"id":"in","name":"from","type":"ListOfNumber"}],"gives":"ListOfNumber"}],"#;
+        let read = |argument: &str, answer: &str, into: &str| {
+            let call = with(
+                "zonk_call_value",
+                "call",
+                r#""FUNCTION":"f""#,
+                &[("IN_in", argument)],
+            );
+            let define = with_next(
+                &block("zonk_function", "def", r#""FUNCTION":"f""#, ""),
+                &[with("zonk_return_value", "ret", "", &[("VALUE", answer)])],
+            );
+            let stacks = [when_started(&[set_to(into, &call)]), define];
+            let text = project(&stacks).replacen(
+                '{',
+                &format!(r#"{{{functions}"variables":[{LISTS}],"#),
+                1,
+            );
+            Program::read(&text, &catalog()).map_err(|problem| block_error(&problem.error))
+        };
+        let input = block("zonk_input", "input", r#""INPUT":"in""#, "");
+        let numbers = Type::List(Item::Number);
+        let strings = Type::List(Item::String);
+        assert!(read(&get("more"), &input, "nums").is_ok());
+        assert_eq!(
+            read(&get("strs"), &input, "nums"),
+            Err(wrong(numbers, strings))
+        );
+        assert_eq!(
+            read(&get("more"), &get("strs"), "nums"),
+            Err(wrong(numbers, strings))
+        );
+        assert_eq!(
+            read(&get("more"), &input, "strs"),
+            Err(wrong(strings, numbers))
+        );
+        assert_eq!(
+            read(&num("n", 1.0), &input, "nums"),
+            Err(wrong(numbers, Type::Number))
+        );
     }
 
     #[test]

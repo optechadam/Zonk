@@ -486,6 +486,10 @@ mod tests {
             Takes::Value(Type::Boolean) | Takes::Condition => {
                 block("zonk_boolean", INNER, r#""BOOL":"true""#, "")
             }
+            Takes::Value(Type::List(item)) => {
+                let fields = format!(r#""VAR":{{"id":"{}"}}"#, Type::List(item).check());
+                block("variables_get", INNER, &fields, "")
+            }
             Takes::Stack => block("zonk_log", INNER, "", &number("TEXT", 1.0)),
         })
     }
@@ -494,7 +498,7 @@ mod tests {
     fn wrong(takes: Takes) -> Option<String> {
         match takes {
             Takes::Value(Type::Number) => fitting(Takes::Value(Type::String)),
-            Takes::Value(Type::String | Type::Boolean) | Takes::Condition => {
+            Takes::Value(Type::String | Type::Boolean | Type::List(_)) | Takes::Condition => {
                 fitting(Takes::Value(Type::Number))
             }
             Takes::AnyValue | Takes::Stack => None,
@@ -575,7 +579,10 @@ mod tests {
             r#"{"zonk_functions":[
                 {"id":"f","name":"f","inputs":[{"id":"x","name":"x","type":"Number"}],"gives":"Number"},
                 {"id":"g","name":"g","inputs":[],"gives":null}
-            ],"variables":[{"id":"n","name":"n","type":"Number"}],"#,
+            ],"variables":[{"id":"n","name":"n","type":"Number"},
+                {"id":"ListOfNumber","name":"nums","type":"ListOfNumber"},
+                {"id":"ListOfString","name":"strs","type":"ListOfString"},
+                {"id":"ListOfBoolean","name":"bools","type":"ListOfBoolean"}],"#,
             1,
         );
         Program::read(&text, &catalog())

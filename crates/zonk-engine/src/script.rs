@@ -995,7 +995,8 @@ impl ScriptRun {
                     Value::number(param.places.round(went))
                 }
                 Type::String => Value::String(value.to_string()),
-                Type::Boolean => value,
+                // A part's command never takes a list: no driver can declare one.
+                Type::Boolean | Type::List(_) => value,
             });
         }
         Ok(Act::new(command.name, values))

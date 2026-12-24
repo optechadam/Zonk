@@ -180,6 +180,12 @@ pub enum ValueNow {
     String(String),
     /// True or false.
     Boolean(bool),
+    /// A list of numbers, in order.
+    ListOfNumbers(Vec<f64>),
+    /// A list of strings, in order.
+    ListOfStrings(Vec<String>),
+    /// A list of booleans, in order.
+    ListOfBooleans(Vec<bool>),
 }
 
 /// One stack, and what it is doing.
@@ -430,6 +436,39 @@ mod tests {
             }),
         });
         live
+    }
+
+    #[test]
+    fn a_list_is_one_more_kind_of_value() {
+        for (value, wanted) in [
+            (
+                ValueNow::ListOfNumbers(vec![3.0, 1.5]),
+                serde_json::json!({"name": "it", "type": "list_of_numbers", "value": [3.0, 1.5]}),
+            ),
+            (
+                ValueNow::ListOfStrings(vec!["R".into(), "B".into()]),
+                serde_json::json!({"name": "it", "type": "list_of_strings", "value": ["R", "B"]}),
+            ),
+            (
+                ValueNow::ListOfBooleans(vec![true]),
+                serde_json::json!({"name": "it", "type": "list_of_booleans", "value": [true]}),
+            ),
+            (
+                ValueNow::ListOfNumbers(Vec::new()),
+                serde_json::json!({"name": "it", "type": "list_of_numbers", "value": []}),
+            ),
+        ] {
+            let variable = VariableNow {
+                name: "it".into(),
+                value,
+            };
+            let json = serde_json::to_value(&variable).unwrap();
+            assert_eq!(json, wanted);
+            assert_eq!(
+                serde_json::from_value::<VariableNow>(json).unwrap(),
+                variable
+            );
+        }
     }
 
     #[test]

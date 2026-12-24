@@ -1,9 +1,13 @@
-//! What blocks pass to each other: a number, a string or a boolean. Each value has a type that
-//! never changes, and nothing is turned into another type without a block that says so.
+//! What blocks pass to each other: a number, a string, a boolean, or a list of one of those. Each
+//! value has a type that never changes, and nothing is turned into another type without a block
+//! that says so.
 
 use std::{cmp::Ordering, fmt};
 
-use crate::BlockError;
+use crate::{
+    BlockError,
+    list::{Item, List},
+};
 
 /// The most letters a string can have, so a script can't fill the Pi's memory.
 pub const LONGEST_STRING: usize = 10_000;
@@ -21,6 +25,8 @@ pub enum Type {
     String,
     /// True or false.
     Boolean,
+    /// Several values of one type, in order.
+    List(Item),
 }
 
 /// The name students see.
@@ -38,24 +44,48 @@ impl Type {
             Self::Number => "number",
             Self::String => "string",
             Self::Boolean => "boolean",
+            Self::List(Item::Number) => "list of numbers",
+            Self::List(Item::String) => "list of strings",
+            Self::List(Item::Boolean) => "list of booleans",
         }
+    }
+
+    /// The name Blockly's checks use for it, which is also how it is saved for a variable, a
+    /// function's input and what a function gives back.
+    #[must_use]
+    pub const fn check(self) -> &'static str {
+        match self {
+            Self::Number => "Number",
+            Self::String => "String",
+            Self::Boolean => "Boolean",
+            Self::List(Item::Number) => "ListOfNumber",
+            Self::List(Item::String) => "ListOfString",
+            Self::List(Item::Boolean) => "ListOfBoolean",
+        }
+    }
+
+    /// The type with this name in Blockly's checks.
+    #[must_use]
+    pub fn checked(name: &str) -> Option<Self> {
+        let lists = Item::ALL.map(Self::List);
+        let all = [Self::Number, Self::String, Self::Boolean].into_iter();
+        all.chain(lists).find(|kind| kind.check() == name)
     }
 
     /// The type of a variable, from the name Blockly saves. Variables saved before types have
     /// no name, and are numbers.
     #[must_use]
     pub fn of_variable(name: &str) -> Option<Self> {
-        match name {
-            "" | "Number" => Some(Self::Number),
-            "String" => Some(Self::String),
-            "Boolean" => Some(Self::Boolean),
-            _ => None,
+        if name.is_empty() {
+            Some(Self::Number)
+        } else {
+            Self::checked(name)
         }
     }
 }
 
-/// A value. Numbers are never infinite or "not a number", and strings are never longer than
-/// [`LONGEST_STRING`].
+/// A value. Numbers are never infinite or "not a number", strings are never longer than
+/// [`LONGEST_STRING`], and lists never have more than [`crate::MOST_ITEMS`] items.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     /// A number.
@@ -64,6 +94,8 @@ pub enum Value {
     String(String),
     /// True or false.
     Boolean(bool),
+    /// A list.
+    List(List),
 }
 
 impl Value {
@@ -92,6 +124,7 @@ impl Value {
             Type::Number => Self::Number(0.0),
             Type::String => Self::String(String::new()),
             Type::Boolean => Self::Boolean(false),
+            Type::List(item) => Self::List(List::empty(item)),
         }
     }
 
@@ -102,6 +135,7 @@ impl Value {
             Self::Number(_) => Type::Number,
             Self::String(_) => Type::String,
             Self::Boolean(_) => Type::Boolean,
+            Self::List(list) => Type::List(list.item()),
         }
     }
 
@@ -111,7 +145,7 @@ impl Value {
     pub const fn as_number(&self) -> f64 {
         match self {
             Self::Number(number) => *number,
-            Self::String(_) | Self::Boolean(_) => 0.0,
+            Self::String(_) | Self::Boolean(_) | Self::List(_) => 0.0,
         }
     }
 
@@ -120,7 +154,7 @@ impl Value {
     pub const fn as_boolean(&self) -> bool {
         match self {
             Self::Boolean(boolean) => *boolean,
-            Self::Number(_) | Self::String(_) => false,
+            Self::Number(_) | Self::String(_) | Self::List(_) => false,
         }
     }
 
@@ -129,7 +163,7 @@ impl Value {
     pub fn as_str(&self) -> &str {
         match self {
             Self::String(text) => text,
-            Self::Number(_) | Self::Boolean(_) => "",
+            Self::Number(_) | Self::Boolean(_) | Self::List(_) => "",
         }
     }
 
@@ -246,7 +280,7 @@ impl Value {
     pub fn written(&self) -> Self {
         match self {
             Self::String(_) => self.clone(),
-            Self::Number(_) | Self::Boolean(_) => Self::String(self.to_string()),
+            Self::Number(_) | Self::Boolean(_) | Self::List(_) => Self::String(self.to_string()),
         }
     }
 
@@ -263,13 +297,15 @@ impl Value {
     }
 
     /// How two values of the same type compare. Numbers by size, strings in dictionary order
-    /// with capitals counting, and false before true. `None` for two different types.
+    /// with capitals counting, and false before true. Two lists are equal when every item is,
+    /// and have no order otherwise. `None` for two different types.
     #[must_use]
     pub fn compare(&self, other: &Self) -> Option<Ordering> {
         match (self, other) {
             (Self::Number(left), Self::Number(right)) => left.partial_cmp(right),
             (Self::String(left), Self::String(right)) => Some(left.cmp(right)),
             (Self::Boolean(left), Self::Boolean(right)) => Some(left.cmp(right)),
+            (Self::List(left), Self::List(right)) => (left == right).then_some(Ordering::Equal),
             _ => None,
         }
     }
@@ -283,6 +319,7 @@ impl fmt::Display for Value {
             Self::Number(number) => formatter.write_str(&written_number(*number)),
             Self::String(text) => formatter.write_str(text),
             Self::Boolean(boolean) => write!(formatter, "{boolean}"),
+            Self::List(list) => write!(formatter, "{list}"),
         }
     }
 }
@@ -410,6 +447,59 @@ mod tests {
             assert_eq!(Value::starting(kind), starting);
             assert_eq!(starting.kind(), kind);
         }
+    }
+
+    #[test]
+    fn each_list_type_is_named_with_its_items_and_starts_empty() {
+        for (item, name, check) in [
+            (Item::Number, "list of numbers", "ListOfNumber"),
+            (Item::String, "list of strings", "ListOfString"),
+            (Item::Boolean, "list of booleans", "ListOfBoolean"),
+        ] {
+            let kind = Type::List(item);
+            assert_eq!((kind.name(), kind.to_string().as_str()), (name, name));
+            assert_eq!(kind.check(), check);
+            assert_eq!(Type::checked(check), Some(kind));
+            assert_eq!(Type::of_variable(check), Some(kind));
+            let starting = Value::starting(kind);
+            assert_eq!(starting, Value::List(List::empty(item)));
+            assert_eq!(starting.kind(), kind);
+            assert_eq!(starting.to_string(), "[]");
+        }
+        assert_eq!(Type::checked("Number"), Some(Type::Number));
+        assert_eq!(Type::Boolean.check(), "Boolean");
+        for unknown in ["", "List", "ListOfList", "ListOfListOfNumber", "number"] {
+            assert_eq!(Type::checked(unknown), None, "{unknown}");
+        }
+    }
+
+    fn list(items: &[f64]) -> Value {
+        let values: Vec<Value> = items.iter().copied().map(number).collect();
+        Value::List(List::of(Item::Number, &values).unwrap())
+    }
+
+    #[test]
+    fn lists_are_equal_or_not_and_never_in_order() {
+        assert_eq!(
+            list(&[1.0, 2.0]).compare(&list(&[1.0, 2.0])),
+            Some(Ordering::Equal)
+        );
+        assert_eq!(list(&[]).compare(&list(&[])), Some(Ordering::Equal));
+        assert_eq!(list(&[1.0]).compare(&list(&[2.0])), None);
+        assert_eq!(list(&[1.0]).compare(&list(&[1.0, 1.0])), None);
+        assert_eq!(list(&[1.0]).compare(&number(1.0)), None);
+        let strings = Value::List(List::empty(Item::String));
+        assert_eq!(list(&[]).compare(&strings), None);
+    }
+
+    #[test]
+    fn a_list_is_written_as_print_shows_it_and_is_no_other_type() {
+        let numbers = list(&[3.0, 1.5]);
+        assert_eq!(numbers.to_string(), "[3, 1.5]");
+        assert_eq!(numbers.written(), string("[3, 1.5]"));
+        assert_eq!(number(numbers.as_number()), number(0.0));
+        assert!(!numbers.as_boolean());
+        assert_eq!(numbers.as_str(), "");
     }
 
     #[test]
