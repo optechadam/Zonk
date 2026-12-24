@@ -203,6 +203,66 @@ impl List {
         (0..self.len()).any(|position| self.get(position).as_ref() == Some(value))
     }
 
+    /// Where the first item equal to this value is, counting from 0.
+    #[must_use]
+    pub fn position(&self, value: &Value) -> Option<usize> {
+        (0..self.len()).find(|&position| self.get(position).as_ref() == Some(value))
+    }
+
+    /// Where a new item can go, counting from 0: at any item, or just past the last one.
+    /// [`Missing`] if the position isn't a whole number from 0, or is further than that.
+    pub fn gap(&self, position: f64) -> Result<usize, Missing> {
+        let place = whole(position).ok_or(Missing::NotWhole)?;
+        if place <= self.len() {
+            Ok(place)
+        } else {
+            Err(Missing::PastEnd)
+        }
+    }
+
+    /// Puts a value in at a position, and moves the items from there on up by one. A position
+    /// past the end adds at the end. [`Full`] if the list already has [`MOST_ITEMS`].
+    pub fn insert(&mut self, position: usize, value: &Value) -> Result<(), Full> {
+        if self.len() >= MOST_ITEMS {
+            return Err(Full);
+        }
+        let position = position.min(self.len());
+        match &mut self.0 {
+            Kept::Numbers(items) => items.insert(position, value.as_number()),
+            Kept::Strings(items) => items.insert(position, value.as_str().to_owned()),
+            Kept::Booleans(items) => items.insert(position, value.as_boolean()),
+        }
+        Ok(())
+    }
+
+    /// Takes out every item equal to this value.
+    pub fn remove_all(&mut self, value: &Value) {
+        // A value of another type is never equal to an item.
+        match &mut self.0 {
+            Kept::Numbers(items) => items.retain(|item| Value::Number(*item) != *value),
+            Kept::Strings(items) => {
+                items.retain(|item| !matches!(value, Value::String(gone) if gone == item));
+            }
+            Kept::Booleans(items) => items.retain(|item| Value::Boolean(*item) != *value),
+        }
+    }
+
+    /// A new list: this one's items, then another's. [`Full`] if that is more than
+    /// [`MOST_ITEMS`]. Another list of a different item type adds nothing.
+    pub fn joined(&self, other: &Self) -> Result<Self, Full> {
+        if self.len().saturating_add(other.len()) > MOST_ITEMS {
+            return Err(Full);
+        }
+        let mut joined = self.clone();
+        match (&mut joined.0, &other.0) {
+            (Kept::Numbers(items), Kept::Numbers(more)) => items.extend(more),
+            (Kept::Strings(items), Kept::Strings(more)) => items.extend(more.iter().cloned()),
+            (Kept::Booleans(items), Kept::Booleans(more)) => items.extend(more),
+            _ => {}
+        }
+        Ok(joined)
+    }
+
     /// Adds a value at the end. [`Full`] if the list already has [`MOST_ITEMS`]. Checking types
     /// before a project runs means the value always has the item type; one of another type counts
     /// as 0, an empty string or false, as everywhere else.
@@ -390,6 +450,112 @@ mod tests {
         assert!(numbers(&[1.0, 2.5]).contains(&Value::Number(2.5)));
         assert!(!numbers(&[]).contains(&Value::Number(0.0)));
         assert!(booleans(&[false]).contains(&Value::Boolean(false)));
+    }
+
+    #[test]
+    fn the_position_of_a_value_is_where_it_comes_first() {
+        let list = numbers(&[3.0, 1.0, 3.0]);
+        assert_eq!(list.position(&Value::Number(3.0)), Some(0));
+        assert_eq!(list.position(&Value::Number(1.0)), Some(1));
+        assert_eq!(list.position(&Value::Number(9.0)), None);
+        assert_eq!(list.position(&Value::String("3".into())), None);
+        assert_eq!(
+            strings(&["R", "G"]).position(&Value::String("G".into())),
+            Some(1)
+        );
+        assert_eq!(
+            strings(&["R", "G"]).position(&Value::String("g".into())),
+            None
+        );
+        assert_eq!(
+            booleans(&[true, false]).position(&Value::Boolean(false)),
+            Some(1)
+        );
+        assert_eq!(
+            List::empty(Item::Number).position(&Value::Number(0.0)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_new_item_can_go_at_any_item_or_just_past_the_last() {
+        let list = numbers(&[3.0, 1.0, 4.0]);
+        assert_eq!(list.gap(0.0), Ok(0));
+        assert_eq!(list.gap(3.0), Ok(3));
+        for past in [4.0, 1001.0, 1e300] {
+            assert_eq!(list.gap(past), Err(Missing::PastEnd), "{past}");
+        }
+        for odd in [-1.0, 2.5, f64::NAN] {
+            assert_eq!(list.gap(odd), Err(Missing::NotWhole), "{odd}");
+        }
+        let empty = List::empty(Item::Boolean);
+        assert_eq!(empty.gap(0.0), Ok(0));
+        assert_eq!(empty.gap(1.0), Err(Missing::PastEnd));
+    }
+
+    #[test]
+    fn an_inserted_item_moves_the_ones_after_it_up() {
+        let mut list = numbers(&[3.0, 4.0]);
+        list.insert(0, &Value::Number(1.0)).unwrap();
+        list.insert(3, &Value::Number(9.0)).unwrap();
+        list.insert(2, &Value::Number(5.0)).unwrap();
+        assert_eq!(list, numbers(&[1.0, 3.0, 5.0, 4.0, 9.0]));
+        list.insert(700, &Value::Number(7.0)).unwrap();
+        assert_eq!(list.get(5), Some(Value::Number(7.0)));
+
+        let mut words = strings(&["G"]);
+        words.insert(0, &Value::String("R".into())).unwrap();
+        assert_eq!(words, strings(&["R", "G"]));
+        let mut flags = List::empty(Item::Boolean);
+        flags.insert(0, &Value::Boolean(true)).unwrap();
+        assert_eq!(flags, booleans(&[true]));
+
+        let full = vec![Value::Number(1.0); MOST_ITEMS];
+        let mut full = List::of(Item::Number, &full).unwrap();
+        assert_eq!(full.insert(0, &Value::Number(2.0)), Err(Full));
+        assert_eq!(full.len(), MOST_ITEMS);
+    }
+
+    #[test]
+    fn removing_a_value_takes_out_every_item_equal_to_it() {
+        let mut list = numbers(&[3.0, 1.0, 3.0, 4.0, 3.0]);
+        list.remove_all(&Value::Number(3.0));
+        assert_eq!(list, numbers(&[1.0, 4.0]));
+        list.remove_all(&Value::Number(9.0));
+        list.remove_all(&Value::String("1".into()));
+        assert_eq!(list, numbers(&[1.0, 4.0]));
+
+        let mut words = strings(&["R", "G", "r", "R"]);
+        words.remove_all(&Value::String("R".into()));
+        assert_eq!(words, strings(&["G", "r"]));
+        let mut flags = booleans(&[true, false, true]);
+        flags.remove_all(&Value::Boolean(true));
+        assert_eq!(flags, booleans(&[false]));
+        let mut empty = List::empty(Item::Number);
+        empty.remove_all(&Value::Number(0.0));
+        assert!(empty.is_empty());
+    }
+
+    #[test]
+    fn two_lists_join_into_a_new_one_and_stay_as_they_were() {
+        let (first, second) = (numbers(&[1.0, 2.0]), numbers(&[3.0]));
+        assert_eq!(first.joined(&second), Ok(numbers(&[1.0, 2.0, 3.0])));
+        assert_eq!(second.joined(&first), Ok(numbers(&[3.0, 1.0, 2.0])));
+        assert_eq!((first.len(), second.len()), (2, 1));
+        assert_eq!(first.joined(&List::empty(Item::Number)), Ok(first.clone()));
+        assert_eq!(
+            strings(&["R"]).joined(&strings(&["G"])),
+            Ok(strings(&["R", "G"]))
+        );
+        assert_eq!(
+            booleans(&[true]).joined(&booleans(&[false])),
+            Ok(booleans(&[true, false]))
+        );
+        assert_eq!(first.joined(&strings(&["R"])), Ok(first.clone()));
+
+        let half = List::of(Item::Number, &vec![Value::Number(1.0); MOST_ITEMS / 2]).unwrap();
+        assert_eq!(half.joined(&half).map(|list| list.len()), Ok(MOST_ITEMS));
+        assert_eq!(half.joined(&half).unwrap().joined(&second), Err(Full));
     }
 
     #[test]

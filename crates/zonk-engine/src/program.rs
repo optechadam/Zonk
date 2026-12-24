@@ -239,6 +239,16 @@ pub(crate) enum Does {
     ListDelete(usize),
     /// Takes every item out of a list variable.
     ListClear(usize),
+    /// Takes a value, and takes every item equal to it out of a list variable.
+    ListRemove(usize),
+    /// Takes a value and a position, and puts the value in a list variable there.
+    ListInsert(usize),
+    /// Takes a list and a value, and leaves where the value comes first in the list.
+    PositionOf(Named),
+    /// Takes a list, and leaves its last item.
+    LastOf(Named),
+    /// Takes a list, and leaves one of its items, picked at random.
+    RandomOf(Named),
     /// Takes where to count from and to, and how far apart if `by`, and leaves the numbers as a
     /// list.
     Numbers {
@@ -449,6 +459,8 @@ pub(crate) enum BinaryOp {
     Format,
     /// Whether the second value is one of the first's items.
     ListContains,
+    /// Two lists as one.
+    ListJoin,
 }
 
 impl BinaryOp {
@@ -479,6 +491,7 @@ impl BinaryOp {
             Self::ListContains => {
                 Value::Boolean(left.as_list().is_some_and(|list| list.contains(right)))
             }
+            Self::ListJoin => left.list_joined(right)?,
         })
     }
 }
