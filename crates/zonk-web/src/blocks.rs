@@ -150,6 +150,7 @@ fn built_in() -> Vec<Offer> {
     offers.extend(strings());
     offers.extend(logic());
     offers.extend(variables());
+    offers.extend(lists());
     offers.push(listed(
         BuiltIn::Timer,
         Some(Drawer::Sensors),
@@ -268,6 +269,17 @@ fn control() -> Vec<Offer> {
             ),
             &[("TIMES", 10.0)],
         ),
+        with_extension(
+            step(
+                BuiltIn::For,
+                "for %1 in %2 %3 %4",
+                vec![loop_variable(), value("LIST"), new_line(), inside("DO")],
+                "Runs the blocks inside once for each item of the list, in order, with the \
+                 variable set to that item. The variable has the type of the list's items.",
+            ),
+            "zonk_for",
+        )
+        .starting_with("LIST", &counting(0.0, 9.0)),
         step(
             BuiltIn::Forever,
             "forever %1 %2",
@@ -529,19 +541,197 @@ fn logic() -> Vec<Offer> {
     offers
 }
 
+/// The types that aren't lists, as Blockly's checks name them.
+const SIMPLE_TYPES: [&str; 3] = ["Number", "String", "Boolean"];
+
+/// The three list types, as Blockly's checks name them.
+fn list_types() -> [&'static str; 3] {
+    Item::ALL.map(|item| Type::List(item).check())
+}
+
+/// A menu of the variables of these types. Messages are kept as variables too, so the list
+/// names the types it wants. The editor shows the variables that exist.
+fn variable(types: &[&str], first: &str) -> Json {
+    json!({
+        "type": "field_zonk_variable", "name": "VAR",
+        "variableTypes": types, "defaultType": first,
+    })
+}
+
+/// A "for" block's menu of variables. The page's script leaves out those that don't fit the
+/// list in the block.
+fn loop_variable() -> Json {
+    let mut field = variable(&SIMPLE_TYPES, "Number");
+    set(&mut field, "type", json!("field_zonk_loop_variable"));
+    field
+}
+
+/// A menu of the list variables.
+fn list_variable() -> Json {
+    let types = list_types();
+    variable(&types, types[0])
+}
+
+/// A block the page's script finishes, with this extension of Blockly's.
+fn with_extension(mut offer: Offer, extension: &str) -> Offer {
+    set(&mut offer.definition, "extensions", json!([extension]));
+    offer
+}
+
+/// A "numbers from … to …" block as it starts in a drawer.
+fn counting(from: f64, to: f64) -> Json {
+    let number =
+        |value: f64| json!({ "shadow": { "type": "zonk_number", "fields": { "NUM": value } } });
+    json!({ "type": BuiltIn::Numbers.kind(), "inputs": { "FROM": number(from), "TO": number(to) } })
+}
+
+impl Offer {
+    /// Starts with a real block in one of its spaces, which a student can take out. A space
+    /// for a list has no typing box, so this is how a block that reads a list comes out of
+    /// its drawer ready to run.
+    fn starting_with(mut self, slot: &str, block: &Json) -> Self {
+        if let Some(start) = self.start.as_object_mut() {
+            let inputs = start
+                .entry("inputs")
+                .or_insert_with(|| Json::Object(Map::new()));
+            set(inputs, slot, json!({ "block": block }));
+        }
+        self
+    }
+}
+
+/// The words on a list block for each item type, and what its spaces start with.
+fn list_builders() -> Vec<Offer> {
+    let number = |value: f64| json!({ "type": "zonk_number", "fields": { "NUM": value } });
+    let string = |value: &str| json!({ "type": "zonk_text", "fields": { "TEXT": value } });
+    let boolean = |value: &str| json!({ "type": "zonk_boolean", "fields": { "BOOL": value } });
+    let starts = [
+        (Item::Number, vec![number(1.0), number(2.0), number(3.0)]),
+        (
+            Item::String,
+            vec![string("red"), string("green"), string("blue")],
+        ),
+        (Item::Boolean, vec![boolean("true"), boolean("false")]),
+    ];
+    let builders = starts.into_iter().map(|(item, values)| {
+        let inputs: Map<String, Json> = values
+            .iter()
+            .enumerate()
+            .map(|(place, value)| (format!("ITEM{place}"), json!({ "shadow": value })))
+            .collect();
+        let settings = json!({
+            "fields": { "TYPE": item.kind().check() },
+            "extraState": { "items": values.len() },
+            "inputs": inputs,
+        });
+        drawn_by_page(BuiltIn::List, Drawer::Lists, settings)
+    });
+    builders.collect()
+}
+
+/// The Lists drawer. The page's script gives each item's space the type of the list beside it.
+fn lists() -> Vec<Offer> {
+    let block = |kind, words, slots, tip| {
+        let offer = listed(kind, Some(Drawer::Lists), words, slots, tip);
+        with_extension(offer, "zonk_list_items")
+    };
+    let first = [("INDEX", 0.0)];
+    // An item's space starts as a number. The page changes it to fit the list.
+    let item = [("ITEM", 0.0)];
+    let both = [first, item].concat();
+    let mut offers = list_builders();
+    // The page puts a list variable here instead, once there is one.
+    let example = offers
+        .first()
+        .map(|builder| {
+            let mut block = builder.start.clone();
+            if let Some(block) = block.as_object_mut() {
+                block.remove("kind");
+            }
+            block
+        })
+        .unwrap_or_default();
+    let reads = |offer: Offer| offer.starting_with("LIST", &example);
+    offers.extend([
+        with_numbers(
+            block(
+                BuiltIn::ListAdd,
+                "add %1 to %2",
+                vec![value("ITEM"), list_variable()],
+                "Adds this to the end of the list. A list holds 1,000 items at most.",
+            ),
+            &item,
+        ),
+        reads(with_numbers(
+            block(
+                BuiltIn::ListItem,
+                "item %1 of %2",
+                vec![value("INDEX"), value("LIST")],
+                "The item at this position. Positions count from 0, so the first item is item 0.",
+            ),
+            &first,
+        )),
+        with_numbers(
+            block(
+                BuiltIn::ListReplace,
+                "replace item %1 of %2 with %3",
+                vec![value("INDEX"), list_variable(), value("ITEM")],
+                "Puts this in the list in place of the item at this position. Positions count \
+                 from 0.",
+            ),
+            &both,
+        ),
+        with_numbers(
+            block(
+                BuiltIn::ListDelete,
+                "delete item %1 of %2",
+                vec![value("INDEX"), list_variable()],
+                "Takes the item at this position out of the list. The items after it move up \
+                 one. Positions count from 0.",
+            ),
+            &first,
+        ),
+        block(
+            BuiltIn::ListClear,
+            "delete all of %1",
+            vec![list_variable()],
+            "Takes every item out of the list, so it is empty.",
+        ),
+        reads(block(
+            BuiltIn::ListLength,
+            "length of %1",
+            vec![value("LIST")],
+            "How many items the list has.",
+        )),
+        reads(block(
+            BuiltIn::ListIsEmpty,
+            "%1 is empty?",
+            vec![value("LIST")],
+            "True if the list has no items.",
+        )),
+        reads(with_numbers(
+            block(
+                BuiltIn::ListContains,
+                "%1 contains %2?",
+                vec![value("LIST"), value("ITEM")],
+                "True if this is one of the list's items.",
+            ),
+            &item,
+        )),
+    ]);
+    let mut numbers = counting(0.0, 9.0);
+    if let Some(numbers) = numbers.as_object_mut() {
+        numbers.remove("type");
+    }
+    offers.push(drawn_by_page(BuiltIn::Numbers, Drawer::Lists, numbers));
+    offers
+}
+
 /// Blockly looks for these names when it renames or deletes a variable.
 fn variables() -> Vec<Offer> {
-    let variable = |types: &[&str]| {
-        // Messages are kept as variables too, so this list names the types it wants. The editor
-        // shows the variables that exist.
-        json!({
-            "type": "field_zonk_variable", "name": "VAR",
-            "variableTypes": types, "defaultType": "Number",
-        })
-    };
+    let variable = |types: &[&str]| variable(types, "Number");
     // A variable holds a value of any type, lists included.
-    let lists = Item::ALL.map(|item| Type::List(item).check());
-    let typed = [["Number", "String", "Boolean"], lists].concat();
+    let typed = [SIMPLE_TYPES, list_types()].concat();
     let mut get = listed(
         BuiltIn::GetVariable,
         Some(Drawer::Variables),
@@ -951,7 +1141,24 @@ mod tests {
     static PAGE_STEP: LazyLock<Json> =
         LazyLock::new(|| json!({ "previousStatement": null, "nextStatement": null, "args0": [] }));
 
-    /// Each block as it would be saved right after it is dragged out of its drawer.
+    /// Gives an id to each block and typing box inside a block, as Blockly does.
+    fn name_inside(block: &mut Json) {
+        let inputs = block.get_mut("inputs").and_then(Json::as_object_mut);
+        for (_, input) in inputs.into_iter().flatten() {
+            for part in ["shadow", "block"] {
+                if let Some(inside) = input.get_mut(part) {
+                    inside["id"] = json!(part);
+                    name_inside(inside);
+                }
+            }
+        }
+    }
+
+    /// The same for a block the page draws that gives a value.
+    static PAGE_VALUE: LazyLock<Json> = LazyLock::new(|| json!({ "output": null, "args0": [] }));
+
+    /// Each block as it would be saved right after it is dragged out of its drawer. The page
+    /// picks a variable of a type the block's menu takes: here `v`, or `l` for a list.
     fn dragged_out(blocks: &Json) -> Vec<(Json, &Json)> {
         let drawers = array(&blocks["toolbox"], "contents").iter();
         drawers
@@ -965,8 +1172,11 @@ mod tests {
                     let kind = start["type"].as_str().unwrap();
                     let built_in = BuiltIn::from_kind(kind).unwrap();
                     assert!(built_in.about().drawn_by_page, "{kind} has no definition");
-                    assert!(Shape::from(built_in.shape()) == Shape::Step, "{kind}");
-                    &PAGE_STEP
+                    match Shape::from(built_in.shape()) {
+                        Shape::Step => &PAGE_STEP,
+                        Shape::Gives(_) => &PAGE_VALUE,
+                        Shape::Event => panic!("{kind} starts a stack"),
+                    }
                 });
                 let mut saved = start.clone();
                 saved["id"] = json!(format!("b{number}"));
@@ -977,18 +1187,19 @@ mod tests {
                         "field_number" => field["value"].clone(),
                         "field_zonk_morse" => field["text"].clone(),
                         "field_zonk_tune" => json!("tune"),
-                        "field_zonk_variable" | "field_zonk_message" => json!({ "id": "v" }),
+                        "field_zonk_variable" if field["defaultType"] == "ListOfNumber" => {
+                            json!({ "id": "l" })
+                        }
+                        "field_zonk_variable"
+                        | "field_zonk_loop_variable"
+                        | "field_zonk_message" => json!({ "id": "v" }),
                         _ => continue,
                     };
                     if saved["fields"][name].is_null() {
                         saved["fields"][name] = first;
                     }
                 }
-                let inputs = saved.get_mut("inputs").and_then(Json::as_object_mut);
-                let inputs = inputs.into_iter().flatten();
-                for (_, input) in inputs {
-                    input["shadow"]["id"] = json!("shadow");
-                }
+                name_inside(&mut saved);
                 (saved, definition)
             })
             .collect()
@@ -1028,6 +1239,10 @@ mod tests {
             let project = json!({
                 "blocks": { "blocks": tops },
                 "zonk_tunes": [{ "id": "tune", "name": "tune", "notes": "C4:1" }],
+                "variables": [
+                    { "id": "v", "name": "v", "type": "Number" },
+                    { "id": "l", "name": "l", "type": "ListOfNumber" },
+                ],
             });
             let read = Program::read(&project.to_string(), &catalog);
             assert!(read.is_ok(), "{block}: {read:?}");
@@ -1072,6 +1287,7 @@ mod tests {
             "Operators",
             "Logic",
             "Variables",
+            "Lists",
             "Functions",
         ];
         assert_eq!(names(&blocks), all);
@@ -1083,11 +1299,8 @@ mod tests {
             json!([{ "kind": "button", "text": "Make a function", "callbackkey": "zonk_new_function" }])
         );
         assert_eq!(functions.unwrap()["categorystyle"], "functions_category");
-        // The Lists drawer has no blocks yet, so it isn't shown.
-        let shown = |drawer: &Drawer| *drawer != Drawer::Lists;
-        assert!(!names(&blocks).contains(&Drawer::Lists.title().to_owned()));
         // Each drawer shows its own icon, beside Blockly's own class for it.
-        for drawer in Drawer::ALL.into_iter().filter(shown) {
+        for drawer in Drawer::ALL {
             let found = drawers
                 .iter()
                 .find(|found| found["name"] == drawer.title())
@@ -1126,22 +1339,6 @@ mod tests {
             .collect()
     }
 
-    /// Blocks the engine runs that the editor doesn't show yet. Each leaves this list in the
-    /// change that draws it, and the tests below then check it like the rest.
-    const NOT_SHOWN_YET: [BuiltIn; 11] = [
-        BuiltIn::List,
-        BuiltIn::ListAdd,
-        BuiltIn::ListItem,
-        BuiltIn::ListReplace,
-        BuiltIn::ListDelete,
-        BuiltIn::ListClear,
-        BuiltIn::ListLength,
-        BuiltIn::ListIsEmpty,
-        BuiltIn::ListContains,
-        BuiltIn::Numbers,
-        BuiltIn::For,
-    ];
-
     #[test]
     fn every_built_in_block_is_drawn_just_as_the_engine_lists_it() {
         let (modules, blocks) = everything();
@@ -1152,10 +1349,6 @@ mod tests {
                 .iter()
                 .filter(|definition| definition["type"] == kind)
                 .collect();
-            if NOT_SHOWN_YET.contains(&built_in) {
-                assert!(found.is_empty(), "{kind} is shown, so take it off the list");
-                continue;
-            }
             if built_in.about().drawn_by_page {
                 assert!(found.is_empty(), "the page draws {kind}");
                 continue;
@@ -1229,7 +1422,7 @@ mod tests {
     }
 
     /// The page's scripts that draw blocks.
-    const PAGE_SCRIPTS: [&str; 3] = ["functions.js", "switch.js", "if.js"];
+    const PAGE_SCRIPTS: [&str; 4] = ["functions.js", "switch.js", "if.js", "lists.js"];
 
     /// Each block a script draws, with the part of the script from where it starts drawing it
     /// to where the next one starts. A block is drawn as `Blockly.Blocks.kind = ` or as
@@ -1269,7 +1462,6 @@ mod tests {
         let listed: BTreeSet<&str> = BuiltIn::ALL
             .into_iter()
             .filter(|built_in| built_in.about().drawn_by_page)
-            .filter(|built_in| !NOT_SHOWN_YET.contains(built_in))
             .map(BuiltIn::kind)
             .collect();
         assert_eq!(
@@ -1278,7 +1470,7 @@ mod tests {
         );
         for built_in in BuiltIn::ALL {
             let about = built_in.about();
-            if !about.drawn_by_page || NOT_SHOWN_YET.contains(&built_in) {
+            if !about.drawn_by_page {
                 continue;
             }
             let own = drawn[about.kind];

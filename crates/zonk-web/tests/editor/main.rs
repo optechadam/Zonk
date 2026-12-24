@@ -15,6 +15,7 @@ mod debugging;
 mod functions;
 mod if_grows;
 mod lessons;
+mod lists;
 mod looks;
 mod loops;
 mod opening;
