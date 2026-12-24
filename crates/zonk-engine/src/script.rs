@@ -111,6 +111,30 @@ enum Playing {
     },
 }
 
+/// A loop that keeps count of where it is.
+#[derive(Debug)]
+enum Looping {
+    /// A repeat, with this many passes left.
+    Times(f64),
+    /// A "for" going through its own copy of a list.
+    Items { list: List, next: usize },
+    /// A "for" counting, one number at a time.
+    Numbers { count: Count, next: usize },
+}
+
+impl Looping {
+    /// The next item of a "for", if it has one.
+    fn next_item(&mut self) -> Option<Value> {
+        let (item, next) = match self {
+            Self::Times(_) => return None,
+            Self::Items { list, next } => (list.get(*next), next),
+            Self::Numbers { count, next } => (count.get(*next).map(Value::Number), next),
+        };
+        *next = next.saturating_add(1);
+        item
+    }
+}
+
 /// A function a script is in: where it goes back to, and its own copy of the inputs.
 #[derive(Debug)]
 struct Frame {
@@ -118,7 +142,7 @@ struct Frame {
     /// The step that went into it. The script goes on after it.
     call_step: usize,
     inputs: Vec<Value>,
-    /// How many repeats were counting when it began. A return inside a repeat ends those.
+    /// How many loops were keeping count when it began. A return inside one ends those.
     repeats: usize,
 }
 
@@ -149,7 +173,8 @@ pub(crate) struct ScriptRun {
     waited_slowly: bool,
     step: usize,
     values: Vec<Value>,
-    repeats: Vec<f64>,
+    /// The loops it is in that keep count, the innermost last.
+    repeats: Vec<Looping>,
     playing: Option<(Playing, usize)>,
     /// The functions it is in, the innermost last.
     frames: Vec<Frame>,
@@ -699,17 +724,39 @@ impl ScriptRun {
                 if times < 1.0 {
                     self.step = end;
                 } else {
-                    self.repeats.push(times);
+                    self.repeats.push(Looping::Times(times));
                 }
             }
             Does::RepeatAgain(body) => {
-                let count = self.repeats.pop();
-                let left = count.ok_or_else(|| internal("a repeat has no count".into()))? - 1.0;
+                let Some(Looping::Times(count)) = self.repeats.pop() else {
+                    return Err(internal("a repeat has no count".into()));
+                };
+                let left = count - 1.0;
                 if left >= 1.0 {
-                    self.repeats.push(left);
+                    self.repeats.push(Looping::Times(left));
                     self.step = body;
                 }
                 return Ok(Some(TurnEnd::Paused));
+            }
+            Does::ForList => {
+                let Value::List(list) = self.take()? else {
+                    return Err(internal("a for has no list".into()));
+                };
+                self.repeats.push(Looping::Items { list, next: 0 });
+            }
+            Does::ForCount { by } => {
+                let count = self.take_count(by)?;
+                self.repeats.push(Looping::Numbers { count, next: 0 });
+            }
+            Does::ForNext { variable, end } => {
+                let looping = self.repeats.last_mut();
+                let looping = looping.ok_or_else(|| internal("a for has no list".into()))?;
+                if let Some(item) = looping.next_item() {
+                    world.set_variable(variable, item)?;
+                } else {
+                    self.repeats.pop();
+                    self.step = end;
+                }
             }
             Does::LeaveLoop { to, repeat } => {
                 if repeat {

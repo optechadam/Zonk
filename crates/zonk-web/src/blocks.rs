@@ -1123,7 +1123,7 @@ mod tests {
 
     /// Blocks the engine runs that the editor doesn't show yet. Each leaves this list in the
     /// change that draws it, and the tests below then check it like the rest.
-    const NOT_SHOWN_YET: [BuiltIn; 10] = [
+    const NOT_SHOWN_YET: [BuiltIn; 11] = [
         BuiltIn::List,
         BuiltIn::ListAdd,
         BuiltIn::ListItem,
@@ -1134,6 +1134,7 @@ mod tests {
         BuiltIn::ListIsEmpty,
         BuiltIn::ListContains,
         BuiltIn::Numbers,
+        BuiltIn::For,
     ];
 
     #[test]

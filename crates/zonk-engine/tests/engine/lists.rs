@@ -8,18 +8,21 @@ use zonk_engine::{
 
 use crate::blocks::{around, num, set, with, with_variables};
 
-/// The variables these tests use: two lists of numbers, one of strings, one of booleans, and a
-/// number.
-const VARIABLES: [(&str, &str); 5] = [
+/// The variables these tests use: two lists of numbers, one of strings and one of booleans, the
+/// numbers `n` and `i`, the string `s` and the boolean `t`.
+pub(crate) const VARIABLES: [(&str, &str); 8] = [
     ("a", "ListOfNumber"),
     ("b", "ListOfNumber"),
     ("words", "ListOfString"),
     ("flags", "ListOfBoolean"),
     ("n", "Number"),
+    ("i", "Number"),
+    ("s", "String"),
+    ("t", "Boolean"),
 ];
 
 /// A list block with these blocks as its items.
-fn list_of(kind: &str, items: &[String]) -> String {
+pub(crate) fn list_of(kind: &str, items: &[String]) -> String {
     let slots: Vec<String> = items
         .iter()
         .enumerate()
@@ -33,17 +36,17 @@ fn list_of(kind: &str, items: &[String]) -> String {
     )
 }
 
-fn numbers(items: &[f64]) -> String {
+pub(crate) fn numbers(items: &[f64]) -> String {
     let items: Vec<String> = items.iter().map(|&item| num(item)).collect();
     list_of("Number", &items)
 }
 
-fn strings(items: &[&str]) -> String {
+pub(crate) fn strings(items: &[&str]) -> String {
     let items: Vec<String> = items.iter().map(|item| text("t", item)).collect();
     list_of("String", &items)
 }
 
-fn truth(value: bool) -> String {
+pub(crate) fn truth(value: bool) -> String {
     block("zonk_boolean", "bool", &format!(r#""BOOL":"{value}""#), "")
 }
 
@@ -52,7 +55,7 @@ fn change_list(kind: &str, list: &str, slots: &[(&str, &str)]) -> String {
     with(kind, kind, &format!(r#""VAR":{{"id":"{list}"}}"#), slots)
 }
 
-fn add(list: &str, item: &str) -> String {
+pub(crate) fn add(list: &str, item: &str) -> String {
     change_list("zonk_list_add", list, &[("ITEM", item)])
 }
 
@@ -65,15 +68,15 @@ fn replace(list: &str, position: f64, item: &str) -> String {
     change_list("zonk_list_replace", list, &slots)
 }
 
-fn delete(list: &str, position: f64) -> String {
+pub(crate) fn delete(list: &str, position: f64) -> String {
     change_list("zonk_list_delete", list, &[("INDEX", &num(position))])
 }
 
-fn delete_all(list: &str) -> String {
+pub(crate) fn delete_all(list: &str) -> String {
     change_list("zonk_list_clear", list, &[])
 }
 
-fn item_of(position: f64, list: &str) -> String {
+pub(crate) fn item_of(position: f64, list: &str) -> String {
     with(
         "zonk_list_item",
         "item",
@@ -82,7 +85,7 @@ fn item_of(position: f64, list: &str) -> String {
     )
 }
 
-fn length_of(list: &str) -> String {
+pub(crate) fn length_of(list: &str) -> String {
     with("zonk_list_length", "length", "", &[("LIST", list)])
 }
 
@@ -101,18 +104,18 @@ fn contains(list: &str, item: &str) -> String {
 
 /// What these blocks write in the log, in a project with [`VARIABLES`], and what each problem
 /// says.
-fn run(blocks: &[String]) -> (Vec<String>, Vec<String>) {
+pub(crate) fn run(blocks: &[String]) -> (Vec<String>, Vec<String>) {
     let mut bench = with_variables(&VARIABLES, blocks);
     assert_eq!(bench.until(60_000), Next::Finished);
     (lines(&bench), said(&bench))
 }
 
-fn lines(bench: &Bench) -> Vec<String> {
+pub(crate) fn lines(bench: &Bench) -> Vec<String> {
     bench.lines().into_iter().map(String::from).collect()
 }
 
 /// What each problem says to the kid.
-fn said(bench: &Bench) -> Vec<String> {
+pub(crate) fn said(bench: &Bench) -> Vec<String> {
     let reports = bench.reports.iter();
     reports
         .filter_map(|(_, report)| match report {
@@ -123,14 +126,14 @@ fn said(bench: &Bench) -> Vec<String> {
 }
 
 /// What these blocks write when nothing goes wrong.
-fn written(blocks: &[String]) -> Vec<String> {
+pub(crate) fn written(blocks: &[String]) -> Vec<String> {
     let (lines, said) = run(blocks);
     assert_eq!(said, Vec::<String>::new());
     lines
 }
 
 /// What the one problem says when these blocks run.
-fn mistake(blocks: &[String]) -> String {
+pub(crate) fn mistake(blocks: &[String]) -> String {
     let (_, said) = run(blocks);
     assert_eq!(said.len(), 1, "{said:?}");
     said.into_iter().next().unwrap()
@@ -332,13 +335,13 @@ fn a_list_stops_at_a_thousand_items() {
 }
 
 /// A "numbers from" block. A number that isn't typed in comes from the variable `n`.
-fn numbers_from(from: &str, to: &str, by: Option<&str>) -> String {
+pub(crate) fn numbers_from(from: &str, to: &str, by: Option<&str>) -> String {
     let mut slots = vec![("FROM", from), ("TO", to)];
     slots.extend(by.map(|by| ("BY", by)));
     with("zonk_numbers", "count", "", &slots)
 }
 
-fn count(from: f64, to: f64, by: Option<f64>) -> String {
+pub(crate) fn count(from: f64, to: f64, by: Option<f64>) -> String {
     let by = by.map(num);
     numbers_from(&num(from), &num(to), by.as_deref())
 }
@@ -438,7 +441,7 @@ fn a_copy_of_a_list_changes_alone() {
 
 /// A project where `f` takes the list `from` and gives a list back, with these blocks under its
 /// function block, and these under "when started".
-fn with_function(started: &[String], body: &[String]) -> Bench {
+pub(crate) fn with_function(started: &[String], body: &[String]) -> Bench {
     let define = with_next(
         &block("zonk_function", "def", r#""FUNCTION":"f""#, ""),
         body,
@@ -448,13 +451,14 @@ fn with_function(started: &[String], body: &[String]) -> Bench {
         r#"{"zonk_functions":[{"id":"f","name":"copy","inputs":[
             {"id":"in","name":"from","type":"ListOfNumber"}],"gives":"ListOfNumber"}],
            "variables":[{"id":"a","name":"a","type":"ListOfNumber"},
-            {"id":"b","name":"b","type":"ListOfNumber"}],"#,
+            {"id":"b","name":"b","type":"ListOfNumber"},
+            {"id":"i","name":"i","type":"Number"}],"#,
         1,
     );
     Bench::from_text(&text)
 }
 
-fn call(list: &str) -> String {
+pub(crate) fn call(list: &str) -> String {
     with(
         "zonk_call_value",
         "call",
@@ -463,11 +467,11 @@ fn call(list: &str) -> String {
     )
 }
 
-fn input() -> String {
+pub(crate) fn input() -> String {
     block("zonk_input", "input", r#""INPUT":"in""#, "")
 }
 
-fn give_back(value: &str) -> String {
+pub(crate) fn give_back(value: &str) -> String {
     block("zonk_return_value", "ret", "", &slot("VALUE", value))
 }
 

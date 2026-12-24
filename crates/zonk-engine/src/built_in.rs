@@ -168,6 +168,8 @@ pub enum BuiltIn {
     ListContains,
     /// The numbers from one number to another, as a list. A slot `BY` is how far apart they are.
     Numbers,
+    /// Runs its blocks once for each item of a list, with a variable set to the item.
+    For,
 }
 
 const NUMBERS: [&str; 2] = ["A", "B"];
@@ -193,7 +195,7 @@ const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 63] = [
+    pub const ALL: [Self; 64] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -257,6 +259,7 @@ impl BuiltIn {
         Self::ListIsEmpty,
         Self::ListContains,
         Self::Numbers,
+        Self::For,
     ];
 
     /// Everything about the block.
@@ -453,6 +456,12 @@ impl BuiltIn {
                 "zonk_list_contains",
                 Gives(Boolean),
                 &[("LIST", Takes::List), ("ITEM", Takes::Item)],
+                &[],
+            ),
+            Self::For => about(
+                "zonk_for",
+                Step,
+                &[("LIST", Takes::List), ("DO", Takes::Stack)],
                 &[],
             ),
             // The "+ by" button adds a slot `BY`.

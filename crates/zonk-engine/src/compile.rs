@@ -577,6 +577,7 @@ impl<'a> Compiler<'a> {
                 }
                 self.fill_then(block, built_in, Does::ChangeInput(input.place))
             }
+            BuiltIn::For => self.for_loop(block),
             BuiltIn::ListAdd => {
                 let (variable, item, name) = self.list_variable(block)?;
                 self.item(block, "ITEM", item, &name)?;
@@ -855,6 +856,7 @@ impl<'a> Compiler<'a> {
             | BuiltIn::ChangeInput
             | BuiltIn::Return
             | BuiltIn::ReturnValue
+            | BuiltIn::For
             | BuiltIn::ListAdd
             | BuiltIn::ListReplace
             | BuiltIn::ListDelete
@@ -1007,6 +1009,44 @@ impl<'a> Compiler<'a> {
                 Err(at(inside, BlockError::NotAList { found }))
             }
         }
+    }
+
+    /// A "for" loop: one step begins going through the list, the next puts each item in the
+    /// variable or leaves when there are no more, and the last goes back for the next item. A
+    /// "numbers from" block right in the loop is counted one number at a time, so the loop can
+    /// count further than a list can hold.
+    fn for_loop(&mut self, block: &'a Block) -> Outcome {
+        let (variable, kind) = self.variable(block)?;
+        let inside = self.inside_slot(block, "LIST")?;
+        let item = if BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Numbers) {
+            let first = self.here();
+            self.fill(inside, BuiltIn::Numbers)?;
+            let by = self.count(inside)?;
+            self.step(inside, Does::ForCount { by });
+            self.begins(first, inside);
+            Item::Number
+        } else {
+            let (item, _) = self.list(block, "LIST")?;
+            self.step(block, Does::ForList);
+            item
+        };
+        if kind != item.kind() {
+            let variable = self.name_of(Named::Variable(variable));
+            let error = BlockError::ForWrongVariable {
+                variable,
+                kind,
+                item,
+            };
+            return Err(at(block, error));
+        }
+        let next = self.step(block, Does::ForNext { variable, end: 0 });
+        let leaves = self.loop_body(block, true)?;
+        let again = self.step(block, Does::NextPass(next));
+        self.pause_at(again, block);
+        let end = self.here();
+        self.fix(next, Does::ForNext { variable, end });
+        self.leave_to_here(&leaves, true);
+        Ok(())
     }
 
     /// Adds the steps that leave where a "numbers from" block counts from and to, which
@@ -3089,6 +3129,168 @@ mod tests {
         assert_eq!(
             list_problem(&[log_of(&numbers_from(&n, &n, Some(&zero)))]).0,
             BlockError::CountByZero
+        );
+    }
+
+    fn for_in(variable: &str, list: &str) -> String {
+        let fields = format!(r#""VAR":{{"id":"{variable}"}}"#);
+        let inside = with("zonk_log", "in", "", &[("TEXT", &num("x", 1.0))]);
+        with(
+            "zonk_for",
+            "for",
+            &fields,
+            &[("LIST", list), ("DO", &inside)],
+        )
+    }
+
+    fn does(blocks: &[String]) -> Vec<Does> {
+        let program = with_variables(LISTS, blocks).unwrap();
+        program.steps.into_iter().map(|step| step.does).collect()
+    }
+
+    #[test]
+    fn a_for_sets_its_variable_then_goes_back_for_the_next_item() {
+        let steps = does(&[for_in("n", &get("nums"))]);
+        assert_eq!(
+            steps,
+            [
+                Does::Variable(1),
+                Does::ForList,
+                Does::ForNext {
+                    variable: 0,
+                    end: 6
+                },
+                give(1.0),
+                Does::Log,
+                Does::NextPass(2),
+                Does::End,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_for_counts_numbers_from_one_at_a_time() {
+        let count = numbers_from(&num("a", 0.0), &num("b", 5000.0), Some(&num("c", 2.0)));
+        let steps = does(&[for_in("n", &count)]);
+        assert_eq!(
+            steps[..4],
+            [
+                give(0.0),
+                give(5000.0),
+                give(2.0),
+                Does::ForCount { by: true }
+            ]
+        );
+        assert!(
+            !steps
+                .iter()
+                .any(|does| matches!(does, Does::Numbers { .. } | Does::ForList))
+        );
+        let plain = numbers_from(&num("a", 0.0), &num("b", 19.0), None);
+        assert!(does(&[for_in("n", &plain)]).contains(&Does::ForCount { by: false }));
+        // Anywhere else, the same block makes a list.
+        let kept = does(&[set_to("nums", &plain), for_in("n", &get("nums"))]);
+        assert!(kept.contains(&Does::Numbers { by: false }) && kept.contains(&Does::ForList));
+        // Its mistakes are found in a loop too, on the numbers block.
+        let wrong_way = numbers_from(&num("a", 0.0), &num("b", 10.0), Some(&num("c", -1.0)));
+        let (error, at) = list_problem(&[for_in("n", &wrong_way)]);
+        assert!(
+            matches!(error, BlockError::CountWrongWay { .. }),
+            "{error:?}"
+        );
+        assert_eq!(at.as_deref(), Some("count"));
+        let no_end = with("zonk_numbers", "count", "", &[("FROM", &num("a", 0.0))]);
+        assert_eq!(
+            list_problem(&[for_in("n", &no_end)]),
+            (BlockError::EmptySlot, Some("count".into()))
+        );
+    }
+
+    #[test]
+    fn a_for_s_variable_must_have_the_type_of_the_items() {
+        let variables = format!(
+            r#"{LISTS},{{"id":"word","name":"word","type":"String"}},
+               {{"id":"flag","name":"flag","type":"Boolean"}}"#
+        );
+        let read = |variable: &str, list: &str| {
+            with_variables(&variables, &[for_in(variable, list)])
+                .map(|_| ())
+                .map_err(|problem| (block_error(&problem.error), problem.block))
+        };
+        for (variable, list) in [("n", "nums"), ("word", "strs"), ("flag", "bools")] {
+            assert_eq!(read(variable, &get(list)), Ok(()));
+        }
+        let wrong = |variable: &str, kind, item| {
+            let error = BlockError::ForWrongVariable {
+                variable: variable.into(),
+                kind,
+                item,
+            };
+            Err((error, Some("for".to_owned())))
+        };
+        assert_eq!(
+            read("n", &get("strs")),
+            wrong("n", Type::Number, Item::String)
+        );
+        assert_eq!(
+            read("word", &get("nums")),
+            wrong("word", Type::String, Item::Number)
+        );
+        assert_eq!(
+            read("flag", &get("strs")),
+            wrong("flag", Type::Boolean, Item::String)
+        );
+        // A list variable can't be the loop's variable: a list holds no lists.
+        assert_eq!(
+            read("nums", &get("more")),
+            wrong("scores", Type::List(Item::Number), Item::Number)
+        );
+        let count = numbers_from(&num("a", 0.0), &num("b", 3.0), None);
+        assert_eq!(
+            read("word", &count),
+            wrong("word", Type::String, Item::Number)
+        );
+    }
+
+    #[test]
+    fn a_for_needs_a_list_to_go_through() {
+        assert_eq!(
+            list_problem(&[for_in("n", &text("wrong", "abc"))]),
+            (
+                BlockError::NotAList {
+                    found: Type::String
+                },
+                Some("wrong".into())
+            )
+        );
+        let fields = r#""VAR":{"id":"n"}"#;
+        let empty = with("zonk_for", "for", fields, &[]);
+        assert_eq!(
+            list_problem(&[empty]),
+            (BlockError::EmptySlot, Some("for".into()))
+        );
+        // With nothing inside, it still goes through the list.
+        let hollow = with("zonk_for", "for", fields, &[("LIST", &get("nums"))]);
+        assert!(does(&[hollow]).contains(&Does::NextPass(2)));
+    }
+
+    #[test]
+    fn stop_this_loop_leaves_a_for_and_forgets_its_place() {
+        let fields = r#""VAR":{"id":"n"}"#;
+        let stop = block("zonk_stop", "stop", r#""WHAT":"loop""#, "");
+        let looped = with(
+            "zonk_for",
+            "for",
+            fields,
+            &[("LIST", &get("nums")), ("DO", &stop)],
+        );
+        let steps = does(&[looped]);
+        assert!(
+            steps.contains(&Does::LeaveLoop {
+                to: 5,
+                repeat: true
+            }),
+            "{steps:?}"
         );
     }
 
