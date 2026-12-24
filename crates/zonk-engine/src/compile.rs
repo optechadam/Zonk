@@ -619,6 +619,10 @@ impl<'a> Compiler<'a> {
             | BuiltIn::ListPosition
             | BuiltIn::ListLast
             | BuiltIn::ListRandom
+            | BuiltIn::Split
+            | BuiltIn::ListToString
+            | BuiltIn::Letters
+            | BuiltIn::Letter
             | BuiltIn::Numbers
             | BuiltIn::ListItem
             | BuiltIn::ListLength
@@ -851,6 +855,13 @@ impl<'a> Compiler<'a> {
                 self.value(block, "B", kind)?;
                 (Does::Binary(BinaryOp::ListJoin), Some(kind))
             }
+            BuiltIn::Split => (Does::Binary(BinaryOp::Split), None),
+            BuiltIn::ListToString => {
+                self.list(block, "LIST")?;
+                (Does::Binary(BinaryOp::ListToString), None)
+            }
+            BuiltIn::Letters => (Does::Unary(UnaryOp::Letters), None),
+            BuiltIn::Letter => (Does::Binary(BinaryOp::Letter), None),
             BuiltIn::ListPosition => {
                 let (item, named) = self.list(block, "LIST")?;
                 let name = self.name_of(named);
@@ -2929,6 +2940,60 @@ mod tests {
             );
             assert!(with_variables(LISTS, &[log_of(&with(kind, "one", "", &[]))]).is_err());
         }
+    }
+
+    #[test]
+    fn the_string_blocks_for_lists_take_and_give_the_right_types() {
+        let comma = text("by", ",");
+        let hello = text("t", "hello");
+        let split = with(
+            "zonk_split",
+            "split",
+            "",
+            &[("TEXT", &hello), ("BY", &comma)],
+        );
+        let letters = with("zonk_letters", "letters", "", &[("TEXT", &hello)]);
+        let letter = with(
+            "zonk_letter",
+            "letter",
+            "",
+            &[("INDEX", &num("n", 0.0)), ("TEXT", &hello)],
+        );
+        let join = |list: &str, with_it: &str| {
+            with(
+                "zonk_list_to_string",
+                "join",
+                "",
+                &[("LIST", list), ("WITH", with_it)],
+            )
+        };
+        // Each gives what it says: a list of strings, or a string.
+        for block in [&split, &letters] {
+            assert!(with_variables(LISTS, &[set_to("strs", block)]).is_ok());
+            assert_eq!(
+                list_problem(&[set_to("nums", block)]).0,
+                wrong(Type::List(Item::Number), Type::List(Item::String))
+            );
+        }
+        for block in [&letter, &join(&get("nums"), &comma)] {
+            let holds = list_block("String", &[block]);
+            assert!(with_variables(LISTS, &[log_of(&holds)]).is_ok());
+        }
+        for list in ["nums", "strs", "bools"] {
+            assert!(with_variables(LISTS, &[log_of(&join(&get(list), &comma))]).is_ok());
+        }
+        assert_eq!(
+            list_problem(&[log_of(&join(&hello, &comma))]).0,
+            BlockError::NotAList {
+                found: Type::String
+            }
+        );
+        assert_eq!(
+            list_problem(&[log_of(&join(&get("nums"), &num("by", 1.0)))]),
+            (wrong(Type::String, Type::Number), Some("by".into()))
+        );
+        let no_list = with("zonk_list_to_string", "join", "", &[("WITH", &comma)]);
+        assert!(with_variables(LISTS, &[log_of(&no_list)]).is_err());
     }
 
     fn list_block(kind: &str, items: &[&str]) -> String {

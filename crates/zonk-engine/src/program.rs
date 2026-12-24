@@ -419,6 +419,8 @@ pub(crate) enum UnaryOp {
     ListLength,
     /// Whether a list has no items.
     ListIsEmpty,
+    /// Each letter of a string, as a list.
+    Letters,
 }
 
 impl UnaryOp {
@@ -434,6 +436,7 @@ impl UnaryOp {
             Self::Written => value.written(),
             Self::ListLength => value.list_length(),
             Self::ListIsEmpty => Value::Boolean(value.as_list().is_none_or(List::is_empty)),
+            Self::Letters => value.letters()?,
         })
     }
 }
@@ -461,6 +464,12 @@ pub(crate) enum BinaryOp {
     ListContains,
     /// Two lists as one.
     ListJoin,
+    /// The parts of the first string between each place the second comes.
+    Split,
+    /// The second value's items written as a string, with the first string between them.
+    ListToString,
+    /// The letter of the second string at the position the first number gives.
+    Letter,
 }
 
 impl BinaryOp {
@@ -492,6 +501,9 @@ impl BinaryOp {
                 Value::Boolean(left.as_list().is_some_and(|list| list.contains(right)))
             }
             Self::ListJoin => left.list_joined(right)?,
+            Self::Split => left.split_by(right)?,
+            Self::ListToString => right.list_to_string(left)?,
+            Self::Letter => right.letter_at(left)?,
         })
     }
 }
