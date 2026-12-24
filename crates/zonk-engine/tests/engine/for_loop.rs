@@ -21,11 +21,12 @@ fn for_in(variable: &str, list: &str, blocks: &[String]) -> String {
 
 fn for_as(id: &str, variable: &str, list: &str, blocks: &[String]) -> String {
     let fields = format!(r#""VAR":{{"id":"{variable}"}}"#);
-    let mut slots = vec![slot("LIST", list)];
+    let named = block("variables_get", &format!("{id}-variable"), &fields, "");
+    let mut slots = vec![slot("VAR", &named), slot("LIST", list)];
     if let Some((first, rest)) = blocks.split_first() {
         slots.push(slot("DO", &with_next(first, rest)));
     }
-    block("zonk_for", id, &fields, &slots.join(","))
+    block("zonk_for", id, "", &slots.join(","))
 }
 
 fn stop_loop() -> String {

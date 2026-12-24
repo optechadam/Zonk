@@ -7,6 +7,7 @@ use crate::{
     browser::Browser,
     debugging::{panel_says, paused_on, right_click},
     started,
+    types::drop_into,
 };
 
 pub(crate) fn number(value: f64) -> Json {
@@ -71,8 +72,8 @@ pub(crate) fn numbers(id: &str, from: f64, to: f64, by: Option<f64>) -> Json {
 
 pub(crate) fn for_each(id: &str, var: &str, list: &Json, inside: &Json) -> Json {
     json!({
-        "type": "zonk_for", "id": id, "fields": { "VAR": { "id": var } },
-        "inputs": { "LIST": block(list), "DO": block(inside) },
+        "type": "zonk_for", "id": id,
+        "inputs": { "VAR": block(&variable(var)), "LIST": block(list), "DO": block(inside) },
     })
 }
 
@@ -938,95 +939,184 @@ fn for_runs_over_a_list_and_over_numbers() {
     assert_eq!(console(&browser), json!(lines));
 }
 
-/// The variables a "for" block's menu offers, by name.
-fn offered(browser: &Browser, block: &str) -> Json {
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_for_takes_a_variable_of_the_type_of_its_list() {
+    let browser = Browser::logged_in();
+    let empty = json!({ "type": "zonk_for", "id": "loop" });
+    let mut project = with_variables(started(&[empty]));
+    let loose = [
+        json!({ "type": "variables_get", "id": "num", "fields": { "VAR": { "id": "n" } } }),
+        json!({ "type": "variables_get", "id": "str", "fields": { "VAR": { "id": "s" } } }),
+        json!({ "type": "variables_get", "id": "nums", "fields": { "VAR": { "id": "ln" } } }),
+        json!({ "type": "variables_get", "id": "strs", "fields": { "VAR": { "id": "ls" } } }),
+        json!({ "type": "zonk_text", "id": "five", "fields": { "TEXT": "5" } }),
+    ];
+    let tops = project["blocks"]["blocks"].as_array_mut().unwrap();
+    for (row, mut block) in (0_i64..).zip(loose) {
+        block["x"] = json!(420);
+        block["y"] = json!(40 + row * 70);
+        tops.push(block);
+    }
+    browser.open_project("Spaces", &project);
+    assert_eq!(is_damaged(&browser), json!(false));
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('loop')"),
+        "for ? in ? ?"
+    );
+    let fits = |block: &str, space: &str| {
+        browser.run(&format!(
+            "const ws = Blockly.getMainWorkspace();
+             const space = ws.getBlockById('loop').getInput({}).connection;
+             return ws.connectionChecker.canConnect(space, ws.getBlockById({}).outputConnection, false);",
+            json!(space),
+            json!(block)
+        ))
+    };
+    let plug = |block: &str, space: &str| {
+        browser.run(&format!(
+            "const ws = Blockly.getMainWorkspace();
+             ws.getBlockById('loop').getInput({}).connection.connect(ws.getBlockById({}).outputConnection);
+             await new Promise((done) => setTimeout(done, 50));",
+            json!(space),
+            json!(block)
+        ));
+    };
+    let check = || {
+        browser.run(
+            "await new Promise((done) => setTimeout(done, 50));
+             const loop = Blockly.getMainWorkspace().getBlockById('loop');
+             return [loop.getInput('VAR').connection.getCheck(),
+                     loop.getInputTargetBlock('VAR')?.id ?? null];",
+        )
+    };
+    let simple = json!(["Number", "String", "Boolean"]);
+    // With no list yet, the first space takes any variable that isn't a list, and nothing else.
+    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(fits("num", "VAR"), json!(true));
+    assert_eq!(fits("str", "VAR"), json!(true));
+    assert_eq!(fits("nums", "VAR"), json!(false), "a list holds no lists");
+    assert_eq!(fits("five", "VAR"), json!(false), "a string is no variable");
+    // Dropped on that space it stays out, and the reason is the one for that space, not for
+    // the list's space beside it.
+    drop_into(&browser, "five", "loop", "VAR");
+    browser.wait_for_words(
+        "That space takes a variable. Drop a variable's block in it, from the Variables drawer.",
+    );
+    assert_eq!(check(), json!([simple, null]));
+    // Run as it is, each empty space is named in turn.
+    browser.click("#run");
+    browser.wait_for_words(
+        "This for loop has no variable. Drop a variable block into its first space.",
+    );
+    plug("num", "VAR");
+    browser.click("#run");
+    browser.wait_for_words(
+        "This for loop has no list. Drop a list, or \"numbers from\", into its second space.",
+    );
+    // A list of strings makes the first space a string variable's: the number variable is
+    // moved out, and only a string variable goes in.
+    plug("strs", "LIST");
+    browser.wait_for_words("That space now needs a string, so I moved the number block out of it.");
+    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(fits("num", "VAR"), json!(false));
+    assert_eq!(fits("str", "VAR"), json!(true));
+    drop_into(&browser, "num", "loop", "VAR");
+    browser.wait_for_words("That space needs a string variable, and this one is a number.");
+    assert_eq!(check(), json!([simple, null]));
+    plug("str", "VAR");
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('loop')"),
+        "for word in strs ?"
+    );
+    browser.take_picture("for-spaces");
+    // Taking the list out lets any variable in again, and the one in it stays.
+    browser.run("Blockly.getMainWorkspace().getBlockById('strs').unplug();");
+    assert_eq!(check(), json!([simple, "str"]));
+    // One undo takes back both the list going in and the variable moving out.
+    browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         ws.getBlockById('str').unplug();
+         ws.getBlockById('loop').getInput('VAR').connection.connect(ws.getBlockById('num').outputConnection);
+         await new Promise((done) => setTimeout(done, 50));
+         Blockly.Events.setGroup(true);
+         ws.getBlockById('loop').getInput('LIST').connection.connect(ws.getBlockById('strs').outputConnection);
+         Blockly.Events.setGroup(false);
+         await new Promise((done) => setTimeout(done, 50));",
+    );
+    assert_eq!(check(), json!([simple, null]));
+    browser.run("Blockly.getMainWorkspace().undo(false);");
+    assert_eq!(check(), json!([simple, "num"]));
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('loop')"),
+        "for i in ? ?"
+    );
+    // Redo puts the list back in and the variable out again.
+    browser.run("Blockly.getMainWorkspace().undo(true);");
+    assert_eq!(check(), json!([simple, null]));
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('loop')"),
+        "for ? in strs ?"
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_saved_for_with_a_variable_of_the_wrong_type_says_so_when_it_runs() {
+    let browser = Browser::logged_in();
+    // The page never lets this be built. A project made another way can still hold it, and it
+    // opens as it was saved.
+    let wrong = for_each("words", "n", &variable("ls"), &print("say", &variable("n")));
+    browser.open_project("Wrong", &with_variables(started(&[wrong])));
+    assert_eq!(is_damaged(&browser), json!(false));
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('words')"),
+        "for i in strs print i"
+    );
+    browser.click("#run");
+    browser.wait_for_words(
+        "i is a number, and this is a list of strings. Use a string variable in this loop.",
+    );
+    browser.take_picture("for-wrong-variable");
+    // Picking another list in the block that is in the loop is a change, so the loop checks.
+    browser.run("Blockly.getMainWorkspace().getBlockById('words').getInputTargetBlock('LIST').getField('VAR').setValue('ln');");
+    assert_eq!(is_in(&browser, "words", "VAR"), json!("variables_get"));
+    browser.run("Blockly.getMainWorkspace().getBlockById('words').getInputTargetBlock('LIST').getField('VAR').setValue('ls');");
+    browser.wait_for_words("That space now needs a string, so I moved the number block out of it.");
+    assert_eq!(is_in(&browser, "words", "VAR"), Json::Null);
+}
+
+/// The type of the block in a block's space, or `null`.
+fn is_in(browser: &Browser, block: &str, space: &str) -> Json {
     browser.run(&format!(
-        "const block = Blockly.getMainWorkspace().getBlockById({});
-         const variables = block.workspace.getVariableMap();
-         return block.getField('VAR').getOptions(false)
-            .filter(([, id]) => variables.getVariableById(id)).map(([name]) => name).sort();",
-        json!(block)
+        "await new Promise((done) => setTimeout(done, 50));
+         return Blockly.getMainWorkspace().getBlockById({}).getInputTargetBlock({})?.type ?? null;",
+        json!(block),
+        json!(space)
     ))
 }
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn the_for_menu_offers_only_variables_that_fit_its_list() {
+fn the_control_drawer_offers_for_with_two_empty_spaces() {
     let browser = Browser::logged_in();
-    let empty = json!({ "type": "zonk_for", "id": "empty", "fields": { "VAR": { "id": "n" } } });
-    let mut counting =
-        json!({ "type": "zonk_for", "id": "counting", "fields": { "VAR": { "id": "n" } } });
-    counting["inputs"] = json!({ "LIST": block(&numbers("count", 0.0, 9.0, None)) });
-    let mut words =
-        json!({ "type": "zonk_for", "id": "words", "fields": { "VAR": { "id": "n" } } });
-    words["inputs"] = json!({ "LIST": block(&variable("ls")) });
-    // The one with no list is on its own, so only the mismatch stops the run.
-    let mut project = with_variables(started(&[counting, words]));
-    let mut empty = empty;
-    empty["x"] = json!(500);
-    empty["y"] = json!(60);
-    project["blocks"]["blocks"]
-        .as_array_mut()
-        .unwrap()
-        .push(empty);
-    project["variables"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({ "name": "j", "id": "n2", "type": "Number" }));
-    browser.open_project("Menu", &project);
-    // With no list yet, any variable that isn't a list. A list never fits.
-    assert_eq!(
-        offered(&browser, "empty"),
-        json!(["flag", "i", "j", "word"])
-    );
-    assert_eq!(offered(&browser, "counting"), json!(["i", "j"]));
-    assert_eq!(offered(&browser, "words"), json!(["word"]));
-    // The variable stays as it was picked, and the mismatch is shown before anything runs.
-    assert_eq!(
-        browser.run(
-            "return Blockly.getMainWorkspace().getBlockById('words').getField('VAR').getText();"
-        ),
-        "i"
-    );
-    browser.click("#run");
-    browser.wait_for_words(
-        "i is a number, and this is a list of strings. Pick a string variable for this loop.",
-    );
-    browser.take_picture("for-wrong-variable");
-}
-
-#[test]
-#[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn the_control_drawer_offers_for_once_there_is_a_variable() {
-    let browser = Browser::logged_in();
+    // It is there before any variable is made.
     browser.open_project("No variables", &started(&[]));
     browser.open_drawer("Control");
-    let without = drawer(&browser);
-    let without: Vec<&str> = without
+    let offered = drawer(&browser);
+    let offered: Vec<&str> = offered
         .as_array()
         .unwrap()
         .iter()
         .map(|item| item.as_str().unwrap())
         .collect();
-    assert!(!without.contains(&"zonk_for"), "{without:?}");
-    let place = without
-        .iter()
-        .position(|item| *item == "To use \"for\", make a variable first.")
-        .unwrap();
-    assert_eq!(without[place - 1], "zonk_repeat", "for comes after repeat");
-    browser.open_project("Variables", &with_variables(started(&[])));
-    browser.open_drawer("Control");
-    let with = drawer(&browser);
-    assert_eq!(with[place], "zonk_for");
-    assert_eq!(
-        words(&browser, FOR_IN_DRAWER),
-        "for i in numbers from 0 to 9 ?"
-    );
+    let place = offered.iter().position(|item| *item == "zonk_for").unwrap();
+    assert_eq!(offered[place - 1], "zonk_repeat", "for comes after repeat");
+    assert_eq!(words(&browser, FOR_IN_DRAWER), "for ? in ? ?");
+    let spaces = browser.run(&format!(
+        "const block = {FOR_IN_DRAWER};
+         return ['VAR', 'LIST'].map((name) => block.getInputTargetBlock(name)?.type ?? null);"
+    ));
+    assert_eq!(spaces, json!([null, null]));
     browser.take_picture("control-drawer-for");
-    // With only a string variable, "for" waits for a list.
-    let mut only_words = started(&[]);
-    only_words["variables"] = json!([{ "name": "word", "id": "s", "type": "String" }]);
-    browser.open_project("Words", &only_words);
-    browser.open_drawer("Control");
-    assert_eq!(words(&browser, FOR_IN_DRAWER), "for word in ? ?");
 }

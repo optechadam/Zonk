@@ -254,7 +254,7 @@ impl Slot {
             }
             "field_number" => Self::Number,
             "field_input" => Self::Text,
-            "field_zonk_variable" | "field_zonk_loop_variable" => {
+            "field_zonk_variable" => {
                 let types = arg.get("variableTypes").and_then(Json::as_array);
                 let types = types.into_iter().flatten().filter_map(Json::as_str);
                 Self::Variable(types.filter_map(Type::named).collect())
@@ -345,6 +345,9 @@ enum Lists {
 /// The slot of a block's list, and of one item of it.
 const LIST_SLOT: &str = "LIST";
 const ITEM_SLOT: &str = "ITEM";
+/// The slot of a "for" loop that takes its variable's block, and the type of that block.
+const LOOP_VARIABLE_SLOT: &str = "VAR";
+const VARIABLE_BLOCK: &str = "variables_get";
 /// The blocks that give an item of their list.
 const ITEM_OF: [&str; 3] = ["zonk_list_item", "zonk_list_last", "zonk_list_random"];
 /// The slots of the two lists a block joins.
@@ -1457,6 +1460,22 @@ impl<'a> Reader<'a> {
         })
     }
 
+    /// The variable whose block fills a block's slot, if that is what is in it.
+    fn variable_in<'fills>(fills: &'fills Fills, slot: &str) -> Option<&'fills str> {
+        let value = fills.iter().find_map(|(name, filled)| match filled {
+            Filled::Input(value) if name == slot => Some(value),
+            _ => None,
+        })?;
+        let kind = value.built.block.get("type").and_then(Json::as_str);
+        if kind != Some(VARIABLE_BLOCK) {
+            return None;
+        }
+        value.built.names.iter().find_map(|named| match named {
+            Named::Variable(name) => Some(name.as_str()),
+            Named::Message(_) | Named::Tune(_) => None,
+        })
+    }
+
     /// The type a block's slot for a block was filled with, if it is known.
     fn given(fills: &Fills, slot: &str) -> Option<Type> {
         fills.iter().find_map(|(name, filled)| match filled {
@@ -1503,10 +1522,10 @@ impl<'a> Reader<'a> {
                 first.is_none() || second.is_none() || first == second
             }
             Some(Lists::For) => {
-                // Its variable is the loop's, so its list is only ever in its slot.
+                // Its first space takes a variable's block and nothing else.
                 let item = Self::given(fills, LIST_SLOT).and_then(Type::item);
-                let Some(variable) = Self::variable_of(fills) else {
-                    return true;
+                let Some(variable) = Self::variable_in(fills, LOOP_VARIABLE_SLOT) else {
+                    return false;
                 };
                 match (item, self.variable_type(variable)) {
                     (Some(item), Some(kind)) => item == kind,
@@ -2875,7 +2894,11 @@ when started
         );
         let first = &project["blocks"]["blocks"][0]["next"]["block"];
         assert_eq!(first["type"], "zonk_for");
-        assert_eq!(first["fields"]["VAR"], json!({ "id": "variable:i" }));
+        // The variable is a block in the loop's first space.
+        let named = &first["inputs"]["VAR"]["block"];
+        assert_eq!(named["type"], "variables_get");
+        assert_eq!(named["fields"]["VAR"], json!({ "id": "variable:i" }));
+        assert!(first.get("fields").is_none(), "{first}");
         let count = &first["inputs"]["LIST"]["block"];
         assert_eq!(count["type"], "zonk_numbers");
         assert_eq!(count["extraState"], json!({ "by": false }));
@@ -2883,6 +2906,19 @@ when started
         let second = &first["next"]["block"]["inputs"]["LIST"]["block"];
         assert_eq!(second["extraState"], json!({ "by": true }));
         assert_eq!(second["inputs"]["BY"]["shadow"]["fields"]["NUM"], 5);
+    }
+
+    #[test]
+    fn a_for_takes_only_a_variable_in_its_first_space() {
+        // Written as the block it is, or as a name: both mean the variable.
+        let round = "when started\n  for (i) in (numbers from [1] to [2])\n    print (i)\n";
+        assert_eq!(printed(round), ["1", "2"]);
+        for wrong in ["[3]", "((i) + [1])", "[\"i\"]"] {
+            let sample = format!(
+                "when started\n  set [i] to [0]\n  for {wrong} in (numbers from [1] to [2])\n    print (i)\n"
+            );
+            assert!(read(&sample).is_err(), "{wrong}");
+        }
     }
 
     #[test]

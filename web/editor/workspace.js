@@ -10,7 +10,7 @@ import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./
 import { upgrade } from "./upgrade.js";
 import "./switch.js";
 import "./if.js";
-import { controlDrawer, listsDrawer } from "./lists.js";
+import { listsDrawer } from "./lists.js";
 
 const Blockly = globalThis.Blockly;
 const CLIPBOARD = "clipboard";
@@ -258,8 +258,8 @@ export class Blocks {
       variables.custom = "ZONK_VARIABLES";
       delete variables.contents;
     }
-    // So are the Lists and Control drawers: some of their blocks name a variable.
-    const made = [["lists_category", "ZONK_LISTS", listsDrawer], ["control_category", "ZONK_CONTROL", controlDrawer]]
+    // So is the Lists drawer: some of its blocks name a variable.
+    const made = [["lists_category", "ZONK_LISTS", listsDrawer]]
       .map(([style, name, draw]) => {
         const drawer = toolbox.contents.find((found) => found.categorystyle === style);
         if (!drawer) return null;

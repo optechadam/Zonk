@@ -278,13 +278,13 @@ fn control() -> Vec<Offer> {
             step(
                 BuiltIn::For,
                 "for %1 in %2 %3 %4",
-                vec![loop_variable(), value("LIST"), new_line(), inside("DO")],
+                vec![value("VAR"), value("LIST"), new_line(), inside("DO")],
                 "Runs the blocks inside once for each item of the list, in order, with the \
-                 variable set to that item. The variable has the type of the list's items.",
+                 variable set to that item. Drop a variable in the first space and a list in \
+                 the second. The variable has the type of the list's items.",
             ),
             "zonk_for",
-        )
-        .starting_with("LIST", &counting(0.0, 9.0)),
+        ),
         step(
             BuiltIn::Forever,
             "forever %1 %2",
@@ -574,14 +574,6 @@ fn variable(types: &[&str], first: &str) -> Json {
         "type": "field_zonk_variable", "name": "VAR",
         "variableTypes": types, "defaultType": first,
     })
-}
-
-/// A "for" block's menu of variables. The page's script leaves out those that don't fit the
-/// list in the block.
-fn loop_variable() -> Json {
-    let mut field = variable(&SIMPLE_TYPES, "Number");
-    set(&mut field, "type", json!("field_zonk_loop_variable"));
-    field
 }
 
 /// A menu of the list variables.
@@ -1132,6 +1124,8 @@ fn listed(
             Some(Takes::Value(kind)) => set(slot, "check", Kind::from(kind).check()),
             Some(Takes::Condition) => set(slot, "check", Kind::Boolean.check()),
             Some(Takes::List) => set(slot, "check", any_list()),
+            // The page's script lets only a variable's block in, of the type of the list's items.
+            Some(Takes::Variable) => set(slot, "check", json!(SIMPLE_TYPES)),
             // The page's script gives an item's space the type of the list beside it.
             Some(Takes::AnyValue | Takes::Stack | Takes::Item) | None => {}
         }
@@ -1343,9 +1337,7 @@ mod tests {
                         "field_zonk_variable" if field["defaultType"] == "ListOfNumber" => {
                             json!({ "id": "l" })
                         }
-                        "field_zonk_variable"
-                        | "field_zonk_loop_variable"
-                        | "field_zonk_message" => json!({ "id": "v" }),
+                        "field_zonk_variable" | "field_zonk_message" => json!({ "id": "v" }),
                         _ => continue,
                     };
                     if saved["fields"][name].is_null() {
@@ -1398,6 +1390,15 @@ mod tests {
                 ],
             });
             let read = Program::read(&project.to_string(), &catalog);
+            // "for" comes with two empty spaces, for a variable and a list to be dropped in. Run
+            // like that, it says what to drop where.
+            if block["type"] == "zonk_for" {
+                let said = read.map(|_| ()).map_err(|problem| problem.error.message());
+                let needs =
+                    "This for loop has no variable. Drop a variable block into its first space.";
+                assert_eq!(said, Err(needs.to_owned()));
+                continue;
+            }
             assert!(read.is_ok(), "{block}: {read:?}");
         }
     }
@@ -1529,6 +1530,7 @@ mod tests {
                         Takes::Value(kind) => ("input_value", Kind::from(kind).check()),
                         Takes::Condition => ("input_value", Kind::Boolean.check()),
                         Takes::List => ("input_value", any_list()),
+                        Takes::Variable => ("input_value", json!(SIMPLE_TYPES)),
                         Takes::AnyValue | Takes::Item => ("input_value", Json::Null),
                         Takes::Stack => ("input_statement", Json::Null),
                     };

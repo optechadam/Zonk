@@ -123,9 +123,11 @@ A mistake with a list stops that stack with a message. Zonk never makes up a val
 | "last item of" an empty list | scores is empty, so there's no last item. Check with "is empty?" first. |
 | A loop that keeps adding, past 1,000 items | scores can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it. |
 | A value of the wrong type for the list | scores is a list of numbers, so it can't hold "hello". Put a number there instead. |
-| A loop variable of the wrong type | scores is a number, and this is a list of strings. Pick a string variable for this loop. |
+| A loop variable of the wrong type | scores is a number, and this is a list of strings. Use a string variable in this loop. |
+| A "for" with nothing in its first space | This for loop has no variable. Drop a variable block into its first space. |
+| A "for" with nothing in its second space | This for loop has no list. Drop a list, or "numbers from", into its second space. |
 
-Each message starts with the name of the student's own variable. The last two show before anything runs, with the block marked. The debugger shows every list with its items and their positions, and marks the item a block just read or changed, so stepping through a loop shows the list being walked.
+Each message starts with the name of the student's own variable. The last four show before anything runs, with the block marked. The debugger shows every list with its items and their positions, and marks the item a block just read or changed, so stepping through a loop shows the list being walked.
 
 A project with lists can't be opened by an older Zonk, which says the project was made with a newer one. Update every Pi before a class shares projects.
 

@@ -338,6 +338,12 @@ pub enum BlockError {
         /// The type of the list's items.
         item: Item,
     },
+    /// A "for" loop with no variable block in its first space.
+    #[error("for_needs_variable")]
+    ForNeedsVariable,
+    /// A "for" loop with nothing in its space for a list.
+    #[error("for_needs_list")]
+    ForNeedsList,
     /// Functions running inside each other, deeper than Zonk allows.
     #[error("too_deep most={most}")]
     TooDeep {
@@ -396,6 +402,8 @@ impl zonk_errors::Problem for BlockError {
             Self::CountByZero => "count_by_zero",
             Self::CountWrongWay { .. } => "count_wrong_way",
             Self::ForWrongVariable { .. } => "for_wrong_variable",
+            Self::ForNeedsVariable => "for_needs_variable",
+            Self::ForNeedsList => "for_needs_list",
             Self::TooDeep { .. } => "too_deep",
         }
     }
@@ -583,10 +591,17 @@ impl zonk_errors::Problem for BlockError {
                 kind,
                 item,
             } => format!(
-                "{variable} is a {kind}, and this is a {}. Pick a {} variable for this loop.",
+                "{variable} is a {kind}, and this is a {}. Use a {} variable in this loop.",
                 Type::List(*item),
                 item.kind()
             ),
+            Self::ForNeedsVariable => {
+                "This for loop has no variable. Drop a variable block into its first space.".into()
+            }
+            Self::ForNeedsList => {
+                "This for loop has no list. Drop a list, or \"numbers from\", into its second space."
+                    .into()
+            }
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
@@ -754,6 +769,8 @@ pub fn every_error() -> Vec<BlockError> {
             kind: Type::Number,
             item: Item::String,
         },
+        ForNeedsVariable,
+        ForNeedsList,
         TooDeep { most: 100 },
     ]
 }
@@ -931,7 +948,7 @@ mod tests {
         };
         assert_eq!(
             wrong.message(),
-            "scores is a number, and this is a list of strings. Pick a string variable for this loop."
+            "scores is a number, and this is a list of strings. Use a string variable in this loop."
         );
         assert_eq!(
             wrong.to_string(),
