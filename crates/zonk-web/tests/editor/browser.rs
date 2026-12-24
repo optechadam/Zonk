@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 use tracing_subscriber::{filter::Targets, prelude::*};
 use zonk_board::MemoryBoard;
 use zonk_store::{ProjectId, Store};
-use zonk_web::{Access, App, serve, testing::app_on};
+use zonk_web::{Access, App, PathwayFiles, serve, testing::app_with_pathways};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -41,6 +41,8 @@ pub struct Browser {
     pub store: Arc<Store>,
     server: Server,
     access: Access,
+    /// The teachers' pathways Zonk reads when it starts.
+    pathways: Vec<PathwayFiles>,
     driver: Child,
     session: String,
     pub folder: tempfile::TempDir,
@@ -62,6 +64,20 @@ impl Browser {
         Self::logged_in_as(Self::open_with(Access::Code("rocket".into()), false, true))
     }
 
+    /// Opens the editor on a Pi with these pathways, and types the class code.
+    pub fn logged_in_with_pathways(pathways: Vec<PathwayFiles>, dark: bool) -> Self {
+        let mut browser = Self::open(Access::Code("rocket".into()), dark);
+        browser.pathways = pathways;
+        browser.restart_zonk();
+        browser.go("/");
+        Self::logged_in_as(browser)
+    }
+
+    /// Gives Zonk these pathways the next time it starts.
+    pub fn set_pathways(&mut self, pathways: Vec<PathwayFiles>) {
+        self.pathways = pathways;
+    }
+
     fn logged_in_as(browser: Self) -> Self {
         browser.wait_for("return !!document.querySelector('#code')");
         browser.type_in("#code", "rocket\u{e007}");
@@ -78,7 +94,7 @@ impl Browser {
         let folder = tempfile::tempdir().unwrap();
         let board = MemoryBoard::new();
         let store = Arc::new(Store::open(folder.path()).unwrap());
-        let server = Server::start(&board, &store, folder.path(), access.clone(), 0);
+        let server = Server::start(&board, &store, folder.path(), access.clone(), 0, Vec::new());
         let port = free_port();
         let program = env::var("GECKODRIVER").unwrap_or_else(|_| "geckodriver".into());
         let driver = Command::new(program)
@@ -92,6 +108,7 @@ impl Browser {
             store,
             server,
             access,
+            pathways: Vec::new(),
             driver,
             session: format!("http://127.0.0.1:{port}/session"),
             folder,
@@ -442,7 +459,8 @@ impl Browser {
     pub fn start_zonk(&mut self) {
         let port = self.server.address.port();
         let (folder, access) = (self.folder.path(), self.access.clone());
-        self.server = Server::start(&self.board, &self.store, folder, access, port);
+        let pathways = self.pathways.clone();
+        self.server = Server::start(&self.board, &self.store, folder, access, port, pathways);
     }
 
     /// Makes the page think that the Pi can't be reached, until it is loaded again.
@@ -553,9 +571,10 @@ impl Server {
         folder: &Path,
         access: Access,
         port: u16,
+        pathways: Vec<PathwayFiles>,
     ) -> Self {
         // The recorder keeps writing logs on its own thread.
-        let (app, _recorder) = app_on(board, store, folder, access, &[]).unwrap();
+        let (app, _recorder) = app_with_pathways(board, store, folder, access, pathways).unwrap();
         let (ready, address) = channel();
         let (stop, stopped) = oneshot::channel();
         let served = Arc::clone(&app);
