@@ -2,7 +2,7 @@
 // own block shape. A block of the wrong type doesn't snap in, and the editor says why.
 
 import { button, dialog, make } from "./page.js";
-import { EVERY_TYPE, SHADOWS, inOrder, isList, nameOf, namesOf } from "./type-list.js";
+import { EVERY_TYPE, LISTS, SHADOWS, TYPES, inOrder, isList, nameOf, namesOf } from "./type-list.js";
 
 const Blockly = globalThis.Blockly;
 
@@ -306,28 +306,48 @@ export function variablesOf(workspace) {
     .sort((one, other) => one.getName().localeCompare(other.getName()));
 }
 
-/** Asks for a new variable's type and name, and makes it. Number is already picked. */
+/** What the choice of a list is called in the new-variable window. It isn't a type by itself. */
+const A_LIST = "List";
+
+/**
+ * Asks for a new variable's type and name, and makes it. Number is already picked. "list" is one
+ * choice: picking it opens a second row that asks what the list holds, with numbers picked.
+ */
 export async function makeVariable(workspace) {
   const taken = variablesOf(workspace).map((variable) => variable.getName());
   const answer = await dialog("New variable", (close) => {
     let type = "Number";
+    let holds = LISTS[0].type;
     const input = make("input", { id: "variable-name", maxlength: 40, autofocus: true, autocomplete: "off" });
     input.value = suggestName(type, taken);
     const problem = make("p", { class: "problem", role: "alert" });
     const hint = make("p", { class: "hint", id: "type-hint" }, EVERY_TYPE[0].example);
-    const choices = EVERY_TYPE.map((found) =>
+    const become = (next) => {
+      // A name the student typed stays. One that was only suggested follows the type.
+      if (input.value === suggestName(type, taken)) input.value = suggestName(next, taken);
+      type = next;
+      hint.textContent = EVERY_TYPE.find((found) => found.type === next).example;
+    };
+    const choice = (name, value, words, checked, onchange) =>
       make("label", { class: "type-choice" },
-        make("input", {
-          type: "radio", name: "variable-type", value: found.type, checked: found.type === type,
-          "aria-describedby": "type-hint",
-          onchange() {
-            // A name the student typed stays. One that was only suggested follows the type.
-            if (input.value === suggestName(type, taken)) input.value = suggestName(found.type, taken);
-            type = found.type;
-            hint.textContent = found.example;
-          },
-        }),
-        make("span", {}, found.name)));
+        make("input", { type: "radio", name, value, checked, "aria-describedby": "type-hint", onchange }),
+        make("span", {}, words));
+    const items = make("fieldset", { class: "types", id: "list-items", hidden: true },
+      make("legend", {}, "A list of"),
+      ...LISTS.map((list) =>
+        choice("list-item", list.type, `${nameOf(list.item)}s`, list.type === holds, () => {
+          holds = list.type;
+          become(holds);
+        })));
+    const pick = (isList, next) => () => {
+      items.hidden = !isList;
+      become(next());
+    };
+    const choices = [
+      ...TYPES.map((found) =>
+        choice("variable-type", found.type, found.name, found.type === type, pick(false, () => found.type))),
+      choice("variable-type", A_LIST, "list", false, pick(true, () => holds)),
+    ];
     return make(
       "form",
       {
@@ -341,6 +361,7 @@ export async function makeVariable(workspace) {
         },
       },
       make("fieldset", { class: "types" }, make("legend", {}, "Type"), ...choices),
+      items,
       hint,
       make("label", { for: "variable-name" }, "Name"),
       input,

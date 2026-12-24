@@ -418,7 +418,7 @@ A variable remembers one thing. A **list** remembers many, in order: the scores 
 
 ### Make a list
 
-Press **New variable** and pick **list of numbers**. Call it `scores`. A list holds one type, so there are lists of numbers, lists of strings and lists of booleans. List blocks are in the **Lists** drawer, and a block that gives a list has its own shape, with cut corners.
+Press **New variable** and pick **list**. A second row opens that asks what the list holds: keep **numbers**. Call it `scores`. A list holds one type, so there are lists of numbers, lists of strings and lists of booleans. List blocks are in the **Lists** drawer, and a block that gives a list has its own shape, with cut corners.
 
 ```zonk
 when started
@@ -851,7 +851,7 @@ Look at the ends of a block that gives a value. Its shape tells you its type, an
 
 ### Make a variable
 
-A **variable** is a name for something you want Zonk to remember, such as a score. You met a number variable in [Loops and choices](#loops-and-choices). Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. A variable keeps its type for good. If you need another type, make another variable.
+A **variable** is a name for something you want Zonk to remember, such as a score. You met a number variable in [Loops and choices](#loops-and-choices). Press **New variable** in the Variables drawer. Pick its type, then keep the name Zonk suggests, such as `num`, `str` or `bool`, or type your own. If you pick **list**, also pick what it holds: numbers, strings or booleans. A variable keeps its type for good. If you need another type, make another variable.
 
 Each time your project starts, number variables go back to 0, strings go back to empty, and booleans go back to false. If you want to start from something else, use a "set" block under "when started".
 
