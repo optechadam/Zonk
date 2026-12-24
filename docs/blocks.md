@@ -17,6 +17,7 @@ Status: second draft, revised after an adversarial review.
 | Control | wait [1] seconds | same |
 | Control | wait until < > | same |
 | Control | repeat [10] | same |
+| Control | for [variable] in (list) | none (**added**). Runs its blocks once for each item, with the variable set to it. The variable is made first, and has the type of the list's items. Count with "numbers from" |
 | Control | repeat [while, until] < > | repeat until ("while" **added**) |
 | Control | forever | same, but blocks can go under it, for "stop this loop" |
 | Control | if, with + for else if and "+ else" for else | if, if/else ("else if" **added**). "+" adds an "else if" and "−" takes the last one off; "+ else" adds the else, and its own "−" takes it off |
@@ -61,6 +62,15 @@ Status: second draft, revised after an adversarial review.
 | Functions, inside a function | [times] | the input's reporter |
 | Functions, inside a function | set [times] to [ ], change [times] by [1] | none (**added**) |
 | Functions, inside a function | return [ ], and return with no space | none (**added**) |
+| Lists | list of numbers [1] [2] [3], and of strings and of booleans | none (**added**). "+" adds a space and "−" takes the last one off. With no spaces it is the empty list |
+| Lists | add [ ] to [list variable] | add to list |
+| Lists | item [0] of (list) | item of list (**changed**: positions count from 0) |
+| Lists | replace item [0] of [list variable] with [ ] | replace item of list |
+| Lists | delete item [0] of [list variable], delete all of [list variable] | delete of list, delete all of list |
+| Lists | length of (list) | length of list |
+| Lists | (list) is empty? | none (**added**) |
+| Lists | (list) contains [ ]? | list contains |
+| Lists | numbers from [0] to [9], with "+ by" for the step | none (**added**). The last number is included |
 
 The added blocks are cheap and unlock common lessons: the timer makes reaction games possible, "broadcast and wait" puts parts of a song in order, remainder and round cover "every third time" and whole-number readings, and whole part shares things out evenly. "else if" and the switch choose between many things without nesting one "if" inside another. "print" shows what a project is doing while it runs, in the console under the blocks. "log" keeps a record on the Pi, with the time, so kids can see what their code was doing even when no one was watching.
 
@@ -69,6 +79,8 @@ The Operators drawer is Scratch's name for it too. Logic holds the blocks that g
 Every value has a type: number, string or boolean. Each type has its own block shape, and a block only fits a space of its type. The conversion blocks turn one type into another, so nothing changes type without a block. [types.md](types.md) explains why and how.
 
 Every hardware block has a dropdown for the socket it is plugged into. A new block starts on the board's first socket of its kind: `D5` for digital parts, `A0` for analog parts and `I2C` for screens. The sockets in these tables are examples.
+
+A list holds values of one type, in order, and its blocks have a shape of their own: a box with its corners cut off. Positions count from 0, as in most languages. The blocks that change a list name a list variable; the ones that read a list take any list. [lists.md](lists.md) explains how they work.
 
 Functions are Scratch's "My Blocks" under their real name. Each input has a type, and a function can give back a value of one type, so it fits in a space like any value block. An input is a copy of what was put in, and a function can change its own copy. [functions.md](functions.md) explains how they work.
 
@@ -166,7 +178,6 @@ The temperature and humidity sensor goes in a D socket. "temperature" offers °C
 |---|---|
 | Network messages: send [message] with [value] to [Pi or team], when I get [message] from the network, network value, who sent it | Planned for a later revision. The engine has a place for them from the start. |
 | Web requests: get [web address], [name] from the web answer, send [value] to [web address] | Planned for a later revision. Needs internet and a teacher's list of allowed websites. |
-| Lists | Need an editor for their contents. |
 | letter of | Little use at first, even with a screen. |
 | abs, floor, square root, sin and the rest | Rare at ages 10 to 12. |
 | key pressed, mouse | Need a browser, so they can't work in a project that starts with the Pi. |
@@ -183,7 +194,7 @@ All of Motion and Looks, clones, "when this sprite clicked", "when backdrop swit
 | Recorded sounds, sound effects, volume | The buzzer can't play them. |
 | Loudness | There is no microphone. |
 | username, online? | Privacy, and Zonk works offline. |
-| for, counting from one number to another | A variable with "repeat" and "change" does the same, and kids already know it from Scratch. A second way to count makes it harder to pick a loop. Decided 2026-12-19. |
+| for, counting from one number to another, as its own block | "for [variable] in (list)" with "numbers from [0] to [9]" counts, and loops over any other list the same way. One loop, not two. Decided 2026-12-23, replacing the choice of 2026-12-19 to leave "for" out. |
 | next pass (`continue`) | Rarely needed at this age. An "if" around the rest of the loop does the same. |
 
 ## How blocks behave

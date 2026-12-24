@@ -416,7 +416,7 @@ fn every_drawer_shows_its_icon_on_its_own_color() {
              });",
         );
         let rows = rows.as_array().unwrap();
-        assert_eq!(rows.len(), 11);
+        assert_eq!(rows.len(), 12);
         for row in rows {
             assert_eq!(
                 row,

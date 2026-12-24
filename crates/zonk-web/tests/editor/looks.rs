@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::{browser::Browser, light, number, started};
 
-const DRAWERS: [&str; 10] = [
+const DRAWERS: [&str; 11] = [
     "Events",
     "Control",
     "Lights",
@@ -15,6 +15,7 @@ const DRAWERS: [&str; 10] = [
     "Operators",
     "Logic",
     "Variables",
+    "Lists",
 ];
 
 /// Works out how well one color shows on another. 3 is the least for big, heavy letters.

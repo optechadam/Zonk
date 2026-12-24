@@ -17,7 +17,7 @@ function once(type, name, register) {
 export const typeOfVariable = (variable) => variable?.getType() || "Number";
 
 /** The type a block gives, or `null` if it could be anything. */
-const typeOfBlock = (block) => block?.outputConnection?.getCheck()?.[0] ?? null;
+export const typeOfBlock = (block) => block?.outputConnection?.getCheck()?.[0] ?? null;
 
 /** While a project opens, its blocks are shown as saved, and nothing is changed to fit. */
 let opening = false;
@@ -122,13 +122,19 @@ export function retypeSpace(input, type, { fillEmpty = false } = {}) {
   const wanted = opening || !type ? null : SHADOWS[type];
   // A list has no typing box, so a box of another type only comes out.
   const stale = !opening && Boolean(type) && Boolean(shadow) && SHADOW_TYPES[shadow.type] !== type;
+  const inside = connection.targetBlock();
+  const found = inside && !inside.isShadow() ? typeOfBlock(inside) : null;
   if (stale) connection.setShadowState(null);
   input.setCheck(type);
   if (wanted && (stale || (!shadow && fillEmpty))) connection.setShadowState(wanted);
+  // Blockly pushes out a block that no longer fits. The student is told why.
+  if (!opening && type && found && found !== type && connection.targetBlock() !== inside) {
+    say?.(`That space now needs a ${nameOf(type)}, so I moved the ${nameOf(found)} block out of it.`);
+  }
 }
 
 /** A variable, which tells its block when it changes so the block can take its shape. */
-class FieldTypedVariable extends Blockly.FieldVariable {
+export class FieldTypedVariable extends Blockly.FieldVariable {
   doValueUpdate_(id) {
     super.doValueUpdate_(id);
     this.getSourceBlock()?.zonkFollowType?.();
@@ -137,7 +143,7 @@ class FieldTypedVariable extends Blockly.FieldVariable {
 once(Blockly.registry.Type.FIELD, "field_zonk_variable", () =>
   Blockly.fieldRegistry.register("field_zonk_variable", FieldTypedVariable));
 
-const extension = (name, add) => {
+export const extension = (name, add) => {
   if (!Blockly.Extensions.isRegistered(name)) Blockly.Extensions.register(name, add);
 };
 
@@ -208,6 +214,9 @@ function whyNot(input, output) {
 /** The last space a dragged block was refused from, and why. */
 let refused = null;
 
+/** Tells the student something about types, once the editor has said how. */
+let say = null;
+
 /** Checks types the way Zonk does, and remembers why a block was refused. */
 class Checker extends Blockly.ConnectionChecker {
   doTypeChecks(a, b) {
@@ -228,9 +237,11 @@ once(Blockly.registry.Type.CONNECTION_CHECKER, "zonk", () =>
 
 /**
  * Calls `tell(words)` when a block is dropped next to a space it doesn't fit, with the reason.
- * Blockly only refuses to snap it in.
+ * Blockly only refuses to snap it in. A block pushed out of a space that changed type is told
+ * the same way.
  */
 export function explainRefusals(workspace, tell) {
+  say = tell;
   workspace.addChangeListener((event) => {
     if (event.type !== Blockly.Events.BLOCK_DRAG) return;
     if (event.isStart) {

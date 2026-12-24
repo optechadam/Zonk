@@ -10,6 +10,7 @@ import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./
 import { upgrade } from "./upgrade.js";
 import "./switch.js";
 import "./if.js";
+import { controlDrawer, listsDrawer } from "./lists.js";
 
 const Blockly = globalThis.Blockly;
 const CLIPBOARD = "clipboard";
@@ -257,6 +258,17 @@ export class Blocks {
       variables.custom = "ZONK_VARIABLES";
       delete variables.contents;
     }
+    // So are the Lists and Control drawers: some of their blocks name a variable.
+    const made = [["lists_category", "ZONK_LISTS", listsDrawer], ["control_category", "ZONK_CONTROL", controlDrawer]]
+      .map(([style, name, draw]) => {
+        const drawer = toolbox.contents.find((found) => found.categorystyle === style);
+        if (!drawer) return null;
+        const drawn = draw(drawer.contents ?? []);
+        drawer.custom = name;
+        delete drawer.contents;
+        return [name, drawn];
+      })
+      .filter(Boolean);
     const drawFunctions = functionsDrawer(toolbox);
     useTunes(tunesIn, openTune);
     useOwnDialogs();
@@ -289,6 +301,7 @@ export class Blocks {
       this.#workspace.setTheme(dark.matches ? zonkDark : zonkLight);
     });
     this.#workspace.registerToolboxCategoryCallback("ZONK_VARIABLES", drawVariables);
+    for (const [name, drawn] of made) this.#workspace.registerToolboxCategoryCallback(name, drawn);
     this.#workspace.registerButtonCallback("zonk_new_variable", async () => {
       if (!(await makeVariable(this.#workspace))) return;
       // The drawer shows the new variable at once, in its type's shape.
