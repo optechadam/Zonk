@@ -61,6 +61,8 @@ sentences! {
     WORD_NOT_TEXT = "One of the words isn't text I can read. Try: zonk help";
     /// A password typed on the command line, where others could see it.
     PASSWORD_BY_ITSELF = "Type --password by itself, and I'll ask you for it.";
+    /// `zonk lessons check` without a zip or folder, or with something else.
+    NOT_A_PATHWAY = "Give the pathway's zip or folder. Try: zonk lessons check week.zip";
 
     // Asking for a password. These run on into what is typed, so they end in a space.
 
@@ -91,6 +93,10 @@ sentences! {
     HELP_SET_NAME = "Give the Pi the name in the teacher's settings. Needs root";
     /// `zonk strip-helper`.
     HELP_STRIP_HELPER = "Light LED strips for the Zonk service. Needs root";
+    /// `zonk lessons check`.
+    HELP_LESSONS_CHECK = "Check a pathway's zip or folder. Needs no Pi";
+    /// `--modules`.
+    HELP_MODULES = "Also use the module files in this folder";
     /// `zonk help`.
     HELP_HELP = "Show this";
     /// `--config`.
@@ -141,6 +147,28 @@ pub fn not_an_address(text: &str) -> String {
     format!("{text} isn't an address. Try 0.0.0.0:8080, 0.0.0.0 or :8080.")
 }
 
+/// A pathway that `zonk lessons check` read with nothing wrong in it.
+#[must_use]
+pub fn pathway_fine(tabs: usize, lessons: usize) -> String {
+    let tabs = if tabs == 1 {
+        "1 tab".to_owned()
+    } else {
+        format!("{tabs} tabs")
+    };
+    let lessons = if lessons == 1 {
+        "1 lesson".to_owned()
+    } else {
+        format!("{lessons} lessons")
+    };
+    format!("No problems found in {tabs} and {lessons}.")
+}
+
+/// A pathway that `zonk lessons check` can't read at all, and why, in the teacher's words.
+#[must_use]
+pub fn pathway_unreadable(why: &str) -> String {
+    format!("I can't read this pathway: {why}.")
+}
+
 /// Every sentence, with sample values filled in, and the sample values themselves, which keep
 /// the case they were typed in.
 #[cfg(test)]
@@ -159,6 +187,9 @@ fn every() -> (Vec<String>, Vec<&'static str>) {
         unknown_option(samples[1]),
         maybe_a_settings_file(samples[3]),
         not_an_address(samples[3]),
+        pathway_fine(2, 5),
+        pathway_fine(1, 1),
+        pathway_unreadable("there is no Pathway.md at the top of the pathway"),
     ]);
     (every, samples)
 }
@@ -183,6 +214,22 @@ mod tests {
         let (every, _) = every();
         let different: BTreeSet<_> = every.iter().collect();
         assert_eq!(different.len(), every.len());
+    }
+
+    #[test]
+    fn a_checked_pathway_counts_its_tabs_and_lessons() {
+        assert_eq!(
+            pathway_fine(2, 5),
+            "No problems found in 2 tabs and 5 lessons."
+        );
+        assert_eq!(
+            pathway_fine(1, 1),
+            "No problems found in 1 tab and 1 lesson."
+        );
+        assert_eq!(
+            pathway_unreadable("the tab Day has no lessons"),
+            "I can't read this pathway: the tab Day has no lessons."
+        );
     }
 
     #[test]
