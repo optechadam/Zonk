@@ -69,6 +69,7 @@ just deny
 - For a bug, write a test that fails first, then fix it.
 - Test the normal case, the edges and the failures.
 - Tests must pass without a Raspberry Pi. Keep logic apart from the code that touches the pins.
+- The crates without hardware code build and pass their tests on Windows and macOS too, so a teacher's own computer can use them; CI checks that with `just test-anywhere`. Only `zonk-hat` and `zonk` are for Linux alone. Keep anything Unix-only, such as file modes, behind `#[cfg(unix)]`, and join paths inside a pathway with `/`.
 - `just test-editor` tries the editor in a real browser. It needs Firefox and [geckodriver](https://github.com/mozilla/geckodriver/releases). To look at the pages it opens, set `ZONK_PICTURES` to a folder. The pictures are saved there as base64 text, so decode them with `base64 -d`.
 - `crates/zonk-web/stored/` keeps a copy of every built-in module block, as the editor defines it, and of what it does when it runs. `just test` fails if either changes, because saved projects and lessons depend on them. If a change is meant, such as new words for a block, run `just store` and check the difference with `git diff` before committing it.
 - If you changed a driver, try it on a real Pi with `zonk test` and say what you saw. If you couldn't, say so.

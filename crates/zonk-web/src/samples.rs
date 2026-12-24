@@ -1685,11 +1685,12 @@ mod tests {
         while let Some(folder) = folders.pop() {
             for entry in std::fs::read_dir(folder).unwrap() {
                 let path = entry.unwrap().path();
-                let name = path
-                    .strip_prefix(&top)
-                    .unwrap()
-                    .to_string_lossy()
-                    .into_owned();
+                // Names in a vault use `/`, whatever the system uses.
+                let parts = path.strip_prefix(&top).unwrap().components();
+                let parts: Vec<_> = parts
+                    .map(|part| part.as_os_str().to_string_lossy())
+                    .collect();
+                let name = parts.join("/");
                 if path.is_dir() {
                     folders.push(path);
                 } else if name.ends_with(".md") {

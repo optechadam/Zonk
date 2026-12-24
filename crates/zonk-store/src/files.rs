@@ -41,6 +41,7 @@ pub(crate) fn failed(path: &Path, error: io::Error) -> StoreError {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
@@ -53,8 +54,11 @@ mod tests {
         write_text(&path, "short").unwrap();
         assert_eq!(read(&path).unwrap(), "short");
         assert_eq!(names_in(folder.path()).unwrap(), ["project.json"]);
-        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o644);
+        #[cfg(unix)]
+        {
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o644);
+        }
     }
 
     #[test]
