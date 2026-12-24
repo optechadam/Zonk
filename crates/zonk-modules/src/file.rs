@@ -1,12 +1,15 @@
 //! Reads and checks module files.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use serde::Deserialize;
-use zonk_board::{Pull, SocketKind, Sockets, Wire};
+use zonk_board::{SocketKind, Sockets, Wire};
 use zonk_engine::{Action, Catalog, Drawer, ModuleBlock, Slot};
 
-use crate::error::{BlockFault, Fault, ModuleError};
+use crate::{
+    drivers::{self, Driver, Signal},
+    error::{BlockFault, Fault, ModuleError},
+};
 
 const BUILT_IN: [(&str, &str); 18] = [
     (
@@ -105,7 +108,7 @@ pub struct Modules {
 }
 
 /// One thing to plug in.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Module {
     /// The ID used in saved projects. Never changes.
     id: String,
@@ -121,49 +124,17 @@ pub struct Module {
     /// One of [`PART_ICONS`], shown at the start of its blocks. Without one, each block shows
     /// its drawer's icon.
     icon: Option<String>,
-    /// Its parts.
-    signals: BTreeMap<String, Signal>,
+    /// Its parts, each with its driver.
+    signals: BTreeMap<String, Wired>,
     /// Its blocks.
     blocks: Vec<BlockText>,
 }
 
-/// What kind of part it is, and how it is wired.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Signal {
-    /// On or off, such as a light.
-    Output(Wire),
-    /// Reads on or off, such as a button.
-    Input {
-        /// The wire it uses.
-        wire: Wire,
-        /// What it reads when nothing drives it.
-        pull: Pull,
-        /// Whether low means on.
-        invert: bool,
-    },
-    /// A buzzer.
-    Tone(Wire),
-    /// An ultrasonic distance sensor.
-    PulseEcho(Wire),
-    /// A level from 0 to 100, in an analog socket.
-    Analog(Wire),
-    /// A DHT11 temperature and humidity sensor, which sends its readings as pulses on one wire.
-    Climate(Wire),
-    /// A screen that shows lines of text, on the I2C bus.
-    TextScreen {
-        /// Whether its light can change color.
-        backlight: bool,
-    },
-    /// A servo, which turns to an angle when given a steady pulse.
-    Servo(Wire),
-    /// LEDs in a row that can each be any color, such as a WS2813 ring or stick, which take
-    /// their colors as pulses on one wire.
-    Strip {
-        /// The wire it uses.
-        wire: Wire,
-        /// How many LEDs it has, numbered from 0.
-        leds: u8,
-    },
+/// A signal of a module, and the driver that read it.
+#[derive(Debug, Clone)]
+struct Wired {
+    driver: &'static Driver,
+    signal: Arc<dyn Signal>,
 }
 
 /// How a block looks in the editor.
@@ -174,7 +145,7 @@ pub struct BlockText {
     /// The drawer it is in.
     pub drawer: Drawer,
     /// Its words and slots, in order.
-    pub parts: Vec<Part>,
+    pub parts: Vec<Piece>,
     /// The part it uses.
     pub signal: String,
     /// What it does with that part.
@@ -183,7 +154,7 @@ pub struct BlockText {
 
 /// A piece of a module block's words: words to show, or a slot such as `{socket}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Part {
+pub enum Piece {
     /// Words, as they are written.
     Words(String),
     /// A slot.
@@ -203,55 +174,8 @@ struct ModuleFile {
     works_at: Vec<String>,
     #[serde(default)]
     tested: bool,
-    signals: BTreeMap<String, SignalFile>,
+    signals: BTreeMap<String, toml::Table>,
     blocks: Vec<BlockFile>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-enum SignalFile {
-    DigitalOut {
-        pin: u8,
-    },
-    DigitalIn {
-        pin: u8,
-        #[serde(default)]
-        pull: PullFile,
-        #[serde(default)]
-        invert: bool,
-    },
-    Tone {
-        pin: u8,
-    },
-    PulseEcho {
-        pin: u8,
-    },
-    Analog {
-        pin: u8,
-    },
-    Dht {
-        pin: u8,
-    },
-    TextScreen {
-        #[serde(default)]
-        backlight: bool,
-    },
-    Servo {
-        pin: u8,
-    },
-    LedStrip {
-        pin: u8,
-        leds: u8,
-    },
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-enum PullFile {
-    Up,
-    Down,
-    #[default]
-    None,
 }
 
 #[derive(Deserialize)]
@@ -380,10 +304,11 @@ impl Modules {
             .collect()
     }
 
-    /// One part of a module.
-    pub fn signal(&self, module: &str, signal: &str) -> Option<Signal> {
+    /// One part of a module, ready to connect.
+    #[must_use]
+    pub fn signal(&self, module: &str, signal: &str) -> Option<&dyn Signal> {
         let module = self.modules.iter().find(|found| found.id == module)?;
-        module.signals.get(signal).copied()
+        module.signals.get(signal).map(|wired| &*wired.signal)
     }
 }
 
@@ -413,16 +338,18 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, Fault> {
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
-        let signal = read_signal(&name, &signal)?;
-        if signal.socket_kind() != kind {
+        let (driver, signal) = drivers::read_signal(&name, signal)?;
+        if driver.socket != kind {
             return Err(Fault::SignalNeedsSockets {
                 signal: name,
-                needs: signal.socket_kind(),
+                needs: driver.socket,
             });
         }
-        signals.insert(name, signal);
+        let signal = Arc::from(signal);
+        signals.insert(name, Wired { driver, signal });
     }
-    let mut wires: Vec<Wire> = signals.values().map(|signal| signal.wire()).collect();
+    let wires = signals.values().map(|wired| wired.signal.wire());
+    let mut wires: Vec<Wire> = wires.collect();
     wires.sort_unstable();
     wires.dedup();
     if wires.len() < signals.len() {
@@ -461,134 +388,10 @@ fn check_id(id: &str) -> Result<(), Fault> {
     }
 }
 
-/// The signal called `name`. `BadPin` for a pin that isn't 1 or 2, and `NoLeds` for a strip
-/// without any.
-fn read_signal(name: &str, signal: &SignalFile) -> Result<Signal, Fault> {
-    let wire = |pin: u8| match pin {
-        1 => Ok(Wire::First),
-        2 => Ok(Wire::Second),
-        _ => Err(Fault::BadPin {
-            signal: name.to_owned(),
-            pin,
-        }),
-    };
-    Ok(match signal {
-        SignalFile::DigitalOut { pin } => Signal::Output(wire(*pin)?),
-        SignalFile::DigitalIn { pin, pull, invert } => Signal::Input {
-            wire: wire(*pin)?,
-            pull: match pull {
-                PullFile::Up => Pull::Up,
-                PullFile::Down => Pull::Down,
-                PullFile::None => Pull::None,
-            },
-            invert: *invert,
-        },
-        SignalFile::Tone { pin } => Signal::Tone(wire(*pin)?),
-        SignalFile::PulseEcho { pin } => Signal::PulseEcho(wire(*pin)?),
-        SignalFile::Analog { pin } => Signal::Analog(wire(*pin)?),
-        SignalFile::Dht { pin } => Signal::Climate(wire(*pin)?),
-        SignalFile::TextScreen { backlight } => Signal::TextScreen {
-            backlight: *backlight,
-        },
-        SignalFile::Servo { pin } => Signal::Servo(wire(*pin)?),
-        SignalFile::LedStrip { leds: 0, .. } => {
-            return Err(Fault::NoLeds {
-                signal: name.to_owned(),
-            });
-        }
-        SignalFile::LedStrip { pin, leds } => Signal::Strip {
-            wire: wire(*pin)?,
-            leds: *leds,
-        },
-    })
-}
-
-impl Signal {
-    const fn wire(self) -> Wire {
-        match self {
-            Self::Output(wire)
-            | Self::Input { wire, .. }
-            | Self::Tone(wire)
-            | Self::PulseEcho(wire)
-            | Self::Analog(wire)
-            | Self::Climate(wire)
-            | Self::Servo(wire)
-            | Self::Strip { wire, .. } => wire,
-            // A module on the bus is found by its address, not by a wire.
-            Self::TextScreen { .. } => Wire::First,
-        }
-    }
-
-    /// The kind of socket it needs.
-    const fn socket_kind(self) -> SocketKind {
-        match self {
-            Self::Analog(_) => SocketKind::Analog,
-            Self::TextScreen { .. } => SocketKind::I2c,
-            // A strip's timing needs the Pi's PWM, which only this socket has.
-            Self::Servo(_) | Self::Strip { .. } => SocketKind::Pwm,
-            Self::Output(_)
-            | Self::Input { .. }
-            | Self::Tone(_)
-            | Self::PulseEcho(_)
-            | Self::Climate(_) => SocketKind::Digital,
-        }
-    }
-
-    /// What a block can do with this part, and the slots its words must have.
-    fn action(self, name: &str) -> Option<(Action, &'static [Slot])> {
-        Some(match (self, name) {
-            (Self::Output(_), "set") => (Action::Set, &[Slot::Socket, Slot::OnOff]),
-            (Self::Output(_), "morse") => (Action::FlashMorse, &[Slot::Code, Slot::Socket]),
-            (Self::Output(_), "is_on") => (Action::IsOn, &[Slot::Socket]),
-            (Self::Input { .. }, "is_on") => (Action::IsOn, &[Slot::Socket]),
-            (Self::Input { .. }, "turned_on") => (Action::TurnedOn, &[Slot::Socket]),
-            (Self::Tone(_), "play") => {
-                (Action::PlayNote, &[Slot::Note, Slot::Seconds, Slot::Socket])
-            }
-            (Self::Tone(_), "start") => (Action::StartTone, &[Slot::Hz, Slot::Socket]),
-            (Self::Tone(_), "stop") => (Action::StopTone, &[Slot::Socket]),
-            (Self::Tone(_), "tune") => (Action::PlayTune, &[Slot::Tune, Slot::Socket]),
-            (Self::Tone(_), "morse") => (Action::PlayMorse, &[Slot::Code, Slot::Socket]),
-            (Self::PulseEcho(_), "distance") => (Action::Distance, &[Slot::Socket, Slot::Unit]),
-            (Self::PulseEcho(_), "closer_than") => {
-                (Action::CloserThan, &[Slot::Socket, Slot::Limit, Slot::Unit])
-            }
-            (Self::Analog(_), "level") => (Action::Level, &[Slot::Socket]),
-            (Self::Analog(_), "passes") => {
-                (Action::Passes, &[Slot::Socket, Slot::Compare, Slot::Limit])
-            }
-            (Self::Climate(_), "temperature") => {
-                (Action::Temperature, &[Slot::Socket, Slot::Scale])
-            }
-            (Self::Climate(_), "humidity") => (Action::Humidity, &[Slot::Socket]),
-            (Self::TextScreen { .. }, "show") => {
-                (Action::Show, &[Slot::Text, Slot::Socket, Slot::Line])
-            }
-            (Self::TextScreen { .. }, "clear") => (Action::ClearScreen, &[Slot::Socket]),
-            (Self::TextScreen { backlight: true }, "color") => (
-                Action::ScreenColor,
-                &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
-            ),
-            (Self::Servo(_), "turn") => (Action::TurnServo, &[Slot::Socket, Slot::Degrees]),
-            (Self::Servo(_), "angle") => (Action::ServoAngle, &[Slot::Socket]),
-            (Self::Strip { .. }, "set_led") => (
-                Action::SetLed,
-                &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
-            ),
-            (Self::Strip { .. }, "set_all") => (
-                Action::SetAllLeds,
-                &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
-            ),
-            (Self::Strip { .. }, "off") => (Action::LedsOff, &[Slot::Socket]),
-            _ => return None,
-        })
-    }
-}
-
 fn read_block(
     module: &str,
     block: &BlockFile,
-    signals: &BTreeMap<String, Signal>,
+    signals: &BTreeMap<String, Wired>,
 ) -> Result<BlockText, BlockFault> {
     let uses = &block.uses;
     let (signal, action) = uses
@@ -597,7 +400,8 @@ fn read_block(
     let found = signals.get(signal).ok_or_else(|| BlockFault::NoSignal {
         signal: signal.to_owned(),
     })?;
-    let (action, slots) = found.action(action).ok_or_else(|| BlockFault::CantDo {
+    let found = found.driver.action(&*found.signal, action);
+    let (action, slots) = found.ok_or_else(|| BlockFault::CantDo {
         signal: signal.to_owned(),
         action: action.to_owned(),
     })?;
@@ -615,12 +419,12 @@ fn read_block(
 }
 
 /// The words and slots in a block's text. Each slot it needs must be there once, and no other.
-fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Part>, BlockFault> {
+fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Piece>, BlockFault> {
     let mut missing = needs.to_vec();
     let mut parts = Vec::new();
-    let words = |parts: &mut Vec<Part>, words: &str| {
+    let words = |parts: &mut Vec<Piece>, words: &str| {
         if !words.is_empty() {
-            parts.push(Part::Words(words.to_owned()));
+            parts.push(Piece::Words(words.to_owned()));
         }
     };
     let mut pieces = text.split('{');
@@ -642,7 +446,7 @@ fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Part>, BlockFault> {
         let place = place.ok_or_else(|| BlockFault::ExtraSlot {
             name: name.to_owned(),
         })?;
-        parts.push(Part::Slot(missing.remove(place)));
+        parts.push(Piece::Slot(missing.remove(place)));
         words(&mut parts, after);
     }
     if let Some(&slot) = missing.first() {
@@ -661,22 +465,22 @@ mod tests {
             "play {note} for {seconds} s on {socket}",
             &[Slot::Note, Slot::Seconds, Slot::Socket],
         );
-        let words = |text: &str| Part::Words(text.into());
+        let words = |text: &str| Piece::Words(text.into());
         assert_eq!(
             parts,
             Ok(vec![
                 words("play "),
-                Part::Slot(Slot::Note),
+                Piece::Slot(Slot::Note),
                 words(" for "),
-                Part::Slot(Slot::Seconds),
+                Piece::Slot(Slot::Seconds),
                 words(" s on "),
-                Part::Slot(Slot::Socket),
+                Piece::Slot(Slot::Socket),
             ])
         );
         let socket = [Slot::Socket];
         assert_eq!(
             parts_of("{socket}", &socket),
-            Ok(vec![Part::Slot(Slot::Socket)])
+            Ok(vec![Piece::Slot(Slot::Socket)])
         );
         let refused = |text: &str| parts_of(text, &socket).unwrap_err();
         let extra = |name: &str| BlockFault::ExtraSlot { name: name.into() };
@@ -735,6 +539,13 @@ category = "lights"
 text = "turn lamp {socket} {on_off}"
 use = "bulb.set"
 "#;
+
+    /// How a module's signal was read, as its driver shows it.
+    fn signal_of(found: &Modules, module: &str, signal: &str) -> Option<String> {
+        found
+            .signal(module, signal)
+            .map(|signal| format!("{signal:?}"))
+    }
 
     fn read(text: &str) -> Modules {
         Modules::read(&[("lamp.toml".into(), text.into())], &Sockets::base_hat())
@@ -801,26 +612,19 @@ use = "bulb.set"
             );
         }
         assert_eq!(
-            found.signal("led_strip", "lights"),
-            Some(Signal::Strip {
-                wire: Wire::First,
-                leds: 255
-            })
+            signal_of(&found, "led_strip", "lights"),
+            Some("LedStrip { wire: First, leds: 255 }".into())
         );
         let digital = &catalog["mod:digital_reader:read"];
         assert_eq!((digital.action, digital.sockets.len()), (Action::IsOn, 6));
         // Off when nothing is plugged in, and on when the pin is high.
         assert_eq!(
-            found.signal("digital_reader", "pin"),
-            Some(Signal::Input {
-                wire: Wire::First,
-                pull: Pull::Down,
-                invert: false
-            })
+            signal_of(&found, "digital_reader", "pin"),
+            Some("DigitalIn { wire: First, pull: Down, invert: false }".into())
         );
         assert_eq!(
-            found.signal("analog_reader", "level"),
-            Some(Signal::Analog(Wire::First))
+            signal_of(&found, "analog_reader", "level"),
+            Some("Analog { wire: First }".into())
         );
         let analog = &catalog["mod:analog_reader:read"];
         assert_eq!((analog.action, analog.sockets.len()), (Action::Level, 4));
@@ -843,15 +647,11 @@ use = "bulb.set"
             ("light", Action::Set)
         );
         assert_eq!(
-            found.signal("led_button", "button"),
-            Some(Signal::Input {
-                wire: Wire::Second,
-                pull: Pull::Up,
-                invert: true
-            })
+            signal_of(&found, "led_button", "button"),
+            Some("DigitalIn { wire: Second, pull: Up, invert: true }".into())
         );
-        assert_eq!(found.signal("led_button", "horn"), None);
-        assert_eq!(found.signal("car", "horn"), None);
+        assert_eq!(signal_of(&found, "led_button", "horn"), None);
+        assert_eq!(signal_of(&found, "car", "horn"), None);
     }
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
@@ -928,19 +728,15 @@ use = "bulb.set"
         let found = Modules::read(&[], &Sockets::base_hat());
         for (module, signal) in [("motion_sensor", "motion"), ("touch_sensor", "touch")] {
             assert_eq!(
-                found.signal(module, signal),
-                Some(Signal::Input {
-                    wire: Wire::First,
-                    pull: Pull::Down,
-                    invert: false
-                }),
+                signal_of(&found, module, signal),
+                Some("DigitalIn { wire: First, pull: Down, invert: false }".into()),
                 "{module}"
             );
         }
         for (module, signal) in [("led", "light"), ("relay", "switch")] {
             assert_eq!(
-                found.signal(module, signal),
-                Some(Signal::Output(Wire::First)),
+                signal_of(&found, module, signal),
+                Some("DigitalOut { wire: First }".into()),
                 "{module}"
             );
         }
@@ -971,8 +767,8 @@ use = "bulb.set"
             ("knob", "turn"),
         ] {
             assert_eq!(
-                found.signal(module, signal),
-                Some(Signal::Analog(Wire::First)),
+                signal_of(&found, module, signal),
+                Some("Analog { wire: First }".into()),
                 "{module}"
             );
         }
@@ -999,8 +795,8 @@ use = "bulb.set"
     fn the_temperature_sensor_gives_temperature_and_humidity_from_a_digital_socket() {
         let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(
-            found.signal("temp_humidity", "air"),
-            Some(Signal::Climate(Wire::First))
+            signal_of(&found, "temp_humidity", "air"),
+            Some("Climate { wire: First }".into())
         );
         let catalog = found.catalog(&Sockets::base_hat());
         let temperature = &catalog["mod:temp_humidity:temperature"];
@@ -1014,7 +810,11 @@ use = "bulb.set"
             text: "temperature {socket}".into(),
             uses: "air.temperature".into(),
         };
-        let signals = BTreeMap::from([("air".to_owned(), Signal::Climate(Wire::First))]);
+        let air = found
+            .modules
+            .iter()
+            .find(|module| module.id == "temp_humidity");
+        let signals = air.unwrap().signals.clone();
         assert_eq!(
             read_block("weather", &no_scale, &signals).unwrap_err(),
             BlockFault::MissingSlot { slot: Slot::Scale }
@@ -1025,12 +825,12 @@ use = "bulb.set"
     fn screens_are_on_i2c_and_only_a_backlight_can_change_color() {
         let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(
-            found.signal("lcd", "text"),
-            Some(Signal::TextScreen { backlight: false })
+            signal_of(&found, "lcd", "text"),
+            Some("TextScreen { backlight: false }".into())
         );
         assert_eq!(
-            found.signal("lcd_rgb", "text"),
-            Some(Signal::TextScreen { backlight: true })
+            signal_of(&found, "lcd_rgb", "text"),
+            Some("TextScreen { backlight: true }".into())
         );
         let catalog = found.catalog(&Sockets::base_hat());
         for (kind, action) in [
@@ -1106,11 +906,8 @@ use = "lights.off"
         let found = read(STICK);
         assert_eq!(found.problems, []);
         assert_eq!(
-            found.signal("lamp", "lights"),
-            Some(Signal::Strip {
-                wire: Wire::First,
-                leds: 10
-            })
+            signal_of(&found, "lamp", "lights"),
+            Some("LedStrip { wire: First, leds: 10 }".into())
         );
         let catalog = found.catalog(&Sockets::base_hat());
         assert_eq!(catalog["mod:lamp:set_led"].action, Action::SetLed);
@@ -1185,12 +982,8 @@ use = "dial.level"
         let lamp = found.modules.last().unwrap();
         assert_eq!((lamp.name.as_str(), lamp.tested), ("Lamp", false));
         assert_eq!(
-            lamp.signals["switch"],
-            Signal::Input {
-                wire: Wire::Second,
-                pull: Pull::None,
-                invert: false
-            }
+            signal_of(&found, "lamp", "switch"),
+            Some("DigitalIn { wire: Second, pull: None, invert: false }".into())
         );
         assert_eq!(lamp.blocks[0].kind, "mod:lamp:set");
         assert_eq!(lamp.icon, None, "its blocks show their drawer's icon");

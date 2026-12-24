@@ -1,0 +1,155 @@
+//! A screen that shows lines of text, on the I2C bus, whose light may change color.
+
+use serde::Deserialize;
+use zonk_board::{Board, HardwareError, Place, Screen, ScreenSettings, SocketKind, Wire};
+use zonk_engine::{Act, Action, Slot};
+use zonk_errors::ZonkError;
+
+use super::{Driver, Part, Signal, settings, wrong_part};
+use crate::error::Fault;
+
+pub(crate) const DRIVER: Driver = Driver {
+    kind: "text_screen",
+    socket: SocketKind::I2c,
+    actions: &[
+        (
+            "show",
+            Action::Show,
+            &[Slot::Text, Slot::Socket, Slot::Line],
+        ),
+        ("clear", Action::ClearScreen, &[Slot::Socket]),
+        (
+            "color",
+            Action::ScreenColor,
+            &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+        ),
+    ],
+    read,
+};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    #[serde(default)]
+    backlight: bool,
+}
+
+#[derive(Debug)]
+struct TextScreen {
+    /// Whether its light can change color.
+    backlight: bool,
+}
+
+fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
+    let file: File = settings(name, table)?;
+    Ok(Box::new(TextScreen {
+        backlight: file.backlight,
+    }))
+}
+
+impl Signal for TextScreen {
+    fn wire(&self) -> Wire {
+        Wire::First
+    }
+
+    /// Only a screen with a backlight can change color.
+    fn can(&self, action: &str) -> bool {
+        action != "color" || self.backlight
+    }
+
+    fn connect(
+        &self,
+        board: &dyn Board,
+        place: &Place,
+        socket: String,
+    ) -> Result<Box<dyn Part>, HardwareError> {
+        let settings = ScreenSettings {
+            backlight: self.backlight,
+        };
+        Ok(Box::new(Connected {
+            screen: board.screen(place, settings)?,
+            socket,
+        }))
+    }
+}
+
+struct Connected {
+    screen: Box<dyn Screen>,
+    socket: String,
+}
+
+impl Part for Connected {
+    fn socket(&self) -> &str {
+        &self.socket
+    }
+
+    fn act(&mut self, act: Act) -> Result<(), ZonkError> {
+        match act {
+            Act::Show { line, text } => self.screen.show(line, &text),
+            Act::ScreenColor(red, green, blue) => Ok(self.screen.color(red, green, blue)?),
+            Act::ClearScreen => Ok(self.screen.clear()?),
+            _ => Err(wrong_part(&self.socket)),
+        }
+    }
+
+    fn make_safe(&mut self) -> Result<(), HardwareError> {
+        self.screen.clear()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_board::MemoryBoard;
+
+    use super::*;
+    use crate::drivers::{testing::connect, wrong_part};
+
+    #[test]
+    fn a_screen_shows_text_sets_its_color_and_clears_when_made_safe() {
+        let board = MemoryBoard::new();
+        let mut plain = connect(&board, "I2C", "type = \"text_screen\"");
+        let hello = Act::Show {
+            line: 2,
+            text: "hello".into(),
+        };
+        plain.act(hello).unwrap();
+        assert_eq!(
+            plain.act(Act::ScreenColor(1, 2, 3)),
+            Err(HardwareError::NoBacklight {
+                socket: "I2C".into()
+            }
+            .into())
+        );
+        assert_eq!(plain.read(), Err(wrong_part("I2C")));
+        assert!(!plain.is_sensor());
+        plain.make_safe().unwrap();
+        drop(plain);
+        let mut colored = connect(&board, "I2C", "type = \"text_screen\"\nbacklight = true");
+        colored.act(Act::ScreenColor(1, 2, 3)).unwrap();
+        colored.act(Act::ClearScreen).unwrap();
+        assert_eq!(colored.act(Act::Light(true)), Err(wrong_part("I2C")));
+        assert_eq!(
+            board.told(),
+            [
+                "I2C line 2 hello",
+                "I2C clear",
+                "I2C color 1 2 3",
+                "I2C clear"
+            ]
+        );
+    }
+
+    #[test]
+    fn only_a_screen_with_a_backlight_offers_a_color_block() {
+        let read = |text: &str| read("text", toml::from_str(text).unwrap()).unwrap();
+        let (plain, colored) = (read(""), read("backlight = true"));
+        assert!(plain.can("show") && plain.can("clear") && !plain.can("color"));
+        assert!(colored.can("show") && colored.can("clear") && colored.can("color"));
+        assert!(DRIVER.action(&*plain, "color").is_none());
+        assert_eq!(
+            DRIVER.action(&*colored, "color").map(|(action, _)| action),
+            Some(Action::ScreenColor)
+        );
+        assert_eq!(colored.wire(), Wire::First, "it is found by its address");
+    }
+}
