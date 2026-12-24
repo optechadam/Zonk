@@ -1,6 +1,12 @@
-// The user guide as lessons: in a panel beside the blocks, and on a page of its own. Each lesson
-// is one section of the guide, which the Pi turns into HTML when Zonk is built. That HTML is
-// Zonk's own, never a kid's, so it can go in as HTML.
+// The user guide as lessons, and teachers' pathways of lessons in tabs: in a panel beside the
+// blocks, and on a page of its own. Each lesson is HTML that the Pi made, from a section of the
+// guide or a teacher's note, with anything a note had as HTML turned into text, so it can go in
+// as HTML.
+//
+// Where the lessons are is one place, as in an address: a guide lesson's name, such as
+// "hello-zonk", or a pathway's, a tab's and a lesson's, such as "club-week/day-one/lights", or
+// "club-week/day-one" for the tab's list, or "club-week/" for its first tab's. Links in a
+// pathway's lessons are written the same way.
 
 import { get } from "./api.js";
 import { kept } from "./kept.js";
@@ -21,6 +27,28 @@ function load() {
     throw error;
   });
   return loading;
+}
+
+let listing = null;
+/** The Zonk guide and the pathways, asked for once. */
+function loadList() {
+  listing ??= get("/api/pathways").catch((error) => {
+    listing = null;
+    throw error;
+  });
+  return listing;
+}
+
+const pathways = new Map();
+/** One pathway's tabs and lessons, asked for once. */
+function loadPathway(id) {
+  if (!pathways.has(id)) {
+    pathways.set(id, get(`/api/pathways/${encodeURIComponent(id)}`).catch((error) => {
+      pathways.delete(id);
+      throw error;
+    }));
+  }
+  return pathways.get(id);
 }
 
 /**
@@ -56,29 +84,32 @@ export class LessonView {
     this.#pointer?.hide();
   }
 
-  /** The lesson shown, or null for the list. */
+  /** The place shown: a lesson, a tab's list, or null for the Zonk guide's list. */
   get slug() {
     return this.#slug;
   }
 
-  /** Shows a lesson by its name, or the list for null or a name that isn't there. */
-  async show(slug) {
-    let guide;
+  /**
+   * Shows the lessons at a place: a lesson, or a list of lessons. A place that isn't there, or
+   * null, shows the Zonk guide's list.
+   */
+  async show(place) {
+    let book;
     try {
-      guide = await load();
+      book = await this.#book(place);
     } catch (error) {
       this.#place.replaceChildren(
         make("p", { class: "problem", role: "alert" }, `I can't get the lessons. ${error.message}`),
-        button("Try again", () => this.show(slug)));
+        button("Try again", () => this.show(place)));
       return;
     }
-    const at = guide.lessons.findIndex((lesson) => lesson.slug === slug);
-    this.#slug = at < 0 ? null : slug;
+    const at = book.lessons.findIndex((lesson) => lesson.slug === book.lesson);
+    this.#slug = at < 0 ? book.listPlace : book.placeOf(book.lessons[at].slug);
     this.leave();
     this.#stepping = null;
     for (const putAway of this.#putAway.splice(0)) putAway();
-    if (at < 0) this.#drawList(guide);
-    else this.#drawLesson(guide, at);
+    if (at < 0) this.#drawList(book);
+    else this.#drawLesson(book, at);
     this.#place.scrollTop = 0;
     this.#moved(this.#slug);
     // Blocks are measured as they are drawn, so they wait until the lesson is on the page.
@@ -108,23 +139,81 @@ export class LessonView {
     }
   }
 
-  #drawList(guide) {
-    const list = make("ol", { class: "lesson-list" }, ...guide.lessons.map((lesson) =>
-      make("li", {}, button(lesson.title, () => this.show(lesson.slug), "z-plain lesson-pick"))));
-    this.#place.replaceChildren(this.#text(guide.intro), list, this.#text(guide.footer, "lesson-footer"));
+  /**
+   * The lessons at a place, as a book: its lessons, the words above and below their list, the
+   * picker and tabs to show at the top, and how to name the place of each lesson and the list.
+   */
+  async #book(place) {
+    const [guide, list] = await Promise.all([load(), loadList()]);
+    const [pathwaySlug, tabSlug, lessonSlug] = (place ?? "").split("/");
+    const entry = tabSlug === undefined ? null : list.find((pathway) => pathway.slug === pathwaySlug);
+    const pathway = entry && await loadPathway(entry.id);
+    // No tab, as when a pathway is picked, is its first.
+    const at = !pathway ? -1 : tabSlug ? pathway.tabs.findIndex((tab) => tab.slug === tabSlug) : 0;
+    if (at < 0) {
+      // The Zonk guide, also when the pathway or tab asked for has gone.
+      const lesson = tabSlug === undefined ? place : null;
+      return { ...guide, top: this.#top(list, null), lesson, listPlace: null, placeOf: (slug) => slug };
+    }
+    const tab = pathway.tabs[at];
+    const listPlace = `${entry.slug}/${tab.slug}`;
+    return {
+      lessons: tab.lessons,
+      intro: (at === 0 ? pathway.intro : "") + tab.intro,
+      footer: "",
+      top: this.#top(list, entry, pathway, tab),
+      lesson: lessonSlug ?? null,
+      listPlace,
+      placeOf: (slug) => `${listPlace}/${slug}`,
+    };
   }
 
-  #drawLesson(guide, at) {
-    const lesson = guide.lessons[at];
-    const before = guide.lessons[at - 1];
-    const after = guide.lessons[at + 1];
+  /**
+   * What goes above the lessons when there are pathways: a picker for the Zonk guide or a
+   * pathway, and the chosen pathway's tabs. Nothing when there are none.
+   */
+  #top(list, entry, pathway = null, tab = null) {
+    if (list.length < 2) return null;
+    const picker = make("select", {
+      class: "lesson-picker",
+      onchange: (event) => this.show(event.target.value ? `${event.target.value}/` : null),
+    }, ...list.map((other) => make("option", {
+      value: other.slug ?? "",
+      selected: (other.slug ?? null) === (entry?.slug ?? null),
+    }, other.title)));
+    const top = make("div", { class: "lesson-head" }, make("label", { class: "lesson-from" }, "Lessons from", picker));
+    if (entry?.missing.length) {
+      top.append(make("p", { class: "lesson-needs" },
+        `This pathway needs modules this Pi hasn't got: ${entry.missing.join(", ")}.`));
+    }
+    if (pathway && pathway.tabs.length > 1) {
+      top.append(make("nav", { class: "lesson-tabs", "aria-label": "Tabs" }, ...pathway.tabs.map((other) => {
+        const pick = button(other.title, () => this.show(`${entry.slug}/${other.slug}`), "z-plain lesson-tab");
+        if (other === tab) pick.setAttribute("aria-current", "true");
+        return pick;
+      })));
+    }
+    return top;
+  }
+
+  #drawList(book) {
+    const list = make("ol", { class: "lesson-list" }, ...book.lessons.map((lesson) =>
+      make("li", {}, button(lesson.title, () => this.show(book.placeOf(lesson.slug)), "z-plain lesson-pick"))));
+    this.#place.replaceChildren(...[book.top, book.intro && this.#text(book.intro), list,
+      book.footer && this.#text(book.footer, "lesson-footer")].filter(Boolean));
+  }
+
+  #drawLesson(book, at) {
+    const lesson = book.lessons[at];
+    const before = book.lessons[at - 1];
+    const after = book.lessons[at + 1];
     const title = make("h2", { class: "lesson-title", tabindex: "-1" }, lesson.title);
-    const go = (other, words) => other ? button(`${words}: ${other.title}`, () => this.show(other.slug)) : null;
-    this.#place.replaceChildren(
-      make("div", { class: "lesson-top" }, button("All lessons", () => this.show(null)),
-        make("span", { class: "lesson-count" }, `Lesson ${at + 1} of ${guide.lessons.length}`)),
+    const go = (other, words) => other ? button(`${words}: ${other.title}`, () => this.show(book.placeOf(other.slug))) : null;
+    this.#place.replaceChildren(...[book.top,
+      make("div", { class: "lesson-top" }, button("All lessons", () => this.show(book.listPlace)),
+        make("span", { class: "lesson-count" }, `Lesson ${at + 1} of ${book.lessons.length}`)),
       make("article", { class: "lesson" }, title, this.#text(lesson.html), this.#said),
-      make("nav", { class: "lesson-turn", "aria-label": "Other lessons" }, go(before, "Back"), go(after, "Next")));
+      make("nav", { class: "lesson-turn", "aria-label": "Other lessons" }, go(before, "Back"), go(after, "Next"))].filter(Boolean));
     title.focus({ preventScroll: true });
   }
 
@@ -290,5 +379,5 @@ export class LessonsPanel {
   }
 }
 
-/** The address of the lessons page, at a lesson or at the list. */
+/** The address of the lessons page, at a place or at the Zonk guide's list. */
 export const lessonsAddress = (slug) => (slug ? `/lessons#${slug}` : "/lessons");

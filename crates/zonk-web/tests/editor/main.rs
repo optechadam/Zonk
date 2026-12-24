@@ -19,6 +19,7 @@ mod lists;
 mod looks;
 mod loops;
 mod opening;
+mod pathways;
 mod popups;
 mod running;
 mod scripts;
