@@ -7,7 +7,7 @@ use zonk_board::{SocketKind, Sockets, Wire};
 use zonk_engine::{Catalog, Command, Drawer, Field, ModuleBlock, Pattern, Slot};
 
 use crate::{
-    drivers::{self, Driver, Signal},
+    drivers::{self, DRIVERS, Driver, Drivers, Signal},
     error::{BlockFault, Fault, ModuleError},
 };
 
@@ -268,12 +268,25 @@ impl Modules {
     /// The modules that come with Zonk, then these extra files, given as name and contents.
     #[must_use]
     pub fn read(extra: &[(String, String)], sockets: &Sockets) -> Self {
+        Self::read_with(&DRIVERS, extra, sockets)
+    }
+
+    /// The modules that come with Zonk, then these extra files, with these drivers. Each driver
+    /// is checked first: one that doesn't agree with itself is refused, and so is every module
+    /// file that uses it, with what is wrong.
+    #[must_use]
+    pub fn read_with(
+        drivers: &[&'static Driver],
+        extra: &[(String, String)],
+        sockets: &Sockets,
+    ) -> Self {
+        let drivers = Drivers::sort(drivers);
         let extra = extra
             .iter()
             .map(|(file, text)| (file.as_str(), text.as_str()));
         let mut found = Self::default();
         for (file, text) in BUILT_IN.into_iter().chain(extra) {
-            let module = read_module(text, sockets).and_then(|module| {
+            let module = read_module(&drivers, text, sockets).and_then(|module| {
                 if found.modules.iter().any(|other| other.id == module.id) {
                     Err(Fault::IdTaken { id: module.id })
                 } else {
@@ -323,7 +336,7 @@ impl Modules {
 }
 
 /// Reads one file. The error says what to fix, for whoever wrote the file.
-fn read_module(text: &str, sockets: &Sockets) -> Result<Module, Fault> {
+fn read_module(drivers: &Drivers, text: &str, sockets: &Sockets) -> Result<Module, Fault> {
     let file: ModuleFile =
         toml::from_str(text).map_err(|error| Fault::NotToml(error.to_string()))?;
     if file.schema != SCHEMA {
@@ -348,7 +361,7 @@ fn read_module(text: &str, sockets: &Sockets) -> Result<Module, Fault> {
     let mut signals = BTreeMap::new();
     for (name, signal) in file.signals {
         check_id(&name)?;
-        let (driver, signal) = drivers::read_signal(&name, signal)?;
+        let (driver, signal) = drivers::read_signal(drivers, &name, signal)?;
         if driver.socket != kind {
             return Err(Fault::SignalNeedsSockets {
                 signal: name,
@@ -1223,6 +1236,61 @@ use = "dial.level"
             kind: "mod:lamp:set".into(),
         };
         assert_eq!(fault(&found), twice);
+    }
+
+    #[test]
+    fn a_driver_with_a_mistake_is_refused_with_every_module_file_that_uses_it() {
+        let broken = Box::leak(Box::new(Driver {
+            commands: &[],
+            ..*drivers::driver("digital_out").unwrap()
+        }));
+        let drivers: Vec<&'static Driver> = DRIVERS
+            .into_iter()
+            .map(|driver| {
+                if driver.kind == "digital_out" {
+                    &*broken
+                } else {
+                    driver
+                }
+            })
+            .collect();
+        let found = Modules::read_with(&drivers, &[], &Sockets::base_hat());
+        let refused: Vec<(&str, &Fault)> = found
+            .problems
+            .iter()
+            .map(|problem| (problem.file.as_str(), &problem.fault))
+            .collect();
+        let why = "digital_out set: there is no set command".to_owned();
+        let fault = |signal: &str| Fault::BrokenDriver {
+            signal: signal.into(),
+            kind: "digital_out".into(),
+            why: why.clone(),
+        };
+        assert_eq!(
+            refused,
+            [
+                ("led_button.toml", &fault("light")),
+                ("led.toml", &fault("light")),
+                ("relay.toml", &fault("switch")),
+            ]
+        );
+        let ids: Vec<&str> = found.modules.iter().map(Module::id).collect();
+        assert!(ids.contains(&"buzzer") && !ids.contains(&"led"), "{ids:?}");
+        // A second tone driver that offers nothing: if it were used, the buzzer's blocks would
+        // be refused.
+        let second: &'static Driver = Box::leak(Box::new(Driver {
+            actions: &[],
+            ..*drivers::driver("tone").unwrap()
+        }));
+        let again = [DRIVERS.as_slice(), &[second]].concat();
+        let found = Modules::read_with(&again, &[], &Sockets::base_hat());
+        assert_eq!(
+            found.problems,
+            [],
+            "a second driver for a type is refused, and the first one is used"
+        );
+        let all = Modules::read(&[], &Sockets::base_hat());
+        assert_eq!(found.modules.len(), all.modules.len());
     }
 
     #[test]

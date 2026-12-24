@@ -11,6 +11,7 @@ mod bench;
 mod debugging;
 mod live;
 mod logs;
+mod new_part;
 mod pages;
 mod projects;
 mod running;

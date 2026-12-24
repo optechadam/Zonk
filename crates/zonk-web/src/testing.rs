@@ -30,10 +30,25 @@ pub fn app_on(
     access: Access,
     module_files: &[(String, String)],
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
+    let modules = Modules::read(module_files, &board.sockets());
+    app_with(board, store, folder, access, modules)
+}
+
+/// [`app_on`], with modules the test has read, perhaps with drivers of its own.
+///
+/// # Errors
+///
+/// What [`record`] or [`App::new`] gives.
+pub fn app_with(
+    board: &MemoryBoard,
+    store: &Arc<Store>,
+    folder: &Path,
+    access: Access,
+    modules: Modules,
+) -> Result<(Arc<App>, Recorder), ZonkError> {
     let sockets = board.sockets();
     let (sender, events) = channel();
     let recorder = record(events, Arc::clone(store), || {})?;
-    let modules = Modules::read(module_files, &sockets);
     let setup = Setup {
         name: NAME.into(),
         access,

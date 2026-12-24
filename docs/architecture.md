@@ -461,7 +461,7 @@ use = "button.turned_on"
 
 A new block starts on the board's first socket of the module's kind: `D5` for digital, `A0` for analog and `I2C` on the Base HAT. Every part of a kind starts on the same socket, so a module file doesn't choose one.
 
-`use = "light.set"` means "this block sets the part called `light`". The action decides the block's shape and which slots its text must have, so a file can't describe a block that makes no sense.
+`use = "light.set"` means "this block sets the part called `light`". The action decides the block's shape and which slots its text must have, so a file can't describe a block that makes no sense. A test checks that this table names every driver and every action it offers, and that a type without a driver says it is not built yet.
 
 | Signal type | Actions | Good for |
 |---|---|---|
@@ -470,7 +470,7 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 | `tone` | `play`, `start`, `stop`, `tune`, `morse` | Buzzer |
 | `pulse_echo` | `distance`, `closer_than` | Ultrasonic ranger |
 | `analog` | `level`, `passes` | Light, sound, knob, soil moisture |
-| `i2c_value` | `value`, `passes` | I2C sensors with a simple reading |
+| `i2c_value` | `value`, `passes` | Not built yet. I2C sensors with a simple reading |
 | `dht` | `temperature`, `humidity` | DHT11. DHT22 later |
 | `text_screen` | `show`, `clear`, and `color` with `backlight = true` | Grove 16 x 2 LCD, Grove LCD RGB Backlight |
 | `servo` | `turn`, `angle` | Servo, in the PWM socket |
