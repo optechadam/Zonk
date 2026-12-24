@@ -1,0 +1,99 @@
+# Pathways
+
+Status: proposed, waiting to be agreed (#306). Nothing here is built yet. The work is split into the issues in the Pathways milestone, tracked in #316.
+
+A pathway is a teacher's own set of lessons, in tabs, such as one tab for each day of a club. Students choose it in the Lessons panel beside the Zonk guide, the user guide's lessons that come with Zonk. Its lessons work the way the guide's do: block samples show as blocks, bold names of parts put a ring around them, and numbered steps can be gone through one at a time.
+
+## The format: an Obsidian vault
+
+A pathway is a folder of Markdown notes, the way [Obsidian](https://obsidian.md) keeps a vault, so a teacher can write it in Obsidian, or any other Markdown editor, and see it laid out as students will. To share it, they zip the vault.
+
+```text
+My club week.zip
+  Pathway.md             about the pathway
+  1 Day one/             a tab
+    1 Lights.md          a lesson
+    2 Buttons.md         a lesson
+    3 Doorbell project.md
+  2 Day two/             another tab
+    1 Loops.md
+    2 Alarm project.md
+  attachments/           pictures and starter projects, anywhere in the vault
+    doorbell.png
+  .obsidian/             Obsidian's own settings, never read
+```
+
+- **Pathway.md**, at the top of the vault, says what the pathway is. Its properties, Obsidian's front matter, give its `title` and `author`, and may give its `license`, the oldest Zonk it works with as `zonk`, such as `"0.5"`, and the IDs of the modules it needs as `modules`, such as `[buzzer, led_button]`. Its text is shown above the first tab.
+- **Each folder at the top is a tab**, and each note in it is one lesson. A tab can have as many lessons as it needs, and a pathway as many tabs. Folders inside a tab's folder are only for keeping files tidy, such as pictures; their notes aren't lessons.
+- **Order and names.** A number at the start of a folder's or note's name sets the order, and isn't shown: `2 Day two` is the second tab, called "Day two". `01-Lights` and `1. Lights` work too. Without numbers, the order is alphabetical. A `title` property on a note gives it another name in the list than its file name.
+- **A tab's own words.** A note with the same name as its folder, as Obsidian's folder notes do, such as `1 Day one/Day one.md`, isn't a lesson: its text is shown at the top of the tab, such as what the day is about.
+- **The zip.** Zipping the vault's folder puts the vault inside one folder in the zip. When everything in a zip is inside one folder, that folder is the vault.
+
+### What a lesson can use
+
+| Written | In Zonk |
+|---|---|
+| Markdown, as in `docs/user-guide.md`: headings, lists, **bold**, *italics*, tables, quotes and `code` | The same, as in the guide's lessons |
+| A ```` ```text ```` block sample, written as in the guide | Blocks, in this Pi's words. A sample this Pi can't read stays text |
+| The bold name of a part of the editor, such as **ZONK!** | A button that rings that part |
+| A numbered list | Steps with **Show me step by step** |
+| `[[Loops]]`, `[[Loops\|the loops lesson]]` or `[[Loops#Repeat]]` | A link that opens that lesson. A link to a note that isn't a lesson is shown as its words |
+| A callout, such as `> [!tip] Remember` | A box with its title |
+| A folded callout, `> [!hint]- Stuck?` | A hint that stays closed until pressed, so a student gets a nudge before the answer |
+| `[words](https://example.org)` | A link that says it needs the internet |
+| Properties, such as `tags` | Not shown, and only the ones above mean anything |
+
+Pictures with `![[doorbell.png]]` and a **Start from this project** button come later, in #314 and #315; until then a picture is shown as its name. Anything else Obsidian or its plugins add, such as Dataview queries, canvases and embedded notes, is shown as text, the way HTML is. Nothing in a pathway can run a script.
+
+## Loading a pathway
+
+- The teacher copies the `.zip`, or the vault's folder as it is, into `zonk/pathways/` on the SD card's boot partition, beside `settings.toml`. The pathway's ID is its file or folder name, without `.zip`.
+- Zonk reads pathways when it starts, so restart the Pi after copying one. Replacing the file updates the pathway, and deleting it removes it.
+- Students can't change or delete a pathway from the editor.
+
+## Limits
+
+- A zip is at most 20 MB, and what it holds at most 50 MB, in at most 500 files. A folder has the same limits.
+- Only `.md` notes are read, and later `.png`, `.jpg`, `.jpeg`, `.svg` and `.json` files. Everything else is left out, including `.obsidian/`, `.trash/` and `.canvas` files.
+- A zip is read in memory and never unpacked onto the card. A name that climbs out of the vault, such as `../settings.toml`, or starts at the root, and links in a folder, are refused.
+
+## Problems
+
+A pathway that can't be read is left out of the list, and the status page says why, with the file and the line, in words a teacher can act on,, such as "1 Day one/2 Buttons.md, line 12: the link [[Loop]] goes to no lesson". These make a pathway unreadable:
+
+- No `Pathway.md`, or one without a `title`
+- No tab, or a tab with no lessons
+- A pathway for a newer Zonk than the Pi's
+- Too big, or a name that climbs out of the vault
+
+A sample that this Pi's blocks can't read, such as one for a module the Pi hasn't got, doesn't stop the pathway: it stays text, as in the guide, and the status page says which file and line.
+
+## In the editor
+
+- With no pathways, the Lessons panel looks as it does now.
+- With pathways, a list at the top of the panel chooses the Zonk guide or a pathway by its title. The chosen pathway's tabs are below it, and the chosen tab's lessons below them. The list says when a pathway needs a module the Pi hasn't got.
+- The browser keeps the chosen pathway, tab and lesson. One that has gone since falls back to the Zonk guide.
+- The lessons page has the same list and tabs. A lesson's address names its pathway, tab and lesson, such as `/lessons#my-club-week/day-two/loops`, made from their names as GitHub makes heading links. The guide's addresses stay as they are.
+
+## Checking a pathway
+
+`zonk lessons check <zip or folder>` reads a pathway on the teacher's own computer, without a Pi, with the same rules and limits, and checks its samples against the built-in modules and any module files given with `--modules <folder>`. It prints each problem with the file and line, says which samples would stay text, and ends with an error if anything is wrong.
+
+## How it's built
+
+- `zonk` reads the SD card, opens zips and applies the limits, then gives each pathway to the web server as a list of notes, by path and text. The zip reader is a Rust crate that reads deflated zips only, checked with `just deny`.
+- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`. Properties are read with a small YAML reader, chosen in #307.
+- The pages show the list and tabs. They need no change for a new kind of lesson content, because the server sends each lesson as HTML, as it does for the guide.
+
+## Later
+
+- Pictures, #314, and starter projects, #315.
+- Marking a lesson as a concept or a project, with `kind: project`, and checking a project against the teacher's solution with **Check my work**.
+- Loading a pathway from the status page as well as the SD card.
+- Sending a pathway to every Pi in a class from the class server.
+
+## To decide
+
+- Can a pathway come before the Zonk guide in the list, or hide it? Suggestion: neither for now; the guide is always first.
+- Do tabs open in order, one day at a time, or is the order only a suggestion? Suggestion: only a suggestion. Kids skip ahead, and that's fine.
+- Should the example pathway, #313, be CC BY-SA 4.0 like the guides? Suggestion: yes.
