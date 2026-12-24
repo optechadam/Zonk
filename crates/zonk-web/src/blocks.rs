@@ -1,8 +1,8 @@
 //! The blocks the editor offers, in the form Blockly reads. Module blocks come from their files.
 
 use serde_json::{Map, Value as Json, json};
-use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, Sockets};
-use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type};
+use zonk_board::Sockets;
+use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type, Watch, When};
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
 /// The drawers that start with a button, and its words and what it does in the editor.
@@ -611,6 +611,31 @@ fn variables() -> Vec<Offer> {
     ]
 }
 
+/// A "when" block's number for its reading to pass, kept inside the range the reading's driver
+/// declares.
+fn limit(block: &BlockText) -> Json {
+    let (start, range) = match block.action {
+        Action::When(When {
+            field,
+            watch: Watch::Passes { start, .. },
+        }) => (
+            start,
+            block.readings.get(field).and_then(|found| found.range),
+        ),
+        // The driver check lets only such a block have a limit.
+        _ => (0, None),
+    };
+    let mut limit = Map::new();
+    limit.insert("type".into(), json!("field_number"));
+    limit.insert("name".into(), json!("LIMIT"));
+    limit.insert("value".into(), json!(start));
+    if let Some(range) = range {
+        limit.insert("min".into(), json!(range.least));
+        limit.insert("max".into(), json!(range.most));
+    }
+    Json::Object(limit)
+}
+
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
     let shape = Shape::from(block.action.shape());
@@ -643,15 +668,7 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
             Slot::Code => {
                 json!({ "type": "field_zonk_morse", "name": "CODE", "text": "... --- ..." })
             }
-            Slot::Limit if block.action == Action::CloserThan => json!({
-                "type": "field_number", "name": "LIMIT",
-                "value": 20, "min": 0, "max": FURTHEST_CM,
-            }),
-            // A level, from 0 to 100.
-            Slot::Limit => json!({
-                "type": "field_number", "name": "LIMIT",
-                "value": 50, "min": 0, "max": HIGHEST_LEVEL,
-            }),
+            Slot::Limit => limit(block),
             Slot::Seconds => {
                 numbers.push(("SECONDS", 0.25));
                 number("SECONDS")
@@ -1657,6 +1674,52 @@ mod tests {
         let (_, button) = find("mod:led_button:is_pressed");
         let digital = button["args0"][0]["options"].as_array().unwrap();
         assert!(digital.iter().all(|option| option[0] != "A0"));
+    }
+
+    #[test]
+    fn a_limit_starts_where_its_block_says_inside_the_range_of_its_reading() {
+        use zonk_engine::{Compare, Field, Span};
+
+        const READINGS: &[Field] = &[Field {
+            name: "lux",
+            kind: Type::Number,
+            shown: &[],
+            range: Some(Span {
+                least: -10,
+                most: 900,
+                rearm: 5,
+            }),
+        }];
+        let text = |action| BlockText {
+            kind: "mod:meter:when_bright".into(),
+            drawer: Drawer::Events,
+            parts: Vec::new(),
+            signal: "lux".into(),
+            action,
+            readings: READINGS,
+        };
+        let bright = When {
+            field: 0,
+            watch: Watch::Passes {
+                compare: Some(Compare::Above),
+                changed_by: None,
+                start: 400,
+            },
+        };
+        assert_eq!(
+            limit(&text(Action::When(bright))),
+            json!({ "type": "field_number", "name": "LIMIT", "value": 400, "min": -10, "max": 900 })
+        );
+        let elsewhere = When { field: 1, ..bright };
+        assert_eq!(
+            limit(&text(Action::When(elsewhere))),
+            json!({ "type": "field_number", "name": "LIMIT", "value": 400 }),
+            "a reading it hasn't has no range to keep inside"
+        );
+        assert_eq!(
+            limit(&text(Action::Set)),
+            json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
+        );
     }
 
     #[test]

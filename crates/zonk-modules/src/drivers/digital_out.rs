@@ -15,6 +15,7 @@ pub(crate) const DRIVER: Driver = Driver {
         name: "on",
         kind: Type::Boolean,
         shown: &[],
+        range: None,
     }],
     actions: &[
         ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),

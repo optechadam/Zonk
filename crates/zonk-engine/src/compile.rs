@@ -2,17 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL, HardwareError};
+use zonk_board::HardwareError;
 use zonk_errors::{Internal, ProjectError, ZonkError};
 
 use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
-    catalog::{Action, Catalog, Change, ChangedBy, ModuleBlock, Shape},
+    catalog::{Action, Catalog, Change, ChangedBy, Compare, ModuleBlock, Shape, Watch, When},
     music::{note_hz, read_morse, read_tune},
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
-        Scale, Script, Step, Stop, SwitchCode, UnaryOp, Unit,
+        Scale, Script, Step, Stop, SwitchCode, Trigger, UnaryOp, Unit,
     },
     project::{Block, Field, Function, Project, with_room},
     value::{Type, Value, start_of},
@@ -73,7 +73,7 @@ fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
             let newer = format!("{module}{LEVEL_EVENT}");
             if catalog
                 .get(&newer)
-                .is_some_and(|found| found.action == Action::Passes)
+                .is_some_and(|found| chooses_above_or_below(found.action))
             {
                 block.kind = newer;
                 block
@@ -399,23 +399,11 @@ impl<'a> Compiler<'a> {
                 .filter(|found| found.action.shape() == Shape::Event)
                 .map(|found| (found, found.action))
             {
-                Some((found, Action::TurnedOn)) => Event::TurnedOn(self.device(block, found)?),
-                Some((found, Action::CloserThan)) => {
-                    let limit = number_field(block, "LIMIT")? * unit(block)?.centimeters();
-                    Event::CloserThan(
-                        self.device(block, found)?,
-                        limit.clamp(0.0, f64::from(FURTHEST_CM)),
-                    )
-                }
-                Some((found, Action::Passes)) => {
-                    let limit = number_field(block, "LIMIT")?.clamp(0.0, f64::from(HIGHEST_LEVEL));
-                    let device = self.device(block, found)?;
-                    match choice(block, "COMPARE")? {
-                        "above" => Event::Above(device, limit),
-                        "below" => Event::Below(device, limit),
-                        other => return Err(unknown_choice(block, other)),
-                    }
-                }
+                Some((found, Action::When(when))) => Event::Reading {
+                    device: self.device(block, found)?,
+                    field: when.field,
+                    trigger: trigger(block, found, when)?,
+                },
                 _ => return Ok(None),
             },
         }))
@@ -683,11 +671,7 @@ impl<'a> Compiler<'a> {
             }
             Action::LedsOff => Does::LedsOff(device),
             // Their shape isn't a step, so they never get here.
-            Action::TurnedOn
-            | Action::CloserThan
-            | Action::Passes
-            | Action::Give(_)
-            | Action::Remembered(_) => {
+            Action::When(_) | Action::Give(_) | Action::Remembered(_) => {
                 return Err(unknown_block(block));
             }
         };
@@ -848,11 +832,7 @@ impl<'a> Compiler<'a> {
                 device,
                 field: give.field,
                 gives: give.gives,
-                change: match give.changed_by {
-                    None => None,
-                    Some(ChangedBy::Unit) => Some(Change::Length(unit(block)?)),
-                    Some(ChangedBy::Scale) => Some(Change::Heat(scale(block)?)),
-                },
+                change: change(block, give.changed_by)?,
                 places: give.places,
             },
             Action::Remembered(remembered) => Does::LastSent {
@@ -863,14 +843,12 @@ impl<'a> Compiler<'a> {
             // Their shape isn't a value, so they never get here.
             Action::Set
             | Action::FlashMorse
-            | Action::TurnedOn
+            | Action::When(_)
             | Action::PlayNote
             | Action::StartTone
             | Action::StopTone
             | Action::PlayTune
             | Action::PlayMorse
-            | Action::CloserThan
-            | Action::Passes
             | Action::Show
             | Action::ClearScreen
             | Action::ScreenColor
@@ -1273,6 +1251,68 @@ fn at(block: &Block, error: impl Into<ZonkError>) -> Problem {
     }
 }
 
+/// Whether a block waits for a number to go past a limit, above or below as its own choice says,
+/// as the older "goes above" and "goes below" blocks became.
+fn chooses_above_or_below(action: Action) -> bool {
+    matches!(
+        action,
+        Action::When(When {
+            watch: Watch::Passes { compare: None, .. },
+            ..
+        })
+    )
+}
+
+/// What a block's slot changes a reading into, if anything.
+fn change(block: &Block, changed_by: Option<ChangedBy>) -> Outcome<Option<Change>> {
+    Ok(match changed_by {
+        None => None,
+        Some(ChangedBy::Unit) => Some(Change::Length(unit(block)?)),
+        Some(ChangedBy::Scale) => Some(Change::Heat(scale(block)?)),
+    })
+}
+
+/// What a "when" block's reading must do to start its stack. A limit is changed into the
+/// reading's own unit and kept inside the range its driver declares.
+fn trigger(block: &Block, found: &ModuleBlock, when: When) -> Outcome<Trigger> {
+    let Watch::Passes {
+        compare,
+        changed_by,
+        ..
+    } = when.watch
+    else {
+        return Ok(Trigger::TurnsTrue);
+    };
+    let range = found.readings.get(when.field).and_then(|field| field.range);
+    let Some(range) = range else {
+        let detail = format!("{} has no range for reading {}", block.kind, when.field);
+        return Err(at(block, Internal { detail }));
+    };
+    let (least, most) = (f64::from(range.least), f64::from(range.most));
+    let limit = number_field(block, "LIMIT")?;
+    let limit = change(block, changed_by)?.map_or(limit, |change| change.back(limit));
+    let limit = limit.clamp(least, most);
+    let compare = match compare {
+        Some(compare) => compare,
+        None => match choice(block, "COMPARE")? {
+            "above" => Compare::Above,
+            "below" => Compare::Below,
+            other => return Err(unknown_choice(block, other)),
+        },
+    };
+    let rearm = f64::from(range.rearm);
+    Ok(match compare {
+        Compare::Above => Trigger::Above {
+            limit,
+            rearm: (limit - rearm).max(least),
+        },
+        Compare::Below => Trigger::Below {
+            limit,
+            rearm: (limit + rearm).min(most),
+        },
+    })
+}
+
 fn unknown_block(block: &Block) -> Problem {
     at(
         block,
@@ -1643,37 +1683,107 @@ mod tests {
             .map(|device| device.signal.as_str())
             .collect();
         assert_eq!(signals, ["light", "button"]);
-        assert_eq!(program.scripts[1].event, Event::TurnedOn(DeviceId::new(1)));
+        assert_eq!(
+            program.scripts[1].event,
+            Event::Reading {
+                device: DeviceId::new(1),
+                field: 0,
+                trigger: Trigger::TurnsTrue
+            }
+        );
+    }
+
+    /// A "when" block's event on the first device.
+    fn first(field: usize, trigger: Trigger) -> Event {
+        Event::Reading {
+            device: DeviceId::new(0),
+            field,
+            trigger,
+        }
+    }
+
+    fn above(limit: f64, rearm: f64) -> Trigger {
+        Trigger::Above { limit, rearm }
+    }
+
+    fn below(limit: f64, rearm: f64) -> Trigger {
+        Trigger::Below { limit, rearm }
     }
 
     #[test]
     fn a_distance_event_is_kept_in_centimeters_and_in_range() {
         for (limit, unit, expected) in [
-            (20, "cm", 20.0),
-            (10, "in", 25.4),
-            (999, "in", 350.0),
-            (-5, "cm", 0.0),
+            (20, "cm", below(20.0, 22.0)),
+            (10, "in", below(25.4, 27.4)),
+            (999, "in", below(350.0, 350.0)),
+            (-5, "cm", below(0.0, 2.0)),
         ] {
             let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"{unit}""#);
             let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();
             assert_eq!(
                 program.scripts[0].event,
-                Event::CloserThan(DeviceId::new(0), expected)
+                first(0, expected),
+                "{limit} {unit}"
             );
         }
     }
 
     #[test]
+    fn a_when_block_watches_the_reading_it_names_with_its_limit_in_that_reading_s_unit() {
+        let humid = block("mod:air:when_humid", "h", r#""SOCKET":"D5","LIMIT":70"#, "");
+        assert_eq!(
+            read(&[humid]).unwrap().scripts[0].event,
+            first(1, above(70.0, 68.0))
+        );
+        for (limit, scale, expected) in [
+            (77, "F", above(25.0, 24.0)),
+            (212, "F", above(80.0, 79.0)),
+            (-50, "C", above(-40.0, -40.0)),
+        ] {
+            let fields = format!(r#""SOCKET":"D5","LIMIT":{limit},"SCALE":"{scale}""#);
+            let warmer = block("mod:air:when_warmer", "w", &fields, "");
+            assert_eq!(
+                read(&[warmer]).unwrap().scripts[0].event,
+                first(0, expected),
+                "{limit} {scale}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_when_block_whose_reading_has_no_range_is_a_mistake_in_its_driver() {
+        let mut catalog = catalog();
+        if let Some(found) = catalog.get_mut("mod:light:when_level") {
+            found.readings = &[];
+        }
+        let fields = r#""SOCKET":"A0","COMPARE":"above","LIMIT":5"#;
+        let text = project(&[block("mod:light:when_level", "l", fields, "")]);
+        let problem = Program::read(&text, &catalog).unwrap_err();
+        assert_eq!(problem.block.as_deref(), Some("l"));
+        assert!(
+            problem.error.downcast_ref::<Internal>().is_some(),
+            "{}",
+            problem.error
+        );
+    }
+
+    #[test]
     fn a_level_event_is_kept_in_range_and_needs_an_analog_socket() {
         for (compare, limit, expected) in [
-            ("above", 40.0, Event::Above(DeviceId::new(0), 40.0)),
-            ("above", 150.0, Event::Above(DeviceId::new(0), 100.0)),
-            ("below", -5.0, Event::Below(DeviceId::new(0), 0.0)),
-            ("below", 12.5, Event::Below(DeviceId::new(0), 12.5)),
+            ("above", 40.0, above(40.0, 38.0)),
+            ("above", 150.0, above(100.0, 98.0)),
+            ("above", 1.0, above(1.0, 0.0)),
+            ("below", -5.0, below(0.0, 2.0)),
+            ("below", 12.5, below(12.5, 14.5)),
+            ("below", 99.0, below(99.0, 100.0)),
         ] {
             let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
             let program = read(&[block("mod:light:when_level", "l", &fields, "")]).unwrap();
-            assert_eq!(program.scripts[0].event, expected, "{compare} {limit}");
+            assert_eq!(
+                program.scripts[0].event,
+                first(0, expected),
+                "{compare} {limit}"
+            );
         }
         let sideways = r#""SOCKET":"A0","COMPARE":"sideways","LIMIT":5"#;
         let found = read(&[block("mod:light:when_level", "l", sideways, "")]).unwrap_err();
@@ -1813,8 +1923,8 @@ mod tests {
     #[test]
     fn older_goes_above_and_goes_below_blocks_still_run() {
         for (kind, expected) in [
-            ("mod:light:when_above", Event::Above(DeviceId::new(0), 40.0)),
-            ("mod:light:when_below", Event::Below(DeviceId::new(0), 40.0)),
+            ("mod:light:when_above", first(0, above(40.0, 38.0))),
+            ("mod:light:when_below", first(0, below(40.0, 42.0))),
         ] {
             let older = block(kind, "l", r#""SOCKET":"A0","LIMIT":40"#, "");
             let program = read(&[older]).unwrap();

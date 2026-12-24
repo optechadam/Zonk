@@ -10,7 +10,10 @@ use zonk_errors::ZonkError;
 pub use crate::fixtures::{block, number, project, slot, when_started, when_started_as, with_next};
 use crate::{
     BlockError,
-    catalog::{Action, Catalog, ChangedBy, Give, ModuleBlock, NotYet, Places, Remembered},
+    catalog::{
+        Action, Catalog, ChangedBy, Compare, Field, Give, ModuleBlock, NotYet, Places, Remembered,
+        Span, Watch, When,
+    },
     program::{DeviceId, Program},
     run::{Next, Run},
     value::Type,
@@ -61,6 +64,103 @@ pub const HUMIDITY: Give = Give {
     changed_by: None,
     places: Places::Whole,
 };
+/// What a button reads: whether it is pressed.
+pub const BUTTON_READS: &[Field] = &[Field {
+    name: "on",
+    kind: Type::Boolean,
+    shown: &[],
+    range: None,
+}];
+/// What a distance sensor reads: centimeters, from 0 to 350.
+pub const RANGER_READS: &[Field] = &[Field {
+    name: "centimeters",
+    kind: Type::Number,
+    shown: &[],
+    range: Some(Span {
+        least: 0,
+        most: 350,
+        rearm: 2,
+    }),
+}];
+/// What a light sensor reads: a level from 0 to 100.
+pub const LEVEL_READS: &[Field] = &[Field {
+    name: "level",
+    kind: Type::Number,
+    shown: &[],
+    range: Some(Span {
+        least: 0,
+        most: 100,
+        rearm: 2,
+    }),
+}];
+/// What a temperature and humidity sensor reads: degrees Celsius from -40 to 80, then a humidity
+/// from 0 to 100.
+pub const AIR_READS: &[Field] = &[
+    Field {
+        name: "celsius",
+        kind: Type::Number,
+        shown: &[],
+        range: Some(Span {
+            least: -40,
+            most: 80,
+            rearm: 1,
+        }),
+    },
+    Field {
+        name: "humidity",
+        kind: Type::Number,
+        shown: &[],
+        range: Some(Span {
+            least: 0,
+            most: 100,
+            rearm: 2,
+        }),
+    },
+];
+
+/// When a button is pressed.
+pub const PRESSED: When = When {
+    field: 0,
+    watch: Watch::TurnsTrue,
+};
+/// When something comes closer than the block's limit, in the block's unit.
+pub const CLOSER: When = When {
+    field: 0,
+    watch: Watch::Passes {
+        compare: Some(Compare::Below),
+        changed_by: Some(ChangedBy::Unit),
+        start: 20,
+    },
+};
+/// When a level goes above or below the block's limit, as the block chooses.
+pub const LEVEL_PASSES: When = When {
+    field: 0,
+    watch: Watch::Passes {
+        compare: None,
+        changed_by: None,
+        start: 50,
+    },
+};
+/// When the second of two readings, a humidity, goes above the block's limit. No built-in driver
+/// has a block like it.
+pub const HUMID: When = When {
+    field: 1,
+    watch: Watch::Passes {
+        compare: Some(Compare::Above),
+        changed_by: None,
+        start: 60,
+    },
+};
+/// When a temperature goes above the block's limit, in the block's scale.
+pub const WARMER: When = When {
+    field: 0,
+    watch: Watch::Passes {
+        compare: Some(Compare::Above),
+        changed_by: Some(ChangedBy::Scale),
+        start: 25,
+    },
+};
+
 /// The angle a servo's "turn" block last sent it.
 pub const ANGLE: Remembered = Remembered {
     sent_by: "turn",
@@ -101,7 +201,7 @@ pub fn catalog() -> Catalog {
             "LED button",
             "button",
             "when_pressed",
-            Action::TurnedOn,
+            Action::When(PRESSED),
         ),
         ("buzzer", "buzzer", "sound", "play_note", Action::PlayNote),
         ("buzzer", "buzzer", "sound", "start", Action::StartTone),
@@ -120,7 +220,7 @@ pub fn catalog() -> Catalog {
             "distance sensor",
             "echo",
             "when_closer",
-            Action::CloserThan,
+            Action::When(CLOSER),
         ),
     ];
     blocks
@@ -131,6 +231,11 @@ pub fn catalog() -> Catalog {
                 name: name.into(),
                 signal: signal.into(),
                 action,
+                readings: match signal {
+                    "button" => BUTTON_READS,
+                    "echo" => RANGER_READS,
+                    _ => &[],
+                },
                 sockets: ["D5", "D16", "D18", "D22"].map(String::from).to_vec(),
             };
             (format!("mod:{module}:{id}"), block)
@@ -138,7 +243,7 @@ pub fn catalog() -> Catalog {
         .chain(
             [
                 ("level", Action::Give(LEVEL)),
-                ("when_level", Action::Passes),
+                ("when_level", Action::When(LEVEL_PASSES)),
             ]
             .map(|(id, action)| {
                 let block = ModuleBlock {
@@ -146,6 +251,7 @@ pub fn catalog() -> Catalog {
                     name: "light sensor".into(),
                     signal: "light".into(),
                     action,
+                    readings: LEVEL_READS,
                     sockets: ["A0", "A2"].map(String::from).to_vec(),
                 };
                 (format!("mod:light:{id}"), block)
@@ -155,6 +261,8 @@ pub fn catalog() -> Catalog {
             [
                 ("temperature", Action::Give(TEMPERATURE)),
                 ("humidity", Action::Give(HUMIDITY)),
+                ("when_humid", Action::When(HUMID)),
+                ("when_warmer", Action::When(WARMER)),
             ]
             .map(|(id, action)| {
                 let block = ModuleBlock {
@@ -162,6 +270,7 @@ pub fn catalog() -> Catalog {
                     name: "temperature and humidity sensor".into(),
                     signal: "air".into(),
                     action,
+                    readings: AIR_READS,
                     sockets: ["D5", "D16"].map(String::from).to_vec(),
                 };
                 (format!("mod:air:{id}"), block)
@@ -179,6 +288,7 @@ pub fn catalog() -> Catalog {
                     name: "screen".into(),
                     signal: "text".into(),
                     action,
+                    readings: &[],
                     sockets: vec!["I2C".into()],
                 };
                 (format!("mod:screen:{id}"), block)
@@ -195,6 +305,7 @@ pub fn catalog() -> Catalog {
                     name: "servo".into(),
                     signal: "arm".into(),
                     action,
+                    readings: &[],
                     sockets: vec!["PWM".into()],
                 };
                 (format!("mod:servo:{id}"), block)
@@ -212,6 +323,7 @@ pub fn catalog() -> Catalog {
                     name: "LED ring".into(),
                     signal: "lights".into(),
                     action,
+                    readings: &[],
                     sockets: vec!["PWM".into()],
                 };
                 (format!("mod:ring:{id}"), block)

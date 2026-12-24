@@ -1,8 +1,10 @@
 //! A level from 0 to 100, in an analog socket, such as a light sensor or a knob.
 
 use serde::Deserialize;
-use zonk_board::{Board, HardwareError, Place, Sensor, SocketKind, Wire};
-use zonk_engine::{Act, Action, Field, Give, Places, Reading, Shown, Slot, Type};
+use zonk_board::{Board, HIGHEST_LEVEL, HardwareError, Place, Sensor, SocketKind, Wire};
+use zonk_engine::{
+    Act, Action, Field, Give, Places, Reading, Shown, Slot, Span, Type, Watch, When,
+};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -20,6 +22,12 @@ pub(crate) const DRIVER: Driver = Driver {
             unit: "",
             label: Some("level"),
         }],
+        // A level must go back 2 past a limit before its event can happen again.
+        range: Some(Span {
+            least: 0,
+            most: HIGHEST_LEVEL as i32,
+            rearm: 2,
+        }),
     }],
     actions: &[
         (
@@ -34,7 +42,14 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         (
             "passes",
-            Action::Passes,
+            Action::When(When {
+                field: 0,
+                watch: Watch::Passes {
+                    compare: None,
+                    changed_by: None,
+                    start: 50,
+                },
+            }),
             &[Slot::Socket, Slot::Compare, Slot::Limit],
         ),
     ],

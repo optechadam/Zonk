@@ -1,9 +1,10 @@
 //! An ultrasonic distance sensor, which times an echo to measure centimeters.
 
 use serde::Deserialize;
-use zonk_board::{Board, HardwareError, Place, Sensor, SocketKind, Wire};
+use zonk_board::{Board, FURTHEST_CM, HardwareError, Place, Sensor, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Change, ChangedBy, Field, Give, Places, Reading, Shown, Slot, Type, Unit,
+    Act, Action, Change, ChangedBy, Compare, Field, Give, Places, Reading, Shown, Slot, Span, Type,
+    Unit, Watch, When,
 };
 use zonk_errors::ZonkError;
 
@@ -30,6 +31,12 @@ pub(crate) const DRIVER: Driver = Driver {
                 label: None,
             },
         ],
+        // Something must move 2 cm further away before it can come closer again.
+        range: Some(Span {
+            least: 0,
+            most: FURTHEST_CM as i32,
+            rearm: 2,
+        }),
     }],
     actions: &[
         (
@@ -44,7 +51,14 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         (
             "closer_than",
-            Action::CloserThan,
+            Action::When(When {
+                field: 0,
+                watch: Watch::Passes {
+                    compare: Some(Compare::Below),
+                    changed_by: Some(ChangedBy::Unit),
+                    start: 20,
+                },
+            }),
             &[Slot::Socket, Slot::Limit, Slot::Unit],
         ),
     ],

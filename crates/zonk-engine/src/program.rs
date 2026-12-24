@@ -134,12 +134,26 @@ pub(crate) struct Script {
 pub(crate) enum Event {
     Started,
     Message(usize),
-    TurnedOn(DeviceId),
-    CloserThan(DeviceId, f64),
-    /// A level goes above this.
-    Above(DeviceId, f64),
-    /// A level goes below this.
-    Below(DeviceId, f64),
+    /// One of a device's readings, by its place in what its driver declares, does what the
+    /// trigger says.
+    Reading {
+        device: DeviceId,
+        field: usize,
+        trigger: Trigger,
+    },
+}
+
+/// What a reading does to start a script.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Trigger {
+    /// A boolean reading turns true.
+    TurnsTrue,
+    /// A number reading goes above the limit. It can start the script again once it has gone back
+    /// down to `rearm`.
+    Above { limit: f64, rearm: f64 },
+    /// A number reading goes below the limit. It can start the script again once it has gone back
+    /// up to `rearm`.
+    Below { limit: f64, rearm: f64 },
 }
 
 /// One step, and the block it came from.
@@ -308,6 +322,15 @@ impl Scale {
         match self {
             Self::Celsius => celsius,
             Self::Fahrenheit => celsius.mul_add(1.8, 32.0),
+        }
+    }
+
+    /// A temperature in this scale, in degrees Celsius.
+    #[must_use]
+    pub fn celsius(self, degrees: f64) -> f64 {
+        match self {
+            Self::Celsius => degrees,
+            Self::Fahrenheit => (degrees - 32.0) / 1.8,
         }
     }
 }

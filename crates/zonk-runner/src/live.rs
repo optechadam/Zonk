@@ -169,6 +169,7 @@ mod tests {
                 unit: "",
                 label: Some("count"),
             }],
+            range: None,
         }];
         assert_eq!(words(&Reading::number(2.25), &EXACT), ["count 2.25"]);
         let named = Reading::Ready(vec![Value::String("north".into())]);
