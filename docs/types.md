@@ -149,7 +149,8 @@ The user guide and teacher guide teach types. A good order for teaching:
 
 ## Not in the first version
 
-- Lists, and other types made of several values.
+- Lists. They came later, and are in [lists.md](lists.md).
+- Other types made of several values.
 - Whole numbers and decimals as separate types.
 - Changing the type of a variable that exists.
 - Converting a string such as `"true"` into a boolean.
