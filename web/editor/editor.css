@@ -135,6 +135,8 @@ small{font-size:15px;color:var(--ink-muted)}
 .lesson-text code{font-size:.92em;padding:0 3px;border-radius:4px;background:var(--surface-tint)}
 .lesson-text pre{overflow-x:auto;padding:var(--space-2);border:2px solid var(--line);border-radius:var(--radius-block)}
 .lesson-text pre code{padding:0;background:none}
+/* A pathway's picture is never wider than the lesson. */
+.lesson-text .lesson-picture{max-width:100%;height:auto;vertical-align:middle;border-radius:var(--radius-block)}
 /* A sample drawn as blocks. Wide ones scroll sideways, and the text stays for screen readers. */
 .lesson-text .lesson-blocks{margin:0 0 var(--space-3);overflow-x:auto}
 .lesson-blocks.is-drawn{border:2px solid var(--line);border-radius:var(--radius-block)}

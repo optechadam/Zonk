@@ -100,6 +100,14 @@ pub enum WebError {
         /// The one read first.
         other: String,
     },
+    /// A page asked for a picture that a pathway hasn't got.
+    #[error("no_picture pathway={pathway:?} picture={picture:?}")]
+    NoPicture {
+        /// The pathway's ID.
+        pathway: String,
+        /// The picture's path.
+        picture: String,
+    },
     /// A page asked for a pathway that this Pi hasn't got.
     #[error("no_pathway id={id:?}")]
     NoPathway {
@@ -133,6 +141,7 @@ impl Problem for WebError {
             Self::PathwayNote { .. } => "pathway_note",
             Self::PathwaySameName { .. } => "pathway_same_name",
             Self::NoPathway { .. } => "no_pathway",
+            Self::NoPicture { .. } => "no_picture",
         }
     }
 
@@ -184,6 +193,9 @@ impl Problem for WebError {
             Self::PathwaySameName { pathway, other } => format!(
                 "I left out the pathway {pathway}, because {other} makes the same lesson addresses. Rename one of them."
             ),
+            Self::NoPicture { pathway, picture } => {
+                format!("The pathway {pathway} has no picture called {picture}. Refresh the page.")
+            }
             Self::NoPathway { id } => {
                 format!(
                     "This Pi has no pathway called {id}. Refresh the page to see the ones it has."
@@ -207,7 +219,7 @@ impl Problem for WebError {
                 Kind::Mistake
             }
             Self::PathwaySameName { .. } => Kind::Clash,
-            Self::NoPathway { .. } => Kind::Missing,
+            Self::NoPathway { .. } | Self::NoPicture { .. } => Kind::Missing,
         }
     }
 }
@@ -265,6 +277,10 @@ pub fn every_error() -> Vec<WebError> {
         },
         NoPathway {
             id: "Club week".into(),
+        },
+        NoPicture {
+            pathway: "Club week".into(),
+            picture: "doorbell.png".into(),
         },
     ]
 }
@@ -354,6 +370,13 @@ mod tests {
                 Kind::Clash,
             ),
             (WebError::NoPathway { id: "Week".into() }, Kind::Missing),
+            (
+                WebError::NoPicture {
+                    pathway: "Week".into(),
+                    picture: "a.png".into(),
+                },
+                Kind::Missing,
+            ),
         ] {
             assert_eq!(error.kind(), kind, "{error}");
         }

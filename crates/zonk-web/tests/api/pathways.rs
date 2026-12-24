@@ -18,6 +18,7 @@ fn pathway(id: &str, notes: &[(&str, &str)]) -> PathwayFiles {
             .iter()
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect(),
+        pictures: Vec::new(),
     }
 }
 
@@ -206,4 +207,56 @@ async fn a_pathway_that_cannot_be_read_is_left_out_and_the_status_page_says_why(
             ),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_picture_is_served_from_its_pathway_and_an_svg_only_as_an_image() {
+    let mut week = taster();
+    week.notes.push((
+        "Try it/Door.md".into(),
+        "![[doorbell.png]] ![[wiring.svg]]\n".into(),
+    ));
+    week.pictures = vec![
+        ("pictures/doorbell.png".into(), b"PNG picture".to_vec()),
+        (
+            "pictures/wiring.svg".into(),
+            b"<svg><script>alert(1)</script></svg>".to_vec(),
+        ),
+        ("pictures/film.gif".into(), b"GIF89a".to_vec()),
+    ];
+    let bench = bench(vec![week]);
+    let lesson =
+        bench.get("/api/pathways/1%20Taster").await.json()["tabs"][0]["lessons"][1]["html"].clone();
+    let address = "/api/pathways/1%20Taster/pictures/pictures/doorbell.png";
+    assert!(lesson.as_str().unwrap().contains(address), "{lesson}");
+    let png = bench.get(address).await;
+    assert_eq!(png.status, StatusCode::OK);
+    assert_eq!(png.headers["content-type"], "image/png");
+    assert_eq!(png.text.as_bytes(), b"PNG picture".as_slice());
+    let svg = bench
+        .get("/api/pathways/1%20Taster/pictures/pictures/wiring.svg")
+        .await;
+    assert_eq!(svg.headers["content-type"], "image/svg+xml");
+    assert_eq!(
+        svg.headers["content-security-policy"],
+        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    );
+    assert_eq!(svg.headers["x-content-type-options"], "nosniff");
+    // Everything else keeps the pages' own policy.
+    let list = bench.get("/api/pathways").await;
+    assert!(
+        list.headers["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("script-src 'self'")
+    );
+    for missing in [
+        "/api/pathways/1%20Taster/pictures/pictures/film.gif",
+        "/api/pathways/1%20Taster/pictures/nowhere.png",
+        "/api/pathways/Nowhere/pictures/pictures/doorbell.png",
+    ] {
+        let reply = bench.get(missing).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{missing}");
+        assert_eq!(reply.code(), "no_picture", "{missing}");
+    }
 }
