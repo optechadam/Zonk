@@ -25,7 +25,7 @@ Nobody using Zonk sees a change.
 - Module files keep `schema = 1`. Every `type`, setting and `use` they accept now still works, so extra module files on SD cards keep working.
 - Saved projects open and run unchanged. Block types such as `mod:servo:turn`, field names such as `DEGREES`, and the words of every block stay as they are.
 - What a run does, what it prints and every error message stay the same.
-- The board traits in `zonk-board` (`Output`, `Input`, `Tone`, `Sensor`, `Screen`, `Servo`, `Strip`) and the drivers in `zonk-hat` stay as they are. Touching hardware is still their job.
+- The board traits in `zonk-board` (`Output`, `Input`, `Tone`, `Sensor`, `Screen`, `Servo`, `Strip`) and the drivers in `zonk-hat` stay as they are. Touching hardware is still their job. A later design, for a board that hands out pins and buses, is proposed in [boards.md](boards.md).
 - The engine stays independent of hardware.
 
 ## The design
