@@ -86,6 +86,7 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 
 ## For teachers
 
+- **Your own lessons:** a teacher can add lessons of their own, in tabs, written as Markdown notes in a folder such as an [Obsidian](https://obsidian.md) vault and copied to the SD card. `zonk lessons check` finds mistakes in them first. See [Pathways](docs/pathways.md).
 - **No coding needed to teach it:** the [teacher guide](docs/teacher-guide.md) covers setting up and has a path of lesson ideas, from a doorbell to an alarm that starts with the Pi.
 - **One Pi for each student,** each with its own name, such as `http://zonk-07.local`.
 - **Locked down to start with:** only the Pi itself can open the editor until you let other computers in with one setting. A class code keeps classmates out of each other's projects.
@@ -125,7 +126,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 - Code: [GNU AGPL, version 3 or later](LICENSE).
-- Lessons and guides: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
+- Lessons and guides, including the example pathway in `pathways/`: [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).
 - Fonts, and the Zonk name, logos and mascot, Rev: see [brand/NOTICE.md](brand/NOTICE.md).
 
 Zonk is not affiliated with Seeed Studio, Scratch or Raspberry Pi.

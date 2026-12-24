@@ -160,6 +160,43 @@ Each one builds on the last. Times are up to you and your group.
 
 **Measure in cm or inches.** The distance blocks do both, so use whichever fits your math lessons. Comparing the sensor with a ruler makes a good activity on measuring and error.
 
+## Your own lessons
+
+Zonk comes with the lessons in the user guide, and you can add your own as a **pathway**: a set of lessons in tabs, such as one tab for each day of a club. Students choose it at the top of the **Lessons** panel, and its lessons work like the guide's, with samples drawn as blocks, rings around the parts they name, and steps one at a time.
+
+Zonk's source has an example to copy in [`pathways/example`](../pathways/example): a club week with a doorbell, an alarm and a counter. [Pathways](pathways.md) has every detail of the format.
+
+**Write it.** A pathway is a folder of Markdown notes. [Obsidian](https://obsidian.md), a free notes app, shows them laid out much as students will see them: open the folder as a vault. Any text editor works too.
+
+- `Pathway.md`, at the top, gives the pathway's title. It can also give who wrote it, its license and the modules its lessons need, as properties at the start of the note:
+
+  ```yaml
+  ---
+  title: Club week
+  author: Your name
+  license: CC BY-SA 4.0
+  modules: [buzzer, led_button]
+  ---
+  ```
+
+- Each folder at the top is a tab, and each note in it is a lesson. A number at the start of a name sets the order and isn't shown, so `1 Sound and buttons` is the first tab. A note with the same name as its folder, such as `1 Sound and buttons/Sound and buttons.md`, is shown at the top of the tab.
+- Write block samples as the user guide does, in a `zonk` code block, with the blocks' words and the values in square brackets:
+
+  ````text
+  ```zonk
+  when button [D16] pressed
+    play note [E5] for [0.3] seconds on [D5]
+  ```
+  ````
+
+- `[[Doorbell project]]` links to another lesson, and `![[doorbell.png]]` shows a PNG, JPEG or SVG picture from anywhere in the folder. A callout that starts `> [!hint]- Stuck?` stays closed until a student presses it.
+
+**Check it.** `zonk lessons check week.zip`, or the folder's name, reads a pathway with the same rules as the Pi and lists each problem with its file and line, such as a link to a lesson that isn't there or a sample with words no block has. If your samples use module files of your own, add `--modules` and their folder. It needs no parts plugged in. Zonk is only released for the Pi for now, so run it in a terminal on a Pi with Zonk, or build Zonk on your own computer from its source.
+
+**Load it.** Zip the folder, or use it as it is. Turn the Pi off, put its SD card in any computer, and copy the pathway into `zonk/pathways/`, beside `settings.toml`. Turn the Pi on, and it's in the list at the top of the Lessons panel. A pathway that can't be read isn't in the list, and the **Status** page says why. A zip can be up to 20 MB, with up to 500 files.
+
+**Update or remove it** the same way: replace the zip or folder with the new one, or delete it, then turn the Pi on again. Students' projects don't change.
+
 ## Helping a student who is stuck
 
 1. Ask them to read Zonk's message aloud. It says what happened and what to try.
