@@ -2,7 +2,7 @@
 //! shape, its slots and their types, and its choices. The compiler reads them from here, and the
 //! editor draws them from here, so the two can't disagree.
 
-use crate::{catalog::Shape, value::Type};
+use crate::{catalog::Shape, list::Item, value::Type};
 
 /// What goes in one of a block's slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,6 +166,8 @@ pub enum BuiltIn {
     ListIsEmpty,
     /// Whether a value is one of a list's items.
     ListContains,
+    /// The numbers from one number to another, as a list. A slot `BY` is how far apart they are.
+    Numbers,
 }
 
 const NUMBERS: [&str; 2] = ["A", "B"];
@@ -191,7 +193,7 @@ const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 62] = [
+    pub const ALL: [Self; 63] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -254,6 +256,7 @@ impl BuiltIn {
         Self::ListLength,
         Self::ListIsEmpty,
         Self::ListContains,
+        Self::Numbers,
     ];
 
     /// Everything about the block.
@@ -452,6 +455,12 @@ impl BuiltIn {
                 &[("LIST", Takes::List), ("ITEM", Takes::Item)],
                 &[],
             ),
+            // The "+ by" button adds a slot `BY`.
+            Self::Numbers => by_page(
+                "zonk_numbers",
+                Gives(Type::List(Item::Number)),
+                &[("FROM", Takes::Value(Number)), ("TO", Takes::Value(Number))],
+            ),
         }
     }
 
@@ -530,7 +539,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        BlockError, Item,
+        BlockError,
         program::{Problem, Program},
         testing::{block, block_error, catalog, number, project, slot, when_started, with_next},
     };

@@ -234,6 +234,19 @@ pub enum BlockError {
         /// Its type.
         kind: Type,
     },
+    /// Counting by 0, which never gets anywhere.
+    #[error("count_by_zero")]
+    CountByZero,
+    /// Counting by a number that points away from the end, with all three numbers typed in.
+    #[error("count_wrong_way from={from} to={to} by={by}")]
+    CountWrongWay {
+        /// Where the count starts, as it is written.
+        from: String,
+        /// Where it should end.
+        to: String,
+        /// How far apart the numbers are.
+        by: String,
+    },
     /// Functions running inside each other, deeper than Zonk allows.
     #[error("too_deep most={most}")]
     TooDeep {
@@ -283,6 +296,8 @@ impl zonk_errors::Problem for BlockError {
             Self::ListCantHold { .. } => "list_cant_hold",
             Self::NotAList { .. } => "not_a_list",
             Self::NotAListVariable { .. } => "not_a_list_variable",
+            Self::CountByZero => "count_by_zero",
+            Self::CountWrongWay { .. } => "count_wrong_way",
             Self::TooDeep { .. } => "too_deep",
         }
     }
@@ -418,6 +433,15 @@ impl zonk_errors::Problem for BlockError {
             Self::NotAListVariable { variable, kind } => format!(
                 "{variable} is a {kind}, not a list. Pick a list variable on this block."
             ),
+            Self::CountByZero => {
+                "Counting by 0 never gets anywhere. Use a number that isn't 0.".into()
+            }
+            Self::CountWrongWay { from, to, by } => {
+                let way = if by.starts_with('-') { "above" } else { "below" };
+                format!(
+                    "Counting from {from} to {to} by {by} never gets there. Use a number {way} 0, or take \"by\" off."
+                )
+            }
             Self::TooDeep { most } => format!(
                 "Functions went more than {most} deep, so I stopped this stack. Check each one has a way to stop."
             ),
@@ -553,6 +577,12 @@ pub fn every_error() -> Vec<BlockError> {
             variable: "scores".into(),
             kind: Type::Number,
         },
+        CountByZero,
+        CountWrongWay {
+            from: "0".into(),
+            to: "10".into(),
+            by: "-1".into(),
+        },
         TooDeep { most: 100 },
     ]
 }
@@ -635,6 +665,23 @@ mod tests {
         ] {
             assert_eq!(with_commas(count), written);
         }
+    }
+
+    #[test]
+    fn counting_the_wrong_way_says_which_way_to_go() {
+        let wrong = |from: &str, to: &str, by: &str| BlockError::CountWrongWay {
+            from: from.into(),
+            to: to.into(),
+            by: by.into(),
+        };
+        assert_eq!(
+            wrong("0", "10", "-1").message(),
+            "Counting from 0 to 10 by -1 never gets there. Use a number above 0, or take \"by\" off."
+        );
+        assert_eq!(
+            wrong("10", "0", "2.5").message(),
+            "Counting from 10 to 0 by 2.5 never gets there. Use a number below 0, or take \"by\" off."
+        );
     }
 
     #[test]
