@@ -293,6 +293,7 @@ export class Blocks {
     this.#setUpDrawer();
     this.#rememberSize();
     this.#zoomWithWheel();
+    this.#fitWithCenterButton();
     for (const [place, item] of this.#workspace.getToolbox().getToolboxItems().entries()) {
       const blocksStyle = toolbox.contents[place].categorystyle.replace("_category", "_blocks");
       item.getDiv().classList.toggle("is-bright", zonkBlockTextCss.includes(`.${blocksStyle} `));
@@ -467,6 +468,38 @@ export class Blocks {
         workspace.zoom(at.x, at.y, step);
       },
       { capture: true, passive: false },
+    );
+  }
+
+  /**
+   * The button above "+" and "−" brings every block into view. Blockly's own only goes back to the
+   * starting size, in the middle, which leaves a big project half off the screen. This one makes
+   * the blocks as small as it takes to show them all, and never bigger than they start.
+   */
+  #fitWithCenterButton() {
+    const workspace = this.#workspace;
+    const button = workspace.getParentSvg().querySelector(".blocklyZoomReset");
+    const fit = (event) => {
+      // Blockly listens on the button itself too. This stops its own answer from running after.
+      event.stopImmediatePropagation();
+      event.preventDefault();
+      workspace.markFocused();
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!calm) workspace.beginCanvasTransition();
+      workspace.zoomToFit();
+      if (workspace.getScale() > START_SCALE) {
+        workspace.setScale(START_SCALE);
+        workspace.scrollCenter();
+      }
+      if (!calm) setTimeout(() => workspace.endCanvasTransition(), 500);
+    };
+    button.addEventListener("pointerdown", fit, { capture: true });
+    button.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Enter" || event.key === " ") fit(event);
+      },
+      { capture: true },
     );
   }
 

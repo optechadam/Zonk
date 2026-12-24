@@ -25,6 +25,10 @@ The changes in each version, newest first, in words for the people who use and t
 
 A project that uses lists or "for" can't be opened by an older Zonk, which says the project was made with a newer one. Projects without them open as before. Update every Pi before a class shares projects.
 
+### The editor
+
+- **See all your blocks.** The button above **+** and **−** now fits every block on the screen, instead of only going back to the starting size. A small project still goes back to the size it started at.
+
 ## Earlier versions
 
 Versions up to 0.4.0 have their notes on the [releases page](https://github.com/optechadam/Zonk/releases).
