@@ -3,12 +3,31 @@
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Output, Place, SocketKind, Wire};
 use zonk_engine::{
-    Act, Command, Do, Field, Give, Morse, Param, Pattern, Places, Reading, Slot, Type, Undo, Value,
+    Act, Choice, Command, Do, Field, Give, Input, InputKind, Morse, Param, Pattern, Places,
+    Reading, Slot, Type, Undo, Value,
 };
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
 use crate::error::Fault;
+
+/// On or off.
+pub(crate) const ON_OFF: Slot = Slot::Input(Input {
+    name: "on_off",
+    field: "STATE",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "on",
+            id: "on",
+            value: Value::Boolean(true),
+        },
+        Choice {
+            shown: "off",
+            id: "off",
+            value: Value::Boolean(false),
+        },
+    ]),
+});
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "digital_out",
@@ -35,7 +54,7 @@ pub(crate) const DRIVER: Driver = Driver {
         (
             "set",
             Pattern::Do(Do { command: "set" }),
-            &[Slot::Socket, Slot::OnOff],
+            &[Slot::Socket, ON_OFF],
         ),
         (
             "morse",

@@ -2,7 +2,7 @@
 
 How each kind of part is described once, so a new kind needs one Rust file and a module file instead of edits across six crates. How Zonk is built is in [architecture.md](architecture.md), and module files are under [Modules](architecture.md#modules).
 
-Status: agreed, and being built one issue at a time; see [Work items](#work-items). Items 1 to 6 are built. Each kind of part has its driver file in `crates/zonk-modules/src/drivers/`, which reads its settings, lists the actions its blocks may use and connects it. Each driver declares its readings, with how the live view shows them and, for a number, its range, and its commands, with the values each takes, the range of each number and the command that undoes it. Every block follows one of the engine's patterns, `Pattern` in `crates/zonk-engine/src/catalog.rs`: Give and Remembered for values, When for events, and Do, For a time, Tune and Morse for steps. So the engine knows no kind of part by name. Until item 7, a driver's action is its name, its pattern and the slots its words must have, and the slots after the socket fill the command's values in order. For now a number's range is part of the command it is sent with; item 7 may move it to the block's inputs. The rest of the design, below, comes in the later items.
+Status: agreed, and being built one issue at a time; see [Work items](#work-items). Items 1 to 7 are built. Each kind of part has its driver file in `crates/zonk-modules/src/drivers/`, which reads its settings, lists the actions its blocks may use and connects it. Each driver declares its readings, with how the live view shows them and, for a number, its range, and its commands, with the values each takes, the range of each number and the command that undoes it. Every block follows one of the engine's patterns, `Pattern` in `crates/zonk-engine/src/catalog.rs`: Give and Remembered for values, When for events, and Do, For a time, Tune and Morse for steps. So the engine knows no kind of part by name. A driver's action is its name, its pattern and the slots its words must have: the engine's own slots and the inputs the driver declares, `Slot::Input`. The slots after the socket fill the command's values in order. A number's range stays with the command it is sent with, so an input only says where it starts. The rest of the design, below, comes in the later items.
 
 ## Why
 
@@ -107,21 +107,29 @@ A new kind of part uses the patterns that exist. Only a part that needs truly ne
 
 ### Inputs
 
-Slots that mean something to a pattern stay in the engine: `socket`, `unit`, `scale`, `compare`, `limit`, `seconds`, `note`, `tune` and `code`. The rest are plain inputs that the driver declares:
+Slots that mean something to a pattern stay in the engine: `socket`, `unit`, `scale`, `compare`, `limit`, `seconds`, `note`, `tune` and `code`. Every other value a block sends is an input that its driver declares, `Input` in `crates/zonk-engine/src/catalog.rs`:
 
 ```rust
-pub enum Input {
-    /// A number socket, such as DEGREES: its name, its starting value and its range.
-    Number { slot: &'static str, field: &'static str, start: f64, range: Range },
-    /// A socket that takes any type, such as the screen's TEXT.
-    Any { slot: &'static str, field: &'static str, start: &'static str },
-    /// A list of choices, such as the screen's LINE.
-    Choice { slot: &'static str, field: &'static str, choices: &'static [(&'static str, &'static str)] },
-    // and the engine's own slots: Socket, Unit, Scale, Compare, Limit, Seconds, Note, Tune, Code
+pub struct Input {
+    /// Its name between braces in a module file, such as `degrees`.
+    pub name: &'static str,
+    /// The name the editor gives its socket or list, such as `DEGREES`.
+    pub field: &'static str,
+    pub kind: InputKind,
+}
+
+pub enum InputKind {
+    /// A socket for a number block, which starts holding this number.
+    Number { start: f64 },
+    /// A socket for a block of any type, sent as text, such as the screen's TEXT.
+    Text { start: &'static str },
+    /// A list to pick from, such as the screen's LINE: the words shown, the name a project
+    /// keeps, and the value sent.
+    Choice(&'static [Choice]),
 }
 ```
 
-A range says what happens to a number past its ends: it goes to the nearer end quietly, as colors do, or goes there and says so once a run, as the servo does, with the driver's words. The editor draws any declared input the same way, so `zonk-web` needs no change for a new part. `Slot::Degrees`, `Hz`, `Led`, `Red`, `Green`, `Blue`, `Line` and `Text` become declared inputs, with the same field names and starting values as now.
+How far a number may go is the range of the command value it fills: past an end it goes to the nearer end quietly, as colors do, or goes there and says so once a run, as the servo does, with the driver's words. The editor draws any declared input the same way, so `zonk-web` needs no change for a new part. On or off, degrees, hz, LED, red, green, blue, line and text are declared inputs now, with the field names and starting values they always had, so saved projects read as they did. The driver check makes sure each input has a name and field of its own that no engine slot has, that a list has choices of one type with names of their own, that a number starts inside its range, and that only a block that sends a command has inputs.
 
 ## What replaces the compiler's checks
 

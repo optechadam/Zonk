@@ -5,7 +5,9 @@ use std::fmt;
 
 use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
-use zonk_engine::{Act, Command, Field, Param, Past, Pattern, Places, Range, Reading, Slot, Type};
+use zonk_engine::{
+    Act, Command, Field, Input, InputKind, Param, Past, Pattern, Places, Range, Reading, Slot, Type,
+};
 use zonk_errors::ZonkError;
 
 use crate::error::Fault;
@@ -82,6 +84,23 @@ pub(crate) const COLOR_PART: Param = Param {
     }),
     places: Places::Whole,
 };
+
+/// An input for a number, which starts holding `start`.
+pub(crate) const fn number_input(name: &'static str, field: &'static str, start: f64) -> Slot {
+    Slot::Input(Input {
+        name,
+        field,
+        kind: InputKind::Number { start },
+    })
+}
+
+// The colors start as a blue, so the first try shows that the numbers mix.
+/// How much red, for a screen or a strip.
+pub(crate) const RED: Slot = number_input("red", "RED", 0.0);
+/// How much green, for a screen or a strip.
+pub(crate) const GREEN: Slot = number_input("green", "GREEN", 128.0);
+/// How much blue, for a screen or a strip.
+pub(crate) const BLUE: Slot = number_input("blue", "BLUE", 255.0);
 
 /// One signal of a module, read from its file and ready to connect.
 pub trait Signal: fmt::Debug + Send + Sync {
@@ -295,18 +314,10 @@ fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
 
 /// The type of the value a slot gives a command, if it gives one.
 #[cfg(test)]
-const fn gives(slot: Slot) -> Option<Type> {
+fn gives(slot: Slot) -> Option<Type> {
     match slot {
-        Slot::OnOff => Some(Type::Boolean),
-        Slot::Text => Some(Type::String),
-        Slot::Line
-        | Slot::Note
-        | Slot::Hz
-        | Slot::Degrees
-        | Slot::Led
-        | Slot::Red
-        | Slot::Green
-        | Slot::Blue => Some(Type::Number),
+        Slot::Input(input) => input.gives(),
+        Slot::Note => Some(Type::Number),
         Slot::Socket
         | Slot::Code
         | Slot::Seconds
@@ -316,6 +327,72 @@ const fn gives(slot: Slot) -> Option<Type> {
         | Slot::Compare
         | Slot::Scale => None,
     }
+}
+
+/// What is wrong with a block's inputs, if anything. Each has a name of its own that no pattern
+/// slot has, a field of its own, and a list has choices of one type with names of their own.
+#[cfg(test)]
+fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
+    let inputs: Vec<Input> = slots
+        .iter()
+        .filter_map(|slot| match slot {
+            Slot::Input(input) => Some(*input),
+            _ => None,
+        })
+        .collect();
+    if !inputs.is_empty() && !matches!(action, Pattern::Do(_) | Pattern::ForATime(_)) {
+        return Err("only a block that sends a command has inputs".into());
+    }
+    let lower =
+        |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    let mut names = Vec::new();
+    let mut fields = Vec::new();
+    for input in inputs {
+        let name = input.name;
+        if !lower(name) {
+            return Err(format!(
+                "the input {name:?} isn't named with small letters and _"
+            ));
+        }
+        let capitals = !input.field.is_empty()
+            && input
+                .field
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c == '_');
+        if !capitals {
+            return Err(format!("the input {name}'s field isn't in capitals"));
+        }
+        let engine_s =
+            |slot: &Slot| slot.name() == name || slot.name().to_uppercase() == input.field;
+        if Slot::ALL.iter().any(engine_s) {
+            return Err(format!(
+                "the input {name} is named like a slot the engine has"
+            ));
+        }
+        if names.contains(&name) || fields.contains(&input.field) {
+            return Err(format!("the input {name} is there twice"));
+        }
+        names.push(name);
+        fields.push(input.field);
+        if let InputKind::Choice(choices) = input.kind {
+            let Some(first) = choices.first() else {
+                return Err(format!("the list {name} has no choices"));
+            };
+            for (place, choice) in choices.iter().enumerate() {
+                if choice.value.kind() != first.value.kind() {
+                    return Err(format!("the list {name} has choices of more than one type"));
+                }
+                if choices
+                    .iter()
+                    .take(place)
+                    .any(|before| before.id == choice.id)
+                {
+                    return Err(format!("the list {name} has {} twice", choice.id));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// What is wrong with one of a driver's actions, if anything.
@@ -363,6 +440,7 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
     if slots.contains(&Slot::Seconds) && !matches!(action, Pattern::ForATime(_)) {
         return Err("only a block that lasts for a while has a seconds slot".into());
     }
+    check_inputs(action, slots)?;
     match action {
         Pattern::Give(give) => {
             if reading(give.field) != Some(give.gives) {
@@ -472,6 +550,16 @@ fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
                 command.name
             ));
         }
+        if let Slot::Input(Input {
+            name,
+            kind: InputKind::Number { start },
+            ..
+        }) = slot
+            && let Some(range) = param.range
+            && !(range.least..=range.most).contains(&start)
+        {
+            return Err(format!("its {name} input starts outside {range:?}"));
+        }
     }
     Ok(())
 }
@@ -537,8 +625,8 @@ mod tests {
         assert_eq!(check(&twice), Err("two drivers are for digital_out".into()));
         let doubled = Driver {
             actions: &[
-                ("set", SET, &[Slot::Socket, Slot::OnOff]),
-                ("set", SET, &[Slot::Socket, Slot::OnOff]),
+                ("set", SET, &[Slot::Socket, digital_out::ON_OFF]),
+                ("set", SET, &[Slot::Socket, digital_out::ON_OFF]),
             ],
             ..digital_out::DRIVER
         };
@@ -654,11 +742,15 @@ mod tests {
 
     #[test]
     fn a_step_block_fills_its_command_s_values_with_slots_of_their_types() {
+        const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
         let light = |action, slots: &'static [Slot]| Driver {
             actions: Box::leak(Box::new([("try", action, slots)])),
             ..digital_out::DRIVER
         };
-        assert_eq!(check(&[&light(SET, &[Slot::Socket, Slot::OnOff])]), Ok(()));
+        assert_eq!(
+            check(&[&light(SET, &[Slot::Socket, digital_out::ON_OFF])]),
+            Ok(())
+        );
         let blink = Pattern::Do(zonk_engine::Do { command: "blink" });
         assert_eq!(
             check(&[&light(blink, &[Slot::Socket])]),
@@ -673,13 +765,111 @@ mod tests {
             Err("digital_out try: its code slot doesn't give the boolean that set takes".into())
         );
         assert_eq!(
-            check(&[&light(SET, &[Slot::Socket, Slot::Degrees])]),
+            check(&[&light(SET, &[Slot::Socket, DEGREES])]),
             Err("digital_out try: its degrees slot doesn't give the boolean that set takes".into())
         );
         assert_eq!(
             check(&[&light(SET, &[Slot::Socket, Slot::Seconds])]),
             Err("digital_out try: only a block that lasts for a while has a seconds slot".into())
         );
+    }
+
+    #[test]
+    fn a_block_s_inputs_have_names_of_their_own_and_lists_have_choices_of_one_type() {
+        use zonk_engine::{Choice, Value};
+
+        let light = |action, slots: Vec<Slot>| {
+            let slots: &'static [Slot] = Box::leak(slots.into_boxed_slice());
+            check(&[&Driver {
+                actions: Box::leak(Box::new([("try", action, slots)])),
+                ..digital_out::DRIVER
+            }])
+        };
+        let list = |name: &'static str, field: &'static str, choices: Vec<Choice>| {
+            Slot::Input(Input {
+                name,
+                field,
+                kind: InputKind::Choice(Box::leak(choices.into_boxed_slice())),
+            })
+        };
+        let choice = |id: &'static str, value: Value| Choice {
+            shown: id,
+            id,
+            value,
+        };
+        let lit = |id| choice(id, Value::Boolean(true));
+        let said = |error: &str| Err(format!("digital_out try: {error}"));
+        assert_eq!(
+            light(
+                SET,
+                vec![Slot::Socket, list("glow", "GLOW", vec![lit("yes")])]
+            ),
+            Ok(()),
+            "a list of the driver's own choices"
+        );
+        let wrong = [
+            (
+                list("Glow", "GLOW", vec![lit("yes")]),
+                "the input \"Glow\" isn't named with small letters and _",
+            ),
+            (
+                list("glow", "Glow", vec![lit("yes")]),
+                "the input glow's field isn't in capitals",
+            ),
+            (
+                list("glow", "SOCKET", vec![lit("yes")]),
+                "the input glow is named like a slot the engine has",
+            ),
+            (
+                list("limit", "LIMIT", vec![lit("yes")]),
+                "the input limit is named like a slot the engine has",
+            ),
+            (list("glow", "GLOW", vec![]), "the list glow has no choices"),
+            (
+                list(
+                    "glow",
+                    "GLOW",
+                    vec![lit("yes"), choice("no", Value::Number(0.0))],
+                ),
+                "the list glow has choices of more than one type",
+            ),
+            (
+                list("glow", "GLOW", vec![lit("yes"), lit("yes")]),
+                "the list glow has yes twice",
+            ),
+        ];
+        for (input, error) in wrong {
+            assert_eq!(light(SET, vec![Slot::Socket, input]), said(error));
+        }
+        let glow = list("glow", "GLOW", vec![lit("yes")]);
+        assert_eq!(
+            light(SET, vec![Slot::Socket, glow, glow]),
+            said("the input glow is there twice")
+        );
+        let on = Pattern::Give(zonk_engine::Give {
+            field: 0,
+            gives: Type::Boolean,
+            changed_by: None,
+            places: Places::Exact,
+        });
+        assert_eq!(
+            light(on, vec![Slot::Socket, glow]),
+            said("only a block that sends a command has inputs")
+        );
+        let turn = Pattern::Do(zonk_engine::Do { command: "turn" });
+        let servo = |start| {
+            let slots: &'static [Slot] = Box::leak(Box::new([
+                Slot::Socket,
+                number_input("degrees", "DEGREES", start),
+            ]));
+            check(&[&Driver {
+                actions: Box::leak(Box::new([("try", turn, slots)])),
+                ..servo::DRIVER
+            }])
+        };
+        assert_eq!(servo(180.0), Ok(()));
+        let past = servo(181.0).unwrap_err();
+        assert!(past.contains("its degrees input starts outside"), "{past}");
     }
 
     #[test]

@@ -6,8 +6,13 @@ use zonk_board::{Board, HardwareError, Place, Rgb, SocketKind, Strip, Wire};
 use zonk_engine::{Act, Command, Do, Param, Pattern, Places, Slot, Type, Undo, Value};
 use zonk_errors::ZonkError;
 
-use super::{COLOR_PART, Driver, Part, Signal, settings, wire, wrong_part};
+use super::{
+    BLUE, COLOR_PART, Driver, GREEN, Part, RED, Signal, number_input, settings, wire, wrong_part,
+};
 use crate::error::Fault;
+
+/// Which LED, starting at the first, counted from 0 as in most code.
+const LED: Slot = number_input("led", "LED", 0.0);
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "led_strip",
@@ -45,12 +50,12 @@ pub(crate) const DRIVER: Driver = Driver {
         (
             "set_led",
             Pattern::Do(Do { command: "set_led" }),
-            &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
+            &[Slot::Socket, LED, RED, GREEN, BLUE],
         ),
         (
             "set_all",
             Pattern::Do(Do { command: "set_all" }),
-            &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+            &[Slot::Socket, RED, GREEN, BLUE],
         ),
         ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
     ],

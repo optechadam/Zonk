@@ -2,11 +2,37 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Screen, ScreenSettings, SocketKind, Wire};
-use zonk_engine::{Act, Command, Do, Param, Pattern, Places, Slot, Type, Undo};
+use zonk_engine::{
+    Act, Choice, Command, Do, Input, InputKind, Param, Pattern, Places, Slot, Type, Undo, Value,
+};
 use zonk_errors::ZonkError;
 
-use super::{COLOR_PART, Driver, Part, Signal, settings, wrong_part};
+use super::{BLUE, COLOR_PART, Driver, GREEN, Part, RED, Signal, settings, wrong_part};
 use crate::error::Fault;
+
+/// Which line of the screen.
+const LINE: Slot = Slot::Input(Input {
+    name: "line",
+    field: "LINE",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "1",
+            id: "1",
+            value: Value::Number(1.0),
+        },
+        Choice {
+            shown: "2",
+            id: "2",
+            value: Value::Number(2.0),
+        },
+    ]),
+});
+/// What to show, which can be a value of any type.
+const TEXT: Slot = Slot::Input(Input {
+    name: "text",
+    field: "TEXT",
+    kind: InputKind::Text { start: "hello" },
+});
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "text_screen",
@@ -45,7 +71,7 @@ pub(crate) const DRIVER: Driver = Driver {
         (
             "show",
             Pattern::Do(Do { command: "show" }),
-            &[Slot::Socket, Slot::Line, Slot::Text],
+            &[Slot::Socket, LINE, TEXT],
         ),
         (
             "clear",
@@ -55,7 +81,7 @@ pub(crate) const DRIVER: Driver = Driver {
         (
             "color",
             Pattern::Do(Do { command: "color" }),
-            &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+            &[Slot::Socket, RED, GREEN, BLUE],
         ),
     ],
     read,

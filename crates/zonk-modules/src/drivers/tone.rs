@@ -8,8 +8,11 @@ use zonk_engine::{
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
+use super::{Driver, Part, Signal, number_input, settings, wire, wrong_part};
 use crate::error::Fault;
+
+/// A pitch in hertz, starting at the A above middle C.
+const HZ: Slot = number_input("hz", "HZ", 440.0);
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "tone",
@@ -44,7 +47,7 @@ pub(crate) const DRIVER: Driver = Driver {
         (
             "start",
             Pattern::Do(Do { command: "tone" }),
-            &[Slot::Socket, Slot::Hz],
+            &[Slot::Socket, HZ],
         ),
         (
             "stop",
