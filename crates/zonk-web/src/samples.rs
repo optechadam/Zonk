@@ -1613,8 +1613,13 @@ mod tests {
     use zonk_engine::{Program, Reading, Report, testing::Bench};
     use zonk_modules::Modules;
 
+    use std::path::Path;
+
     use super::*;
-    use crate::blocks::editor_blocks;
+    use crate::{
+        blocks::editor_blocks,
+        pathways::{PathwayFiles, Tab, picture_type, read_pathway},
+    };
 
     const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 
@@ -1628,9 +1633,14 @@ mod tests {
 
     /// The text of each sample in the guide.
     fn guide_samples() -> Vec<String> {
+        samples_in(GUIDE)
+    }
+
+    /// The text of each sample in some Markdown.
+    fn samples_in(markdown: &str) -> Vec<String> {
         let mut found = Vec::new();
         let mut sample: Option<String> = None;
-        for line in GUIDE.lines() {
+        for line in markdown.lines() {
             match (&mut sample, line.trim()) {
                 (None, "```zonk") => sample = Some(String::new()),
                 (Some(_), "```") => found.extend(sample.take()),
@@ -1646,16 +1656,99 @@ mod tests {
 
     #[test]
     fn every_sample_in_the_guide_is_blocks_the_engine_can_run() {
-        let (modules, samples) = everything();
-        let catalog = modules.catalog(&MemoryBoard::new().sockets());
         let all = guide_samples();
         assert!(all.len() >= 8, "only {}", all.len());
+        each_runs(&all);
+    }
+
+    /// Checks that each sample is blocks the engine can run.
+    fn each_runs(all: &[String]) {
+        let (modules, samples) = everything();
+        let catalog = modules.catalog(&MemoryBoard::new().sockets());
         for text in all {
-            let project = samples.read(&text);
+            let project = samples.read(text);
             let project = project.unwrap_or_else(|why| panic!("{why}\n{text}"));
             let read = Program::read(&project.to_string(), &catalog);
             assert!(read.is_ok(), "{read:?}\n{text}\n{project:#}");
         }
+    }
+
+    /// The example pathway in `pathways/example`, read as the SD card's reader reads a folder.
+    fn example() -> PathwayFiles {
+        let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pathways/example");
+        let mut files = PathwayFiles {
+            id: "example".into(),
+            notes: Vec::new(),
+            pictures: Vec::new(),
+        };
+        let mut folders = vec![top.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path
+                    .strip_prefix(&top)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if name.ends_with(".md") {
+                    files
+                        .notes
+                        .push((name, std::fs::read_to_string(path).unwrap()));
+                } else {
+                    assert!(picture_type(&name).is_some(), "{name} isn't read");
+                    files.pictures.push((name, std::fs::read(path).unwrap()));
+                }
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn the_example_pathway_reads_with_no_problems_and_every_sample_runs() {
+        let files = example();
+        let (modules, _) = everything();
+        let read = read_pathway(&files, &modules, &MemoryBoard::new().sockets());
+        let (pathway, notes) = read.unwrap();
+        assert_eq!(notes, []);
+        assert_eq!(pathway.title, "Club week");
+        assert_eq!(pathway.license.as_deref(), Some("CC BY-SA 4.0"));
+        let titles = |tab: &Tab| -> Vec<String> {
+            tab.lessons
+                .iter()
+                .map(|lesson| lesson.title.clone())
+                .collect()
+        };
+        let tabs: Vec<(&str, Vec<String>)> = pathway
+            .tabs
+            .iter()
+            .map(|tab| (tab.title.as_str(), titles(tab)))
+            .collect();
+        let named =
+            |names: &[&str]| -> Vec<String> { names.iter().map(|&name| name.into()).collect() };
+        assert_eq!(
+            tabs,
+            [
+                (
+                    "Sound and buttons",
+                    named(&["Say hello", "Play a note", "Doorbell project"])
+                ),
+                ("Loops", named(&["Repeat", "Forever", "Alarm project"])),
+                (
+                    "Variables",
+                    named(&["Make a variable", "Count up", "Counter project"])
+                ),
+            ]
+        );
+        assert!(pathway.tabs.iter().all(|tab| !tab.intro.is_empty()));
+        let all: Vec<String> = files
+            .notes
+            .iter()
+            .flat_map(|(_, text)| samples_in(text))
+            .collect();
+        assert_eq!(all.len(), 9);
+        each_runs(&all);
     }
 
     /// The sample in the guide that has this line.

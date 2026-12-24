@@ -1,6 +1,6 @@
 # Pathways
 
-Status: agreed on 2026-12-24 (#306). Nothing here is built yet. The work is split into the issues in the Pathways milestone, tracked in #316.
+Status: agreed on 2026-12-24 (#306), and built in the Pathways milestone, tracked in #316, except the **Start from this project** button (#315). The teacher guide says how to write, check and load one, and `pathways/example` is an example to copy.
 
 A pathway is a teacher's own set of lessons, in tabs, such as one tab for each day of a club. Students choose it in the Lessons panel beside the Zonk guide, the user guide's lessons that come with Zonk. Its lessons work the way the guide's do: block samples show as blocks, bold names of parts put a ring around them, and numbered steps can be gone through one at a time.
 
