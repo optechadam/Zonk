@@ -317,8 +317,41 @@ export function variablesOf(workspace) {
     .sort((one, other) => one.getName().localeCompare(other.getName()));
 }
 
-/** What the choice of a list is called in the new-variable window. It isn't a type by itself. */
+/** What the choice of a list is called in a window that asks for a type. It isn't a type by itself. */
 const A_LIST = "List";
+
+/**
+ * The choices of a type, for a window: number, string, boolean and "list". "list" is one choice,
+ * and picking it opens a second row that asks what the list holds, with numbers picked. Returns
+ * the two rows. `name` and `itemName` name the two sets of choices, `picked` is the type that
+ * starts picked, `nothing` adds the choice of no type, which is `null`, and `onpick` hears each
+ * type that is picked.
+ */
+export function typeChoices({ name, itemName, legend, unseen = false, picked = "Number", nothing = false, describedby = null, onpick }) {
+  let holds = isList(picked) ? picked : LISTS[0].type;
+  const choice = (group, value, words, checked, onchange) => {
+    const radio = make("input", { type: "radio", name: group, value, checked, onchange });
+    if (describedby) radio.setAttribute("aria-describedby", describedby);
+    return make("label", { class: "type-choice" }, radio, make("span", {}, words));
+  };
+  const items = make("fieldset", { class: "types list-items", hidden: !isList(picked) },
+    make("legend", {}, "A list of"),
+    ...LISTS.map((list) =>
+      choice(itemName, list.type, `${nameOf(list.item)}s`, list.type === holds, () => {
+        holds = list.type;
+        onpick(holds);
+      })));
+  const pick = (aList, next) => () => {
+    items.hidden = !aList;
+    onpick(next());
+  };
+  const types = make("fieldset", { class: "types" },
+    make("legend", unseen ? { class: "z-unseen" } : {}, legend),
+    ...(nothing ? [choice(name, "nothing", "nothing", picked === null, pick(false, () => null))] : []),
+    ...TYPES.map((found) => choice(name, found.type, found.name, found.type === picked, pick(false, () => found.type))),
+    choice(name, A_LIST, "list", isList(picked), pick(true, () => holds)));
+  return [types, items];
+}
 
 /**
  * Asks for a new variable's type and name, and makes it. Number is already picked. "list" is one
@@ -328,7 +361,6 @@ export async function makeVariable(workspace) {
   const taken = variablesOf(workspace).map((variable) => variable.getName());
   const answer = await dialog("New variable", (close) => {
     let type = "Number";
-    let holds = LISTS[0].type;
     const input = make("input", { id: "variable-name", maxlength: 40, autofocus: true, autocomplete: "off" });
     input.value = suggestName(type, taken);
     const problem = make("p", { class: "problem", role: "alert" });
@@ -339,26 +371,10 @@ export async function makeVariable(workspace) {
       type = next;
       hint.textContent = EVERY_TYPE.find((found) => found.type === next).example;
     };
-    const choice = (name, value, words, checked, onchange) =>
-      make("label", { class: "type-choice" },
-        make("input", { type: "radio", name, value, checked, "aria-describedby": "type-hint", onchange }),
-        make("span", {}, words));
-    const items = make("fieldset", { class: "types", id: "list-items", hidden: true },
-      make("legend", {}, "A list of"),
-      ...LISTS.map((list) =>
-        choice("list-item", list.type, `${nameOf(list.item)}s`, list.type === holds, () => {
-          holds = list.type;
-          become(holds);
-        })));
-    const pick = (isList, next) => () => {
-      items.hidden = !isList;
-      become(next());
-    };
-    const choices = [
-      ...TYPES.map((found) =>
-        choice("variable-type", found.type, found.name, found.type === type, pick(false, () => found.type))),
-      choice("variable-type", A_LIST, "list", false, pick(true, () => holds)),
-    ];
+    const [types, items] = typeChoices({
+      name: "variable-type", itemName: "list-item", legend: "Type", picked: type, describedby: "type-hint", onpick: become,
+    });
+    items.id = "list-items";
     return make(
       "form",
       {
@@ -371,7 +387,7 @@ export async function makeVariable(workspace) {
           } else close({ name, type });
         },
       },
-      make("fieldset", { class: "types" }, make("legend", {}, "Type"), ...choices),
+      types,
       items,
       hint,
       make("label", { for: "variable-name" }, "Name"),

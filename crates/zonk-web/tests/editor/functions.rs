@@ -385,9 +385,33 @@ fn a_function_takes_a_list_and_gives_one_back() {
         make_a_function(&browser);
         browser.type_in("#function-name", "same");
         browser.press("Add an input");
-        browser.click("input[name=input-type-1][value=ListOfString]");
+        // "list" is one choice. Picking it opens a second row, with numbers picked.
+        const SHOWN: &str = "return [...document.querySelectorAll('.list-items')].map((row) => row.getClientRects().length > 0);";
+        let offered = browser.run(
+            "const words = (name) => [...document.querySelectorAll(`input[name=${name}]`)].map((choice) => choice.closest('label').textContent);
+             return [words('input-type-1'), words('function-gives')];",
+        );
+        assert_eq!(
+            offered,
+            json!([
+                ["number", "string", "boolean", "list"],
+                ["nothing", "number", "string", "boolean", "list"]
+            ])
+        );
+        assert_eq!(browser.run(SHOWN), json!([false, false]));
+        browser.click("input[name=input-type-1][value=List]");
+        assert_eq!(browser.run(SHOWN), json!([true, false]));
+        browser.wait_for("return document.querySelector('#input-name-1').value === 'nums'");
+        browser.click("input[name=input-list-item-1][value=ListOfString]");
         browser.wait_for("return document.querySelector('#input-name-1').value === 'strs'");
-        browser.click("input[name=function-gives][value=ListOfString]");
+        // Another type closes the row, and "list" opens it again with what was picked.
+        browser.click("input[name=input-type-1][value=Boolean]");
+        assert_eq!(browser.run(SHOWN), json!([false, false]));
+        browser.click("input[name=input-type-1][value=List]");
+        browser.wait_for("return document.querySelector('#input-name-1').value === 'strs'");
+        browser.click("input[name=function-gives][value=List]");
+        assert_eq!(browser.run(SHOWN), json!([true, true]));
+        browser.click("input[name=function-gives-item][value=ListOfString]");
         browser.take_picture(if dark {
             "list-function-dialog-dark"
         } else {
