@@ -1605,7 +1605,7 @@ fn attach(built: &mut Built, next: Option<Built>) {
 #[cfg(test)]
 mod tests {
     use zonk_board::{Board, MemoryBoard};
-    use zonk_engine::{Program, Reading, testing::Bench};
+    use zonk_engine::{Program, Reading, Report, testing::Bench};
     use zonk_modules::Modules;
 
     use super::*;
@@ -1927,6 +1927,139 @@ mod tests {
             .filter_map(|told| told.split_once(' ')?.0.parse().ok())
             .collect();
         assert_eq!(times[..3], [0, 100, 200], "a tenth of a second apart");
+    }
+
+    /// What a strip on `PWM` was told, without the times.
+    fn strip(bench: &Bench) -> Vec<&str> {
+        let told = bench.devices.told.iter();
+        told.filter_map(|told| told.split_once(" PWM ").map(|(_, what)| what))
+            .collect()
+    }
+
+    /// What each problem said to the student.
+    fn said(bench: &Bench) -> Vec<String> {
+        let reports = bench.reports.iter();
+        reports
+            .filter_map(|(_, report)| match report {
+                Report::Problem(problem) => Some(problem.error.message()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_for_lesson_counts_up_down_and_in_steps() {
+        let prints = |line: &str| printed(&sample_with(line));
+        assert_eq!(
+            prints("for [i] in [numbers from [1] to [5]]"),
+            ["1", "2", "3", "4", "5"]
+        );
+        assert_eq!(
+            prints("print [numbers from [0] to [5]]"),
+            ["[0, 1, 2, 3, 4, 5]"]
+        );
+        assert_eq!(
+            prints("for [i] in [numbers from [0] to [20] by [5]]"),
+            ["0", "5", "10", "15", "20"]
+        );
+        // The variable keeps the last number after the loop.
+        assert_eq!(
+            prints("for [i] in [numbers from [1] to [3]]"),
+            ["1", "2", "3", "3"]
+        );
+        // The countdown prints a number a second, then lifts off.
+        let countdown = sample_with("for [i] in [numbers from [10] to [1]]");
+        let mut bench = bench(&countdown);
+        bench.until(4_500);
+        assert_eq!(bench.printed(), ["10", "9", "8", "7", "6"]);
+        bench.until(20_000);
+        assert_eq!(
+            bench.printed(),
+            [
+                "10", "9", "8", "7", "6", "5", "4", "3", "2", "1", "Lift off"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_for_lesson_chases_around_the_ring_and_lights_every_second_led() {
+        let mut chase = bench_with_parts(&sample_with("for [i] in [numbers from [0] to [19]]"));
+        assert_eq!(chase.devices.sockets, ["PWM"]);
+        chase.until(450);
+        assert_eq!(strip(&chase).len(), 5, "one LED each tenth of a second");
+        chase.until(5_000);
+        let all: Vec<String> = (0..20).map(|led| format!("led {led} 0 128 255")).collect();
+        assert_eq!(strip(&chase), all);
+
+        let mut second =
+            bench_with_parts(&sample_with("for [i] in [numbers from [0] to [19] by [2]]"));
+        second.until(1_000);
+        let even: Vec<String> = (0..10)
+            .map(|led| format!("led {} 255 0 0", led * 2))
+            .collect();
+        assert_eq!(strip(&second), even);
+    }
+
+    #[test]
+    fn the_list_lesson_makes_reads_and_changes_a_list() {
+        let prints = |line: &str| printed(&sample_with(line));
+        assert_eq!(prints("print [length of [scores]]"), ["[7, 3, 9]", "3"]);
+        assert_eq!(prints("print [item [2] of [scores]]"), ["7", "9"]);
+        assert_eq!(prints("replace item [1] of [scores] with [5]"), ["[5, 9]"]);
+        assert_eq!(prints("for [score] in [scores]"), ["19"]);
+        assert_eq!(
+            prints("if [length of [scores]] > [3] then"),
+            ["There is no item 3"]
+        );
+        // A copy changes alone.
+        assert_eq!(
+            prints("set [backup] to [scores]"),
+            ["[7, 3, 9]", "[7, 3, 9, 100]"]
+        );
+    }
+
+    #[test]
+    fn the_list_lesson_shows_the_message_for_an_item_that_isnt_there() {
+        let sample = guide_samples()
+            .into_iter()
+            .find(|text| text.contains("print [item [3] of [scores]]") && !text.contains("if "))
+            .unwrap();
+        let mut bench = bench(&sample);
+        bench.until(1_000);
+        assert_eq!(bench.printed(), Vec::<&str>::new());
+        let message = "scores has 3 items (0–2), so there's no item 3.";
+        assert_eq!(said(&bench), [message]);
+        assert!(
+            GUIDE.contains(&format!("\"{message}\"")),
+            "the guide quotes it"
+        );
+    }
+
+    #[test]
+    fn the_steady_distance_project_averages_the_last_ten_readings() {
+        let mut bench =
+            bench_with_parts(&sample_with("add [distance [D22] in [cm]] to [readings]"));
+        assert_eq!(bench.devices.sockets, ["D22"]);
+        // Ten readings of 30 cm, then readings of 10 cm push them out one at a time.
+        bench.set("D22", Ok(Reading::number(30.0)));
+        bench.until(4_900);
+        assert_eq!(bench.printed(), ["30"; 10]);
+        bench.set("D22", Ok(Reading::number(10.0)));
+        bench.until(5_400);
+        assert_eq!(bench.printed().last(), Some(&"28"));
+        bench.until(9_900);
+        assert_eq!(bench.printed().last(), Some(&"10"));
+        assert_eq!(said(&bench), Vec::<String>::new());
+        let readings = bench.run.inside();
+        let kept = readings
+            .variables
+            .iter()
+            .find(|(name, _)| name == "readings");
+        assert_eq!(
+            kept.and_then(|(_, value)| value.as_list().map(zonk_engine::List::len)),
+            Some(10),
+            "the list never grows past ten"
+        );
     }
 
     #[test]
