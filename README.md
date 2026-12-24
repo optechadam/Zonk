@@ -24,7 +24,7 @@ The mascot is **Rev**, a running block that's ready to cheer you on. Rev stands 
 2. Snap blocks together and press ZONK!. Your project runs on the Pi, not in the browser.
 3. Turn on "Run when the Pi turns on" and a saved project starts by itself, with no screen or browser.
 
-The first version is for a Raspberry Pi 4 with a Grove Base HAT and Grove parts from [Seeed Studio](https://www.seeedstudio.com/). Zonk has no affiliation with Seeed Studio; we just use their parts for solder-free learning.
+The first version is for a Raspberry Pi 4 with a Grove Base HAT and Grove parts from [Seeed Studio](https://www.seeedstudio.com/). Zonk has no affiliation with Seeed Studio; we just use their parts for solder-free learning. The [starter kit](docs/starter-kit.md) lists what to buy, with prices.
 
 A doorbell takes three blocks:
 
@@ -113,6 +113,7 @@ The lessons can also open in a tab of their own. Samples there are real blocks t
 
 - [User guide](docs/user-guide.md), for the kids who use Zonk. It's also in the editor, under **Lessons**
 - [Teacher guide](docs/teacher-guide.md), for setting up and running lessons
+- [Starter kit](docs/starter-kit.md), the Pi and Grove parts to buy, with prices
 - [Architecture](docs/architecture.md) and [blocks](docs/blocks.md), for people working on Zonk
 
 ## Working on Zonk
