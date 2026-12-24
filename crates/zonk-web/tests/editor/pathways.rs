@@ -222,3 +222,111 @@ fn a_pathway_lesson_rings_parts_and_goes_step_by_step() {
     browser.press("Next");
     lesson_says(&browser, "Step 2 of 2");
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn popping_out_keeps_the_pathway_tab_and_lesson_and_back_goes_back() {
+    let browser = Browser::logged_in_with_pathways(vec![club_week(), taster()], false);
+    browser.click("#lessons");
+    lesson_says(&browser, "Hello Zonk");
+    pick(&browser, "Our club week");
+    browser.press("Lights");
+    lesson_says(&browser, "Lesson 1 of 2");
+    let blocks = browser.pages();
+    browser.click("#lessons-out");
+    browser.until("the lessons open", || browser.pages().len() == 2);
+    let lessons = browser
+        .pages()
+        .into_iter()
+        .find(|page| !blocks.contains(page))
+        .unwrap();
+    browser.use_page(&lessons);
+    browser.wait_for(
+        "return location.pathname === '/lessons' && location.hash === '#club-week/day-one/lights'
+             && document.querySelector('.lesson-title')?.textContent === 'Lights';",
+    );
+    assert_eq!(
+        browser.run("return document.title;"),
+        json!("Lights - Zonk lessons")
+    );
+    assert_eq!(shown(&browser)[3], json!(["Day one"]));
+    // Each lesson, tab and pathway picked is a step that Back goes back through.
+    browser.press("Next: Buttons");
+    browser.wait_for("return location.hash === '#club-week/day-one/buttons';");
+    browser.press("Day two");
+    browser.wait_for("return location.hash === '#club-week/day-two';");
+    pick(&browser, "A taster");
+    browser.wait_for("return location.hash === '#taster/try-it';");
+    browser.run("history.back();");
+    browser.wait_for(
+        "return document.querySelector('.lesson-tab[aria-current]')?.textContent === 'Day two';",
+    );
+    browser.run("history.back();");
+    browser.wait_for("return document.querySelector('.lesson-title')?.textContent === 'Buttons';");
+    browser.run("history.forward();");
+    browser.wait_for("return location.hash === '#club-week/day-two' && !document.querySelector('.lesson-title');");
+    // Picking the Zonk guide goes back to its list, at the page's plain address.
+    pick(&browser, "Zonk guide");
+    browser.wait_for("return location.hash === '' && document.title === 'Lessons - Zonk';");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_address_opens_a_pathway_lesson_and_old_guide_addresses_still_work() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with_pathways(vec![club_week()], dark);
+        browser.go("/lessons#club-week/day-two/loops");
+        lesson_says(&browser, "Loops go round and round.");
+        assert_eq!(shown(&browser)[1], "Our club week");
+        assert_eq!(shown(&browser)[3], json!(["Day two"]));
+        browser.take_picture(&format!("pathway-page-{look}"));
+        browser.go("/lessons#make-music");
+        browser.wait_for(
+            "return document.querySelector('.lesson-title')?.textContent === 'Make music';",
+        );
+        assert_eq!(shown(&browser)[1], "Zonk guide");
+        // A pathway address that has gone shows the Zonk guide's list.
+        browser.go("/lessons#gone-week/day-one/lights");
+        browser.wait_for("return document.querySelectorAll('.lesson-pick').length > 5;");
+        assert_eq!(shown(&browser)[1], "Zonk guide");
+    }
+}
+
+/// A picture far wider than any lesson.
+const WIDE: &str = "<svg xmlns='http://www.w3.org/2000/svg' width='2000' height='400' viewBox='0 0 2000 400'><rect width='2000' height='400' fill='#808080'/></svg>";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_pathway_picture_shows_in_its_lesson_no_wider_than_the_lesson() {
+    let mut week = club_week();
+    week.notes.push((
+        "1 Day one/3 Wiring.md".into(),
+        "How it plugs in:\n\n![[wiring.svg|The wiring]]\n".into(),
+    ));
+    week.pictures = vec![("attachments/wiring.svg".into(), WIDE.as_bytes().to_vec())];
+    let browser = Browser::logged_in_with_pathways(vec![week], false);
+    for (place, panel) in [("/", true), ("/lessons#club-week/day-one/wiring", false)] {
+        browser.go(place);
+        if panel {
+            browser.wait_for("return document.querySelector('#projects')?.disabled === false");
+            browser.click("#lessons");
+            lesson_says(&browser, "Hello Zonk");
+            pick(&browser, "Our club week");
+            browser.press("Wiring");
+        }
+        lesson_says(&browser, "How it plugs in:");
+        let picture = browser.wait_for(
+            "const picture = document.querySelector('.lesson-picture');
+             if (!picture?.complete || picture.naturalWidth === 0) return false;
+             const text = picture.closest('.lesson-text').getBoundingClientRect();
+             const box = picture.getBoundingClientRect();
+             return [picture.alt, picture.naturalWidth, box.width > 100, box.width <= text.width + 0.5];",
+        );
+        assert_eq!(picture, json!(["The wiring", 2000, true, true]), "{place}");
+        browser.take_picture(&format!(
+            "pathway-picture-{}",
+            if panel { "panel" } else { "page" }
+        ));
+    }
+}
