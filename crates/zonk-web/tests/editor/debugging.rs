@@ -3,7 +3,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::{browser::Browser, light, number, started, wait};
+use crate::{browser::Browser, light, lists, number, started, wait};
 
 /// A project whose variable "count" starts the stack: set it, then these blocks.
 fn with_count(set_to: f64, below: &[Json]) -> Json {
@@ -681,4 +681,236 @@ fn choices_kept_under_the_old_names_are_still_used() {
             "zonk:slow-seconds",
         ])
     );
+}
+
+/// A list in the debugger's variables, by its name: its type, each item as its position, its
+/// value and whether it is marked "last used", the words of the line that folds the rest, and
+/// whether that line is open.
+fn list_shown(browser: &Browser, name: &str) -> Json {
+    browser.run(&format!(
+        "const rows = [...document.querySelectorAll('#debugger-panel .debug-variables > div')];
+         const row = rows.find((row) => row.querySelector('dt').firstChild.textContent === {});
+         if (!row) return null;
+         return {{ ...({ITEMS_OF})(row), type: row.querySelector('dt small').textContent.trim() }};",
+        json!(name)
+    ))
+}
+
+/// Reads the items of the list drawn inside an element.
+const ITEMS_OF: &str = "(inside) => ({
+    items: [...inside.querySelectorAll('.debug-items li')].map((item) => [
+        item.querySelector('.position').textContent, item.querySelector('.value').textContent,
+        item.classList.contains('is-touched') ? item.querySelector('small').textContent : null]),
+    more: inside.querySelector('summary')?.textContent ?? null,
+    open: inside.querySelector('details')?.open ?? null,
+    empty: inside.querySelector('.debug-items.is-empty')?.textContent ?? null,
+})";
+
+fn add_breakpoint(browser: &Browser, id: &str) {
+    right_click(browser, id);
+    browser.press("Add breakpoint");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_list_shows_its_items_with_their_positions_and_folds_after_twenty() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let three = lists::list(
+            "three",
+            "String",
+            &[
+                lists::text("red"),
+                lists::text("green"),
+                lists::text("blue"),
+            ],
+        );
+        let grow = lists::change(
+            "zonk_list_add",
+            "add",
+            "ln",
+            &json!({ "ITEM": lists::block(&lists::variable("n")) }),
+        );
+        let project = lists::with_variables(started(&[
+            lists::set("ls", &three),
+            lists::for_each(
+                "fill",
+                "n",
+                &lists::numbers("count", 1.0, 30.0, None),
+                &grow,
+            ),
+            lists::print("end", &lists::variable("n")),
+        ]));
+        browser.open_project("Lists in the debugger", &project);
+        add_breakpoint(&browser, "end");
+        browser.click("#run");
+        paused_on(&browser, "end");
+        browser.until("the lists are shown", || {
+            list_shown(&browser, "nums")["items"]
+                .as_array()
+                .is_some_and(|items| items.len() == 30)
+        });
+        assert_eq!(
+            list_shown(&browser, "strs"),
+            json!({
+                "type": "list of strings",
+                "items": [["0", "\"red\"", null], ["1", "\"green\"", null], ["2", "\"blue\"", null]],
+                "more": null, "open": null, "empty": null,
+            })
+        );
+        // Thirty items: twenty show, and a line opens the other ten.
+        let nums = list_shown(&browser, "nums");
+        assert_eq!(nums["type"], "list of numbers");
+        assert_eq!(nums["more"], "and 10 more");
+        assert_eq!(nums["open"], false);
+        assert_eq!(nums["items"][0], json!(["0", "1", null]));
+        assert_eq!(nums["items"][29], json!(["29", "30", null]));
+        let folded = browser.run(
+            "const more = document.querySelector('#debugger-panel .debug-more');
+             more.scrollIntoView({ block: 'center' });
+             const line = more.querySelector('summary').getBoundingClientRect();
+             return [more.previousElementSibling.children.length, more.querySelectorAll('li').length, line.height >= 43.5];",
+        );
+        assert_eq!(folded, json!([20, 10, true]));
+        browser.take_picture(&format!(
+            "debugger-lists-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        browser.click("#debugger-panel .debug-more summary");
+        browser.until("the rest are open", || {
+            list_shown(&browser, "nums")["open"] == true
+        });
+        browser.run("document.querySelector('#debugger-panel .debug-more li:last-child').scrollIntoView({ block: 'center' });");
+        browser.take_picture(&format!(
+            "debugger-lists-open-{}",
+            if dark { "dark" } else { "light" }
+        ));
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_empty_list_says_so_and_stepping_marks_the_item_a_block_used() {
+    let browser = Browser::logged_in();
+    let made = lists::list(
+        "made",
+        "Number",
+        &[lists::number(3.0), lists::number(1.0), lists::number(4.0)],
+    );
+    let project = lists::with_variables(started(&[
+        lists::set("ls", &lists::list("none", "String", &[])),
+        lists::set("ln", &made),
+        lists::change(
+            "zonk_list_replace",
+            "replace",
+            "ln",
+            &json!({ "INDEX": lists::number(1.0), "ITEM": lists::number(9.0) }),
+        ),
+        lists::print(
+            "say",
+            &lists::read(
+                "zonk_list_item",
+                "ln",
+                json!({ "INDEX": lists::number(2.0) }),
+            ),
+        ),
+        lists::print("end", &lists::variable("n")),
+    ]));
+    browser.open_project("Marked", &project);
+    add_breakpoint(&browser, "replace");
+    browser.click("#run");
+    paused_on(&browser, "replace");
+    let items = |browser: &Browser| list_shown(browser, "nums")["items"].clone();
+    browser.until("the list is shown", || {
+        items(&browser)[2] == json!(["2", "4", null])
+    });
+    assert_eq!(
+        items(&browser),
+        json!([["0", "3", null], ["1", "1", null], ["2", "4", null]])
+    );
+    // A list with nothing in it says so.
+    assert_eq!(list_shown(&browser, "strs")["empty"], "empty");
+    assert_eq!(list_shown(&browser, "strs")["items"], json!([]));
+    browser.press("Step");
+    paused_on(&browser, "say");
+    browser.until("the replaced item is marked", || {
+        items(&browser) == json!([["0", "3", null], ["1", "9", "last used"], ["2", "4", null]])
+    });
+    browser.take_picture("debugger-list-marked");
+    browser.press("Step");
+    paused_on(&browser, "end");
+    browser.until("the item that was read is marked", || {
+        items(&browser) == json!([["0", "3", null], ["1", "9", null], ["2", "4", "last used"]])
+    });
+    // The mark is an outline and words, not a color.
+    let mark = browser.run(
+        "const item = document.querySelector('#debugger-panel .debug-items li.is-touched');
+         const style = getComputedStyle(item);
+         return [style.borderTopWidth, style.borderTopStyle, item.querySelector('small').textContent];",
+    );
+    assert_eq!(mark, json!(["2px", "solid", "last used"]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_list_input_shows_its_items_in_the_call_stack() {
+    let browser = Browser::logged_in();
+    let input = json!({ "type": "zonk_input", "id": "in", "fields": { "INPUT": "l" } });
+    let first = json!({
+        "type": "zonk_list_item", "id": "first",
+        "inputs": { "INDEX": lists::number(0.0), "LIST": lists::block(&input) },
+    });
+    let mut define = started(&[
+        lists::print("inside", &first),
+        lists::print("after", &lists::variable("n")),
+    ])["blocks"]["blocks"][0]
+        .clone();
+    define["type"] = json!("zonk_function");
+    define["id"] = json!("def");
+    define["fields"] = json!({ "FUNCTION": "show" });
+    define["y"] = json!(300);
+    let call = json!({
+        "type": "zonk_call", "id": "call", "fields": { "FUNCTION": "show" },
+        "inputs": { "IN_l": lists::block(&lists::variable("ls")) },
+    });
+    let words = lists::list("made", "String", &[lists::text("a"), lists::text("b")]);
+    let mut project = started(&[lists::set("ls", &words), call]);
+    project["blocks"]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(define);
+    let mut project = lists::with_variables(project);
+    project["zonk_functions"] = json!([{
+        "id": "show", "name": "show", "gives": null,
+        "inputs": [{ "id": "l", "name": "words", "type": "ListOfString" }],
+    }]);
+    browser.open_project("List input", &project);
+    add_breakpoint(&browser, "inside");
+    browser.click("#run");
+    paused_on(&browser, "inside");
+    let input_shown = |browser: &Browser| {
+        browser.run(&format!(
+            "const input = document.querySelector('#debugger-panel .debug-calls .debug-input');
+             return input ? {{ ...({ITEMS_OF})(input), words: input.firstChild.textContent }} : null;"
+        ))
+    };
+    browser.until("the input is shown", || !input_shown(&browser).is_null());
+    assert_eq!(
+        input_shown(&browser),
+        json!({
+            "words": "words, a list of strings",
+            "items": [["0", "\"a\"", null], ["1", "\"b\"", null]],
+            "more": null, "open": null, "empty": null,
+        })
+    );
+    panel_says(&browser, "In show");
+    browser.press("Step");
+    paused_on(&browser, "after");
+    browser.until("the item the function read is marked", || {
+        input_shown(&browser)["items"] == json!([["0", "\"a\"", "last used"], ["1", "\"b\"", null]])
+    });
+    browser.run(
+        "document.querySelector('#debugger-panel .debug-calls').scrollIntoView({ block: 'end' })",
+    );
+    browser.take_picture("debugger-list-input");
 }

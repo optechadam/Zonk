@@ -15,7 +15,39 @@ const SLOW_SECONDS = "slow-seconds";
 const SLOW_LEAST = 0.1;
 const SLOW_MOST = 2;
 const SLOW_START = 0.5;
-const TYPES = { number: "number", string: "string", boolean: "boolean" };
+const TYPES = {
+  number: "number", string: "string", boolean: "boolean",
+  list_of_numbers: "list of numbers", list_of_strings: "list of strings", list_of_booleans: "list of booleans",
+};
+/** The type of a list's items, by the list's type. */
+const ITEMS = { list_of_numbers: "number", list_of_strings: "string", list_of_booleans: "boolean" };
+/** A list shows this many items. The rest fold into a line that opens them. */
+const ITEMS_SHOWN = 20;
+
+/** A value as the panel writes it: a string in quotes, so its spaces can be seen. */
+const written = (type, value) => (type === "string" ? `"${value}"` : String(value));
+
+/**
+ * A list's items, each with its position, counting from 0. The item the last block read or
+ * changed is marked, with words too. After the first few, the rest fold into a line that opens
+ * them: `open` says whether it starts open.
+ */
+function listView(type, items, touched, open) {
+  if (items.length === 0) return make("span", { class: "debug-items is-empty" }, "empty");
+  const rows = items.map((value, position) =>
+    make("li", { class: position === touched ? "is-touched" : null },
+      make("span", { class: "position" }, String(position)),
+      make("span", { class: "value" }, written(ITEMS[type], value)),
+      position === touched ? make("small", {}, "last used") : null));
+  const first = make("ol", { class: "debug-items" }, ...rows.slice(0, ITEMS_SHOWN));
+  if (rows.length <= ITEMS_SHOWN) return first;
+  const more = make("details", { class: "debug-more" },
+    make("summary", {}, `and ${rows.length - ITEMS_SHOWN} more`),
+    make("ol", { class: "debug-items" }, ...rows.slice(ITEMS_SHOWN)));
+  // The marked item is never hidden.
+  more.open = open || touched >= ITEMS_SHOWN;
+  return make("div", { class: "debug-folded" }, first, more);
+}
 const DOING = {
   not_running: "Not running",
   running: "Running",
@@ -245,20 +277,24 @@ export class DebuggerPanel {
         inside ? "This project has no variables." : "Variables show here while your project runs."));
       return;
     }
-    const rows = variables.map(({ name, type, value }) => {
-      const words = type === "string" ? `"${value}"` : String(value);
+    const rows = variables.map(({ name, type, value, touched = null }) => {
+      const list = type in ITEMS;
+      const words = list ? JSON.stringify(value) : written(type, value);
       const shown = this.#shown.get(name);
+      const draw = (cell) => {
+        if (!list) cell.textContent = words;
+        else cell.replaceChildren(listView(type, value, touched, cell.querySelector("details")?.open ?? false));
+      };
       if (shown?.type === type) {
-        if (shown.words !== words) {
-          shown.cell.textContent = words;
-          shown.words = words;
-          changed(shown.row);
-        }
+        if (shown.words !== words || shown.touched !== touched) draw(shown.cell);
+        if (shown.words !== words) changed(shown.row);
+        Object.assign(shown, { words, touched });
         return shown.row;
       }
-      const cell = make("dd", {}, words);
+      const cell = make("dd", { class: list ? "is-list" : null });
+      draw(cell);
       const row = make("div", {}, make("dt", {}, name, make("small", {}, ` ${TYPES[type] ?? type}`)), cell);
-      this.#shown.set(name, { type, words, row, cell });
+      this.#shown.set(name, { type, words, touched, row, cell });
       return row;
     });
     const same = rows.length === this.#variables.children.length &&
@@ -289,12 +325,17 @@ export class DebuggerPanel {
     return make("div", { class: "debug-calls" },
       make("p", {}, "Call stack, innermost first"),
       make("ol", {}, ...calls.map(({ function: name, block, inputs }) => {
-        const values = inputs.map(({ name: input, type, value }) =>
-          `${input} = ${type === "string" ? `"${value}"` : String(value)}`);
+        // The inputs on one line, then each list input with its items, as a list variable has.
+        const plain = inputs.filter(({ type }) => !(type in ITEMS))
+          .map(({ name: input, type, value }) => `${input} = ${written(type, value)}`);
+        const lists = inputs.filter(({ type }) => type in ITEMS).map(({ name: input, type, value, touched = null }) =>
+          make("small", { class: "debug-input" }, `${input}, a ${TYPES[type]}`, listView(type, value, touched, false)));
         return make("li", {},
           make("span", { class: "item" },
             make("strong", {}, `In ${name}`),
-            make("small", {}, values.length > 0 ? values.join(", ") : "No inputs"),
+            inputs.length === 0 ? make("small", {}, "No inputs") : null,
+            plain.length > 0 ? make("small", {}, plain.join(", ")) : null,
+            ...lists,
             make("small", {}, `Used by: ${this.#words(block)}`)),
           make("div", { class: "row" }, button("Show", () => this.#blocks.find(block))));
       })));
