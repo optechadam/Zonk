@@ -176,6 +176,7 @@ fn app(
         sockets,
         store,
         problems,
+        pathways: Vec::new(),
     };
     let folder: &Path = &machine.data_folder;
     Ok((Arc::new(App::new(setup, folder)?), recorder))

@@ -13,6 +13,7 @@ mod live;
 mod logs;
 mod new_part;
 mod pages;
+mod pathways;
 mod projects;
 mod running;
 mod starting;

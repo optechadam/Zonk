@@ -9,13 +9,15 @@
 use std::{collections::BTreeMap, fmt};
 
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, html};
+use serde_json::{Value as Json, json};
 use thiserror::Error;
 use zonk_board::Sockets;
 use zonk_modules::Modules;
 
 use crate::{
+    WebError,
     blocks::editor_blocks,
-    lessons::{Lesson, escape, sample_figure, slug, starts_sample},
+    lessons::{Lesson, escape, sample_figure, samples_of, slug, starts_sample},
     samples::Samples,
 };
 
@@ -147,10 +149,104 @@ pub fn read_pathway(
     modules: &Modules,
     sockets: &Sockets,
 ) -> Result<(Pathway, Vec<Note>), PathwayFault> {
-    let blocks = editor_blocks(modules, sockets);
-    let definitions = blocks.get("blocks").and_then(serde_json::Value::as_array);
-    let samples = Samples::new(definitions.map(Vec::as_slice).unwrap_or_default());
-    read(files, &samples, ZONK)
+    read(files, &samples_of(&editor_blocks(modules, sockets)), ZONK)
+}
+
+/// The pathways, read once at start, as the pages get them.
+#[derive(Debug)]
+pub(crate) struct Served {
+    /// The answer to `/api/pathways`: the Zonk guide, then each pathway that could be read.
+    pub(crate) list: String,
+    /// The answer to `/api/pathways/{id}`, by ID.
+    each: BTreeMap<String, String>,
+}
+
+impl Served {
+    /// Reads every pathway, in the order of their IDs, with samples in the words of `blocks`,
+    /// the editor's list. Gives what couldn't be read, and what was read but not as meant, for
+    /// the status page.
+    pub(crate) fn read(
+        mut all: Vec<PathwayFiles>,
+        blocks: &Json,
+        modules: &Modules,
+    ) -> (Self, Vec<WebError>) {
+        all.sort_by_key(|files| order_key(&files.id));
+        let samples = samples_of(blocks);
+        let mut problems = Vec::new();
+        let guide = json!({
+            "id": null, "title": "Zonk guide", "author": null, "license": null,
+            "modules": [], "missing": [], "tabs": [],
+        });
+        let mut list = vec![guide];
+        let mut each = BTreeMap::new();
+        let mut slugs: BTreeMap<String, String> = BTreeMap::new();
+        for files in &all {
+            let (pathway, notes) = match read(files, &samples, ZONK) {
+                Ok(read) => read,
+                Err(fault) => {
+                    problems.push(WebError::PathwayUnreadable {
+                        pathway: files.id.clone(),
+                        fault,
+                    });
+                    continue;
+                }
+            };
+            if let Some(other) = slugs.get(&pathway.slug) {
+                problems.push(WebError::PathwaySameName {
+                    pathway: pathway.id,
+                    other: other.clone(),
+                });
+                continue;
+            }
+            slugs.insert(pathway.slug.clone(), pathway.id.clone());
+            problems.extend(notes.into_iter().map(|note| WebError::PathwayNote {
+                pathway: pathway.id.clone(),
+                note,
+            }));
+            let missing: Vec<&String> = pathway
+                .modules
+                .iter()
+                .filter(|wanted| {
+                    !modules
+                        .modules()
+                        .iter()
+                        .any(|module| module.id() == *wanted)
+                })
+                .collect();
+            let tabs: Vec<&str> = pathway.tabs.iter().map(|tab| tab.title.as_str()).collect();
+            let about = |more: Json| {
+                let mut about = json!({
+                    "id": pathway.id, "slug": pathway.slug, "title": pathway.title,
+                    "author": pathway.author, "license": pathway.license,
+                    "modules": pathway.modules, "missing": missing,
+                });
+                if let (Some(about), Json::Object(more)) = (about.as_object_mut(), more) {
+                    about.extend(more);
+                }
+                about
+            };
+            let listed = about(json!({ "tabs": tabs }));
+            let tabs: Vec<Json> = pathway.tabs.iter().map(Tab::to_json).collect();
+            let whole = about(json!({ "intro": pathway.intro, "tabs": tabs }));
+            list.push(listed);
+            each.insert(pathway.id, whole.to_string());
+        }
+        let list = Json::Array(list).to_string();
+        (Self { list, each }, problems)
+    }
+
+    /// One pathway, as `/api/pathways/{id}` gives it.
+    pub(crate) fn get(&self, id: &str) -> Option<&str> {
+        self.each.get(id).map(String::as_str)
+    }
+}
+
+impl Tab {
+    /// The tab, with each lesson as `/api/lessons` gives it.
+    fn to_json(&self) -> Json {
+        let lessons: Vec<Json> = self.lessons.iter().map(Lesson::to_json).collect();
+        json!({"slug": self.slug, "title": self.title, "intro": self.intro, "lessons": lessons})
+    }
 }
 
 /// A property of a note, as Obsidian writes them.
@@ -635,7 +731,8 @@ impl Render<'_, '_> {
         match sample_figure(&text, self.samples) {
             Ok(figure) => vec![Event::Html(figure.into())],
             Err(why) => {
-                self.note(line, format!("the block sample stays text, {why}"));
+                let what = format!("the block sample stays text, because {}", why.problem);
+                self.note(line + why.line, what);
                 kept
             }
         }
@@ -1014,17 +1111,14 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("never ends"), "{html}");
-        assert_eq!(notes.len(), 2, "{notes:?}");
+        let said: Vec<String> = notes.iter().map(Note::to_string).collect();
         assert_eq!(
-            (notes[0].file.as_str(), notes[0].line),
-            ("Day/Lesson.md", 8)
+            said,
+            [
+                "Day/Lesson.md, line 9: the block sample stays text, because no block has these words",
+                "Day/Lesson.md, line 17: the block sample stays text, because no block has these words",
+            ]
         );
-        assert!(
-            notes[0].what.starts_with("the block sample stays text, "),
-            "{}",
-            notes[0]
-        );
-        assert_eq!(notes[1].line, 16);
         assert_eq!(
             Note {
                 file: "a.md".into(),

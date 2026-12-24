@@ -50,14 +50,19 @@ pub(crate) enum Problem {
 
 impl fmt::Display for Unreadable {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let problem = match self.problem {
-            Problem::Unclosed => "a bracket or a quote isn't closed",
-            Problem::Indent => "it is indented wrongly",
-            Problem::NoBlock => "no block has these words",
-            Problem::TwoWays => "it can be read as blocks in more than one way",
-            Problem::TwoTypes => "a variable is used as more than one type",
-        };
-        write!(out, "line {}: {problem}", self.line)
+        write!(out, "line {}: {}", self.line, self.problem)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Unclosed => "a bracket or a quote isn't closed",
+            Self::Indent => "it is indented wrongly",
+            Self::NoBlock => "no block has these words",
+            Self::TwoWays => "it can be read as blocks in more than one way",
+            Self::TwoTypes => "a variable is used as more than one type",
+        })
     }
 }
 
