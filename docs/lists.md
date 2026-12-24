@@ -184,7 +184,7 @@ The drawer's color is `cat-lists`, a steel blue `#2a6f97` with white words, in t
 
 ### What pages see
 
-In live updates, a list is one more kind of value: `{"type": "list_of_numbers", "value": [3, 1, 4]}`, and the same for `list_of_strings` and `list_of_booleans`. A variable or an input whose list was read or changed by the last step also carries `"touched": 2`, the item's position. A full list of 1,000 items is sent whole, and the page folds it.
+In live updates, a list is one more kind of value: `{"type": "list_of_numbers", "value": [3, 1, 4]}`, and the same for `list_of_strings` and `list_of_booleans`. A variable or an input whose list had an item read, replaced or added by its stack's last block also carries `"touched": 2`, the item's position. It is left out otherwise: a deleted item is gone, so nothing is marked, and a list that another block made has no row to mark. An input's item is marked only while its function is still running. A full list of 1,000 items is sent whole, and the page folds it.
 
 ## Samples in the guide
 

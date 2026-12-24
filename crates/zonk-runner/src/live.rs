@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use zonk_engine::{Call, Doing, Field, Inside, Items, Places, Reading, Value};
+use zonk_engine::{Call, Doing, Field, Inside, Items, Listed, Places, Reading, Value};
 use zonk_wire::{
     CallNow, DoingNow, InsideNow, QuestionNow, Shown, StackNow, ValueNow, VariableNow,
 };
@@ -58,6 +58,7 @@ fn variable_now((name, value): (String, Value)) -> VariableNow {
     VariableNow {
         name,
         value: value_now(value),
+        touched: None,
     }
 }
 
@@ -72,10 +73,18 @@ fn call_now(call: Call) -> CallNow {
 /// What a project holds and what each stack is doing, for the debugger.
 pub(crate) fn inside_now(inside: Inside) -> InsideNow {
     let tenths = |left: Duration| Some((left.as_secs_f64() * 10.0).round() / 10.0);
+    let mut variables: Vec<VariableNow> = inside.variables.into_iter().map(variable_now).collect();
+    for touched in inside.stacks.iter().filter_map(|stack| stack.touched) {
+        if let Listed::Variable(place) = touched.list
+            && let Some(variable) = variables.get_mut(place)
+        {
+            variable.touched = Some(touched.position);
+        }
+    }
     InsideNow {
         paused: inside.paused,
         next_block: inside.next_block,
-        variables: inside.variables.into_iter().map(variable_now).collect(),
+        variables,
         stacks: inside
             .stacks
             .into_iter()
@@ -89,12 +98,22 @@ pub(crate) fn inside_now(inside: Inside) -> InsideNow {
                     Doing::WaitingForStacks => (DoingNow::WaitingForStacks, None),
                     Doing::Asking => (DoingNow::Asking, None),
                 };
+                let mut calls: Vec<CallNow> = stack.calls.into_iter().map(call_now).collect();
+                // An input is in the innermost function, which is the first call.
+                if let Some(touched) = stack.touched
+                    && let Listed::Input(place) = touched.list
+                    && let Some(input) = calls
+                        .first_mut()
+                        .and_then(|call| call.inputs.get_mut(place))
+                {
+                    input.touched = Some(touched.position);
+                }
                 StackNow {
                     top: stack.top,
                     doing,
                     seconds_left,
                     block: stack.block,
-                    calls: stack.calls.into_iter().map(call_now).collect(),
+                    calls,
                 }
             })
             .collect(),
@@ -196,6 +215,69 @@ mod tests {
             words(&Reading::Ready(vec![numbers]), &[]),
             Vec::<String>::new()
         );
+    }
+
+    #[test]
+    fn the_item_a_block_touched_is_marked_on_its_variable_or_input() {
+        use zonk_engine::{Item, List, Stack, Touched};
+
+        let list =
+            Value::List(List::of(Item::Number, &[Value::Number(1.0), Value::Number(2.0)]).unwrap());
+        let stack = |touched, calls| Stack {
+            top: "top".into(),
+            doing: Doing::Paused,
+            block: None,
+            calls,
+            touched,
+        };
+        let call = |function: &str| Call {
+            function: function.into(),
+            block: "call".into(),
+            inputs: vec![
+                ("times".into(), Value::Number(2.0)),
+                ("from".into(), list.clone()),
+            ],
+        };
+        let touched = |list, position| Some(Touched { list, position });
+        let inside = Inside {
+            paused: true,
+            next_block: None,
+            variables: vec![
+                ("count".into(), Value::Number(0.0)),
+                ("scores".into(), list.clone()),
+            ],
+            stacks: vec![
+                stack(touched(Listed::Variable(1), 1), Vec::new()),
+                stack(
+                    touched(Listed::Input(1), 0),
+                    vec![call("inner"), call("outer")],
+                ),
+                // A place that isn't there marks nothing.
+                stack(touched(Listed::Variable(9), 0), Vec::new()),
+                stack(touched(Listed::Input(9), 0), vec![call("inner")]),
+                stack(touched(Listed::Input(0), 0), Vec::new()),
+                stack(None, vec![call("inner")]),
+            ],
+            timer: Duration::ZERO,
+            slow: None,
+            can_step_out: false,
+            asking: None,
+        };
+        let now = inside_now(inside);
+        let marks: Vec<_> = now
+            .variables
+            .iter()
+            .map(|variable| variable.touched)
+            .collect();
+        assert_eq!(marks, [None, Some(1)]);
+        let inputs = |stack: usize, call: usize| -> Vec<_> {
+            let call = &now.stacks[stack].calls[call];
+            call.inputs.iter().map(|input| input.touched).collect()
+        };
+        assert_eq!(inputs(1, 0), [None, Some(0)]);
+        assert_eq!(inputs(1, 1), [None, None], "only the innermost function");
+        assert_eq!(inputs(3, 0), [None, None]);
+        assert_eq!(inputs(5, 0), [None, None]);
     }
 
     #[test]

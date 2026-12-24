@@ -45,6 +45,26 @@ pub struct Stack {
     pub block: Option<String>,
     /// The functions it is in, the innermost first: its call stack.
     pub calls: Vec<Call>,
+    /// The item of a list that its last block read or changed, if it named the list.
+    pub touched: Option<Touched>,
+}
+
+/// An item of a list that a block read or changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Touched {
+    /// The list it is in.
+    pub list: Listed,
+    /// Its position, counting from 0.
+    pub position: usize,
+}
+
+/// A list that has a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    /// A variable, by its place in [`Inside::variables`].
+    Variable(usize),
+    /// An input of the innermost function the stack is in, by its place in [`Call::inputs`].
+    Input(usize),
 }
 
 /// A function that a stack is in, as a debugger shows it: one frame of the call stack.

@@ -11,7 +11,7 @@ use crate::{
     list::{Full, List, MOST_ITEMS, Missing},
     program::{DeviceId, Does, Named, Program, Stop, UNNAMED_LIST},
     value::{Type, Value},
-    view::{Call, Doing, Question},
+    view::{Call, Doing, Listed, Question, Touched},
     world::{Act, Devices, LONGEST_LINE, Reading, Use, World, wrong_reading},
 };
 
@@ -178,6 +178,9 @@ pub(crate) struct ScriptRun {
     playing: Option<(Playing, usize)>,
     /// The functions it is in, the innermost last.
     frames: Vec<Frame>,
+    /// The item of a named list that its last block read or changed, and how deep in functions
+    /// it was then. An input's item is only shown while the stack is still in that function.
+    touched: Option<(Touched, usize)>,
 }
 
 impl ScriptRun {
@@ -446,6 +449,26 @@ impl ScriptRun {
         !self.frames.is_empty()
     }
 
+    /// The item of a list that its last block read or changed, if it is running and the list
+    /// can still be shown.
+    pub(crate) fn touched(&self) -> Option<Touched> {
+        let (touched, depth) = self.touched.filter(|_| self.running)?;
+        match touched.list {
+            Listed::Variable(_) => Some(touched),
+            Listed::Input(_) => (depth == self.frames.len()).then_some(touched),
+        }
+    }
+
+    /// Notes the item of a list that a step read or changed, if the list has a name.
+    fn touch(&mut self, named: Named, position: usize) {
+        let list = match named {
+            Named::Variable(place) => Listed::Variable(place),
+            Named::Input(place) => Listed::Input(place),
+            Named::Nothing => return,
+        };
+        self.touched = Some((Touched { list, position }, self.frames.len()));
+    }
+
     /// The functions it is in, the innermost first.
     pub(crate) fn calls(&self, program: &Program) -> Vec<Call> {
         self.frames
@@ -536,6 +559,10 @@ impl ScriptRun {
         }
         self.passed = 0;
         self.waited_slowly = false;
+        if step.pause_at.is_some() {
+            // A new block begins, so the item the last one touched is forgotten.
+            self.touched = None;
+        }
         world.take_step(self.step);
         self.step = self.step.saturating_add(1);
         match step.does {
@@ -605,8 +632,11 @@ impl ScriptRun {
             }
             Does::ListAdd(place) => {
                 let item = self.take()?;
-                let added = world.list_mut(place)?.push(&item);
+                let list = world.list_mut(place)?;
+                let added = list.push(&item);
+                let last = list.len().saturating_sub(1);
                 added.map_err(|Full| full(variable_name(program, place)))?;
+                self.touch(Named::Variable(place), last);
             }
             Does::ItemOf(named) => {
                 let (position, list) = self.take_two()?;
@@ -617,6 +647,7 @@ impl ScriptRun {
                 let item = list.get(place);
                 self.values
                     .push(item.ok_or_else(|| internal(format!("no item {place}")))?);
+                self.touch(named, place);
             }
             Does::ListReplace(place) => {
                 let (position, item) = self.take_two()?;
@@ -625,6 +656,7 @@ impl ScriptRun {
                     no_item(missing, variable_name(program, place), list, &position)
                 })?;
                 list.set(at, &item);
+                self.touch(Named::Variable(place), at);
             }
             Does::ListDelete(place) => {
                 let position = self.take()?;

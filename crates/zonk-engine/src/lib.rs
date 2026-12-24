@@ -37,5 +37,5 @@ pub use list::{Full, Item, Items, List, MOST_ITEMS};
 pub use program::{Device, DeviceId, Problem, Program, Scale, Unit};
 pub use run::{Next, Run};
 pub use value::{Type, Value};
-pub use view::{Call, Doing, Inside, Question, Stack};
+pub use view::{Call, Doing, Inside, Listed, Question, Stack, Touched};
 pub use world::{Act, Devices, Reading, Report};
