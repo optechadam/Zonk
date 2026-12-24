@@ -16,14 +16,14 @@ use crate::blocks::{
 #[test]
 fn a_press_starts_a_script_once() {
     let mut bench = Bench::new(&[when_pressed(&[log("pressed")])]);
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     bench.until(50);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     bench.until(500);
     assert_eq!(bench.lines(), ["pressed"]);
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     bench.until(600);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     assert!(
         matches!(bench.until(700), Next::At(_)),
         "it waits for more presses"
@@ -34,12 +34,12 @@ fn a_press_starts_a_script_once() {
 #[test]
 fn a_button_held_at_the_start_must_be_let_go_first() {
     let mut bench = Bench::new(&[when_pressed(&[log("pressed")])]);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     bench.until(100);
     assert_eq!(bench.lines(), Vec::<&str>::new());
-    bench.set("D16", Ok(Reading::On(false)));
+    bench.set("D16", Ok(Reading::truth(false)));
     bench.until(200);
-    bench.set("D16", Ok(Reading::On(true)));
+    bench.set("D16", Ok(Reading::truth(true)));
     bench.until(300);
     assert_eq!(bench.lines(), ["pressed"]);
 }
@@ -54,7 +54,7 @@ fn a_press_while_its_script_runs_is_ignored() {
         (300, true),
         (2_000, false),
     ] {
-        bench.set("D16", Ok(Reading::On(on)));
+        bench.set("D16", Ok(Reading::truth(on)));
         bench.until(now);
     }
     assert_eq!(bench.lines(), ["top", "end"]);
@@ -76,7 +76,7 @@ fn coming_closer_happens_once_until_it_moves_away_again() {
         (22.0, 1),
         (19.0, 2),
     ] {
-        bench.set("D22", Ok(Reading::Distance(cm)));
+        bench.set("D22", Ok(Reading::number(cm)));
         now += 100;
         bench.until(now);
         assert_eq!(bench.lines().len(), count, "at {cm} cm");
@@ -88,7 +88,7 @@ fn a_level_reads_as_a_whole_number_once_the_sensor_is_ready() {
     let mut bench = Bench::new(&[when_started(&[log_value(&light_level())])]);
     bench.until(100);
     assert!(bench.lines().is_empty(), "it waits for the first reading");
-    bench.set("A0", Ok(Reading::Level(41.6)));
+    bench.set("A0", Ok(Reading::number(41.6)));
     assert_eq!(bench.until(200), Next::Finished);
     assert_eq!(bench.lines(), ["42"]);
 }
@@ -102,10 +102,7 @@ fn temperature_has_one_decimal_in_either_scale_and_humidity_is_whole() {
     ])]);
     bench.until(100);
     assert!(bench.lines().is_empty(), "it waits for the first reading");
-    let reading = Reading::Air {
-        celsius: 21.44,
-        humidity: 45.6,
-    };
+    let reading = Reading::number_list(&[21.44, 45.6]);
     bench.set("D5", Ok(reading));
     assert_eq!(bench.until(200), Next::Finished);
     assert_eq!(bench.lines(), ["21.4", "70.6", "46"]);
@@ -121,10 +118,7 @@ fn a_lost_temperature_sensor_stops_its_script_and_brings_it_back() {
     bench.set("D5", Err(lost));
     bench.until(300);
     assert_eq!(bench.problems(), ["0 humidity climate_no_answer"]);
-    let reading = Reading::Air {
-        celsius: -3.0,
-        humidity: 80.0,
-    };
+    let reading = Reading::number_list(&[-3.0, 80.0]);
     bench.set("D5", Ok(reading));
     assert_eq!(bench.until(600), Next::Finished);
     assert_eq!(bench.lines(), ["80"]);
@@ -294,7 +288,7 @@ fn going_above_happens_once_until_the_level_drops_back() {
         (48.0, 1),
         (51.0, 2),
     ] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         now += 100;
         bench.until(now);
         assert_eq!(bench.lines().len(), count, "at {level}");
@@ -314,7 +308,7 @@ fn going_below_happens_once_until_the_level_rises_back() {
         (32.0, 1),
         (29.0, 2),
     ] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         now += 100;
         bench.until(now);
         assert_eq!(bench.lines().len(), count, "at {level}");
@@ -328,7 +322,7 @@ fn a_level_event_at_the_ends_can_still_happen_again() {
         when_light(false, 100.0, &[log("below")]),
     ]);
     for (now, level) in [(100, 0.0), (200, 100.0), (300, 0.0), (400, 100.0)] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         bench.until(now);
     }
     assert_eq!(bench.lines(), ["below", "above", "below", "above"]);
@@ -338,7 +332,7 @@ fn a_level_event_at_the_ends_can_still_happen_again() {
 fn a_level_already_past_its_number_at_the_start_happens_straight_away_and_once() {
     let mut bench = Bench::new(&[when_light(false, 30.0, &[log("dark")])]);
     for (now, level) in [(100, 10.0), (200, 12.0), (300, 33.0), (400, 10.0)] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         bench.until(now);
     }
     assert_eq!(
@@ -349,7 +343,7 @@ fn a_level_already_past_its_number_at_the_start_happens_straight_away_and_once()
 
     let mut bench = Bench::new(&[when_light(true, 30.0, &[log("bright")])]);
     for (now, level) in [(100, 80.0), (200, 90.0)] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         bench.until(now);
     }
     assert_eq!(bench.lines(), ["bright"]);
@@ -362,10 +356,10 @@ fn a_level_sensor_lost_and_back_while_still_past_its_number_happens_again() {
         detail: "the analog chip doesn't answer".into(),
     });
     for (now, reading) in [
-        (100, Ok(Reading::Level(10.0))),
+        (100, Ok(Reading::number(10.0))),
         (200, Err(lost)),
-        (300, Ok(Reading::Level(10.0))),
-        (400, Ok(Reading::Level(10.0))),
+        (300, Ok(Reading::number(10.0))),
+        (400, Ok(Reading::number(10.0))),
     ] {
         bench.set("A0", reading);
         bench.until(now);
@@ -376,7 +370,7 @@ fn a_level_sensor_lost_and_back_while_still_past_its_number_happens_again() {
 #[test]
 fn a_reading_of_the_wrong_kind_stops_the_script_rather_than_being_converted() {
     let mut bench = Bench::new(&[when_started(&[log_value(&light_level()), log("after")])]);
-    bench.set("A0", Ok(Reading::On(true)));
+    bench.set("A0", Ok(Reading::truth(true)));
     bench.until(200);
     assert!(bench.lines().is_empty(), "{:?}", bench.lines());
     let problems = bench.problems();
@@ -388,7 +382,7 @@ fn a_reading_of_the_wrong_kind_stops_the_script_rather_than_being_converted() {
 fn an_event_given_the_wrong_kind_of_reading_says_so_once_and_waits_for_a_good_one() {
     let mut bench = Bench::new(&[when_light(true, 50.0, &[log("bright")])]);
     for now in [100, 200, 300] {
-        bench.set("A0", Ok(Reading::On(true)));
+        bench.set("A0", Ok(Reading::truth(true)));
         bench.until(now);
     }
     let problems = bench.problems();
@@ -396,7 +390,7 @@ fn an_event_given_the_wrong_kind_of_reading_says_so_once_and_waits_for_a_good_on
     assert!(problems[0].ends_with(" internal"), "{problems:?}");
     assert!(bench.lines().is_empty());
     for (now, level) in [(400, 10.0), (500, 90.0)] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         bench.until(now);
     }
     assert_eq!(bench.lines(), ["bright"]);
@@ -412,7 +406,7 @@ fn a_lost_level_sensor_is_reported_and_its_event_works_again() {
     bench.until(300);
     assert_eq!(bench.problems().len(), 1, "{:?}", bench.problems());
     for (now, level) in [(400, 10.0), (500, 90.0)] {
-        bench.set("A0", Ok(Reading::Level(level)));
+        bench.set("A0", Ok(Reading::number(level)));
         bench.until(now);
     }
     assert_eq!(bench.lines(), ["bright"]);
@@ -433,7 +427,7 @@ fn something_already_close_at_the_start_happens_once_until_it_moves_away() {
         (300, 25.0, 1),
         (400, 10.0, 2),
     ] {
-        bench.set("D22", Ok(Reading::Distance(cm)));
+        bench.set("D22", Ok(Reading::number(cm)));
         bench.until(now);
         assert_eq!(bench.lines().len(), count);
     }
@@ -443,7 +437,7 @@ fn something_already_close_at_the_start_happens_once_until_it_moves_away() {
 fn the_furthest_limit_can_happen_again() {
     let mut bench = Bench::new(&[when_closer(350.0, &[log("close")])]);
     for (now, cm) in [(100, 350.0), (200, 340.0), (300, 350.0), (400, 340.0)] {
-        bench.set("D22", Ok(Reading::Distance(cm)));
+        bench.set("D22", Ok(Reading::number(cm)));
         bench.until(now);
     }
     assert_eq!(bench.lines(), ["close", "close"]);
@@ -457,7 +451,7 @@ fn distance_reads_in_either_unit_and_waits_for_the_first_reading() {
     ])]);
     bench.until(100);
     assert!(bench.lines().is_empty());
-    bench.set("D22", Ok(Reading::Distance(204.127_224)));
+    bench.set("D22", Ok(Reading::number(204.127_224)));
     assert_eq!(bench.until(200), Next::Finished);
     assert_eq!(bench.lines(), ["204.1", "80.4"]);
 }
@@ -472,7 +466,7 @@ fn a_lost_sensor_stops_its_script_and_brings_it_back() {
     assert!(matches!(bench.until(500), Next::At(_)));
     assert_eq!(bench.problems(), ["0 distance sensor_no_echo"]);
     assert_eq!(bench.lines(), ["top", "other"]);
-    bench.set("D22", Ok(Reading::Distance(5.0)));
+    bench.set("D22", Ok(Reading::number(5.0)));
     assert_eq!(bench.until(1_000), Next::Finished);
     assert_eq!(bench.lines(), ["top", "other", "top", "5", "end"]);
     assert!(
@@ -486,12 +480,12 @@ fn a_lost_sensor_stops_its_script_and_brings_it_back() {
 fn a_lost_sensor_event_is_reported_once_and_works_again() {
     let mut bench = Bench::new(&[when_closer(20.0, &[log("close")])]);
     for (now, reading) in [
-        (100, Ok(Reading::Distance(30.0))),
+        (100, Ok(Reading::number(30.0))),
         (200, Err(no_echo())),
         (300, Ok(Reading::NotReady)),
-        (400, Ok(Reading::Distance(10.0))),
-        (500, Ok(Reading::Distance(30.0))),
-        (600, Ok(Reading::Distance(10.0))),
+        (400, Ok(Reading::number(10.0))),
+        (500, Ok(Reading::number(30.0))),
+        (600, Ok(Reading::number(10.0))),
     ] {
         bench.set("D22", reading);
         bench.until(now);

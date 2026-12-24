@@ -6,6 +6,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     BlockError,
+    catalog::{Change, NotYet, Places},
     music::{MorseStep, TuneNote},
     random::Random,
     value::{Type, Value},
@@ -164,16 +165,16 @@ pub(crate) enum Does {
     Variable(usize),
     /// Leaves the seconds since the start or the last reset.
     Timer,
-    /// Leaves the distance, in this unit.
-    Distance(DeviceId, Unit),
-    /// Leaves whether something is on or pressed.
-    IsOn(DeviceId),
-    /// Leaves a level from 0 to 100.
-    Level(DeviceId),
-    /// Leaves the temperature, in this scale.
-    Temperature(DeviceId, Scale),
-    /// Leaves the humidity, from 0 to 100 percent.
-    Humidity(DeviceId),
+    /// Leaves one of a device's readings, changed and rounded as its block asks.
+    Read {
+        device: DeviceId,
+        /// Which reading, in the order its driver declares them.
+        field: usize,
+        /// Its type. A reading of another type is a mistake in the driver.
+        gives: Type,
+        change: Option<Change>,
+        places: Places,
+    },
     /// Takes a value and shows it on a screen's line.
     Show(DeviceId, u8),
     /// Clears a screen.
@@ -182,8 +183,13 @@ pub(crate) enum Does {
     ScreenColor(DeviceId),
     /// Takes an angle and turns a servo to it.
     TurnServo(DeviceId),
-    /// Leaves the angle a servo was last told.
-    ServoAngle(DeviceId),
+    /// Leaves the value a device was last sent by an action, such as the angle a servo was told,
+    /// or stops the stack with `not_yet` if it hasn't been sent one.
+    LastSent {
+        device: DeviceId,
+        action: &'static str,
+        not_yet: NotYet,
+    },
     /// Takes an LED's number and three numbers, red, green and blue, and sets that LED of a
     /// strip to them.
     SetLed(DeviceId),
@@ -268,14 +274,17 @@ pub(crate) enum Does {
 
 /// A unit of distance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unit {
+pub enum Unit {
+    /// Centimeters.
     Centimeters,
+    /// Inches.
     Inches,
 }
 
 impl Unit {
     /// How many centimeters are in one.
-    pub(crate) const fn centimeters(self) -> f64 {
+    #[must_use]
+    pub const fn centimeters(self) -> f64 {
         match self {
             Self::Centimeters => 1.0,
             Self::Inches => 2.54,
@@ -285,14 +294,17 @@ impl Unit {
 
 /// A temperature scale.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Scale {
+pub enum Scale {
+    /// Degrees Celsius.
     Celsius,
+    /// Degrees Fahrenheit.
     Fahrenheit,
 }
 
 impl Scale {
     /// The same temperature in this scale.
-    pub(crate) fn degrees(self, celsius: f64) -> f64 {
+    #[must_use]
+    pub fn degrees(self, celsius: f64) -> f64 {
         match self {
             Self::Celsius => celsius,
             Self::Fahrenheit => celsius.mul_add(1.8, 32.0),

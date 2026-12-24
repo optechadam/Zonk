@@ -10,6 +10,7 @@ use zonk_board::Rgb;
 use zonk_errors::{Internal, ZonkError};
 
 use crate::{
+    catalog::Field,
     program::{DeviceId, Problem},
     random::Random,
     value::Value,
@@ -66,30 +67,52 @@ pub enum Act {
 }
 
 /// What a sensor says.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Reading {
     /// It hasn't answered for the first time yet.
     NotReady,
-    /// On or pressed.
-    On(bool),
-    /// A distance in centimeters.
-    Distance(f64),
-    /// A level from 0 to 100, such as light or moisture.
-    Level(f64),
-    /// A temperature and humidity.
-    Air {
-        /// Degrees Celsius.
-        celsius: f64,
-        /// Relative humidity, from 0 to 100 percent.
-        humidity: f64,
-    },
+    /// What it reads, in the order its driver declares its readings.
+    Ready(Vec<Value>),
+}
+
+impl Reading {
+    /// One reading that is true or false, such as whether a button is pressed.
+    #[must_use]
+    pub fn truth(on: bool) -> Self {
+        Self::Ready(vec![Value::Boolean(on)])
+    }
+
+    /// One reading that is a number, such as a level.
+    #[must_use]
+    pub fn number(number: f64) -> Self {
+        Self::number_list(&[number])
+    }
+
+    /// Readings that are all numbers, such as a temperature and a humidity.
+    #[must_use]
+    pub fn number_list(numbers: &[f64]) -> Self {
+        Self::Ready(
+            numbers
+                .iter()
+                .map(|number| Value::Number(*number))
+                .collect(),
+        )
+    }
+
+    /// One of its readings, if it has it.
+    pub(crate) fn get(&self, field: usize) -> Option<&Value> {
+        match self {
+            Self::NotReady => None,
+            Self::Ready(values) => values.get(field),
+        }
+    }
 }
 
 /// A part gave a kind of reading that its block or event can't use, such as on or off for a
 /// level. The program was made for the part, so this is a bug, and nothing is converted.
 pub(crate) fn wrong_reading(
     device: DeviceId,
-    reading: Reading,
+    reading: &Reading,
     wanted: &dyn fmt::Debug,
 ) -> ZonkError {
     Internal {
@@ -114,6 +137,10 @@ pub trait Devices {
     fn read(&mut self, device: DeviceId) -> Result<Reading, ZonkError>;
     /// Whether this is something to read, not to change.
     fn is_sensor(&self, device: DeviceId) -> bool;
+    /// What a device reads, as its driver declares it, so its readings can be shown.
+    fn fields(&self, _device: DeviceId) -> &'static [Field] {
+        &[]
+    }
     /// Turns every output off, and waits until that is certain.
     fn all_safe(&mut self) -> Result<(), ZonkError>;
 }
@@ -178,8 +205,9 @@ pub(crate) struct World {
     breakpoints: BTreeSet<String>,
     /// In slow motion, how long each stack waits before each block in it.
     slow: Option<Duration>,
-    /// The angle each servo was last told in this run. A servo can't say where its arm is.
-    angles: BTreeMap<DeviceId, f64>,
+    /// The value each part was last sent by each action in this run, such as the angle a servo
+    /// was told, for a part that can't say it back.
+    sent: BTreeMap<(DeviceId, &'static str), Value>,
     /// The "turn servo" steps that have said, in this run, that their angle was past an end.
     servo_ends_said: BTreeSet<usize>,
     /// How many questions have been asked, so they are answered in order.
@@ -209,7 +237,7 @@ impl World {
             stepping: false,
             breakpoints: BTreeSet::new(),
             slow: None,
-            angles: BTreeMap::new(),
+            sent: BTreeMap::new(),
             servo_ends_said: BTreeSet::new(),
             asked: 0,
             on: BTreeMap::new(),
@@ -349,14 +377,18 @@ impl World {
         f64::from(units) * self.morse_dot
     }
 
-    /// Notes the angle a servo was told. A servo can't say where its arm is.
-    pub(crate) fn servo_turned(&mut self, device: DeviceId, degrees: f64) {
-        self.angles.insert(device, degrees);
+    /// Notes the value a part was sent by an action, such as the angle a servo was told.
+    pub(crate) fn sent(&mut self, device: DeviceId, action: &'static str, value: Value) {
+        self.sent.insert((device, action), value);
     }
 
-    /// The angle a servo was last told in this run.
-    pub(crate) fn servo_angle(&self, device: DeviceId) -> Option<f64> {
-        self.angles.get(&device).copied()
+    /// The value a part was last sent by an action in this run.
+    pub(crate) fn last_sent(&self, device: DeviceId, action: &str) -> Option<&Value> {
+        let found = self
+            .sent
+            .iter()
+            .find(|((to, by), _)| *to == device && *by == action);
+        found.map(|(_, value)| value)
     }
 
     /// Whether this "turn servo" step has yet to say, in this run, that its angle was past an
@@ -544,6 +576,12 @@ mod tests {
     }
 
     #[test]
+    fn devices_that_declare_no_readings_have_none_to_show() {
+        let devices = crate::testing::Pretend::default();
+        assert!(devices.fields(DeviceId::new(0)).is_empty());
+    }
+
+    #[test]
     fn slow_motion_is_kept_between_a_tenth_of_a_second_and_two_seconds() {
         let mut world = world();
         world.set_slow(Some(Duration::from_millis(5)));
@@ -605,9 +643,15 @@ mod tests {
     fn a_servo_remembers_its_angle_and_says_past_an_end_once() {
         let mut world = world();
         let servo = DeviceId::new(2);
-        assert_eq!(world.servo_angle(servo), None);
-        world.servo_turned(servo, 45.0);
-        assert_eq!(world.servo_angle(servo), Some(45.0));
+        assert_eq!(world.last_sent(servo, "turn"), None);
+        world.sent(servo, "turn", Value::Number(45.0));
+        assert_eq!(world.last_sent(servo, "turn"), Some(&Value::Number(45.0)));
+        assert_eq!(
+            world.last_sent(servo, "spin"),
+            None,
+            "only what that action sent"
+        );
+        assert_eq!(world.last_sent(DeviceId::new(3), "turn"), None);
         assert!(world.first_past_end(4));
         assert!(!world.first_past_end(4));
         assert!(world.first_past_end(5));

@@ -2,7 +2,9 @@
 
 use serde::Deserialize;
 use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind, Wire};
-use zonk_engine::{Act, Action, Reading, Slot};
+use zonk_engine::{
+    Act, Action, Change, ChangedBy, Field, Give, Places, Reading, Scale, Shown, Slot, Type,
+};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -11,13 +13,57 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "dht",
     socket: SocketKind::Digital,
+    readings: &[
+        Field {
+            name: "celsius",
+            kind: Type::Number,
+            shown: &[
+                Shown {
+                    change: None,
+                    places: Places::Tenths,
+                    unit: "°C",
+                    label: None,
+                },
+                Shown {
+                    change: Some(Change::Heat(Scale::Fahrenheit)),
+                    places: Places::Tenths,
+                    unit: "°F",
+                    label: None,
+                },
+            ],
+        },
+        Field {
+            name: "humidity",
+            kind: Type::Number,
+            shown: &[Shown {
+                change: None,
+                places: Places::Whole,
+                unit: "%",
+                label: Some("humidity"),
+            }],
+        },
+    ],
     actions: &[
         (
             "temperature",
-            Action::Temperature,
+            Action::Give(Give {
+                field: 0,
+                gives: Type::Number,
+                changed_by: Some(ChangedBy::Scale),
+                places: Places::Tenths,
+            }),
             &[Slot::Socket, Slot::Scale],
         ),
-        ("humidity", Action::Humidity, &[Slot::Socket]),
+        (
+            "humidity",
+            Action::Give(Give {
+                field: 1,
+                gives: Type::Number,
+                changed_by: None,
+                places: Places::Whole,
+            }),
+            &[Slot::Socket],
+        ),
     ],
     read,
 };
@@ -76,7 +122,7 @@ impl Part for Connected {
         let latest = self.sensor.latest()?;
         Ok(
             latest.map_or(Reading::NotReady, |Air { celsius, humidity }| {
-                Reading::Air { celsius, humidity }
+                Reading::number_list(&[celsius, humidity])
             }),
         )
     }
@@ -104,13 +150,7 @@ mod tests {
             humidity: 52.0,
         };
         board.set_air("D18", Ok(Some(reading)));
-        assert_eq!(
-            air.read(),
-            Ok(Reading::Air {
-                celsius: 19.5,
-                humidity: 52.0
-            })
-        );
+        assert_eq!(air.read(), Ok(Reading::number_list(&[19.5, 52.0])));
         assert_eq!(air.act(Act::Light(true)), Err(wrong_part("D18")));
         air.make_safe().unwrap();
         assert_eq!(board.told(), Vec::<String>::new());

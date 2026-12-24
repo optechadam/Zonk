@@ -3,7 +3,7 @@
 use thiserror::Error;
 use zonk_errors::Kind;
 
-use crate::Type;
+use crate::{NotYet, Type};
 
 /// A mistake in the blocks, or something a block can't do with the values it was given.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -62,9 +62,13 @@ pub enum BlockError {
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
-    /// A block asked for a servo's angle before the project turned it.
-    #[error("servo_angle_unknown")]
-    ServoAngleUnknown,
+    /// A block asked for the last value sent to a part, such as a servo's angle, before the
+    /// project sent one. Its driver gives the code and the words.
+    #[error("{}", not_yet.code)]
+    NotSentYet {
+        /// The code and the words, from the part's driver.
+        not_yet: NotYet,
+    },
     /// A block in a space for another type.
     #[error("wrong_type needs={needs} found={found}")]
     WrongType {
@@ -197,7 +201,7 @@ impl zonk_errors::Problem for BlockError {
             Self::BadTune { .. } => "bad_tune",
             Self::BadMorse { .. } => "bad_morse",
             Self::DividedByZero => "divided_by_zero",
-            Self::ServoAngleUnknown => "servo_angle_unknown",
+            Self::NotSentYet { not_yet } => not_yet.code,
             Self::WrongType { .. } => "wrong_type",
             Self::CannotOrder => "cannot_order",
             Self::ChangeNotNumber { .. } => "change_not_number",
@@ -249,10 +253,7 @@ impl zonk_errors::Problem for BlockError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
-            Self::ServoAngleUnknown => {
-                "I don't know which way the servo points yet. Turn it to an angle first, then ask."
-                    .into()
-            }
+            Self::NotSentYet { not_yet } => not_yet.says.into(),
             Self::WrongType { needs, found } => format!(
                 "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
             ),
@@ -355,7 +356,12 @@ pub fn every_error() -> Vec<BlockError> {
         },
         BadMorse { found: "S".into() },
         DividedByZero,
-        ServoAngleUnknown,
+        NotSentYet {
+            not_yet: NotYet {
+                code: "not_sent_yet",
+                says: "I don't know that yet. Send the part a value first, then ask.",
+            },
+        },
         WrongType {
             needs: Type::Boolean,
             found: Type::Number,

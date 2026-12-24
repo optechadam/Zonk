@@ -11,6 +11,7 @@ use crate::error::Fault;
 pub(crate) const DRIVER: Driver = Driver {
     kind: "tone",
     socket: SocketKind::Digital,
+    readings: &[],
     actions: &[
         (
             "play",

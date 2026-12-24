@@ -220,7 +220,11 @@ impl<D: Devices> Job<D> {
             .map(|(device, socket, module)| ReadingNow {
                 socket,
                 module,
-                shown: self.devices.read(device).map(shown).unwrap_or_default(),
+                shown: self
+                    .devices
+                    .read(device)
+                    .map(|reading| shown(&reading, self.devices.fields(device)))
+                    .unwrap_or_default(),
             })
             .collect()
     }

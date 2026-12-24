@@ -2,33 +2,42 @@
 
 use std::time::Duration;
 
-use zonk_engine::{Call, Doing, Inside, Reading, Value};
+use zonk_engine::{Call, Doing, Field, Inside, Places, Reading, Value};
 use zonk_wire::{
     CallNow, DoingNow, InsideNow, QuestionNow, Shown, StackNow, ValueNow, VariableNow,
 };
 
-/// A sensor's reading, ready to show: distances in centimeters and inches, temperatures in
-/// degrees Celsius and Fahrenheit. Empty if it hasn't one yet.
-pub(crate) fn shown(reading: Reading) -> Vec<Shown> {
-    let tenths = |number: f64| format!("{number:.1}");
-    let whole = |number: f64| format!("{:.0}", number.round());
-    match reading {
-        Reading::NotReady => Vec::new(),
-        Reading::On(on) => vec![Shown::new(if on { "on" } else { "off" }.into(), "")],
-        Reading::Level(level) => vec![Shown::new(whole(level), "").labeled("level")],
-        Reading::Distance(centimeters) => vec![
-            Shown::new(tenths(centimeters), "cm"),
-            Shown::new(tenths(centimeters / CENTIMETERS_IN_AN_INCH), "inches"),
-        ],
-        Reading::Air { celsius, humidity } => vec![
-            Shown::new(tenths(celsius), "°C"),
-            Shown::new(tenths(celsius.mul_add(1.8, 32.0)), "°F"),
-            Shown::new(whole(humidity), "%").labeled("humidity"),
-        ],
-    }
+/// A sensor's reading, ready to show as its driver declares each reading: distances in
+/// centimeters and inches, temperatures in degrees Celsius and Fahrenheit. Empty if it hasn't one
+/// yet.
+pub(crate) fn shown(reading: &Reading, fields: &[Field]) -> Vec<Shown> {
+    let Reading::Ready(values) = reading else {
+        return Vec::new();
+    };
+    let each = values.iter().zip(fields);
+    each.flat_map(|(value, field)| match value {
+        Value::Boolean(on) => vec![Shown::new(if *on { "on" } else { "off" }.into(), "")],
+        Value::Number(number) => field
+            .shown
+            .iter()
+            .map(|way| {
+                let number = way.change.map_or(*number, |change| change.of(*number));
+                let text = match way.places {
+                    Places::Whole => format!("{:.0}", number.round()),
+                    Places::Tenths => format!("{number:.1}"),
+                    Places::Exact => Value::Number(number).to_string(),
+                };
+                let shown = Shown::new(text, way.unit);
+                match way.label {
+                    Some(label) => shown.labeled(label),
+                    None => shown,
+                }
+            })
+            .collect(),
+        Value::String(text) => vec![Shown::new(text.clone(), "")],
+    })
+    .collect()
 }
-
-const CENTIMETERS_IN_AN_INCH: f64 = 2.54;
 
 fn value_now(value: Value) -> ValueNow {
     match value {
@@ -98,9 +107,16 @@ pub(crate) fn inside_now(inside: Inside) -> InsideNow {
 mod tests {
     use super::*;
 
+    /// The readings a driver declares, as the module with this signal uses them.
+    fn fields(module: &str, signal: &str) -> &'static [Field] {
+        let board = zonk_board::MemoryBoard::new();
+        let modules = zonk_modules::Modules::read(&[], &zonk_board::Board::sockets(&board));
+        modules.signal(module, signal).unwrap().0.readings
+    }
+
     /// The words a page shows: a space before a unit that is a word, none before a symbol.
-    fn words(reading: Reading) -> Vec<String> {
-        let shown = shown(reading).into_iter();
+    fn words(reading: &Reading, fields: &[Field]) -> Vec<String> {
+        let shown = shown(reading, fields).into_iter();
         shown
             .map(|part| {
                 let gap = if part.unit.starts_with(char::is_alphabetic) {
@@ -120,20 +136,46 @@ mod tests {
 
     #[test]
     fn each_reading_is_shown_in_words_with_its_units_worked_out() {
-        assert!(words(Reading::NotReady).is_empty());
-        assert_eq!(words(Reading::On(true)), ["on"]);
-        assert_eq!(words(Reading::On(false)), ["off"]);
-        assert_eq!(words(Reading::Level(62.5)), ["level 63"]);
-        assert_eq!(words(Reading::Distance(25.4)), ["25.4 cm", "10.0 inches"]);
-        let air = Reading::Air {
-            celsius: 22.5,
-            humidity: 41.4,
-        };
-        assert_eq!(words(air), ["22.5°C", "72.5°F", "humidity 41%"]);
-        let cold = Reading::Air {
-            celsius: -40.0,
-            humidity: 0.0,
-        };
-        assert_eq!(words(cold), ["-40.0°C", "-40.0°F", "humidity 0%"]);
+        let button = fields("led_button", "button");
+        assert!(words(&Reading::NotReady, button).is_empty());
+        assert_eq!(words(&Reading::truth(true), button), ["on"]);
+        assert_eq!(words(&Reading::truth(false), button), ["off"]);
+        let light = fields("light_sensor", "light");
+        assert_eq!(words(&Reading::number(62.5), light), ["level 63"]);
+        let echo = fields("distance", "echo");
+        assert_eq!(
+            words(&Reading::number(25.4), echo),
+            ["25.4 cm", "10.0 inches"]
+        );
+        let air = fields("temp_humidity", "air");
+        assert_eq!(
+            words(&Reading::number_list(&[22.5, 41.4]), air),
+            ["22.5°C", "72.5°F", "humidity 41%"]
+        );
+        assert_eq!(
+            words(&Reading::number_list(&[-40.0, 0.0]), air),
+            ["-40.0°C", "-40.0°F", "humidity 0%"]
+        );
+    }
+
+    #[test]
+    fn a_number_shown_as_it_is_or_a_string_is_shown_plainly() {
+        const EXACT: [Field; 1] = [Field {
+            name: "count",
+            kind: zonk_engine::Type::Number,
+            shown: &[zonk_engine::Shown {
+                change: None,
+                places: Places::Exact,
+                unit: "",
+                label: Some("count"),
+            }],
+        }];
+        assert_eq!(words(&Reading::number(2.25), &EXACT), ["count 2.25"]);
+        let named = Reading::Ready(vec![Value::String("north".into())]);
+        assert_eq!(words(&named, &EXACT), ["north"]);
+        assert!(
+            words(&Reading::number(3.0), &[]).is_empty(),
+            "a reading nobody declared isn't shown"
+        );
     }
 }

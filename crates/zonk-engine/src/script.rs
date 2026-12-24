@@ -7,8 +7,9 @@ use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
     BlockError,
+    catalog::{Change, Places},
     program::{DeviceId, Does, Program, Stop},
-    value::Value,
+    value::{Type, Value},
     view::{Call, Doing, Question},
     world::{Act, Devices, LONGEST_LINE, Reading, Use, World, wrong_reading},
 };
@@ -510,12 +511,20 @@ impl ScriptRun {
             Does::Broadcast { message, wait } => {
                 return Ok(Some(TurnEnd::Broadcast { message, wait }));
             }
-            Does::Distance(device, _)
-            | Does::IsOn(device)
-            | Does::Level(device)
-            | Does::Temperature(device, _)
-            | Does::Humidity(device) => {
-                return self.read_sensor(&step.does, device, world, devices);
+            Does::Read {
+                device,
+                field,
+                gives,
+                change,
+                places,
+            } => {
+                let read = Read {
+                    field,
+                    gives,
+                    change,
+                    places,
+                };
+                return self.read_sensor(device, read, world, devices);
             }
 
             Does::Give(ref value) => self.values.push(value.clone()),
@@ -687,7 +696,8 @@ impl ScriptRun {
                     world.print(&past_the_end(asked, degrees));
                 }
                 world.turn_on(devices, device, Act::Angle(degrees))?;
-                world.servo_turned(device, degrees);
+                // The servo driver's "angle" block gives what its "turn" action sent, to tenths.
+                world.sent(device, "turn", Value::number(to_places(degrees, TENTHS)));
             }
             Does::SetLed(device) => {
                 let color = self.take_rgb()?;
@@ -699,10 +709,14 @@ impl ScriptRun {
                 world.turn_on(devices, device, Act::AllLeds(color))?;
             }
             Does::LedsOff(device) => world.turn_off(devices, device, Act::LedsOff)?,
-            Does::ServoAngle(device) => {
-                let degrees = world.servo_angle(device);
-                let degrees = degrees.ok_or(BlockError::ServoAngleUnknown)?;
-                self.give_number(to_places(degrees, TENTHS));
+            Does::LastSent {
+                device,
+                action,
+                not_yet,
+            } => {
+                let sent = world.last_sent(device, action).cloned();
+                self.values
+                    .push(sent.ok_or(BlockError::NotSentYet { not_yet })?);
             }
             Does::PlayNote(device, hz) => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE)?;
@@ -851,8 +865,13 @@ impl ScriptRun {
 
     fn read_sensor(
         &mut self,
-        does: &Does,
         device: DeviceId,
+        Read {
+            field,
+            gives,
+            change,
+            places,
+        }: Read,
         world: &World,
         devices: &mut dyn Devices,
     ) -> Result<Option<TurnEnd>, ZonkError> {
@@ -860,24 +879,17 @@ impl ScriptRun {
             Ok(reading) => reading,
             Err(error) => return Ok(Some(TurnEnd::SensorLost(device, error))),
         };
-        match (does, reading) {
-            (_, Reading::NotReady) => {
+        match (reading.get(field), gives) {
+            (None, _) if reading == Reading::NotReady => {
                 self.step = self.step.saturating_sub(1);
                 self.wait_for_tick(world);
             }
-            (Does::IsOn(_), Reading::On(on)) => self.give_truth(on),
-            (Does::Distance(_, unit), Reading::Distance(centimeters)) => {
-                self.give_number(to_places(centimeters / unit.centimeters(), 10.0));
+            (Some(Value::Number(number)), Type::Number) => {
+                let number = change.map_or(*number, |change| change.of(*number));
+                self.give_number(places.round(number));
             }
-            // A whole number, so a level that wobbles a little doesn't fill the console.
-            (Does::Level(_), Reading::Level(level)) => self.give_number(level.round()),
-            (Does::Temperature(_, scale), Reading::Air { celsius, .. }) => {
-                self.give_number(to_places(scale.degrees(celsius), 10.0));
-            }
-            (Does::Humidity(_), Reading::Air { humidity, .. }) => {
-                self.give_number(humidity.round());
-            }
-            (does, reading) => return Err(wrong_reading(device, reading, does)),
+            (Some(Value::Boolean(truth)), Type::Boolean) => self.give_truth(*truth),
+            _ => return Err(wrong_reading(device, &reading, &(field, gives))),
         }
         Ok(None)
     }
@@ -935,6 +947,14 @@ impl ScriptRun {
 }
 
 /// Says that a servo was told an angle it can't reach, and where it went instead.
+/// Which reading a step gives, and how.
+struct Read {
+    field: usize,
+    gives: Type,
+    change: Option<Change>,
+    places: Places,
+}
+
 fn past_the_end(asked: f64, went: f64) -> String {
     let (asked, went) = (Value::Number(asked), Value::Number(went));
     format!("The servo turns from 0 to 180 degrees, so it went to {went} instead of {asked}.")
