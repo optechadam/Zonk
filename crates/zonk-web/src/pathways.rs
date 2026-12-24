@@ -8,6 +8,7 @@
 
 use std::{collections::BTreeMap, fmt};
 
+use axum::body::Bytes;
 use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, html};
 use serde_json::{Value as Json, json};
 use thiserror::Error;
@@ -26,14 +27,29 @@ const ABOUT: &str = "Pathway.md";
 /// The Zonk that reads the pathway.
 const ZONK: &str = env!("CARGO_PKG_VERSION");
 
-/// A pathway as the SD card or a zip gives it: its ID, the file or folder name, and its notes, by
-/// path inside the vault, with `/` between folders, and text.
+/// A pathway as the SD card or a zip gives it: its ID, the file or folder name, and its notes and
+/// pictures, by path inside the vault, with `/` between folders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathwayFiles {
     /// The file or folder name, without `.zip`.
     pub id: String,
     /// Each `.md` note, by path and text.
     pub notes: Vec<(String, String)>,
+    /// Each picture, by path and contents. Only the kinds [`picture_type`] knows are used.
+    pub pictures: Vec<(String, Vec<u8>)>,
+}
+
+/// The kind of picture a file is, by the end of its name, as a web address's content type:
+/// PNG, JPEG or SVG. Nothing for any other file.
+#[must_use]
+pub fn picture_type(path: &str) -> Option<&'static str> {
+    let end = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    match end.as_str() {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
+    }
 }
 
 /// A pathway, read and ready to show.
@@ -203,6 +219,8 @@ pub(crate) struct Served {
     pub(crate) list: String,
     /// The answer to `/api/pathways/{id}`, by ID.
     each: BTreeMap<String, String>,
+    /// Each pathway's pictures, by ID, then by path.
+    pictures: BTreeMap<String, BTreeMap<String, Bytes>>,
 }
 
 impl Served {
@@ -224,8 +242,9 @@ impl Served {
         let mut list = vec![guide];
         let mut each = BTreeMap::new();
         let mut slugs: BTreeMap<String, String> = BTreeMap::new();
-        for files in &all {
-            let (pathway, notes) = match read(files, &samples, ZONK) {
+        let mut pictures = BTreeMap::new();
+        for files in all {
+            let (pathway, notes) = match read(&files, &samples, ZONK) {
                 Ok(read) => read,
                 Err(fault) => {
                     problems.push(WebError::PathwayUnreadable {
@@ -273,10 +292,29 @@ impl Served {
             let tabs: Vec<Json> = pathway.tabs.iter().map(Tab::to_json).collect();
             let whole = about(json!({ "intro": pathway.intro, "tabs": tabs }));
             list.push(listed);
+            let shown = files
+                .pictures
+                .into_iter()
+                .filter(|(path, _)| picture_type(path).is_some());
+            let shown = shown.map(|(path, bytes)| (path, Bytes::from(bytes)));
+            pictures.insert(pathway.id.clone(), shown.collect());
             each.insert(pathway.id, whole.to_string());
         }
         let list = Json::Array(list).to_string();
-        (Self { list, each }, problems)
+        (
+            Self {
+                list,
+                each,
+                pictures,
+            },
+            problems,
+        )
+    }
+
+    /// One of a pathway's pictures, with its content type.
+    pub(crate) fn picture(&self, id: &str, path: &str) -> Option<(&'static str, Bytes)> {
+        let bytes = self.pictures.get(id)?.get(path)?;
+        Some((picture_type(path)?, bytes.clone()))
     }
 
     /// One pathway, as `/api/pathways/{id}` gives it.
@@ -486,6 +524,121 @@ impl Links {
     }
 }
 
+/// The pictures of a pathway, to find the one a lesson shows, and the address they are served at.
+struct Pictures {
+    /// Their paths in the vault, in order.
+    paths: Vec<String>,
+    /// The start of each picture's address: the pathway's own.
+    address: String,
+}
+
+impl Pictures {
+    fn new(files: &PathwayFiles) -> Self {
+        let mut paths: Vec<String> = files
+            .pictures
+            .iter()
+            .map(|(path, _)| path.clone())
+            .filter(|path| picture_type(path).is_some())
+            .collect();
+        paths.sort();
+        let address = format!("/api/pathways/{}/pictures/", encoded(&files.id));
+        Self { paths, address }
+    }
+
+    /// The picture that `![[name]]` in a note in `folder` shows: by its name anywhere in the
+    /// vault, or by its path, as Obsidian finds it. If two have that name, the one nearest the
+    /// note wins.
+    fn named(&self, name: &str, folder: &[&str]) -> Option<&str> {
+        let name = name.trim().to_lowercase();
+        let ending = format!("/{name}");
+        self.paths
+            .iter()
+            .filter(|path| {
+                let path = path.to_lowercase();
+                path == name || path.ends_with(&ending)
+            })
+            .max_by_key(|path| {
+                let parts: Vec<&str> = path.split('/').collect();
+                let near = parts
+                    .iter()
+                    .zip(folder)
+                    .take_while(|(one, other)| one == other)
+                    .count();
+                (
+                    near,
+                    std::cmp::Reverse(parts.len()),
+                    std::cmp::Reverse(path.as_str()),
+                )
+            })
+            .map(String::as_str)
+    }
+
+    /// The picture that `![words](path)` in a note in `folder` shows: a path from the note's
+    /// folder, or else from the top of the vault.
+    fn at(&self, path: &str, folder: &[&str]) -> Option<&str> {
+        let path = decoded(path);
+        let from = |start: &[&str]| -> Option<String> {
+            let mut parts: Vec<&str> = start.to_vec();
+            for part in path.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop()?;
+                    }
+                    part => parts.push(part),
+                }
+            }
+            Some(parts.join("/").to_lowercase())
+        };
+        let find = |wanted: String| {
+            self.paths
+                .iter()
+                .find(|path| path.to_lowercase() == wanted)
+                .map(String::as_str)
+        };
+        from(folder)
+            .and_then(find)
+            .or_else(|| from(&[]).and_then(find))
+    }
+}
+
+/// Text for a web address, with each `/` kept and everything else but letters, digits and
+/// `-._~` written as `%` and two hex digits.
+fn encoded(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
+                char::from(byte).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// A path from a note, with each `%` and two hex digits turned back into what it stands for.
+fn decoded(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let hex = bytes
+            .get(at + 1..at + 3)
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match hex {
+            Some(value) if byte == b'%' => {
+                out.push(value);
+                at += 3;
+            }
+            _ => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// A note waiting to be turned into a lesson.
 struct Pending<'a> {
     file: &'a str,
@@ -588,10 +741,12 @@ pub(crate) fn read(
         slugs.push((tab, lessons));
     }
     let mut problems = Vec::new();
+    let pictures = Pictures::new(files);
     let mut render = |file: &str, parsed: &Parsed<'_>| {
         Render {
             samples,
             links: &links,
+            pictures: &pictures,
             file,
             first_line: parsed.first_line,
             notes: &mut problems,
@@ -666,6 +821,7 @@ fn check_version(wants: &str, line: usize, has: &str) -> Result<(), PathwayFault
 struct Render<'a, 'n> {
     samples: &'a Samples,
     links: &'a Links,
+    pictures: &'a Pictures,
     file: &'a str,
     /// The line of the vault file that the words start on.
     first_line: usize,
@@ -678,12 +834,54 @@ enum Kept {
     Dropped,
 }
 
+/// A picture being read from a note: its address, and the words that describe it so far.
+struct Shown {
+    address: String,
+    words: String,
+    /// The name the picture was found by, which describes it when nothing else does.
+    name: String,
+    /// Whether the words are a size, as in `![[doorbell.png|300]]`, or the name itself.
+    plain_name: bool,
+}
+
+impl Shown {
+    /// The picture, at most as wide as the lesson, and as wide as `|300` says if it says.
+    fn html(&self) -> String {
+        let words = self.words.trim();
+        let (width, height) = words
+            .split_once('x')
+            .map_or((words, ""), |(width, height)| (width, height));
+        let digits =
+            |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+        let size = digits(width) && (height.is_empty() || digits(height));
+        let words = if size || self.plain_name {
+            let stem = self.name.rsplit('/').next().unwrap_or_default();
+            stem.rsplit_once('.').map_or(stem, |(stem, _)| stem)
+        } else {
+            words
+        };
+        let width = if size {
+            format!(" width=\"{width}\"")
+        } else {
+            String::new()
+        };
+        format!(
+            "<img class=\"lesson-picture\" src=\"{}\" alt=\"{}\"{width}>",
+            escape(&self.address),
+            escape(words)
+        )
+    }
+}
+
 impl Render<'_, '_> {
     fn html(&mut self, markdown: &str) -> String {
         let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
         let mut events = Vec::new();
         let mut sample: Option<(Vec<Event<'_>>, usize)> = None;
         let mut open: Vec<Kept> = Vec::new();
+        let mut shown: Option<Shown> = None;
+        let folder: Vec<&str> = self.file.split('/').collect();
+        let folder = folder.split_last().map_or(&[][..], |(_, folder)| folder);
         for (event, place) in Parser::new_ext(markdown, options).into_offset_iter() {
             let line = self.first_line
                 + markdown
@@ -696,6 +894,17 @@ impl Render<'_, '_> {
                 kept.push(event);
                 if ended && let Some((kept, line)) = sample.take() {
                     events.extend(self.sample(kept, line));
+                }
+                continue;
+            }
+            if let Some(picture) = shown.as_mut() {
+                match event {
+                    Event::Text(text) | Event::Code(text) => picture.words.push_str(&text),
+                    Event::End(TagEnd::Image) => {
+                        events.push(Event::Html(picture.html().into()));
+                        shown = None;
+                    }
+                    _ => {}
                 }
                 continue;
             }
@@ -748,8 +957,15 @@ impl Render<'_, '_> {
                         }
                     }
                 }
-                // Pictures come with #314. Until then a picture shows its words or its name.
-                Event::Start(Tag::Image { .. }) => open.push(Kept::Dropped),
+                Event::Start(Tag::Image {
+                    link_type,
+                    dest_url,
+                    ..
+                }) => match self.picture(&dest_url, link_type, folder, line) {
+                    Some(picture) => shown = Some(picture),
+                    // One that can't be shown keeps its words.
+                    None => open.push(Kept::Dropped),
+                },
                 Event::End(TagEnd::Link | TagEnd::Image) => {
                     if let Some(Kept::Kept) = open.pop() {
                         events.push(event);
@@ -780,6 +996,50 @@ impl Render<'_, '_> {
                 kept
             }
         }
+    }
+
+    /// The picture that a note's `![[name]]` or `![words](path)` shows, or nothing, with a note
+    /// saying why. `![[Another note]]`, which Obsidian shows as that note, stays as its words.
+    fn picture(
+        &mut self,
+        dest: &str,
+        link_type: LinkType,
+        folder: &[&str],
+        line: usize,
+    ) -> Option<Shown> {
+        let wiki = matches!(link_type, LinkType::WikiLink { .. });
+        let name = dest.split(['#', '|']).next().unwrap_or_default().trim();
+        let file = name.rsplit('/').next().unwrap_or_default();
+        let ending = file
+            .rsplit_once('.')
+            .map(|(_, end)| end.to_ascii_lowercase());
+        if wiki && ending.as_ref().is_none_or(|end| end == "md") {
+            return None;
+        }
+        if picture_type(name).is_none() {
+            self.note(
+                line,
+                format!("{name} isn't a PNG, JPEG or SVG picture, so it can't be shown"),
+            );
+            return None;
+        }
+        let found = if wiki {
+            self.pictures.named(name, folder)
+        } else if name.contains(':') {
+            None
+        } else {
+            self.pictures.at(name, folder)
+        };
+        let Some(path) = found else {
+            self.note(line, format!("the picture {name} isn't in the pathway"));
+            return None;
+        };
+        Some(Shown {
+            address: format!("{}{}", self.pictures.address, encoded(path)),
+            words: String::new(),
+            name: path.to_owned(),
+            plain_name: link_type == LinkType::WikiLink { has_pothole: false },
+        })
     }
 
     fn note(&mut self, line: usize, what: String) {
@@ -925,6 +1185,7 @@ mod tests {
                 .iter()
                 .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
                 .collect(),
+            pictures: Vec::new(),
         }
     }
 
@@ -1070,7 +1331,7 @@ mod tests {
             ("Pathway.md", "---\ntitle: T\n---\n"),
             (
                 "1 One/1 First.md",
-                "[[Second]], [[2 Second|the second]], [[Second#Part]], [[2 Two/2 Second]], [the second](2%20Second.md), [[Pathway]], [[One]], [[Nowhere]], [nowhere](Nowhere.md), [web](https://example.org) and [up](#top).\n\n![[picture.png]] ![a doorbell](attachments/door.png)\n",
+                "[[Second]], [[2 Second|the second]], [[Second#Part]], [[2 Two/2 Second]], [the second](2%20Second.md), [[Pathway]], [[One]], [[Nowhere]], [nowhere](Nowhere.md), [web](https://example.org) and [up](#top).\n\n![[Second]]\n",
             ),
             ("2 Two/2 Second.md", "Second.\n"),
             ("1 One/One.md", "The tab's words.\n"),
@@ -1080,7 +1341,7 @@ mod tests {
         assert_eq!(
             pathway.tabs[0].lessons[0].html,
             format!(
-                "<p>{second}Second</a>, {second}the second</a>, {second}Second#Part</a>, {second}2 Two/2 Second</a>, {second}the second</a>, Pathway, One, Nowhere, nowhere, <a href=\"https://example.org\">web</a> and <a href=\"#top\">up</a>.</p>\n<p>picture.png a doorbell</p>\n"
+                "<p>{second}Second</a>, {second}the second</a>, {second}Second#Part</a>, {second}2 Two/2 Second</a>, {second}the second</a>, Pathway, One, Nowhere, nowhere, <a href=\"https://example.org\">web</a> and <a href=\"#top\">up</a>.</p>\n<p>Second</p>\n"
             )
         );
         assert_eq!(
@@ -1370,5 +1631,97 @@ mod tests {
             read_pathway(&notes, &Modules::read(&[], &sockets), &sockets).unwrap();
         assert_eq!(notes, []);
         assert!(pathway.tabs[0].lessons[0].html.starts_with("<figure"));
+    }
+
+    /// A pathway with pictures in it, and one lesson with these words.
+    fn with_pictures(lesson: &str) -> (Pathway, Vec<Note>) {
+        let mut vault = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("1 Day/Lesson.md", lesson),
+        ]);
+        vault.pictures = [
+            "attachments/doorbell.png",
+            "1 Day/doorbell.png",
+            "1 Day/pictures/Board photo.JPEG",
+            "attachments/wiring.svg",
+            "attachments/film.gif",
+        ]
+        .iter()
+        .map(|path| ((*path).to_owned(), b"picture".to_vec()))
+        .collect();
+        read_now(&vault).unwrap()
+    }
+
+    const PICTURES: &str = "/api/pathways/Club%20week/pictures/";
+
+    #[test]
+    fn a_picture_is_found_by_its_name_nearest_the_note_or_by_its_path() {
+        let lesson = "![[doorbell.png]]\n\n![[attachments/doorbell.png|The doorbell]]\n\n![[board photo.jpeg|300]]\n\n![[wiring.svg|200x100]]\n\n![The board](pictures/Board%20photo.JPEG)\n\n![](attachments/wiring.svg)\n\n![Up](../attachments/doorbell.png)\n";
+        let (pathway, notes) = with_pictures(lesson);
+        assert_eq!(notes, []);
+        let img = |path: &str, alt: &str, width: &str| {
+            format!("<img class=\"lesson-picture\" src=\"{PICTURES}{path}\" alt=\"{alt}\"{width}>")
+        };
+        let expected = [
+            img("1%20Day/doorbell.png", "doorbell", ""),
+            img("attachments/doorbell.png", "The doorbell", ""),
+            img(
+                "1%20Day/pictures/Board%20photo.JPEG",
+                "Board photo",
+                " width=\"300\"",
+            ),
+            img("attachments/wiring.svg", "wiring", " width=\"200\""),
+            img("1%20Day/pictures/Board%20photo.JPEG", "The board", ""),
+            img("attachments/wiring.svg", "", ""),
+            img("attachments/doorbell.png", "Up", ""),
+        ]
+        .map(|picture| format!("<p>{picture}</p>\n"))
+        .concat();
+        assert_eq!(pathway.tabs[0].lessons[0].html, expected);
+    }
+
+    #[test]
+    fn a_picture_that_cannot_be_shown_keeps_its_words_and_says_why() {
+        let lesson = "![[nowhere.png]] ![A film](attachments/film.gif) ![[Lesson]] ![Web](https://example.org/a.png) ![Out](../../doorbell.png) ![[Clip.mp4]]\n";
+        let (pathway, notes) = with_pictures(lesson);
+        assert_eq!(
+            pathway.tabs[0].lessons[0].html,
+            "<p>nowhere.png A film Lesson Web Out Clip.mp4</p>\n"
+        );
+        let said: Vec<&str> = notes.iter().map(|note| note.what.as_str()).collect();
+        assert_eq!(
+            said,
+            [
+                "the picture nowhere.png isn't in the pathway",
+                "attachments/film.gif isn't a PNG, JPEG or SVG picture, so it can't be shown",
+                "the picture https://example.org/a.png isn't in the pathway",
+                "the picture ../../doorbell.png isn't in the pathway",
+                "Clip.mp4 isn't a PNG, JPEG or SVG picture, so it can't be shown",
+            ]
+        );
+    }
+
+    #[test]
+    fn only_png_jpeg_and_svg_are_pictures() {
+        assert_eq!(picture_type("a.png"), Some("image/png"));
+        assert_eq!(picture_type("a.PNG"), Some("image/png"));
+        assert_eq!(picture_type("a.jpg"), Some("image/jpeg"));
+        assert_eq!(picture_type("a.jpeg"), Some("image/jpeg"));
+        assert_eq!(picture_type("a.svg"), Some("image/svg+xml"));
+        assert_eq!(picture_type("a.gif"), None);
+        assert_eq!(picture_type("png"), None);
+    }
+
+    #[test]
+    fn addresses_are_written_safely_and_read_back() {
+        assert_eq!(
+            encoded("1 Day/a&b \"c\".png"),
+            "1%20Day/a%26b%20%22c%22.png"
+        );
+        assert_eq!(encoded("é"), "%C3%A9");
+        assert_eq!(decoded("Board%20photo.png"), "Board photo.png");
+        assert_eq!(decoded("%C3%A9"), "é");
+        assert_eq!(decoded("100%"), "100%");
+        assert_eq!(decoded("%zz"), "%zz");
     }
 }

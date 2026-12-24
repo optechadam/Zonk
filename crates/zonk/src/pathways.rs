@@ -1,6 +1,6 @@
 //! Reads teachers' pathways from `zonk/pathways/` on the SD card: each `.zip`, and each folder,
-//! is one Obsidian vault. Only its notes are read, within the limits in `docs/pathways.md`, and a
-//! zip is read in memory, never unpacked onto the card.
+//! is one Obsidian vault. Only its notes and pictures are read, within the limits in
+//! `docs/pathways.md`, and a zip is read in memory, never unpacked onto the card.
 
 use std::{
     fs,
@@ -10,7 +10,7 @@ use std::{
 
 use zip::ZipArchive;
 use zonk_errors::ZonkError;
-use zonk_web::{PathwayFault, PathwayFiles, WebError};
+use zonk_web::{PathwayFault, PathwayFiles, WebError, picture_type};
 
 use crate::{error::ProgramError, settings::Machine};
 
@@ -86,7 +86,7 @@ pub fn read_pathway_at(path: &Path, id: &str) -> Result<Option<PathwayFiles>, Pa
         file: id.to_owned(),
         detail: error.to_string(),
     })?;
-    let notes = if kind.is_symlink() {
+    let (notes, pictures) = if kind.is_symlink() {
         return Err(PathwayFault::Link {
             name: id.to_owned(),
         });
@@ -103,6 +103,7 @@ pub fn read_pathway_at(path: &Path, id: &str) -> Result<Option<PathwayFiles>, Pa
     Ok(Some(PathwayFiles {
         id: id.to_owned(),
         notes,
+        pictures,
     }))
 }
 
@@ -114,12 +115,15 @@ fn left_out(parts: &[&str]) -> bool {
         .any(|part| part.starts_with('.') || *part == MAC_EXTRAS)
 }
 
-/// Whether a file in the vault is read: only notes, for now.
+/// Whether a file in the vault is a note.
 fn is_note(name: &str) -> bool {
     Path::new(name)
         .extension()
         .is_some_and(|end| end.eq_ignore_ascii_case("md"))
 }
+
+/// A vault's notes, by path and text, and its pictures, by path and contents.
+type Vault = (Vec<(String, String)>, Vec<(String, Vec<u8>)>);
 
 /// What is held so far, to stop at the limits.
 #[derive(Default)]
@@ -145,9 +149,9 @@ impl Held {
     }
 }
 
-/// The notes in a folder and the folders in it, by path from the folder.
-fn read_folder(top: &Path) -> Result<Vec<(String, String)>, PathwayFault> {
-    let mut notes = Vec::new();
+/// The notes and pictures in a folder and the folders in it, by path from the folder.
+fn read_folder(top: &Path) -> Result<Vault, PathwayFault> {
+    let (mut notes, mut pictures) = (Vec::new(), Vec::new());
     let mut held = Held::default();
     let mut waiting = vec![String::new()];
     while let Some(inside) = waiting.pop() {
@@ -188,12 +192,16 @@ fn read_folder(top: &Path) -> Result<Vec<(String, String)>, PathwayFault> {
                 if is_note(&name) {
                     let text = fs::read_to_string(top.join(&path)).map_err(unreadable)?;
                     notes.push((path, text));
+                } else if picture_type(&name).is_some() {
+                    let bytes = fs::read(top.join(&path)).map_err(unreadable)?;
+                    pictures.push((path, bytes));
                 }
             }
         }
     }
     notes.sort();
-    Ok(notes)
+    pictures.sort();
+    Ok((notes, pictures))
 }
 
 /// The parts of a name in a zip, or why it can't be in a vault: it starts at the root, or climbs
@@ -220,9 +228,9 @@ fn parts_of(name: &str) -> Result<Vec<&str>, PathwayFault> {
     Ok(parts)
 }
 
-/// The notes in a zip, by path in the vault. When everything is in one folder, that folder is
-/// the vault.
-fn read_zip(path: &Path, id: &str, size: u64) -> Result<Vec<(String, String)>, PathwayFault> {
+/// The notes and pictures in a zip, by path in the vault. When everything is in one folder, that
+/// folder is the vault.
+fn read_zip(path: &Path, id: &str, size: u64) -> Result<Vault, PathwayFault> {
     if size > ZIP_MOST * MEGABYTE {
         return Err(PathwayFault::ZipTooBig {
             megabytes: ZIP_MOST,
@@ -258,15 +266,16 @@ fn read_zip(path: &Path, id: &str, size: u64) -> Result<Vec<(String, String)>, P
             .iter()
             .all(|(_, parts)| parts.len() > 1 && parts.first() == Some(top))
     });
-    // Then each note. The zip reader stops any file that grows past the size the zip gives for
-    // it, so the sizes counted above are what is unpacked.
-    let mut notes = Vec::new();
+    // Then each note and picture. The zip reader stops any file that grows past the size the
+    // zip gives for it, so the sizes counted above are what is unpacked.
+    let (mut notes, mut pictures) = (Vec::new(), Vec::new());
     for (index, parts) in wanted {
         let parts = parts
             .get(usize::from(wrapped.is_some())..)
             .unwrap_or_default();
         let path = parts.join("/");
-        if !is_note(&path) {
+        let note = is_note(&path);
+        if !note && picture_type(&path).is_none() {
             continue;
         }
         let unreadable = |detail: String| PathwayFault::Unreadable {
@@ -279,12 +288,17 @@ fn read_zip(path: &Path, id: &str, size: u64) -> Result<Vec<(String, String)>, P
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|error| unreadable(error.to_string()))?;
-        let text = String::from_utf8(bytes)
-            .map_err(|_not_text| unreadable("it isn't plain text".into()))?;
-        notes.push((path, text));
+        if note {
+            let text = String::from_utf8(bytes)
+                .map_err(|_not_text| unreadable("it isn't plain text".into()))?;
+            notes.push((path, text));
+        } else {
+            pictures.push((path, bytes));
+        }
     }
     notes.sort();
-    Ok(notes)
+    pictures.sort();
+    Ok((notes, pictures))
 }
 
 #[cfg(test)]
@@ -355,6 +369,7 @@ mod tests {
             ("Day/", b""),
             ("Day/Lesson.md", b"Words."),
             ("Day/door.png", b"picture"),
+            ("Day/film.gif", b"GIF89a"),
             (".obsidian/workspace.md", b"never"),
             (".trash/old.md", b"never"),
             ("__MACOSX/Day/._Lesson.md", b"never"),
@@ -364,6 +379,8 @@ mod tests {
         fs::write(folder.join("A day/Pathway.md"), ABOUT).unwrap();
         fs::write(folder.join("A day/Tab/One.md"), "One.").unwrap();
         fs::write(folder.join("A day/Tab/notes.txt"), "Not a note.").unwrap();
+        fs::write(folder.join("A day/Tab/wiring.SVG"), "<svg/>").unwrap();
+        fs::write(folder.join("A day/Tab/film.gif"), "GIF89a").unwrap();
         fs::write(folder.join("A day/Tab/.obsidian/app.md"), "never").unwrap();
         fs::write(folder.join("readme.txt"), "Not a pathway.").unwrap();
         fs::write(folder.join("._B week.zip"), "macOS extras").unwrap();
@@ -376,6 +393,14 @@ mod tests {
         assert_eq!(files[0].notes[1].1, "One.");
         assert_eq!(names(&files[1]), ["Day/Lesson.md", "Pathway.md"]);
         assert_eq!(files[1].notes[0].1, "Words.");
+        assert_eq!(
+            files[1].pictures,
+            [("Day/door.png".to_owned(), b"picture".to_vec())]
+        );
+        assert_eq!(
+            files[0].pictures,
+            [("Tab/wiring.SVG".to_owned(), b"<svg/>".to_vec())]
+        );
     }
 
     #[test]

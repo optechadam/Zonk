@@ -37,6 +37,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/lessons", get(lessons))
         .route("/api/pathways", get(pathways))
         .route("/api/pathways/{id}", get(pathway))
+        .route("/api/pathways/{id}/pictures/{*path}", get(picture))
         .route("/api/status", get(status))
         .route("/api/live", get(live::connect))
         .route("/api/projects", get(list).post(create))
@@ -124,6 +125,23 @@ async fn pathway(State(app): Shared, Path(id): Path<String>) -> Answer {
         .get(&id)
         .ok_or(WebError::NoPathway { id: id.clone() })?;
     Ok((json, found.to_owned()).into_response())
+}
+
+/// A picture is shown only as an image. Opened on its own, an SVG can't run anything or reach
+/// this Pi's pages, because it is sandboxed and may load nothing.
+const PICTURE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+async fn picture(State(app): Shared, Path((id, path)): Path<(String, String)>) -> Answer {
+    let found = app.pathways.picture(&id, &path);
+    let (kind, bytes) = found.ok_or(WebError::NoPicture {
+        pathway: id,
+        picture: path,
+    })?;
+    let headers = [
+        (header::CONTENT_TYPE, kind),
+        (header::CONTENT_SECURITY_POLICY, PICTURE_POLICY),
+    ];
+    Ok((headers, bytes).into_response())
 }
 
 async fn status(State(app): Shared) -> Answer {

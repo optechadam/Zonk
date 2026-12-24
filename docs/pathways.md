@@ -87,7 +87,7 @@ A sample that this Pi's blocks can't read, such as one for a module the Pi hasn'
 ## How it's built
 
 - `zonk` reads the SD card, opens zips and applies the limits, then gives each pathway to the web server as its notes, by path and text, and its pictures, by path and bytes. The zip reader is a Rust crate that reads deflated zips only, checked with `just deny`.
-- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`, and each picture at an address of the pathway's own. Properties are read by a small reader of what Obsidian writes: `name: value`, quoted values, `[a, b]` and lists of `- item`, so no YAML library is needed.
+- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`, and each picture at `GET /api/pathways/{id}/pictures/{path}`, sandboxed so an SVG can never run anything. Properties are read by a small reader of what Obsidian writes: `name: value`, quoted values, `[a, b]` and lists of `- item`, so no YAML library is needed.
 - The pages show the list and tabs. They need no change for a new kind of lesson content, because the server sends each lesson as HTML, as it does for the guide.
 
 ## Later

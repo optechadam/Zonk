@@ -654,6 +654,7 @@ A bad project or setting must never need a terminal to fix.
 | `GET /api/status` | What a teacher should fix, the version and the source address |
 | `GET /api/lessons` | The user guide as lessons: its first words, each `##` section as HTML, and its last words. Block samples carry their blocks |
 | `GET /api/pathways`, `GET /api/pathways/{id}` | The Zonk guide, then each teacher's pathway that could be read, with its tabs' names and the modules it needs that this Pi hasn't got; one pathway's tabs, each with its lessons as `/api/lessons` gives them. A pathway that can't be read is left out, and the status page says why. See [pathways.md](pathways.md) |
+| `GET /api/pathways/{id}/pictures/{path}` | A pathway's PNG, JPEG or SVG picture. Each is sent with a policy that sandboxes it and lets it load nothing, so an SVG can't run anything even when opened on its own |
 | `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
 
 Live updates are combined and sent at most 10 times a second. The runner, the store and the server each count changes to what pages see, over a `tokio::sync::watch` channel, so a page's connection looks again only after a change. While nothing changes, it only says every 3 seconds that the Pi is still there.

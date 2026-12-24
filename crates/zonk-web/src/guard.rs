@@ -24,8 +24,11 @@ pub(crate) async fn check(State(app): State<Arc<App>>, request: Request, next: N
         None => next.run(request).await,
     };
     let headers = response.headers_mut();
+    // A response that brings its own, stricter policy keeps it.
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert_with(files::policy);
     let fixed = [
-        (header::CONTENT_SECURITY_POLICY, files::policy()),
         (
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
