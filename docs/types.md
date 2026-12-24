@@ -25,6 +25,7 @@ Zonk gets types before its first release, because adding them once people have s
 - **Decided:** the text type is called **string**, its real name in nearly every language, to match number and boolean. The editor and the guide say "A string is text: letters, digits, spaces and symbols in a row."
 
 - **Decided:** the shapes come from Blockly's zelos look, which already picks round for numbers, square for strings and six-sided for booleans. Shape and words tell types apart, never color alone.
+- A list of any of the three has a fourth shape, a box with its corners cut off, which Zonk's own renderer draws. See [lists](lists.md).
 - `"42"` in quotes is a string, not a number. Turning one into the other always takes a block, so students see it happen.
 
 ## Variables

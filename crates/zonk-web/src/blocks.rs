@@ -539,7 +539,9 @@ fn variables() -> Vec<Offer> {
             "variableTypes": types, "defaultType": "Number",
         })
     };
-    let typed = ["Number", "String", "Boolean"];
+    // A variable holds a value of any type, lists included.
+    let lists = Item::ALL.map(|item| Type::List(item).check());
+    let typed = [["Number", "String", "Boolean"], lists].concat();
     let mut get = listed(
         BuiltIn::GetVariable,
         Some(Drawer::Variables),
@@ -1378,7 +1380,15 @@ mod tests {
     #[test]
     fn variables_take_the_type_of_the_variable_and_only_numbers_change() {
         let (_, blocks) = everything();
-        let typed = json!(["Number", "String", "Boolean"]);
+        // A variable of any type, lists included.
+        let typed = json!([
+            "Number",
+            "String",
+            "Boolean",
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+        ]);
         for kind in ["variables_get", "variables_set"] {
             let found = definition(&blocks, kind);
             assert_eq!(found["args0"][0]["variableTypes"], typed, "{kind}");
