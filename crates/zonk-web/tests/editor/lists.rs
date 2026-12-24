@@ -1,0 +1,652 @@
+//! Lists and the "for" loop: the list block that grows, the blocks that read and change a list,
+//! "numbers from", and "for".
+
+use serde_json::{Value as Json, json};
+
+use crate::{
+    browser::Browser,
+    debugging::{panel_says, paused_on, right_click},
+    started,
+};
+
+fn number(value: f64) -> Json {
+    json!({ "shadow": { "type": "zonk_number", "fields": { "NUM": value } } })
+}
+
+fn text(words: &str) -> Json {
+    json!({ "shadow": { "type": "zonk_text", "fields": { "TEXT": words } } })
+}
+
+fn block(inside: &Json) -> Json {
+    json!({ "block": inside })
+}
+
+fn variable(var: &str) -> Json {
+    json!({ "type": "variables_get", "fields": { "VAR": { "id": var } } })
+}
+
+fn print(id: &str, inside: &Json) -> Json {
+    json!({ "type": "zonk_print", "id": id, "inputs": { "TEXT": block(inside) } })
+}
+
+fn set(var: &str, inside: &Json) -> Json {
+    json!({ "type": "variables_set", "fields": { "VAR": { "id": var } }, "inputs": { "VALUE": block(inside) } })
+}
+
+/// A list block of this item type, with these typing boxes.
+fn list(id: &str, kind: &str, items: &[Json]) -> Json {
+    let inputs: serde_json::Map<String, Json> = items
+        .iter()
+        .enumerate()
+        .map(|(place, item)| (format!("ITEM{place}"), item.clone()))
+        .collect();
+    json!({
+        "type": "zonk_list", "id": id, "fields": { "TYPE": kind },
+        "extraState": { "items": items.len() }, "inputs": inputs,
+    })
+}
+
+/// A block that changes the list variable `var`, with these spaces filled.
+fn change(kind: &str, id: &str, var: &str, inputs: &Json) -> Json {
+    json!({ "type": kind, "id": id, "fields": { "VAR": { "id": var } }, "inputs": inputs })
+}
+
+/// A block that reads the list variable `var`, in its `LIST` space, with these other spaces.
+fn read(kind: &str, var: &str, mut inputs: Json) -> Json {
+    inputs["LIST"] = block(&variable(var));
+    json!({ "type": kind, "inputs": inputs })
+}
+
+fn numbers(id: &str, from: f64, to: f64, by: Option<f64>) -> Json {
+    let mut made = json!({
+        "type": "zonk_numbers", "id": id,
+        "inputs": { "FROM": number(from), "TO": number(to) },
+    });
+    if let Some(by) = by {
+        made["extraState"] = json!({ "by": true });
+        made["inputs"]["BY"] = number(by);
+    }
+    made
+}
+
+fn for_each(id: &str, var: &str, list: &Json, inside: &Json) -> Json {
+    json!({
+        "type": "zonk_for", "id": id, "fields": { "VAR": { "id": var } },
+        "inputs": { "LIST": block(list), "DO": block(inside) },
+    })
+}
+
+/// Gives an id to each block and typing box that has none, as Blockly does, so a project opens
+/// as it was saved and the Pi can read it.
+fn name_all(block: &mut Json, next: &mut usize) {
+    if block.get("type").is_some() && block.get("id").is_none() {
+        block["id"] = json!(format!("made{next}"));
+        *next += 1;
+    }
+    if let Some(inputs) = block.get_mut("inputs").and_then(Json::as_object_mut) {
+        for (_, input) in inputs {
+            for part in ["block", "shadow"] {
+                if let Some(inside) = input.get_mut(part) {
+                    name_all(inside, next);
+                }
+            }
+        }
+    }
+    if let Some(below) = block.get_mut("next").and_then(|next| next.get_mut("block")) {
+        name_all(below, next);
+    }
+}
+
+/// The variables these tests use: two lists, a number, a string and a boolean.
+fn with_variables(mut project: Json) -> Json {
+    let mut next = 0;
+    for top in project["blocks"]["blocks"].as_array_mut().unwrap() {
+        name_all(top, &mut next);
+    }
+    project["variables"] = json!([
+        { "name": "nums", "id": "ln", "type": "ListOfNumber" },
+        { "name": "strs", "id": "ls", "type": "ListOfString" },
+        { "name": "i", "id": "n", "type": "Number" },
+        { "name": "word", "id": "s", "type": "String" },
+        { "name": "flag", "id": "b", "type": "Boolean" },
+    ]);
+    project
+}
+
+/// Every block that reads or changes a list, in one stack that prints as it goes.
+fn every_list_block() -> Json {
+    let nums = "ln";
+    with_variables(started(&[
+        set(
+            nums,
+            &list("made", "Number", &[number(3.0), number(1.0), number(4.0)]),
+        ),
+        change(
+            "zonk_list_add",
+            "add",
+            nums,
+            &json!({ "ITEM": number(5.0) }),
+        ),
+        change(
+            "zonk_list_replace",
+            "replace",
+            nums,
+            &json!({ "INDEX": number(0.0), "ITEM": number(9.0) }),
+        ),
+        change(
+            "zonk_list_delete",
+            "delete",
+            nums,
+            &json!({ "INDEX": number(1.0) }),
+        ),
+        print("p1", &variable(nums)),
+        print(
+            "p2",
+            &read("zonk_list_item", nums, json!({ "INDEX": number(2.0) })),
+        ),
+        print("p3", &read("zonk_list_length", nums, json!({}))),
+        print(
+            "p4",
+            &read("zonk_list_contains", nums, json!({ "ITEM": number(4.0) })),
+        ),
+        print("p5", &read("zonk_list_is_empty", nums, json!({}))),
+        change("zonk_list_clear", "clear", nums, &json!({})),
+        print("p6", &read("zonk_list_is_empty", nums, json!({}))),
+        print("p7", &list("none", "String", &[])),
+    ]))
+}
+
+/// What the console shows, a line at a time.
+fn console(browser: &Browser) -> Json {
+    browser.run(
+        "return [...document.querySelectorAll('#console-panel .console li')].map((line) => line.textContent);",
+    )
+}
+
+fn runs_and_prints(browser: &Browser, lines: &[&str]) {
+    browser.click("#run");
+    browser.until("the console has every line", || {
+        console(browser).as_array().unwrap().len() >= lines.len()
+    });
+    assert_eq!(console(browser), json!(lines));
+}
+
+fn is_damaged(browser: &Browser) -> Json {
+    browser.run("return document.body.innerText.includes('Part of this project is damaged');")
+}
+
+/// What the open drawer holds, from the top: each block's type, or the words of a label or button.
+fn drawer(browser: &Browser) -> Json {
+    browser.run(
+        "const flyout = Blockly.getMainWorkspace().getFlyout();
+         return flyout.getContents().map((item) => {
+            const element = item.getElement();
+            if (element.type) return element.type;
+            return element.getButtonText?.() ?? element.text ?? null;
+         }).filter(Boolean);",
+    )
+}
+
+/// Clicks a button on a block, where it is on the screen.
+fn press(browser: &Browser, block: &str, button: &str) {
+    let spot = browser.run(&format!(
+        "await Blockly.renderManagement.finishQueuedRenders();
+         const field = Blockly.getMainWorkspace().getBlockById({}).getField({});
+         const box = field.getSvgRoot().getBoundingClientRect();
+         return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
+        json!(block),
+        json!(button)
+    ));
+    browser.click_at((spot[0].as_i64().unwrap(), spot[1].as_i64().unwrap()));
+}
+
+/// A block's words as a screen reader says them, without the names of its buttons.
+const WORDS: &str = "const words = (block) => ['Take off the last item', 'Add an item', 'Add by, to count in steps', 'Take off by']
+    .reduce((said, button) => said.replaceAll(button, ''), block.toString()).replace(/\\s+/g, ' ').trim();";
+
+/// The words of the block this script finds.
+fn words(browser: &Browser, find: &str) -> Json {
+    browser.run(&format!("{WORDS}\n return words({find});"))
+}
+
+/// Finds the "for" block in the open drawer.
+const FOR_IN_DRAWER: &str = "Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks(true).find((block) => block.type === 'zonk_for')";
+
+/// A block's words, its spaces, and which of "−", "+" and "+ by" can be seen.
+fn shape(browser: &Browser, block: &str) -> Json {
+    browser.run(&format!(
+        "{WORDS}
+         const block = Blockly.getMainWorkspace().getBlockById({});
+         const spaces = block.inputList.filter((input) => input.connection).map((input) => input.name);
+         const seen = ['ZONK_TAKE_OFF', 'ZONK_ADD', 'ZONK_ADD_END', 'ZONK_TAKE_OFF_END']
+            .filter((name) => block.getField(name)?.isVisible());
+         return [words(block), spaces, seen];",
+        json!(block)
+    ))
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_lists_drawer_offers_its_blocks_in_order() {
+    let builders = ["zonk_list", "zonk_list", "zonk_list"];
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        // With no list variable, the blocks that change one wait for it.
+        browser.open_project("No lists", &started(&[]));
+        browser.open_drawer("Lists");
+        let mut without = builders.to_vec();
+        without.extend([
+            "To change a list, make a list variable first.",
+            "New variable",
+            "zonk_list_item",
+            "zonk_list_length",
+            "zonk_list_is_empty",
+            "zonk_list_contains",
+            "zonk_numbers",
+        ]);
+        assert_eq!(drawer(&browser), json!(without));
+        browser.take_picture(&format!("lists-drawer-empty-{look}"));
+        browser.open_project("Lists", &with_variables(started(&[])));
+        browser.open_drawer("Lists");
+        let mut with = builders.to_vec();
+        with.extend([
+            "zonk_list_add",
+            "zonk_list_item",
+            "zonk_list_replace",
+            "zonk_list_delete",
+            "zonk_list_clear",
+            "zonk_list_length",
+            "zonk_list_is_empty",
+            "zonk_list_contains",
+            "zonk_numbers",
+        ]);
+        assert_eq!(drawer(&browser), json!(with));
+        let found = browser.run(&format!(
+            "{WORDS}
+             const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+             const blocks = flyout.getTopBlocks(true);
+             const constants = flyout.getRenderer().getConstants();
+             const list = (connection) => constants.shapeFor(connection).type === constants.SHAPES.LIST;
+             return {{
+                words: blocks.map(words),
+                style: blocks.every((block) => block.getStyleName() === 'lists_blocks'),
+                builders: blocks.slice(0, 3).map((block) => [block.outputConnection.getCheck(), list(block.outputConnection)]),
+                add: blocks[3].getInput('ITEM').connection.getCheck(),
+                tips: blocks.filter((block) => block.getInput('INDEX')).map((block) => Blockly.Tooltip.getTooltipOfObject(block).includes('count from 0')),
+             }};"
+        ));
+        assert_eq!(
+            found,
+            json!({
+                "words": [
+                    "list of numbers 1 2 3",
+                    "list of strings red green blue",
+                    "list of booleans true false",
+                    "add 0 to nums",
+                    "item 0 of nums",
+                    "replace item 0 of nums with 0",
+                    "delete item 0 of nums",
+                    "delete all of nums",
+                    "length of nums",
+                    "nums is empty?",
+                    "nums contains 0 ?",
+                    "numbers from 0 to 9",
+                ],
+                "style": true,
+                "builders": [
+                    [["ListOfNumber"], true],
+                    [["ListOfString"], true],
+                    [["ListOfBoolean"], true],
+                ],
+                "add": ["Number"],
+                "tips": [true, true, true],
+            })
+        );
+        browser.take_picture(&format!("lists-drawer-{look}"));
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_list_block_grows_and_shrinks_and_undo_takes_a_plus_back() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let mut made = list("made", "String", &[text("red")]);
+        made["x"] = json!(200);
+        made["y"] = json!(80);
+        let id = browser.open_project(
+            "Grow",
+            &json!({ "blocks": { "languageVersion": 0, "blocks": [made] } }),
+        );
+        assert_eq!(
+            shape(&browser, "made"),
+            json!([
+                "list of strings red",
+                ["ITEM0"],
+                ["ZONK_TAKE_OFF", "ZONK_ADD"]
+            ])
+        );
+        press(&browser, "made", "ZONK_ADD");
+        press(&browser, "made", "ZONK_ADD");
+        // A new space takes strings, and has a box to type one in.
+        assert_eq!(
+            shape(&browser, "made")[1],
+            json!(["ITEM0", "ITEM1", "ITEM2"])
+        );
+        assert_eq!(
+            browser.run(
+                "const space = Blockly.getMainWorkspace().getBlockById('made').getInput('ITEM2').connection;
+                 return [space.getCheck(), space.targetBlock()?.type, space.targetBlock()?.isShadow()];"
+            ),
+            json!([["String"], "zonk_text", true])
+        );
+        browser.until("three items are saved", || {
+            browser.saved(&id)["blocks"]["blocks"][0]["extraState"]["items"] == 3
+        });
+        browser.take_picture(if dark {
+            "list-grown-dark"
+        } else {
+            "list-grown"
+        });
+        browser.undo(false);
+        assert_eq!(shape(&browser, "made")[1], json!(["ITEM0", "ITEM1"]));
+        browser.undo(true);
+        assert_eq!(
+            shape(&browser, "made")[1],
+            json!(["ITEM0", "ITEM1", "ITEM2"])
+        );
+        for _ in 0..3 {
+            press(&browser, "made", "ZONK_TAKE_OFF");
+        }
+        // With no spaces it is the empty list, and says so. Only "+" is left.
+        assert_eq!(
+            shape(&browser, "made"),
+            json!(["empty list of strings", [], ["ZONK_ADD"]])
+        );
+        browser.until("the empty list is saved", || {
+            browser.saved(&id)["blocks"]["blocks"][0]["extraState"]["items"] == 0
+        });
+        browser.take_picture(if dark {
+            "list-empty-dark"
+        } else {
+            "list-empty"
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn numbers_from_grows_a_by_and_takes_it_off() {
+    let browser = Browser::logged_in();
+    let mut count = numbers("count", 0.0, 9.0, None);
+    count["x"] = json!(200);
+    count["y"] = json!(80);
+    let id = browser.open_project(
+        "Count",
+        &json!({ "blocks": { "languageVersion": 0, "blocks": [count] } }),
+    );
+    assert_eq!(
+        shape(&browser, "count"),
+        json!(["numbers from 0 to 9", ["FROM", "TO"], ["ZONK_ADD_END"]])
+    );
+    press(&browser, "count", "ZONK_ADD_END");
+    assert_eq!(
+        shape(&browser, "count"),
+        json!([
+            "numbers from 0 to 9 by 1",
+            ["FROM", "TO", "BY"],
+            ["ZONK_TAKE_OFF_END"]
+        ])
+    );
+    browser.until("by is saved", || {
+        let saved = browser.saved(&id)["blocks"]["blocks"][0].clone();
+        saved["extraState"]["by"] == true && saved["inputs"]["BY"]["shadow"]["fields"]["NUM"] == 1
+    });
+    browser.take_picture("numbers-by");
+    browser.undo(false);
+    assert_eq!(shape(&browser, "count")[1], json!(["FROM", "TO"]));
+    browser.undo(true);
+    press(&browser, "count", "ZONK_TAKE_OFF_END");
+    assert_eq!(
+        shape(&browser, "count"),
+        json!(["numbers from 0 to 9", ["FROM", "TO"], ["ZONK_ADD_END"]])
+    );
+    browser.until("by is taken off the saved block", || {
+        browser.saved(&id)["blocks"]["blocks"][0]["extraState"]["by"] == false
+    });
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn every_list_block_runs_and_opens_again_as_it_was() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Every list block", &every_list_block());
+    assert_eq!(is_damaged(&browser), json!(false));
+    // Each item's space has the type of the list's items, and "item of" gives it.
+    let types = browser.run(
+        "const ws = Blockly.getMainWorkspace();
+         const check = (id, name) => ws.getBlockById(id).getInput(name).connection.getCheck();
+         const item = ws.getAllBlocks(false).find((block) => block.type === 'zonk_list_item');
+         const contains = ws.getAllBlocks(false).find((block) => block.type === 'zonk_list_contains');
+         await new Promise((done) => setTimeout(done, 50));
+         return [check('add', 'ITEM'), check('replace', 'ITEM'), item.outputConnection.getCheck(),
+                 contains.getInput('ITEM').connection.getCheck()];",
+    );
+    assert_eq!(
+        types,
+        json!([["Number"], ["Number"], ["Number"], ["Number"]])
+    );
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('none')"),
+        "empty list of strings"
+    );
+    runs_and_prints(
+        &browser,
+        &["[9, 4, 5]", "5", "3", "true", "false", "true", "[]"],
+    );
+    let count = "return Blockly.getMainWorkspace().getAllBlocks(false).length;";
+    let before = browser.run(count);
+    let saved = browser.saved(&id);
+    browser.reopen(&id);
+    assert_eq!(is_damaged(&browser), json!(false));
+    assert_eq!(browser.run(count), before);
+    assert_eq!(browser.saved(&id), saved, "opening it changes nothing");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn changing_the_list_changes_the_type_of_its_item_space() {
+    let browser = Browser::logged_in();
+    let words = json!({ "type": "zonk_text", "id": "hi", "fields": { "TEXT": "hi" } });
+    let add = change(
+        "zonk_list_add",
+        "add",
+        "ls",
+        &json!({ "ITEM": block(&words) }),
+    );
+    let mut has = json!({ "type": "zonk_list_contains", "id": "has", "x": 400, "y": 200 });
+    has["inputs"] = json!({ "LIST": block(&json!({
+        "type": "variables_get", "id": "which", "fields": { "VAR": { "id": "ls" } } })) });
+    let mut item = json!({ "type": "zonk_list_item", "id": "item", "x": 400, "y": 300,
+        "inputs": { "INDEX": number(0.0) } });
+    item["inputs"]["LIST"] = block(&json!({
+        "type": "variables_get", "id": "from", "fields": { "VAR": { "id": "ln" } } }));
+    let mut project = with_variables(started(&[add]));
+    project["blocks"]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .extend([has, item]);
+    browser.open_project("Swap", &project);
+    let checks = "const ws = Blockly.getMainWorkspace();
+         await new Promise((done) => setTimeout(done, 50));
+         const space = (id) => ws.getBlockById(id).getInput('ITEM').connection;
+         return [space('add').getCheck(), space('add').targetBlock()?.type ?? null,
+                 space('has').getCheck(), space('has').targetBlock()?.type ?? null,
+                 ws.getBlockById('item').outputConnection.getCheck()];";
+    // "contains" gets a typing box for the list that is in it.
+    assert_eq!(
+        browser.run(checks),
+        json!([["String"], "zonk_text", ["String"], "zonk_text", ["Number"]])
+    );
+    // The list in "add" becomes a list of numbers: the string block is pushed out, and a
+    // typing box for a number takes its place.
+    browser.run("Blockly.getMainWorkspace().getBlockById('add').getField('VAR').setValue('ln');");
+    browser.wait_for_words("That space now needs a number, so I moved the string block out of it.");
+    browser.take_picture("list-item-pushed-out");
+    browser.run(
+        "Blockly.getMainWorkspace().getBlockById('which').getField('VAR').setValue('ln');
+                 Blockly.getMainWorkspace().getBlockById('from').getField('VAR').setValue('ls');",
+    );
+    assert_eq!(
+        browser.run(checks),
+        json!([
+            ["Number"],
+            "zonk_number",
+            ["Number"],
+            "zonk_number",
+            ["String"]
+        ])
+    );
+    assert_eq!(
+        browser
+            .run("return Blockly.getMainWorkspace().getBlockById('hi').getParent()?.id ?? null;"),
+        Json::Null
+    );
+    // Taking the list out lets the space take anything again.
+    browser.run("Blockly.getMainWorkspace().getBlockById('which').unplug();");
+    assert_eq!(browser.run(checks)[2], Json::Null);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn for_runs_over_a_list_and_over_numbers() {
+    let browser = Browser::logged_in();
+    let say = |id: &str, var: &str| print(id, &variable(var));
+    let project = with_variables(started(&[
+        for_each("up", "n", &numbers("to3", 1.0, 3.0, None), &say("say", "n")),
+        for_each(
+            "fives",
+            "n",
+            &numbers("by5", 0.0, 10.0, Some(5.0)),
+            &say("say5", "n"),
+        ),
+        set("ls", &list("made", "String", &[text("a"), text("b")])),
+        for_each("each", "s", &variable("ls"), &say("word", "s")),
+    ]));
+    browser.open_project("For", &project);
+    assert_eq!(is_damaged(&browser), json!(false));
+    assert_eq!(
+        words(&browser, "Blockly.getMainWorkspace().getBlockById('fives')"),
+        "for i in numbers from 0 to 10 by 5 print i"
+    );
+    // Paused inside the loop, the debugger shows the variable as the loop set it.
+    right_click(&browser, "say");
+    browser.press("Add breakpoint");
+    browser.click("#run");
+    paused_on(&browser, "say");
+    panel_says(&browser, "i number1");
+    browser.press("Continue");
+    panel_says(&browser, "i number2");
+    browser.take_picture("for-paused");
+    browser.press("Remove");
+    browser.press("Continue");
+    let lines = ["1", "2", "3", "0", "5", "10", "a", "b"];
+    browser.until("the console has every line", || {
+        console(&browser).as_array().unwrap().len() >= lines.len()
+    });
+    assert_eq!(console(&browser), json!(lines));
+}
+
+/// The variables a "for" block's menu offers, by name.
+fn offered(browser: &Browser, block: &str) -> Json {
+    browser.run(&format!(
+        "const block = Blockly.getMainWorkspace().getBlockById({});
+         const variables = block.workspace.getVariableMap();
+         return block.getField('VAR').getOptions(false)
+            .filter(([, id]) => variables.getVariableById(id)).map(([name]) => name).sort();",
+        json!(block)
+    ))
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_for_menu_offers_only_variables_that_fit_its_list() {
+    let browser = Browser::logged_in();
+    let empty = json!({ "type": "zonk_for", "id": "empty", "fields": { "VAR": { "id": "n" } } });
+    let mut counting =
+        json!({ "type": "zonk_for", "id": "counting", "fields": { "VAR": { "id": "n" } } });
+    counting["inputs"] = json!({ "LIST": block(&numbers("count", 0.0, 9.0, None)) });
+    let mut words =
+        json!({ "type": "zonk_for", "id": "words", "fields": { "VAR": { "id": "n" } } });
+    words["inputs"] = json!({ "LIST": block(&variable("ls")) });
+    // The one with no list is on its own, so only the mismatch stops the run.
+    let mut project = with_variables(started(&[counting, words]));
+    let mut empty = empty;
+    empty["x"] = json!(500);
+    empty["y"] = json!(60);
+    project["blocks"]["blocks"]
+        .as_array_mut()
+        .unwrap()
+        .push(empty);
+    project["variables"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "name": "j", "id": "n2", "type": "Number" }));
+    browser.open_project("Menu", &project);
+    // With no list yet, any variable that isn't a list. A list never fits.
+    assert_eq!(
+        offered(&browser, "empty"),
+        json!(["flag", "i", "j", "word"])
+    );
+    assert_eq!(offered(&browser, "counting"), json!(["i", "j"]));
+    assert_eq!(offered(&browser, "words"), json!(["word"]));
+    // The variable stays as it was picked, and the mismatch is shown before anything runs.
+    assert_eq!(
+        browser.run(
+            "return Blockly.getMainWorkspace().getBlockById('words').getField('VAR').getText();"
+        ),
+        "i"
+    );
+    browser.click("#run");
+    browser.wait_for_words(
+        "i is a number, and this is a list of strings. Pick a string variable for this loop.",
+    );
+    browser.take_picture("for-wrong-variable");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_control_drawer_offers_for_once_there_is_a_variable() {
+    let browser = Browser::logged_in();
+    browser.open_project("No variables", &started(&[]));
+    browser.open_drawer("Control");
+    let without = drawer(&browser);
+    let without: Vec<&str> = without
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item.as_str().unwrap())
+        .collect();
+    assert!(!without.contains(&"zonk_for"), "{without:?}");
+    let place = without
+        .iter()
+        .position(|item| *item == "To use \"for\", make a variable first.")
+        .unwrap();
+    assert_eq!(without[place - 1], "zonk_repeat", "for comes after repeat");
+    browser.open_project("Variables", &with_variables(started(&[])));
+    browser.open_drawer("Control");
+    let with = drawer(&browser);
+    assert_eq!(with[place], "zonk_for");
+    assert_eq!(
+        words(&browser, FOR_IN_DRAWER),
+        "for i in numbers from 0 to 9 ?"
+    );
+    browser.take_picture("control-drawer-for");
+    // With only a string variable, "for" waits for a list.
+    let mut only_words = started(&[]);
+    only_words["variables"] = json!([{ "name": "word", "id": "s", "type": "String" }]);
+    browser.open_project("Words", &only_words);
+    browser.open_drawer("Control");
+    assert_eq!(words(&browser, FOR_IN_DRAWER), "for word in ? ?");
+}

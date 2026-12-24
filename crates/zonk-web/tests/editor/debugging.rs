@@ -17,7 +17,7 @@ fn with_count(set_to: f64, below: &[Json]) -> Json {
 }
 
 /// Waits until the block the project does next is marked.
-fn paused_on(browser: &Browser, id: &str) {
+pub(crate) fn paused_on(browser: &Browser, id: &str) {
     browser.wait_for(&format!(
         "return document.querySelector('.zonk-paused')?.dataset.id === {};",
         json!(id)
@@ -62,7 +62,7 @@ fn telling_why(browser: &Browser, part: impl FnOnce()) {
     }
 }
 
-fn panel_says(browser: &Browser, words: &str) {
+pub(crate) fn panel_says(browser: &Browser, words: &str) {
     browser.wait_for(&format!(
         "const panel = document.querySelector('#debugger-panel');
          return !panel.hidden && panel.textContent.includes({});",

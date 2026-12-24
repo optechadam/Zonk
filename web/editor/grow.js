@@ -95,37 +95,47 @@ function partsFrom(saved, least) {
  * What a block needs to grow. Its parts are some middle parts, at least `least`, and an end part
  * after them, which it may have or not. "+" adds a middle part, just above the end part, and "−"
  * takes off the last one. The end part has a button with words to add it, and its own "−" to take
- * it off. Blocks inside a part that is taken off stay on the workspace.
+ * it off. Blocks inside a part that is taken off stay on the workspace. A block can have only
+ * middle parts, as a list has, or only an end part, as "numbers from" has.
  *
  * `spec` has:
- * - `least`: how many middle parts the block always has.
+ * - `least`: how many middle parts the block always has. None, if it isn't given.
  * - `saved`: the names its counts are saved under, as `{ middles, end }`.
  * - `middle`: `{ add(block, number), inputs(number) }` adds middle part `number`, counting from
- *   0, and names its inputs.
+ *   0, and names its inputs. Left out by a block with no middle parts.
  * - `end`: `{ add(block), inputs, label }` adds the end part, names its inputs, the first of which
- *   gets the end part's "−", and says what its button adds, such as "else".
+ *   gets the end part's "−", and says what its button adds, such as "else". Left out by a block
+ *   with no end part.
  * - `words`: `{ add, takeOff, addEnd, takeOffEnd }`, what each button is called for a screen reader.
  *
  * The block calls `zonkStartGrowing()` at the end of its `init`.
  */
 export function growing(spec) {
+  const least = spec.least ?? 0;
+  const most = spec.middle ? MOST_PARTS : 0;
   return {
     zonkStartGrowing() {
       this.zonkMiddles = 0;
       this.zonkEnd = false;
-      this.appendDummyInput(BUTTONS)
-        .appendField(new FieldGrow(TAKE_OFF, spec.words.takeOff), TAKE_OFF)
-        .appendField(new FieldGrow(ADD, spec.words.add), ADD)
-        .appendField(new FieldGrow(ADD_END, spec.words.addEnd, spec.end.label), ADD_END);
-      this.zonkReshape(spec.least, false);
+      const row = this.appendDummyInput(BUTTONS);
+      if (spec.middle) {
+        row.appendField(new FieldGrow(TAKE_OFF, spec.words.takeOff), TAKE_OFF)
+          .appendField(new FieldGrow(ADD, spec.words.add), ADD);
+      }
+      if (spec.end) row.appendField(new FieldGrow(ADD_END, spec.words.addEnd, spec.end.label), ADD_END);
+      this.zonkReshape(least, false);
     },
 
     saveExtraState() {
-      return { [spec.saved.middles]: this.zonkMiddles, [spec.saved.end]: this.zonkEnd };
+      const state = {};
+      if (spec.middle) state[spec.saved.middles] = this.zonkMiddles;
+      if (spec.end) state[spec.saved.end] = this.zonkEnd;
+      return state;
     },
 
     loadExtraState(state) {
-      this.zonkReshape(partsFrom(state?.[spec.saved.middles], spec.least), state?.[spec.saved.end] === true);
+      const middles = spec.middle ? partsFrom(state?.[spec.saved.middles], least) : 0;
+      this.zonkReshape(middles, Boolean(spec.end) && state?.[spec.saved.end] === true);
     },
 
     /** Gives the block this many middle parts, and the end part or not. */
@@ -146,9 +156,11 @@ export function growing(spec) {
       if (!end && this.zonkEnd) for (const name of spec.end.inputs) this.removeInput(name);
       this.zonkEnd = end;
       if (end) for (const name of spec.end.inputs) this.moveInputBefore(name, BUTTONS);
-      this.getField(TAKE_OFF)?.setVisible(middles > spec.least);
-      this.getField(ADD)?.setVisible(middles < MOST_PARTS);
-      this.getField(ADD_END)?.setVisible(!end);
+      const shown = [[TAKE_OFF, middles > least], [ADD, middles < most], [ADD_END, !end]]
+        .filter(([name]) => this.getField(name));
+      for (const [name, show] of shown) this.getField(name).setVisible(show);
+      // A row with no button left takes no room.
+      this.getInput(BUTTONS).setVisible(shown.some(([, show]) => show));
     },
 
     /** What a button does, as one step that undo takes back. */
@@ -156,8 +168,8 @@ export function growing(spec) {
       if (this.isInFlyout || !this.isEditable()) return;
       let middles = this.zonkMiddles;
       let end = this.zonkEnd;
-      if (action === ADD) middles = Math.min(middles + 1, MOST_PARTS);
-      else if (action === TAKE_OFF) middles = Math.max(middles - 1, spec.least);
+      if (action === ADD) middles = Math.min(middles + 1, most);
+      else if (action === TAKE_OFF) middles = Math.max(middles - 1, least);
       else if (action === ADD_END) end = true;
       else if (action === TAKE_OFF_END) end = false;
       const before = JSON.stringify(this.saveExtraState());
