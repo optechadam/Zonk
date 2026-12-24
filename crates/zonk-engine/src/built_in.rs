@@ -178,6 +178,14 @@ pub enum BuiltIn {
     ListLast,
     /// An item of a list, picked at random.
     ListRandom,
+    /// The parts of a string between each place a separator comes, as a list of strings.
+    Split,
+    /// A list's items written one after the other as a string, with a string between them.
+    ListToString,
+    /// Each letter of a string, as a list of strings.
+    Letters,
+    /// The letter at a position in a string.
+    Letter,
     /// The numbers from one number to another, as a list. A slot `BY` is how far apart they are.
     Numbers,
     /// Runs its blocks once for each item of a list, with a variable set to the item.
@@ -207,7 +215,7 @@ const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 70] = [
+    pub const ALL: [Self; 74] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -276,6 +284,10 @@ impl BuiltIn {
         Self::ListPosition,
         Self::ListLast,
         Self::ListRandom,
+        Self::Split,
+        Self::ListToString,
+        Self::Letters,
+        Self::Letter,
         Self::Numbers,
         Self::For,
     ];
@@ -497,6 +509,33 @@ impl BuiltIn {
             ),
             Self::ListLast => about("zonk_list_last", GivesNamed, &ONE_LIST, &[]),
             Self::ListRandom => about("zonk_list_random", GivesNamed, &ONE_LIST, &[]),
+            Self::Split => about(
+                "zonk_split",
+                Gives(Type::List(Item::String)),
+                &[("TEXT", Takes::Value(String)), ("BY", Takes::Value(String))],
+                &[],
+            ),
+            Self::ListToString => about(
+                "zonk_list_to_string",
+                Gives(String),
+                &[("LIST", Takes::List), ("WITH", Takes::Value(String))],
+                &[],
+            ),
+            Self::Letters => about(
+                "zonk_letters",
+                Gives(Type::List(Item::String)),
+                &ONE_STRING,
+                &[],
+            ),
+            Self::Letter => about(
+                "zonk_letter",
+                Gives(String),
+                &[
+                    ("INDEX", Takes::Value(Number)),
+                    ("TEXT", Takes::Value(String)),
+                ],
+                &[],
+            ),
             Self::For => about(
                 "zonk_for",
                 Step,

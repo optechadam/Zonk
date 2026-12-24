@@ -225,6 +225,20 @@ pub enum BlockError {
         /// The position that was asked for, as it is written.
         position: String,
     },
+    /// A string has no letter at a position.
+    #[error("no_such_letter length={length} position={position}")]
+    NoSuchLetter {
+        /// How many letters the string has.
+        length: usize,
+        /// The position that was asked for, as it is written.
+        position: String,
+    },
+    /// A letter's position that isn't a whole number from 0.
+    #[error("bad_letter_position position={position}")]
+    BadLetterPosition {
+        /// The position that was asked for, as it is written.
+        position: String,
+    },
     /// A new item can't go at a position, because the list is shorter than that.
     #[error("no_such_gap list={list:?} length={length} position={position}")]
     NoSuchGap {
@@ -351,6 +365,8 @@ impl zonk_errors::Problem for BlockError {
             Self::CaseTwice { .. } => "case_twice",
             Self::NoSuchItem { .. } => "no_such_item",
             Self::BadPosition { .. } => "bad_position",
+            Self::NoSuchLetter { .. } => "no_such_letter",
+            Self::BadLetterPosition { .. } => "bad_letter_position",
             Self::NoSuchGap { .. } => "no_such_gap",
             Self::NotInList { .. } => "not_in_list",
             Self::EmptyList { .. } => "empty_list",
@@ -480,6 +496,20 @@ impl zonk_errors::Problem for BlockError {
             },
             Self::BadPosition { position } => format!(
                 "There's no item {position}. Positions are whole numbers: 0, 1, 2 and so on."
+            ),
+            Self::NoSuchLetter { length, position } => match length.checked_sub(1) {
+                None => format!(
+                    "The string is empty, so there's no letter {position}. Check its length first."
+                ),
+                Some(0) => {
+                    format!("The string has 1 letter (0), so there's no letter {position}.")
+                }
+                Some(last) => format!(
+                    "The string has {length} letters (0–{last}), so there's no letter {position}."
+                ),
+            },
+            Self::BadLetterPosition { position } => format!(
+                "There's no letter {position}. Positions are whole numbers: 0, 1, 2 and so on."
             ),
             Self::NoSuchGap {
                 list,
@@ -653,6 +683,13 @@ pub fn every_error() -> Vec<BlockError> {
         BadPosition {
             position: "1.5".into(),
         },
+        NoSuchLetter {
+            length: 5,
+            position: "7".into(),
+        },
+        BadLetterPosition {
+            position: "1.5".into(),
+        },
         NoSuchGap {
             list: "scores".into(),
             length: 5,
@@ -758,6 +795,29 @@ mod tests {
         assert_eq!(
             cant_hold.to_string(),
             "list_cant_hold list=\"scores\" item=number found=\"\\\"hello\\\"\""
+        );
+        let letter = |length| BlockError::NoSuchLetter {
+            length,
+            position: "7".into(),
+        };
+        assert_eq!(
+            letter(0).message(),
+            "The string is empty, so there's no letter 7. Check its length first."
+        );
+        assert_eq!(
+            letter(1).message(),
+            "The string has 1 letter (0), so there's no letter 7."
+        );
+        assert_eq!(
+            letter(5).message(),
+            "The string has 5 letters (0–4), so there's no letter 7."
+        );
+        let odd = BlockError::BadLetterPosition {
+            position: "1.5".into(),
+        };
+        assert_eq!(
+            odd.message(),
+            "There's no letter 1.5. Positions are whole numbers: 0, 1, 2 and so on."
         );
         let gap = |length| BlockError::NoSuchGap {
             list: "scores".into(),

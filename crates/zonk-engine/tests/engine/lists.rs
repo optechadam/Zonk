@@ -1032,3 +1032,210 @@ fn the_debugger_sees_the_item_that_was_inserted_found_or_picked() {
     assert_eq!(touched_after_step(&mut bench), Some(("a".into(), 3)));
     assert_eq!(touched_after_step(&mut bench), None);
 }
+
+pub(crate) fn split(value: &str, by: &str) -> String {
+    with(
+        "zonk_split",
+        "split",
+        "",
+        &[("TEXT", value), ("BY", &text("by", by))],
+    )
+}
+
+pub(crate) fn join_with(list: &str, between: &str) -> String {
+    with(
+        "zonk_list_to_string",
+        "joined",
+        "",
+        &[("LIST", list), ("WITH", &text("with", between))],
+    )
+}
+
+pub(crate) fn letters_of(value: &str) -> String {
+    with("zonk_letters", "letters", "", &[("TEXT", value)])
+}
+
+pub(crate) fn letter_of(position: f64, value: &str) -> String {
+    with(
+        "zonk_letter",
+        "letter",
+        "",
+        &[("INDEX", &num(position)), ("TEXT", value)],
+    )
+}
+
+#[test]
+fn split_cuts_a_string_at_each_separator() {
+    assert_eq!(
+        written(&[
+            log_value(&split(&text("t", "red,green,blue"), ",")),
+            log_value(&split(&text("t", "no commas here"), ",")),
+            log_value(&split(&text("t", ",a,"), ",")),
+            log_value(&split(&text("t", ""), ",")),
+            log_value(&split(&text("t", "one, two"), ", ")),
+            log_value(&split(&text("t", "añb"), "ñ")),
+            log_value(&split(&text("t", "añ"), "")),
+            log_value(&length_of(&split(&text("t", ""), ""))),
+        ]),
+        [
+            r#"["red", "green", "blue"]"#,
+            r#"["no commas here"]"#,
+            r#"["", "a", ""]"#,
+            r#"[""]"#,
+            r#"["one", "two"]"#,
+            r#"["a", "b"]"#,
+            r#"["a", "ñ"]"#,
+            "0",
+        ]
+    );
+}
+
+#[test]
+fn join_with_writes_a_list_as_one_string() {
+    assert_eq!(
+        written(&[
+            set("words", &strings(&["red", "green", "blue"])),
+            log_value(&join_with(&variable("words"), ", ")),
+            log_value(&join_with(&variable("words"), "")),
+            log_value(&join_with(&numbers(&[1.0, 2.5]), " and ")),
+            log_value(&join_with(
+                &list_of("Boolean", &[truth(true), truth(false)]),
+                "/"
+            )),
+            log_value(&join_with(&strings(&["only"]), ", ")),
+            log_value(&equal(
+                "equal",
+                &join_with(&variable("a"), ", "),
+                &text("e", "")
+            )),
+            // The list stays as it was.
+            log_value(&variable("words")),
+        ]),
+        [
+            "red, green, blue",
+            "redgreenblue",
+            "1 and 2.5",
+            "true/false",
+            "only",
+            "true",
+            r#"["red", "green", "blue"]"#,
+        ]
+    );
+}
+
+#[test]
+fn joining_what_split_gave_makes_the_string_again() {
+    for value in ["red,green,blue", ",a,", "", "plain", "a,,b"] {
+        assert_eq!(
+            written(&[log_value(&equal(
+                "equal",
+                &join_with(&split(&text("t", value), ","), ","),
+                &text("same", value)
+            ))]),
+            ["true"],
+            "{value:?}"
+        );
+    }
+}
+
+#[test]
+fn letters_of_gives_each_letter_and_letter_of_gives_one() {
+    assert_eq!(
+        written(&[
+            log_value(&letters_of(&text("t", "añ🙂"))),
+            log_value(&length_of(&letters_of(&text("t", "")))),
+            log_value(&letter_of(0.0, &text("t", "añ🙂"))),
+            log_value(&letter_of(1.0, &text("t", "añ🙂"))),
+            log_value(&letter_of(2.0, &text("t", "añ🙂"))),
+        ]),
+        [r#"["a", "ñ", "🙂"]"#, "0", "a", "ñ", "🙂"]
+    );
+}
+
+#[test]
+fn a_letter_the_string_doesnt_have_stops_the_stack() {
+    let (lines, said) = run(&[
+        log_value(&letter_of(5.0, &text("t", "hello"))),
+        log_value(&text("t", "not reached")),
+    ]);
+    assert_eq!(
+        said,
+        ["The string has 5 letters (0–4), so there's no letter 5."]
+    );
+    assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+    assert_eq!(
+        mistake(&[log_value(&letter_of(0.0, &text("t", "")))]),
+        "The string is empty, so there's no letter 0. Check its length first."
+    );
+    assert_eq!(
+        mistake(&[log_value(&letter_of(3.0, &text("t", "a")))]),
+        "The string has 1 letter (0), so there's no letter 3."
+    );
+    for (position, written) in [(-1.0, "-1"), (1.5, "1.5")] {
+        assert_eq!(
+            mistake(&[log_value(&letter_of(position, &text("t", "hello")))]),
+            format!("There's no letter {written}. Positions are whole numbers: 0, 1, 2 and so on.")
+        );
+    }
+}
+
+/// A block that gives `piece` this many times in a row.
+fn long_string(piece: &str, times: f64) -> String {
+    with(
+        "zonk_string_times",
+        "long",
+        "",
+        &[("TEXT", &text("piece", piece)), ("TIMES", &num(times))],
+    )
+}
+
+#[test]
+fn split_and_letters_of_stop_at_a_thousand_items() {
+    let full = "The list can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it.";
+    assert_eq!(
+        written(&[
+            log_value(&length_of(&letters_of(&long_string("a", 1000.0)))),
+            log_value(&length_of(&split(&long_string("a,", 999.0), ","))),
+        ]),
+        ["1000", "1000"]
+    );
+    for block in [
+        letters_of(&long_string("a", 1001.0)),
+        split(&long_string("a,", 1000.0), ","),
+        split(&long_string("a", 1001.0), ""),
+    ] {
+        let (lines, said) = run(&[
+            log_value(&length_of(&block)),
+            log_value(&text("t", "not reached")),
+        ]);
+        assert_eq!(said, [full]);
+        assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+    }
+}
+
+#[test]
+fn join_with_stops_at_the_longest_string() {
+    let halves = list_of(
+        "String",
+        &[long_string("a", 5000.0), long_string("a", 5000.0)],
+    );
+    assert_eq!(
+        written(&[log_value(&equal(
+            "equal",
+            &join_with(&halves, ""),
+            &long_string("a", 10000.0)
+        ))]),
+        ["true"]
+    );
+    let (lines, said) = run(&[
+        log_value(&join_with(&halves, "-")),
+        log_value(&text("t", "not reached")),
+    ]);
+    assert_eq!(
+        said,
+        [
+            "That string would be longer than 10000 letters, which is too long for me. Make it shorter."
+        ]
+    );
+    assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+}
