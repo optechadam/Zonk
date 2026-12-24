@@ -9,32 +9,32 @@ use crate::{
     started,
 };
 
-fn number(value: f64) -> Json {
+pub(crate) fn number(value: f64) -> Json {
     json!({ "shadow": { "type": "zonk_number", "fields": { "NUM": value } } })
 }
 
-fn text(words: &str) -> Json {
+pub(crate) fn text(words: &str) -> Json {
     json!({ "shadow": { "type": "zonk_text", "fields": { "TEXT": words } } })
 }
 
-fn block(inside: &Json) -> Json {
+pub(crate) fn block(inside: &Json) -> Json {
     json!({ "block": inside })
 }
 
-fn variable(var: &str) -> Json {
+pub(crate) fn variable(var: &str) -> Json {
     json!({ "type": "variables_get", "fields": { "VAR": { "id": var } } })
 }
 
-fn print(id: &str, inside: &Json) -> Json {
+pub(crate) fn print(id: &str, inside: &Json) -> Json {
     json!({ "type": "zonk_print", "id": id, "inputs": { "TEXT": block(inside) } })
 }
 
-fn set(var: &str, inside: &Json) -> Json {
+pub(crate) fn set(var: &str, inside: &Json) -> Json {
     json!({ "type": "variables_set", "fields": { "VAR": { "id": var } }, "inputs": { "VALUE": block(inside) } })
 }
 
 /// A list block of this item type, with these typing boxes.
-fn list(id: &str, kind: &str, items: &[Json]) -> Json {
+pub(crate) fn list(id: &str, kind: &str, items: &[Json]) -> Json {
     let inputs: serde_json::Map<String, Json> = items
         .iter()
         .enumerate()
@@ -47,17 +47,17 @@ fn list(id: &str, kind: &str, items: &[Json]) -> Json {
 }
 
 /// A block that changes the list variable `var`, with these spaces filled.
-fn change(kind: &str, id: &str, var: &str, inputs: &Json) -> Json {
+pub(crate) fn change(kind: &str, id: &str, var: &str, inputs: &Json) -> Json {
     json!({ "type": kind, "id": id, "fields": { "VAR": { "id": var } }, "inputs": inputs })
 }
 
 /// A block that reads the list variable `var`, in its `LIST` space, with these other spaces.
-fn read(kind: &str, var: &str, mut inputs: Json) -> Json {
+pub(crate) fn read(kind: &str, var: &str, mut inputs: Json) -> Json {
     inputs["LIST"] = block(&variable(var));
     json!({ "type": kind, "inputs": inputs })
 }
 
-fn numbers(id: &str, from: f64, to: f64, by: Option<f64>) -> Json {
+pub(crate) fn numbers(id: &str, from: f64, to: f64, by: Option<f64>) -> Json {
     let mut made = json!({
         "type": "zonk_numbers", "id": id,
         "inputs": { "FROM": number(from), "TO": number(to) },
@@ -69,7 +69,7 @@ fn numbers(id: &str, from: f64, to: f64, by: Option<f64>) -> Json {
     made
 }
 
-fn for_each(id: &str, var: &str, list: &Json, inside: &Json) -> Json {
+pub(crate) fn for_each(id: &str, var: &str, list: &Json, inside: &Json) -> Json {
     json!({
         "type": "zonk_for", "id": id, "fields": { "VAR": { "id": var } },
         "inputs": { "LIST": block(list), "DO": block(inside) },
@@ -98,7 +98,7 @@ fn name_all(block: &mut Json, next: &mut usize) {
 }
 
 /// The variables these tests use: two lists, a number, a string and a boolean.
-fn with_variables(mut project: Json) -> Json {
+pub(crate) fn with_variables(mut project: Json) -> Json {
     let mut next = 0;
     for top in project["blocks"]["blocks"].as_array_mut().unwrap() {
         name_all(top, &mut next);

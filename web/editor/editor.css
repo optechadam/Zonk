@@ -185,6 +185,19 @@ small{font-size:15px;color:var(--ink-muted)}
 @keyframes zonk-changed-words{from{color:var(--on-deep)}}
 @keyframes zonk-pop{35%{transform:scale(1.3)}}
 @media (prefers-reduced-motion:reduce){.debug-variables>div.is-changed dd{animation:none}}
+/* A list's items, one to a line, each after its position. The item the last block used has an
+   outline and the words "last used", so it is never told by color alone. */
+.debug-variables dd.is-list{flex-basis:100%}
+.debug-items{list-style:none;margin:0;padding:0;display:grid;gap:2px;font-family:var(--font-code)}
+.debug-items.is-empty{color:var(--ink-muted)}
+.debug-items li{display:flex;align-items:baseline;gap:var(--space-2);padding:0 var(--space-2);border:2px solid transparent;border-radius:var(--radius-block)}
+.debug-items .position{min-width:2.5em;text-align:right;color:var(--ink-muted)}
+.debug-items .value{overflow-wrap:anywhere}
+.debug-items li.is-touched{border-color:var(--ink);font-weight:700}
+.debug-items li.is-touched small{margin-left:auto;font-family:var(--font-body);font-weight:600}
+.debug-folded{display:grid;gap:2px}
+.debug-more summary{display:flex;align-items:center;min-height:44px;padding:0 var(--space-2);font-weight:600;cursor:pointer}
+.debug-more summary:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .debug-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--space-2)}
 /* The panel is narrow, so each entry's words get the whole width, with its buttons under them. */
 .debug-list li{display:grid;align-items:stretch;gap:var(--space-1)}
