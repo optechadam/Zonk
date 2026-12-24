@@ -149,9 +149,35 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 3, hardware 15, modules 1, drivers 1, blocks 42, storage 12, running 3, web 11,
+        // Shared 3, hardware 15, modules 1, drivers 1, blocks 48, storage 12, running 3, web 11,
         // program 7.
         assert_eq!(errors.len(), 101);
+    }
+
+    /// The teacher guide's table of list messages says each one as Zonk does.
+    #[test]
+    fn the_teacher_guide_quotes_messages_about_lists_as_zonk_says_them() {
+        let guide = include_str!("../../../docs/teacher-guide.md");
+        let said: Vec<String> = zonk_engine::every_error()
+            .iter()
+            .map(Problem::message)
+            .collect();
+        let section = guide.split("### Lists and for loops").nth(1).unwrap();
+        let section = section.split("\n## ").next().unwrap();
+        let quoted: Vec<&str> = section
+            .lines()
+            .filter_map(|line| {
+                line.strip_prefix("| ")?
+                    .strip_suffix(" |")?
+                    .split_once(" | ")
+            })
+            .map(|(_, message)| message)
+            .filter(|message| *message != "What Zonk says")
+            .collect();
+        assert_eq!(quoted.len(), 7, "{quoted:?}");
+        for message in quoted {
+            assert!(said.iter().any(|real| real == message), "{message}");
+        }
     }
 
     #[test]
