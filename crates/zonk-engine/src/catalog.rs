@@ -19,6 +19,8 @@ pub struct ModuleBlock {
     pub signal: String,
     /// What it does with that part.
     pub action: Action,
+    /// What that part reads, as its driver declares it.
+    pub readings: &'static [Field],
     /// The sockets the module can be plugged into.
     pub sockets: Vec<String>,
 }
@@ -30,8 +32,6 @@ pub enum Action {
     Set,
     /// Flashes Morse code.
     FlashMorse,
-    /// Starts a stack when something turns on.
-    TurnedOn,
     /// Plays a note for a time.
     PlayNote,
     /// Starts a tone.
@@ -42,10 +42,6 @@ pub enum Action {
     PlayTune,
     /// Plays Morse code.
     PlayMorse,
-    /// Starts a stack when something comes closer.
-    CloserThan,
-    /// Starts a stack when a level goes above or below a number, as the block's choice says.
-    Passes,
     /// Shows text on a screen's line.
     Show,
     /// Clears a screen.
@@ -64,6 +60,8 @@ pub enum Action {
     Give(Give),
     /// Gives the last value this run sent its part with a command.
     Remembered(Remembered),
+    /// Starts a stack when one of its part's readings turns true, or goes past a limit.
+    When(When),
 }
 
 /// Where a block goes in a stack.
@@ -85,7 +83,7 @@ impl Action {
     #[must_use]
     pub const fn shape(self) -> Shape {
         match self {
-            Self::TurnedOn | Self::CloserThan | Self::Passes => Shape::Event,
+            Self::When(_) => Shape::Event,
             Self::Give(give) => Shape::Gives(give.gives),
             Self::Remembered(remembered) => Shape::Gives(remembered.gives),
             Self::Set
@@ -116,7 +114,7 @@ impl Action {
 }
 
 /// One thing a part reads, such as a distance in centimeters, as its driver declares it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Field {
     /// Its name, such as `centimeters`.
     pub name: &'static str,
@@ -125,6 +123,20 @@ pub struct Field {
     /// How a number is shown live, once for each unit it is shown in. A boolean is shown as on or
     /// off.
     pub shown: &'static [Shown],
+    /// The numbers a number reading can be. `None` for a boolean or a string.
+    pub range: Option<Span>,
+}
+
+/// The numbers a reading can be, such as 0 to 100 for a level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    /// The lowest.
+    pub least: i32,
+    /// The highest.
+    pub most: i32,
+    /// How far it must go back past a "when" block's limit before that block can start its stack
+    /// again, so a reading that wobbles near the limit doesn't start it over and over.
+    pub rearm: u16,
 }
 
 /// One way a reading is shown live, such as a distance in inches.
@@ -157,6 +169,16 @@ impl Change {
         match self {
             Self::Length(unit) => number / unit.centimeters(),
             Self::Heat(scale) => scale.degrees(number),
+        }
+    }
+
+    /// A number in the changed unit, changed back into the reading's own, such as a limit in
+    /// inches into centimeters.
+    #[must_use]
+    pub fn back(self, number: f64) -> f64 {
+        match self {
+            Self::Length(unit) => number * unit.centimeters(),
+            Self::Heat(scale) => scale.celsius(number),
         }
     }
 }
@@ -216,6 +238,43 @@ pub struct Remembered {
     pub gives: Type,
     /// The mistake before anything was sent: a code for the log and a sentence for the kid.
     pub not_yet: NotYet,
+}
+
+/// A block that starts its stack when one of its part's readings changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct When {
+    /// Which reading, counted from 0 in the order its driver declares them.
+    pub field: usize,
+    /// What it waits for.
+    pub watch: Watch,
+}
+
+/// What a "when" block waits for its reading to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Watch {
+    /// A boolean reading turns true, such as a button being pressed. One that is already true at
+    /// the start must first be seen false, so a button held down at the start isn't a press.
+    TurnsTrue,
+    /// A number reading goes past the block's `limit` slot, kept inside the reading's range. One
+    /// already past it at the start counts straight away, so a night light started in the dark
+    /// comes on.
+    Passes {
+        /// Above or below. `None` if the block's `compare` slot chooses.
+        compare: Option<Compare>,
+        /// Which of the block's slots the limit is in, if not the reading's own unit.
+        changed_by: Option<ChangedBy>,
+        /// The limit a new block starts with.
+        start: i32,
+    },
+}
+
+/// Which way a reading goes past a limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compare {
+    /// Higher than the limit.
+    Above,
+    /// Lower than the limit.
+    Below,
 }
 
 /// What a block says when it asks for a value that hasn't been sent yet.
@@ -365,7 +424,7 @@ pub enum Slot {
     Tune,
     /// Centimeters or inches.
     Unit,
-    /// A distance or level to pass.
+    /// A number for a reading to go past.
     Limit,
     /// Above or below.
     Compare,
@@ -449,6 +508,11 @@ pub type Catalog = BTreeMap<String, ModuleBlock>;
 mod tests {
     use super::*;
 
+    const PRESSED: When = When {
+        field: 0,
+        watch: Watch::TurnsTrue,
+    };
+
     #[test]
     fn a_block_that_gives_a_reading_or_what_was_sent_gives_its_type() {
         let give = Give {
@@ -474,7 +538,7 @@ mod tests {
         };
         assert_eq!(Action::Remembered(sent).gives(), Some(Type::Number));
         assert_eq!(Action::Set.gives(), None);
-        assert_eq!(Action::Passes.shape(), Shape::Event);
+        assert_eq!(Action::When(PRESSED).shape(), Shape::Event);
     }
 
     #[test]
@@ -486,6 +550,18 @@ mod tests {
         assert_eq!(Places::Exact.round(2.345), 2.345);
         assert_eq!(Places::Whole.round(62.5), 63.0);
         assert_eq!(Places::Tenths.round(118.11), 118.1);
+    }
+
+    #[test]
+    fn a_limit_in_a_block_s_unit_is_changed_back_into_the_reading_s() {
+        assert_eq!(Change::Length(Unit::Inches).back(10.0), 25.4);
+        assert_eq!(Change::Length(Unit::Centimeters).back(25.4), 25.4);
+        assert_eq!(Change::Heat(Scale::Fahrenheit).back(212.0), 100.0);
+        assert_eq!(Change::Heat(Scale::Celsius).back(21.5), 21.5);
+        for celsius in [-40.0, 0.0, 21.5, 37.0] {
+            let there = Change::Heat(Scale::Fahrenheit).of(celsius);
+            assert!((Change::Heat(Scale::Fahrenheit).back(there) - celsius).abs() < 1e-9);
+        }
     }
 
     #[test]
@@ -536,11 +612,20 @@ mod tests {
 
     #[test]
     fn only_a_block_that_gives_a_value_has_a_type() {
-        assert_eq!(Action::Passes.shape(), Shape::Event);
+        let passes = When {
+            field: 1,
+            watch: Watch::Passes {
+                compare: None,
+                changed_by: None,
+                start: 50,
+            },
+        };
+        assert_eq!(Action::When(passes).shape(), Shape::Event);
         assert_eq!(Action::Set.shape(), Shape::Step);
         for action in [
             Action::Set,
-            Action::Passes,
+            Action::When(PRESSED),
+            Action::When(passes),
             Action::TurnServo,
             Action::LedsOff,
         ] {

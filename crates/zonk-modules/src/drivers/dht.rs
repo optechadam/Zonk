@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Change, ChangedBy, Field, Give, Places, Reading, Scale, Shown, Slot, Type,
+    Act, Action, Change, ChangedBy, Field, Give, Places, Reading, Scale, Shown, Slot, Span, Type,
 };
 use zonk_errors::ZonkError;
 
@@ -31,6 +31,12 @@ pub(crate) const DRIVER: Driver = Driver {
                     label: None,
                 },
             ],
+            // What a DHT11 measures.
+            range: Some(Span {
+                least: 0,
+                most: 50,
+                rearm: 1,
+            }),
         },
         Field {
             name: "humidity",
@@ -41,6 +47,11 @@ pub(crate) const DRIVER: Driver = Driver {
                 unit: "%",
                 label: Some("humidity"),
             }],
+            range: Some(Span {
+                least: 0,
+                most: 100,
+                rearm: 2,
+            }),
         },
     ],
     actions: &[

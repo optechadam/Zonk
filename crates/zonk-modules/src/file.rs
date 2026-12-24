@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use serde::Deserialize;
 use zonk_board::{SocketKind, Sockets, Wire};
-use zonk_engine::{Action, Catalog, Drawer, ModuleBlock, Slot};
+use zonk_engine::{Action, Catalog, Drawer, Field, ModuleBlock, Slot};
 
 use crate::{
     drivers::{self, Driver, Signal},
@@ -150,6 +150,8 @@ pub struct BlockText {
     pub signal: String,
     /// What it does with that part.
     pub action: Action,
+    /// What that part reads, as its driver declares it.
+    pub readings: &'static [Field],
 }
 
 /// A piece of a module block's words: words to show, or a slot such as `{socket}`.
@@ -297,6 +299,7 @@ impl Modules {
                     name: module.name.clone(),
                     signal: block.signal.clone(),
                     action: block.action,
+                    readings: block.readings,
                     sockets: module.sockets.names(sockets).to_vec(),
                 };
                 (block.kind.clone(), found)
@@ -401,6 +404,7 @@ fn read_block(
     let found = signals.get(signal).ok_or_else(|| BlockFault::NoSignal {
         signal: signal.to_owned(),
     })?;
+    let readings = found.driver.readings;
     let found = found.driver.action(&*found.signal, action);
     let (action, slots) = found.ok_or_else(|| BlockFault::CantDo {
         signal: signal.to_owned(),
@@ -416,6 +420,7 @@ fn read_block(
         parts: parts_of(&block.text, slots)?,
         signal: signal.to_owned(),
         action,
+        readings,
     })
 }
 
@@ -759,12 +764,18 @@ use = "bulb.set"
         }
         let catalog = found.catalog(&Sockets::base_hat());
         let actions = [
-            ("mod:motion_sensor:when_motion", Action::TurnedOn),
+            (
+                "mod:motion_sensor:when_motion",
+                offered("digital_in", "turned_on"),
+            ),
             (
                 "mod:motion_sensor:motion_seen",
                 offered("digital_in", "is_on"),
             ),
-            ("mod:touch_sensor:when_touched", Action::TurnedOn),
+            (
+                "mod:touch_sensor:when_touched",
+                offered("digital_in", "turned_on"),
+            ),
             (
                 "mod:touch_sensor:is_touched",
                 offered("digital_in", "is_on"),
@@ -798,18 +809,27 @@ use = "bulb.set"
         let catalog = found.catalog(&Sockets::base_hat());
         for (kind, action) in [
             ("mod:light_sensor:level", offered("analog", "level")),
-            ("mod:light_sensor:when_level", Action::Passes),
+            ("mod:light_sensor:when_level", offered("analog", "passes")),
             ("mod:moisture_sensor:level", offered("analog", "level")),
-            ("mod:moisture_sensor:when_level", Action::Passes),
-            ("mod:sound_sensor:when_level", Action::Passes),
+            (
+                "mod:moisture_sensor:when_level",
+                offered("analog", "passes"),
+            ),
+            ("mod:sound_sensor:when_level", offered("analog", "passes")),
             ("mod:knob:position", offered("analog", "level")),
-            ("mod:knob:when_level", Action::Passes),
+            ("mod:knob:when_level", offered("analog", "passes")),
         ] {
             assert_eq!(catalog[kind].action, action, "{kind}");
         }
         assert_eq!(
             catalog["mod:light_sensor:level"].sockets,
             ["A0", "A2", "A4", "A6"]
+        );
+        let level = catalog["mod:knob:when_level"].readings;
+        assert_eq!(level, drivers::driver("analog").unwrap().readings);
+        assert_eq!(
+            level.iter().map(|field| field.name).collect::<Vec<_>>(),
+            ["level"]
         );
         assert_eq!(catalog["mod:led:set_led"].sockets.len(), 6);
     }

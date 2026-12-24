@@ -2,7 +2,7 @@
 
 How each kind of part is described once, so a new kind needs one Rust file and a module file instead of edits across six crates. How Zonk is built is in [architecture.md](architecture.md), and module files are under [Modules](architecture.md#modules).
 
-Status: agreed, and being built one issue at a time; see [Work items](#work-items). Items 1 to 3 are built. Each kind of part has its driver file in `crates/zonk-modules/src/drivers/`, which reads its settings, lists the actions its blocks may use and connects it. Each driver declares its readings, with how the live view shows them, and its value blocks follow the Give and Remembered patterns, so the engine has no value step for any one kind of part. The rest of the design, below, comes in the later items.
+Status: agreed, and being built one issue at a time; see [Work items](#work-items). Items 1 to 4 are built. Each kind of part has its driver file in `crates/zonk-modules/src/drivers/`, which reads its settings, lists the actions its blocks may use and connects it. Each driver declares its readings, with how the live view shows them and, for a number, its range. Its value blocks follow the Give and Remembered patterns and its event blocks the When pattern, so the engine has no value step or event for any one kind of part. The rest of the design, below, comes in the later items.
 
 ## Why
 
@@ -73,7 +73,7 @@ A command has a name, the types of the values it takes, and the command that und
 | `servo` | `turn(number)`, `relax` | `relax` |
 | `led_strip` | `set_led(number, number, number, number)`, `set_all(number, number, number)`, `off` | `off` |
 
-Readings work the same way: `digital_in` and `digital_out` read `on` (boolean), `pulse_echo` reads `centimeters`, `analog` reads `level`, and `dht` reads `celsius` and `humidity`.
+Readings work the same way: `digital_in` and `digital_out` read `on` (boolean), `pulse_echo` reads `centimeters`, `analog` reads `level`, and `dht` reads `celsius` and `humidity`. A number reading also declares its range, such as 0 to 100 for a level, and how far it must go back past a "when" block's limit before that block can start again. A "when" block's limit is kept inside that range, and the editor offers only numbers in it.
 
 All the drivers are listed in one table, `DRIVERS`, in `crates/zonk-modules/src/drivers.rs`, with one file for each beside it. When Zonk reads a module file, the `type` picks the driver, and the driver reads its own settings. The runner connects each part with `driver.connect` and keeps the `Part`. `Kind`, `Signal` and `SignalFile` are gone.
 

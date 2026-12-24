@@ -4,7 +4,7 @@ use zonk_board::HardwareError;
 use zonk_engine::{
     DeviceId, Next, Reading, Report,
     fixtures::{change, log, log_value, repeat, variable},
-    testing::{Bench, block, when_started},
+    testing::{Bench, block, when_started, with_next},
 };
 use zonk_errors::ZonkError;
 
@@ -292,6 +292,40 @@ fn going_above_happens_once_until_the_level_drops_back() {
         now += 100;
         bench.until(now);
         assert_eq!(bench.lines().len(), count, "at {level}");
+    }
+}
+
+#[test]
+fn an_event_can_watch_any_number_reading_a_driver_declares() {
+    // No built-in driver has a "when" block on its second reading, a humidity.
+    let humid = block(
+        "mod:air:when_humid",
+        "humid",
+        r#""SOCKET":"D5","LIMIT":60"#,
+        "",
+    );
+    let fields = r#""SOCKET":"D5","LIMIT":77,"SCALE":"F""#;
+    let warmer = block("mod:air:when_warmer", "warmer", fields, "");
+    let mut bench = Bench::new(&[
+        with_next(&humid, &[log("humid")]),
+        with_next(&warmer, &[log("warm")]),
+    ]);
+    let mut now = 0;
+    for (celsius, humidity, seen) in [
+        (20.0, 50.0, &[][..]),
+        (20.0, 61.0, &["humid"][..]),
+        (24.5, 59.0, &["humid"][..]),
+        (25.5, 61.0, &["humid", "warm"][..]),
+        (24.5, 58.0, &["humid", "warm"][..]),
+        (24.5, 61.0, &["humid", "warm", "humid"][..]),
+        (26.0, 61.0, &["humid", "warm", "humid"][..]),
+        (23.5, 61.0, &["humid", "warm", "humid"][..]),
+        (26.0, 61.0, &["humid", "warm", "humid", "warm"][..]),
+    ] {
+        bench.set("D5", Ok(Reading::number_list(&[celsius, humidity])));
+        now += 100;
+        bench.until(now);
+        assert_eq!(bench.lines(), seen, "at {celsius} °C and {humidity}%");
     }
 }
 

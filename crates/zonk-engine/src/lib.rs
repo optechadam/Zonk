@@ -22,8 +22,8 @@ mod world;
 
 pub use built_in::{About, BuiltIn, Takes};
 pub use catalog::{
-    Action, Catalog, Change, ChangedBy, Drawer, Field, Give, ModuleBlock, NotYet, Places,
-    Remembered, Shape, Shown, Slot,
+    Action, Catalog, Change, ChangedBy, Compare, Drawer, Field, Give, ModuleBlock, NotYet, Places,
+    Remembered, Shape, Shown, Slot, Span, Watch, When,
 };
 pub use error::BlockError;
 #[cfg(any(test, feature = "test-fixtures"))]

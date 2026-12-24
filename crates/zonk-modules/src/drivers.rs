@@ -228,22 +228,42 @@ pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
 /// What is wrong with one of a driver's actions, if anything.
 #[cfg(test)]
 fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), String> {
-    use zonk_engine::{ChangedBy, Type};
+    use zonk_engine::{ChangedBy, Type, Watch, When};
 
     let reading = |field: usize| driver.readings.get(field).map(|field| field.kind);
+    let needs = |slot: Slot, why: &str| {
+        if slots.contains(&slot) {
+            Ok(())
+        } else {
+            Err(format!("{why} a {} slot it hasn't", slot.name()))
+        }
+    };
+    let changed_by = |changed_by: Option<ChangedBy>| match changed_by {
+        None => Ok(()),
+        Some(ChangedBy::Unit) => needs(Slot::Unit, "it is changed by"),
+        Some(ChangedBy::Scale) => needs(Slot::Scale, "it is changed by"),
+    };
+    let passes = matches!(
+        action,
+        Action::When(When {
+            watch: Watch::Passes { .. },
+            ..
+        })
+    );
+    for slot in [Slot::Limit, Slot::Compare] {
+        if slots.contains(&slot) && !passes {
+            let slot = slot.name();
+            return Err(format!(
+                "only a block that waits to pass a limit has a {slot} slot"
+            ));
+        }
+    }
     match action {
         Action::Give(give) => {
             if reading(give.field) != Some(give.gives) {
                 return Err(format!("reading {} isn't a {}", give.field, give.gives));
             }
-            let needs = match give.changed_by {
-                None => None,
-                Some(ChangedBy::Unit) => Some(Slot::Unit),
-                Some(ChangedBy::Scale) => Some(Slot::Scale),
-            };
-            if let Some(slot) = needs.filter(|slot| !slots.contains(slot)) {
-                return Err(format!("it is changed by a {} slot it hasn't", slot.name()));
-            }
+            changed_by(give.changed_by)?;
         }
         Action::Remembered(remembered) => {
             let sent_by = driver
@@ -254,13 +274,34 @@ fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), S
                 return Err(format!("there is no {} action", remembered.sent_by));
             }
         }
-        // Until each event names its reading, it watches the first.
-        Action::TurnedOn if reading(0) != Some(Type::Boolean) => {
-            return Err("its first reading isn't a boolean".into());
-        }
-        Action::CloserThan | Action::Passes if reading(0) != Some(Type::Number) => {
-            return Err("its first reading isn't a number".into());
-        }
+        Action::When(when) => match when.watch {
+            Watch::TurnsTrue if reading(when.field) != Some(Type::Boolean) => {
+                return Err(format!("reading {} isn't a boolean", when.field));
+            }
+            Watch::TurnsTrue => {}
+            Watch::Passes {
+                compare,
+                changed_by: by,
+                start,
+            } => {
+                let field = driver.readings.get(when.field);
+                let range = field.filter(|field| field.kind == Type::Number);
+                let Some(range) = range.and_then(|field| field.range) else {
+                    return Err(format!(
+                        "reading {} isn't a number with a range",
+                        when.field
+                    ));
+                };
+                if !(range.least..=range.most).contains(&start) {
+                    return Err(format!("its limit starts outside {range:?}"));
+                }
+                needs(Slot::Limit, "it waits to pass")?;
+                if compare.is_none() {
+                    needs(Slot::Compare, "it chooses above or below with")?;
+                }
+                changed_by(by)?;
+            }
+        },
         _ => {}
     }
     Ok(())
@@ -400,19 +441,118 @@ mod tests {
     }
 
     #[test]
-    fn an_event_watches_a_first_reading_of_its_type() {
-        assert_eq!(
-            with_only(Action::TurnedOn, &[Slot::Socket]),
-            Err("pulse_echo try: its first reading isn't a boolean".into())
-        );
-        assert_eq!(with_only(Action::CloserThan, &[Slot::Socket]), Ok(()));
-        let switch = Driver {
-            actions: &[("when", Action::Passes, &[Slot::Socket])],
-            ..digital_in::DRIVER
+    fn an_event_watches_a_reading_of_its_type_with_the_slots_it_needs() {
+        use zonk_engine::{ChangedBy, Compare, Field, Watch, When};
+
+        let pressed = When {
+            field: 0,
+            watch: Watch::TurnsTrue,
         };
         assert_eq!(
-            check(&[&switch]),
-            Err("digital_in when: its first reading isn't a number".into())
+            with_only(Action::When(pressed), &[Slot::Socket]),
+            Err("pulse_echo try: reading 0 isn't a boolean".into())
+        );
+        let switch = |action| Driver {
+            actions: Box::leak(Box::new([("when", action, &[Slot::Socket][..])])),
+            ..digital_in::DRIVER
+        };
+        assert_eq!(check(&[&switch(Action::When(pressed))]), Ok(()));
+        let second = When {
+            field: 1,
+            ..pressed
+        };
+        assert_eq!(
+            check(&[&switch(Action::When(second))]),
+            Err("digital_in when: reading 1 isn't a boolean".into())
+        );
+
+        let closer = When {
+            field: 0,
+            watch: Watch::Passes {
+                compare: Some(Compare::Below),
+                changed_by: None,
+                start: 20,
+            },
+        };
+        assert_eq!(
+            check(&[&switch(Action::When(closer))]),
+            Err("digital_in when: reading 0 isn't a number with a range".into())
+        );
+        assert_eq!(
+            with_only(Action::When(closer), &[Slot::Socket]),
+            Err("pulse_echo try: it waits to pass a limit slot it hasn't".into())
+        );
+        assert_eq!(
+            with_only(Action::When(closer), &[Slot::Socket, Slot::Limit]),
+            Ok(())
+        );
+        let chosen = When {
+            watch: Watch::Passes {
+                compare: None,
+                changed_by: Some(ChangedBy::Unit),
+                start: 20,
+            },
+            ..closer
+        };
+        assert_eq!(
+            with_only(Action::When(chosen), &[Slot::Socket, Slot::Limit]),
+            Err("pulse_echo try: it chooses above or below with a compare slot it hasn't".into())
+        );
+        assert_eq!(
+            with_only(
+                Action::When(chosen),
+                &[Slot::Socket, Slot::Limit, Slot::Compare]
+            ),
+            Err("pulse_echo try: it is changed by a unit slot it hasn't".into())
+        );
+        let all = &[Slot::Socket, Slot::Limit, Slot::Compare, Slot::Unit];
+        assert_eq!(with_only(Action::When(chosen), all), Ok(()));
+        for slot in [Slot::Limit, Slot::Compare] {
+            let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
+            let extra = Driver {
+                actions: Box::leak(Box::new([("when", Action::When(pressed), slots)])),
+                ..digital_in::DRIVER
+            };
+            assert_eq!(
+                check(&[&extra]),
+                Err(format!(
+                    "digital_in when: only a block that waits to pass a limit has a {} slot",
+                    slot.name()
+                ))
+            );
+        }
+        let far = When {
+            watch: Watch::Passes {
+                compare: Some(Compare::Below),
+                changed_by: None,
+                start: 400,
+            },
+            ..closer
+        };
+        assert_eq!(
+            with_only(Action::When(far), &[Slot::Socket, Slot::Limit]),
+            Err(
+                "pulse_echo try: its limit starts outside Span { least: 0, most: 350, rearm: 2 }"
+                    .into()
+            )
+        );
+
+        let unranged: &'static [Field] = Box::leak(Box::new([Field {
+            range: None,
+            ..pulse_echo::DRIVER.readings[0]
+        }]));
+        let ranger = Driver {
+            readings: unranged,
+            actions: Box::leak(Box::new([(
+                "when",
+                Action::When(closer),
+                &[Slot::Socket, Slot::Limit][..],
+            )])),
+            ..pulse_echo::DRIVER
+        };
+        assert_eq!(
+            check(&[&ranger]),
+            Err("pulse_echo when: reading 0 isn't a number with a range".into())
         );
     }
 

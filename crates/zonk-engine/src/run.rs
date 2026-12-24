@@ -2,11 +2,10 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
-use zonk_board::{FURTHEST_CM, HIGHEST_LEVEL};
 use zonk_errors::ZonkError;
 
 use crate::{
-    program::{DeviceId, Event, Problem, Program, Stop},
+    program::{DeviceId, Event, Problem, Program, Stop, Trigger},
     script::{Ready, ScriptRun, TurnEnd},
     value::Value,
     view::{Doing, Inside, Question, Stack},
@@ -17,10 +16,6 @@ use crate::{
 const START_COST: u32 = 10;
 /// Scripts whose waits are over go first, but leave this many steps for the others.
 const KEPT_FOR_OTHERS: u32 = 1_000;
-/// Something must move this much further away before it can come closer again.
-const REARM_CM: f64 = 2.0;
-/// A level must go back this far past its line before its event can happen again.
-const REARM_LEVEL: f64 = 2.0;
 
 /// When a project needs to run next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +54,8 @@ pub struct Run {
 struct SensorEvent {
     script: usize,
     device: DeviceId,
+    /// Which of the device's readings it watches.
+    field: usize,
     /// What makes it happen.
     trigger: Trigger,
     /// Whether the event can happen now. `None` until the first reading.
@@ -73,16 +70,18 @@ impl Run {
         let sensors = program.scripts.iter().enumerate();
         let sensors = sensors
             .filter_map(|(script, found)| {
-                let (device, trigger) = match found.event {
-                    Event::TurnedOn(device) => (device, Trigger::TurnsOn),
-                    Event::CloserThan(device, limit) => (device, Trigger::CloserThan(limit)),
-                    Event::Above(device, limit) => (device, Trigger::Above(limit)),
-                    Event::Below(device, limit) => (device, Trigger::Below(limit)),
-                    Event::Started | Event::Message(_) => return None,
+                let Event::Reading {
+                    device,
+                    field,
+                    trigger,
+                } = found.event
+                else {
+                    return None;
                 };
                 Some(SensorEvent {
                     script,
                     device,
+                    field,
                     trigger,
                     armed: None,
                     lost: false,
@@ -613,46 +612,27 @@ impl Run {
     }
 }
 
-/// What makes a sensor's event happen.
-#[derive(Debug, Clone, Copy)]
-enum Trigger {
-    /// It turns on, such as a button being pressed.
-    TurnsOn,
-    /// Something comes closer than this many centimeters.
-    CloserThan(f64),
-    /// A level goes above this.
-    Above(f64),
-    /// A level goes below this.
-    Below(f64),
-}
-
 impl SensorEvent {
-    /// Whether this reading makes the event happen. A level or distance already past its number
-    /// at the first reading happens straight away, so a night light started in the dark comes on.
-    /// A button must first be seen let go, so one held down at the start isn't a press.
+    /// Whether this reading makes the event happen. A number already past its limit at the first
+    /// reading happens straight away, so a night light started in the dark comes on. A boolean
+    /// must first be seen false, so a button held down at the start isn't a press.
     fn happened(&mut self, reading: &Reading) -> Result<bool, ZonkError> {
         if *reading == Reading::NotReady {
             return Ok(false);
         }
-        // The first reading, until the drivers say which reading each event watches.
-        let (is_so, can_rearm) = match (reading.get(0), self.trigger) {
-            (Some(&Value::Boolean(on)), Trigger::TurnsOn) => (on, !on),
-            (Some(&Value::Number(cm)), Trigger::CloserThan(limit)) => (
-                cm < limit,
-                cm >= (limit + REARM_CM).min(f64::from(FURTHEST_CM)),
-            ),
-            (Some(&Value::Number(level)), Trigger::Above(limit)) => {
-                (level > limit, level <= (limit - REARM_LEVEL).max(0.0))
+        let (is_so, can_rearm) = match (reading.get(self.field), self.trigger) {
+            (Some(&Value::Boolean(on)), Trigger::TurnsTrue) => (on, !on),
+            (Some(&Value::Number(number)), Trigger::Above { limit, rearm }) => {
+                (number > limit, number <= rearm)
             }
-            (Some(&Value::Number(level)), Trigger::Below(limit)) => (
-                level < limit,
-                level >= (limit + REARM_LEVEL).min(f64::from(HIGHEST_LEVEL)),
-            ),
+            (Some(&Value::Number(number)), Trigger::Below { limit, rearm }) => {
+                (number < limit, number >= rearm)
+            }
             (_, trigger) => return Err(wrong_reading(self.device, reading, &trigger)),
         };
         let armed = self
             .armed
-            .unwrap_or(!matches!(self.trigger, Trigger::TurnsOn) || !is_so);
+            .unwrap_or(!matches!(self.trigger, Trigger::TurnsTrue) || !is_so);
         self.armed = Some((armed && !is_so) || can_rearm);
         Ok(armed && is_so)
     }
