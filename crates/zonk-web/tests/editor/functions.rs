@@ -375,6 +375,119 @@ fn a_function_runs_and_gives_back_its_answer() {
     );
 }
 
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_function_takes_a_list_and_gives_one_back() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let id = browser.open_project("Lists in", &started(&[]));
+        browser.open_drawer("Functions");
+        make_a_function(&browser);
+        browser.type_in("#function-name", "same");
+        browser.press("Add an input");
+        browser.click("input[name=input-type-1][value=ListOfString]");
+        browser.wait_for("return document.querySelector('#input-name-1').value === 'strs'");
+        browser.click("input[name=function-gives][value=ListOfString]");
+        browser.take_picture(if dark {
+            "list-function-dialog-dark"
+        } else {
+            "list-function-dialog"
+        });
+        browser.press("Make it");
+        browser.until("the function is saved", || {
+            functions(&browser, &id)[0]["name"] == "same"
+        });
+        let made = functions(&browser, &id)[0].clone();
+        assert_eq!(made["gives"], "ListOfString");
+        assert_eq!(made["inputs"][0]["type"], "ListOfString");
+        assert_eq!(made["inputs"][0]["name"], "strs");
+        let found = browser.run(
+            "const workspace = Blockly.getMainWorkspace();
+             const define = workspace.getAllBlocks(false).find((block) => block.type === 'zonk_function');
+             const constants = workspace.getRenderer().getConstants();
+             const pieces = define.getInput('TOP').fieldRow.filter((field) => field.zonkType);
+             return {
+                words: define.toString(),
+                pieces: pieces.map((field) => [field.zonkType, field.zonkShape().type === constants.SHAPES.LIST]),
+             };",
+        );
+        assert_eq!(
+            found,
+            json!({
+                "words": "function same strs gives list of strings",
+                "pieces": [["ListOfString", true], ["ListOfString", true]],
+            })
+        );
+        // The drawer's blocks for it: the calls take a list in an empty space, and so does
+        // "give back".
+        let offered = browser.wait_for(
+            "const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+             const blocks = flyout.getTopBlocks(true);
+             if (!blocks.some((block) => block.type === 'zonk_return_value')) return null;
+             const space = (block) => block.inputList.find((input) => input.connection?.type === Blockly.ConnectionType.INPUT_VALUE);
+             return blocks.map((block) => [block.type, block.outputConnection?.getCheck() ?? null,
+                space(block)?.connection.getCheck() ?? null, space(block)?.connection.targetBlock()?.type ?? null]);",
+        );
+        let list = json!(["ListOfString"]);
+        assert_eq!(
+            offered,
+            json!([
+                ["zonk_call_value", list, list, null],
+                ["zonk_call", null, list, null],
+                ["zonk_input", list, null, null],
+                ["zonk_set_input", null, list, null],
+                // In the drawer, "give back" isn't in a function yet, so it takes anything.
+                ["zonk_return_value", null, null, null],
+            ])
+        );
+        browser.take_picture(if dark {
+            "list-function-dark"
+        } else {
+            "list-function"
+        });
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_function_called_with_a_list_runs() {
+    let browser = Browser::logged_in();
+    let give = json!({ "type": "zonk_return_value", "id": "give", "inputs": { "VALUE": { "block": input("in", "l") } } });
+    let words =
+        json!({ "type": "variables_get", "id": "words", "fields": { "VAR": { "id": "ls" } } });
+    let call = json!({
+        "type": "zonk_call_value", "id": "call", "fields": { "FUNCTION": "same" },
+        "inputs": { "IN_l": { "block": words } },
+    });
+    let mut whole = project(
+        started(&[print("print", call)]),
+        &[function(
+            "same",
+            "same",
+            &[("l", "strs", "ListOfString")],
+            Some("ListOfString"),
+        )],
+        &[define("same", &[give])],
+    );
+    whole["variables"] = json!([{ "name": "words", "id": "ls", "type": "ListOfString" }]);
+    browser.open_project("Same", &whole);
+    assert_eq!(words_of(&browser), "call same strs words");
+    assert_eq!(
+        browser.run("return document.body.innerText.includes('Part of this project is damaged');"),
+        json!(false)
+    );
+    browser.click("#run");
+    // A list variable starts empty, and the function gives the same list back.
+    browser.wait_for(
+        "return [...document.querySelectorAll('#console-panel .console li')].some((line) => line.textContent === '[]')",
+    );
+}
+
+/// What the call block says.
+fn words_of(browser: &Browser) -> String {
+    words(browser, "call")
+}
+
 /// `say` prints its input, and the started stack uses it with the words "hi".
 fn saying() -> Json {
     let call = json!({
