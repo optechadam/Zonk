@@ -11,8 +11,9 @@ pub use crate::fixtures::{block, number, project, slot, when_started, when_start
 use crate::{
     BlockError,
     catalog::{
-        Action, Catalog, ChangedBy, Command, Compare, Do, Field, Give, ModuleBlock, NotYet, Param,
-        Past, Places, Range, Remembered, Slot, Span, Undo, Watch, When,
+        Catalog, ChangedBy, Command, Compare, Do, Field, ForATime, Give, ModuleBlock, Morse,
+        NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Span, Tune, Undo, Watch,
+        When,
     },
     program::{DeviceId, Program},
     run::{Next, Run},
@@ -326,7 +327,7 @@ struct Part {
     sockets: &'static [&'static str],
     readings: &'static [Field],
     commands: &'static [Command],
-    blocks: &'static [(&'static str, Action, &'static [Slot])],
+    blocks: &'static [(&'static str, Pattern, &'static [Slot])],
 }
 
 const DIGITAL: &[&str] = &["D5", "D16", "D18", "D22"];
@@ -345,12 +346,15 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "set_light",
-                    Action::Do(Do { command: "set" }),
+                    Pattern::Do(Do { command: "set" }),
                     &[Slot::Socket, Slot::OnOff],
                 ),
                 (
                     "flash_morse",
-                    Action::FlashMorse,
+                    Pattern::Morse(Morse {
+                        command: "set",
+                        values: &[Value::Boolean(true)],
+                    }),
                     &[Slot::Socket, Slot::Code],
                 ),
             ],
@@ -363,8 +367,8 @@ pub fn catalog() -> Catalog {
             readings: BUTTON_READS,
             commands: &[],
             blocks: &[
-                ("is_pressed", Action::Give(IS_ON), &[Slot::Socket]),
-                ("when_pressed", Action::When(PRESSED), &[Slot::Socket]),
+                ("is_pressed", Pattern::Give(IS_ON), &[Slot::Socket]),
+                ("when_pressed", Pattern::When(PRESSED), &[Slot::Socket]),
             ],
         },
         Part {
@@ -377,17 +381,32 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "play_note",
-                    Action::PlayNote,
+                    Pattern::ForATime(ForATime { command: "tone" }),
                     &[Slot::Socket, Slot::Note, Slot::Seconds],
                 ),
                 (
                     "start",
-                    Action::Do(Do { command: "tone" }),
+                    Pattern::Do(Do { command: "tone" }),
                     &[Slot::Socket, Slot::Hz],
                 ),
-                ("stop", Action::Do(Do { command: "quiet" }), &[Slot::Socket]),
-                ("play_tune", Action::PlayTune, &[Slot::Socket, Slot::Tune]),
-                ("play_morse", Action::PlayMorse, &[Slot::Socket, Slot::Code]),
+                (
+                    "stop",
+                    Pattern::Do(Do { command: "quiet" }),
+                    &[Slot::Socket],
+                ),
+                (
+                    "play_tune",
+                    Pattern::Tune(Tune { command: "tone" }),
+                    &[Slot::Socket, Slot::Tune],
+                ),
+                (
+                    "play_morse",
+                    Pattern::Morse(Morse {
+                        command: "tone",
+                        values: &[Value::Number(600.0)],
+                    }),
+                    &[Slot::Socket, Slot::Code],
+                ),
             ],
         },
         Part {
@@ -400,12 +419,12 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "distance",
-                    Action::Give(DISTANCE),
+                    Pattern::Give(DISTANCE),
                     &[Slot::Socket, Slot::Unit],
                 ),
                 (
                     "when_closer",
-                    Action::When(CLOSER),
+                    Pattern::When(CLOSER),
                     &[Slot::Socket, Slot::Limit, Slot::Unit],
                 ),
             ],
@@ -418,10 +437,10 @@ pub fn catalog() -> Catalog {
             readings: LEVEL_READS,
             commands: &[],
             blocks: &[
-                ("level", Action::Give(LEVEL), &[Slot::Socket]),
+                ("level", Pattern::Give(LEVEL), &[Slot::Socket]),
                 (
                     "when_level",
-                    Action::When(LEVEL_PASSES),
+                    Pattern::When(LEVEL_PASSES),
                     &[Slot::Socket, Slot::Compare, Slot::Limit],
                 ),
             ],
@@ -436,18 +455,18 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "temperature",
-                    Action::Give(TEMPERATURE),
+                    Pattern::Give(TEMPERATURE),
                     &[Slot::Socket, Slot::Scale],
                 ),
-                ("humidity", Action::Give(HUMIDITY), &[Slot::Socket]),
+                ("humidity", Pattern::Give(HUMIDITY), &[Slot::Socket]),
                 (
                     "when_humid",
-                    Action::When(HUMID),
+                    Pattern::When(HUMID),
                     &[Slot::Socket, Slot::Limit],
                 ),
                 (
                     "when_warmer",
-                    Action::When(WARMER),
+                    Pattern::When(WARMER),
                     &[Slot::Socket, Slot::Limit, Slot::Scale],
                 ),
             ],
@@ -462,17 +481,17 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "show",
-                    Action::Do(Do { command: "show" }),
+                    Pattern::Do(Do { command: "show" }),
                     &[Slot::Socket, Slot::Line, Slot::Text],
                 ),
                 (
                     "clear",
-                    Action::Do(Do { command: "clear" }),
+                    Pattern::Do(Do { command: "clear" }),
                     &[Slot::Socket],
                 ),
                 (
                     "color",
-                    Action::Do(Do { command: "color" }),
+                    Pattern::Do(Do { command: "color" }),
                     &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
                 ),
             ],
@@ -487,10 +506,10 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "turn",
-                    Action::Do(Do { command: "turn" }),
+                    Pattern::Do(Do { command: "turn" }),
                     &[Slot::Socket, Slot::Degrees],
                 ),
-                ("angle", Action::Remembered(ANGLE), &[Slot::Socket]),
+                ("angle", Pattern::Remembered(ANGLE), &[Slot::Socket]),
             ],
         },
         Part {
@@ -503,15 +522,15 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "set_led",
-                    Action::Do(Do { command: "set_led" }),
+                    Pattern::Do(Do { command: "set_led" }),
                     &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
                 ),
                 (
                     "set_all",
-                    Action::Do(Do { command: "set_all" }),
+                    Pattern::Do(Do { command: "set_all" }),
                     &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
                 ),
-                ("off", Action::Do(Do { command: "off" }), &[Slot::Socket]),
+                ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
             ],
         },
     ];
@@ -523,7 +542,7 @@ pub fn catalog() -> Catalog {
                     module: part.module.into(),
                     name: part.name.into(),
                     signal: part.signal.into(),
-                    action,
+                    pattern: action,
                     readings: part.readings,
                     commands: part.commands,
                     slots,

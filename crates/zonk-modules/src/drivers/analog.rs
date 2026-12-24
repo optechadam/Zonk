@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use zonk_board::{Board, HIGHEST_LEVEL, HardwareError, Place, Sensor, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Field, Give, Places, Reading, Shown, Slot, Span, Type, Watch, When,
+    Act, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Watch, When,
 };
 use zonk_errors::ZonkError;
 
@@ -33,7 +33,7 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "level",
-            Action::Give(Give {
+            Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 changed_by: None,
@@ -43,7 +43,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         (
             "passes",
-            Action::When(When {
+            Pattern::When(When {
                 field: 0,
                 watch: Watch::Passes {
                     compare: None,

@@ -18,7 +18,7 @@ pub struct ModuleBlock {
     /// The part of the module it uses.
     pub signal: String,
     /// What it does with that part.
-    pub action: Action,
+    pub pattern: Pattern,
     /// What that part reads, as its driver declares it.
     pub readings: &'static [Field],
     /// What that part can be told, as its driver declares it.
@@ -30,17 +30,16 @@ pub struct ModuleBlock {
     pub sockets: Vec<String>,
 }
 
-/// What a module's block can do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    /// Flashes Morse code.
-    FlashMorse,
-    /// Plays a note for a time.
-    PlayNote,
-    /// Plays a tune.
-    PlayTune,
-    /// Plays Morse code.
-    PlayMorse,
+/// How a module's block works: one of the engine's few patterns, with what it needs from its
+/// part's driver. A new kind of part uses these, so the engine knows no kind of part by name.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pattern {
+    /// Sends its part a command for the block's seconds, then undoes it.
+    ForATime(ForATime),
+    /// Plays a tune with a command that takes a pitch.
+    Tune(Tune),
+    /// Sends Morse code with a command for "on".
+    Morse(Morse),
     /// Sends its part a command now.
     Do(Do),
     /// Gives one of its part's readings.
@@ -65,21 +64,19 @@ pub enum Shape {
     Step,
 }
 
-impl Action {
-    /// Where a block with this action goes. The compiler and the drawers both ask this.
+impl Pattern {
+    /// Where a block with this pattern goes. The compiler and the drawers both ask this.
     #[must_use]
     pub const fn shape(self) -> Shape {
         match self {
             Self::When(_) => Shape::Event,
             Self::Give(give) => Shape::Gives(give.gives),
             Self::Remembered(remembered) => Shape::Gives(remembered.gives),
-            Self::Do(_) | Self::FlashMorse | Self::PlayNote | Self::PlayTune | Self::PlayMorse => {
-                Shape::Step
-            }
+            Self::Do(_) | Self::ForATime(_) | Self::Tune(_) | Self::Morse(_) => Shape::Step,
         }
     }
 
-    /// The type of value a block with this action gives, if it gives one.
+    /// The type of value a block with this pattern gives, if it gives one.
     #[must_use]
     pub const fn gives(self) -> Option<Type> {
         match self.shape() {
@@ -217,7 +214,7 @@ pub enum ChangedBy {
 /// can't be read, such as a servo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Remembered {
-    /// The action whose value it gives, by its name after the dot in `use`.
+    /// The command whose last value it gives, by its name.
     pub sent_by: &'static str,
     /// Its type.
     pub gives: Type,
@@ -302,6 +299,33 @@ pub struct Undo {
 pub struct Do {
     /// The command, by its name.
     pub command: &'static str,
+}
+
+/// A block that sends its part one command, with the values its slots give, for as many seconds as
+/// its `seconds` slot says, then undoes it, as "play note" does. The end of a sound is quiet for a
+/// moment, so repeated notes sound separate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ForATime {
+    /// The command, by its name.
+    pub command: &'static str,
+}
+
+/// A block that plays a tune: each note is a command that takes its pitch in hertz, undone at
+/// the note's end, and a rest sends nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tune {
+    /// The command, by its name.
+    pub command: &'static str,
+}
+
+/// A block that sends Morse code: a command with these values for each dot or dash, and the
+/// command that undoes it for each gap.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Morse {
+    /// The command, by its name.
+    pub command: &'static str,
+    /// Its values, such as the pitch of a buzzer's Morse.
+    pub values: &'static [Value],
 }
 
 /// A block that starts its stack when one of its part's readings changes.
@@ -587,12 +611,12 @@ mod tests {
             changed_by: None,
             places: Places::Whole,
         };
-        assert_eq!(Action::Give(give).shape(), Shape::Gives(Type::Number));
+        assert_eq!(Pattern::Give(give).shape(), Shape::Gives(Type::Number));
         let on = Give {
             gives: Type::Boolean,
             ..give
         };
-        assert_eq!(Action::Give(on).gives(), Some(Type::Boolean));
+        assert_eq!(Pattern::Give(on).gives(), Some(Type::Boolean));
         let not_yet = NotYet {
             code: "angle_unknown",
             says: "Turn it first.",
@@ -603,9 +627,9 @@ mod tests {
             places: Places::Tenths,
             not_yet,
         };
-        assert_eq!(Action::Remembered(sent).gives(), Some(Type::Number));
-        assert_eq!(Action::Do(SET).gives(), None);
-        assert_eq!(Action::When(PRESSED).shape(), Shape::Event);
+        assert_eq!(Pattern::Remembered(sent).gives(), Some(Type::Number));
+        assert_eq!(Pattern::Do(SET).gives(), None);
+        assert_eq!(Pattern::When(PRESSED).shape(), Shape::Event);
     }
 
     #[test]
@@ -702,13 +726,18 @@ mod tests {
                 start: 50,
             },
         };
-        assert_eq!(Action::When(passes).shape(), Shape::Event);
-        assert_eq!(Action::Do(SET).shape(), Shape::Step);
+        assert_eq!(Pattern::When(passes).shape(), Shape::Event);
+        assert_eq!(Pattern::Do(SET).shape(), Shape::Step);
         for action in [
-            Action::Do(SET),
-            Action::When(PRESSED),
-            Action::When(passes),
-            Action::PlayNote,
+            Pattern::Do(SET),
+            Pattern::When(PRESSED),
+            Pattern::When(passes),
+            Pattern::ForATime(ForATime { command: "tone" }),
+            Pattern::Tune(Tune { command: "tone" }),
+            Pattern::Morse(Morse {
+                command: "set",
+                values: &[Value::Boolean(true)],
+            }),
         ] {
             assert_eq!(action.gives(), None, "{action:?}");
         }

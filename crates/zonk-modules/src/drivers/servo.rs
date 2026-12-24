@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, MOST_DEGREES, Place, Servo, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Command, Do, NotYet, Param, Past, Places, Range, Remembered, Slot, Type, Undo,
+    Act, Command, Do, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Type, Undo,
 };
 use zonk_errors::ZonkError;
 
@@ -40,12 +40,12 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "turn",
-            Action::Do(Do { command: "turn" }),
+            Pattern::Do(Do { command: "turn" }),
             &[Slot::Socket, Slot::Degrees],
         ),
         (
             "angle",
-            Action::Remembered(Remembered {
+            Pattern::Remembered(Remembered {
                 sent_by: "turn",
                 gives: Type::Number,
                 places: Places::Tenths,

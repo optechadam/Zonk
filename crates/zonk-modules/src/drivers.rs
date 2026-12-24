@@ -5,7 +5,7 @@ use std::fmt;
 
 use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
-use zonk_engine::{Act, Action, Command, Field, Param, Past, Places, Range, Reading, Slot, Type};
+use zonk_engine::{Act, Command, Field, Param, Past, Pattern, Places, Range, Reading, Slot, Type};
 use zonk_errors::ZonkError;
 
 use crate::error::Fault;
@@ -52,7 +52,7 @@ pub struct Driver {
     /// What a block can `use` it for: the name after the dot, what it does, and the slots its
     /// words must have. A block that sends a command fills its values from the slots after the
     /// socket, in this order.
-    pub actions: &'static [(&'static str, Action, &'static [Slot])],
+    pub actions: &'static [(&'static str, Pattern, &'static [Slot])],
     /// Reads a signal's settings, as its module file gives them without `type`, with the
     /// signal's name for faults.
     pub read: ReadSettings,
@@ -64,7 +64,7 @@ impl Driver {
         &self,
         signal: &dyn Signal,
         name: &str,
-    ) -> Option<(Action, &'static [Slot])> {
+    ) -> Option<(Pattern, &'static [Slot])> {
         let found = self.actions.iter().find(|(action, _, _)| *action == name);
         found
             .filter(|_| signal.can(name))
@@ -300,6 +300,7 @@ const fn gives(slot: Slot) -> Option<Type> {
         Slot::OnOff => Some(Type::Boolean),
         Slot::Text => Some(Type::String),
         Slot::Line
+        | Slot::Note
         | Slot::Hz
         | Slot::Degrees
         | Slot::Led
@@ -308,7 +309,6 @@ const fn gives(slot: Slot) -> Option<Type> {
         | Slot::Blue => Some(Type::Number),
         Slot::Socket
         | Slot::Code
-        | Slot::Note
         | Slot::Seconds
         | Slot::Tune
         | Slot::Unit
@@ -320,7 +320,7 @@ const fn gives(slot: Slot) -> Option<Type> {
 
 /// What is wrong with one of a driver's actions, if anything.
 #[cfg(test)]
-fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), String> {
+fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), String> {
     use zonk_engine::{ChangedBy, Watch, When};
 
     let reading = |field: usize| driver.readings.get(field).map(|field| field.kind);
@@ -336,9 +336,18 @@ fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), S
         Some(ChangedBy::Unit) => needs(Slot::Unit, "it is changed by"),
         Some(ChangedBy::Scale) => needs(Slot::Scale, "it is changed by"),
     };
+    let command = |name: &str| {
+        let command = driver.commands.iter().find(|found| found.name == name);
+        command.ok_or_else(|| format!("there is no {name} command"))
+    };
+    let undone = |command: &Command| match command.undo {
+        Some(_) => Ok(()),
+        None => Err(format!("nothing undoes {}", command.name)),
+    };
+    let fills = |command: &Command| fill(command, slots);
     let passes = matches!(
         action,
-        Action::When(When {
+        Pattern::When(When {
             watch: Watch::Passes { .. },
             ..
         })
@@ -351,14 +360,17 @@ fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), S
             ));
         }
     }
+    if slots.contains(&Slot::Seconds) && !matches!(action, Pattern::ForATime(_)) {
+        return Err("only a block that lasts for a while has a seconds slot".into());
+    }
     match action {
-        Action::Give(give) => {
+        Pattern::Give(give) => {
             if reading(give.field) != Some(give.gives) {
                 return Err(format!("reading {} isn't a {}", give.field, give.gives));
             }
             changed_by(give.changed_by)?;
         }
-        Action::Remembered(remembered) => {
+        Pattern::Remembered(remembered) => {
             let sent_by = driver
                 .commands
                 .iter()
@@ -373,39 +385,36 @@ fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), S
                 ));
             }
         }
-        Action::Do(what) => {
-            let command = driver
-                .commands
-                .iter()
-                .find(|found| found.name == what.command);
-            let Some(command) = command else {
-                return Err(format!("there is no {} command", what.command));
-            };
-            let values: Vec<Slot> = slots
-                .iter()
-                .copied()
-                .filter(|&slot| slot != Slot::Socket)
-                .collect();
-            if values.len() != command.takes.len() {
-                return Err(format!(
-                    "its slots give {} values and {} takes {}",
-                    values.len(),
-                    command.name,
-                    command.takes.len()
-                ));
-            }
-            for (slot, param) in values.into_iter().zip(command.takes) {
-                if gives(slot) != Some(param.kind) {
-                    return Err(format!(
-                        "its {} slot doesn't give the {} that {} takes",
-                        slot.name(),
-                        param.kind,
-                        command.name
-                    ));
-                }
+        Pattern::Do(what) => fills(command(what.command)?)?,
+        Pattern::ForATime(what) => {
+            let command = command(what.command)?;
+            undone(command)?;
+            needs(Slot::Seconds, "it lasts for")?;
+            fills(command)?;
+        }
+        Pattern::Tune(what) => {
+            let command = command(what.command)?;
+            undone(command)?;
+            needs(Slot::Tune, "it plays")?;
+            if !matches!(command.takes, [param] if param.kind == Type::Number) {
+                return Err(format!("{} doesn't take one pitch", command.name));
             }
         }
-        Action::When(when) => match when.watch {
+        Pattern::Morse(what) => {
+            let command = command(what.command)?;
+            undone(command)?;
+            needs(Slot::Code, "it sends")?;
+            let fits = what.values.len() == command.takes.len()
+                && what
+                    .values
+                    .iter()
+                    .zip(command.takes)
+                    .all(|(value, param)| value.kind() == param.kind);
+            if !fits {
+                return Err(format!("{} doesn't take {:?}", command.name, what.values));
+            }
+        }
+        Pattern::When(when) => match when.watch {
             Watch::TurnsTrue if reading(when.field) != Some(Type::Boolean) => {
                 return Err(format!("reading {} isn't a boolean", when.field));
             }
@@ -433,7 +442,36 @@ fn check_action(driver: &Driver, action: Action, slots: &[Slot]) -> Result<(), S
                 changed_by(by)?;
             }
         },
-        _ => {}
+    }
+    Ok(())
+}
+
+/// What is wrong with how a step block's slots fill its command's values, if anything. Each slot
+/// after the socket, but for how many seconds, gives one value, in order.
+#[cfg(test)]
+fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
+    let values: Vec<Slot> = slots
+        .iter()
+        .copied()
+        .filter(|&slot| slot != Slot::Socket && slot != Slot::Seconds)
+        .collect();
+    if values.len() != command.takes.len() {
+        return Err(format!(
+            "its slots give {} values and {} takes {}",
+            values.len(),
+            command.name,
+            command.takes.len()
+        ));
+    }
+    for (slot, param) in values.into_iter().zip(command.takes) {
+        if gives(slot) != Some(param.kind) {
+            return Err(format!(
+                "its {} slot doesn't give the {} that {} takes",
+                slot.name(),
+                param.kind,
+                command.name
+            ));
+        }
     }
     Ok(())
 }
@@ -446,7 +484,7 @@ pub fn every_error() -> Vec<zonk_engine::BlockError> {
     let actions = DRIVERS.iter().flat_map(|driver| driver.actions);
     actions
         .filter_map(|(_, action, _)| match action {
-            Action::Remembered(remembered) => Some(zonk_engine::BlockError::NotSentYet {
+            Pattern::Remembered(remembered) => Some(zonk_engine::BlockError::NotSentYet {
                 not_yet: remembered.not_yet,
             }),
             _ => None,
@@ -490,7 +528,7 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
-    const SET: Action = Action::Do(zonk_engine::Do { command: "set" });
+    const SET: Pattern = Pattern::Do(zonk_engine::Do { command: "set" });
 
     #[test]
     fn every_driver_has_its_own_type_and_offers_each_action_once() {
@@ -511,8 +549,8 @@ mod tests {
     }
 
     /// Checks a pretend distance sensor that offers only this action, with these slots.
-    fn with_only(action: Action, slots: &'static [Slot]) -> Result<(), String> {
-        let actions: &'static [(&'static str, Action, &'static [Slot])] =
+    fn with_only(action: Pattern, slots: &'static [Slot]) -> Result<(), String> {
+        let actions: &'static [(&'static str, Pattern, &'static [Slot])] =
             Box::leak(Box::new([("try", action, slots)]));
         check(&[&Driver {
             actions,
@@ -530,10 +568,10 @@ mod tests {
             changed_by: None,
             places: Places::Exact,
         };
-        assert_eq!(with_only(Action::Give(give), &[Slot::Socket]), Ok(()));
+        assert_eq!(with_only(Pattern::Give(give), &[Slot::Socket]), Ok(()));
         let second = Give { field: 1, ..give };
         assert_eq!(
-            with_only(Action::Give(second), &[Slot::Socket]),
+            with_only(Pattern::Give(second), &[Slot::Socket]),
             Err("pulse_echo try: reading 1 isn't a number".into())
         );
         let truth = Give {
@@ -541,7 +579,7 @@ mod tests {
             ..give
         };
         assert_eq!(
-            with_only(Action::Give(truth), &[Slot::Socket]),
+            with_only(Pattern::Give(truth), &[Slot::Socket]),
             Err("pulse_echo try: reading 0 isn't a boolean".into())
         );
         for (changed_by, slot) in [
@@ -553,14 +591,14 @@ mod tests {
                 ..give
             };
             assert_eq!(
-                with_only(Action::Give(changed), &[Slot::Socket]),
+                with_only(Pattern::Give(changed), &[Slot::Socket]),
                 Err(format!(
                     "pulse_echo try: it is changed by a {} slot it hasn't",
                     slot.name()
                 ))
             );
             let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
-            assert_eq!(with_only(Action::Give(changed), slots), Ok(()));
+            assert_eq!(with_only(Pattern::Give(changed), slots), Ok(()));
         }
     }
 
@@ -580,7 +618,7 @@ mod tests {
         let servo = |remembered| Driver {
             actions: Box::leak(Box::new([(
                 "where",
-                Action::Remembered(remembered),
+                Pattern::Remembered(remembered),
                 &[Slot::Socket][..],
             )])),
             ..servo::DRIVER
@@ -621,7 +659,7 @@ mod tests {
             ..digital_out::DRIVER
         };
         assert_eq!(check(&[&light(SET, &[Slot::Socket, Slot::OnOff])]), Ok(()));
-        let blink = Action::Do(zonk_engine::Do { command: "blink" });
+        let blink = Pattern::Do(zonk_engine::Do { command: "blink" });
         assert_eq!(
             check(&[&light(blink, &[Slot::Socket])]),
             Err("digital_out try: there is no blink command".into())
@@ -631,12 +669,94 @@ mod tests {
             Err("digital_out try: its slots give 0 values and set takes 1".into())
         );
         assert_eq!(
+            check(&[&light(SET, &[Slot::Socket, Slot::Code])]),
+            Err("digital_out try: its code slot doesn't give the boolean that set takes".into())
+        );
+        assert_eq!(
             check(&[&light(SET, &[Slot::Socket, Slot::Degrees])]),
             Err("digital_out try: its degrees slot doesn't give the boolean that set takes".into())
         );
         assert_eq!(
             check(&[&light(SET, &[Slot::Socket, Slot::Seconds])]),
-            Err("digital_out try: its seconds slot doesn't give the boolean that set takes".into())
+            Err("digital_out try: only a block that lasts for a while has a seconds slot".into())
+        );
+    }
+
+    #[test]
+    fn a_timed_block_sends_a_command_its_driver_can_undo_and_has_the_slots_it_needs() {
+        use zonk_engine::{ForATime, Morse, Tune, Value};
+
+        let buzzer = |action, slots: &'static [Slot]| Driver {
+            actions: Box::leak(Box::new([("try", action, slots)])),
+            ..tone::DRIVER
+        };
+        let note = Pattern::ForATime(ForATime { command: "tone" });
+        let tune = Pattern::Tune(Tune { command: "tone" });
+        let morse = |values: &'static [Value]| {
+            Pattern::Morse(Morse {
+                command: "tone",
+                values,
+            })
+        };
+        let wrong = |action, slots: &'static [Slot]| check(&[&buzzer(action, slots)]);
+        for (action, slots, says) in [
+            (note, &[Slot::Socket, Slot::Note, Slot::Seconds][..], None),
+            (
+                note,
+                &[Slot::Socket, Slot::Note],
+                Some("it lasts for a seconds slot it hasn't"),
+            ),
+            (
+                note,
+                &[Slot::Socket, Slot::Seconds],
+                Some("its slots give 0 values and tone takes 1"),
+            ),
+            (
+                Pattern::ForATime(ForATime { command: "buzz" }),
+                &[Slot::Socket, Slot::Seconds],
+                Some("there is no buzz command"),
+            ),
+            (tune, &[Slot::Socket, Slot::Tune], None),
+            (
+                tune,
+                &[Slot::Socket],
+                Some("it plays a tune slot it hasn't"),
+            ),
+            (
+                Pattern::Tune(Tune { command: "quiet" }),
+                &[Slot::Socket, Slot::Tune],
+                Some("quiet doesn't take one pitch"),
+            ),
+            (
+                morse(&[Value::Number(600.0)]),
+                &[Slot::Socket, Slot::Code],
+                None,
+            ),
+            (
+                morse(&[Value::Number(600.0)]),
+                &[Slot::Socket],
+                Some("it sends a code slot it hasn't"),
+            ),
+            (
+                morse(&[Value::Boolean(true)]),
+                &[Slot::Socket, Slot::Code],
+                Some("tone doesn't take [Boolean(true)]"),
+            ),
+        ] {
+            let said = says.map(|says| format!("tone try: {says}"));
+            assert_eq!(wrong(action, slots), said.map_or(Ok(()), Err), "{action:?}");
+        }
+        let endless = Driver {
+            commands: Box::leak(Box::new([Command {
+                undo: None,
+                ..tone::DRIVER.commands[0]
+            }])),
+            actions: Box::leak(Box::new([("try", tune, &[Slot::Socket, Slot::Tune][..])])),
+            ..tone::DRIVER
+        };
+        assert_eq!(
+            check(&[&endless]),
+            Err("tone try: nothing undoes tone".into())
         );
     }
 
@@ -737,20 +857,20 @@ mod tests {
             watch: Watch::TurnsTrue,
         };
         assert_eq!(
-            with_only(Action::When(pressed), &[Slot::Socket]),
+            with_only(Pattern::When(pressed), &[Slot::Socket]),
             Err("pulse_echo try: reading 0 isn't a boolean".into())
         );
         let switch = |action| Driver {
             actions: Box::leak(Box::new([("when", action, &[Slot::Socket][..])])),
             ..digital_in::DRIVER
         };
-        assert_eq!(check(&[&switch(Action::When(pressed))]), Ok(()));
+        assert_eq!(check(&[&switch(Pattern::When(pressed))]), Ok(()));
         let second = When {
             field: 1,
             ..pressed
         };
         assert_eq!(
-            check(&[&switch(Action::When(second))]),
+            check(&[&switch(Pattern::When(second))]),
             Err("digital_in when: reading 1 isn't a boolean".into())
         );
 
@@ -763,15 +883,15 @@ mod tests {
             },
         };
         assert_eq!(
-            check(&[&switch(Action::When(closer))]),
+            check(&[&switch(Pattern::When(closer))]),
             Err("digital_in when: reading 0 isn't a number with a range".into())
         );
         assert_eq!(
-            with_only(Action::When(closer), &[Slot::Socket]),
+            with_only(Pattern::When(closer), &[Slot::Socket]),
             Err("pulse_echo try: it waits to pass a limit slot it hasn't".into())
         );
         assert_eq!(
-            with_only(Action::When(closer), &[Slot::Socket, Slot::Limit]),
+            with_only(Pattern::When(closer), &[Slot::Socket, Slot::Limit]),
             Ok(())
         );
         let chosen = When {
@@ -783,22 +903,22 @@ mod tests {
             ..closer
         };
         assert_eq!(
-            with_only(Action::When(chosen), &[Slot::Socket, Slot::Limit]),
+            with_only(Pattern::When(chosen), &[Slot::Socket, Slot::Limit]),
             Err("pulse_echo try: it chooses above or below with a compare slot it hasn't".into())
         );
         assert_eq!(
             with_only(
-                Action::When(chosen),
+                Pattern::When(chosen),
                 &[Slot::Socket, Slot::Limit, Slot::Compare]
             ),
             Err("pulse_echo try: it is changed by a unit slot it hasn't".into())
         );
         let all = &[Slot::Socket, Slot::Limit, Slot::Compare, Slot::Unit];
-        assert_eq!(with_only(Action::When(chosen), all), Ok(()));
+        assert_eq!(with_only(Pattern::When(chosen), all), Ok(()));
         for slot in [Slot::Limit, Slot::Compare] {
             let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
             let extra = Driver {
-                actions: Box::leak(Box::new([("when", Action::When(pressed), slots)])),
+                actions: Box::leak(Box::new([("when", Pattern::When(pressed), slots)])),
                 ..digital_in::DRIVER
             };
             assert_eq!(
@@ -818,7 +938,7 @@ mod tests {
             ..closer
         };
         assert_eq!(
-            with_only(Action::When(far), &[Slot::Socket, Slot::Limit]),
+            with_only(Pattern::When(far), &[Slot::Socket, Slot::Limit]),
             Err(
                 "pulse_echo try: its limit starts outside Span { least: 0, most: 350, rearm: 2 }"
                     .into()
@@ -833,7 +953,7 @@ mod tests {
             readings: unranged,
             actions: Box::leak(Box::new([(
                 "when",
-                Action::When(closer),
+                Pattern::When(closer),
                 &[Slot::Socket, Slot::Limit][..],
             )])),
             ..pulse_echo::DRIVER

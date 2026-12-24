@@ -20,7 +20,6 @@ const LATEST: Duration = Duration::from_millis(50);
 const NOTE_GAP: f64 = 0.025;
 const LONGEST_NOTE: f64 = 60.0;
 const LONGEST_WAIT: f64 = 86_400.0;
-const MORSE_HZ: f64 = 600.0;
 /// The slowest and fastest tempo, in beats a minute.
 const SLOWEST_TEMPO: f64 = 20.0;
 const FASTEST_TEMPO: f64 = 500.0;
@@ -94,11 +93,20 @@ pub(crate) enum Ready<'a> {
     Others(&'a [(usize, u64)]),
 }
 
+/// A tune or some Morse code that a script is playing, a note or part at a time.
 #[derive(Debug, Clone, Copy)]
 enum Playing {
-    Tune(DeviceId, usize),
-    SoundMorse(DeviceId, usize),
-    LightMorse(DeviceId, usize),
+    Tune {
+        device: DeviceId,
+        command: &'static Command,
+        tune: usize,
+    },
+    Morse {
+        device: DeviceId,
+        command: &'static Command,
+        on: &'static [Value],
+        code: usize,
+    },
 }
 
 /// A function a script is in: where it goes back to, and its own copy of the inputs.
@@ -695,17 +703,41 @@ impl ScriptRun {
                 let sent = sent.ok_or(BlockError::NotSentYet { not_yet })?;
                 self.values.push(places.value(sent));
             }
-            Does::PlayNote(device, hz) => {
+            Does::ForATime {
+                device,
+                command,
+                ref fixed,
+            } => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE)?;
-                let note = Some((device, tone(hz)));
-                self.sound(note, seconds, gap(seconds), world, devices)?;
+                let act = self.act(command, fixed, world)?;
+                let on = Some((device, (act, undo(command)?)));
+                self.sound(on, seconds, gap(seconds), world, devices)?;
             }
-            Does::PlayTune(device, tune) => self.playing = Some((Playing::Tune(device, tune), 0)),
-            Does::PlayMorse(device, code) => {
-                self.playing = Some((Playing::SoundMorse(device, code), 0));
+            Does::Tune {
+                device,
+                command,
+                tune,
+            } => {
+                let playing = Playing::Tune {
+                    device,
+                    command,
+                    tune,
+                };
+                self.playing = Some((playing, 0));
             }
-            Does::FlashMorse(device, code) => {
-                self.playing = Some((Playing::LightMorse(device, code), 0));
+            Does::Morse {
+                device,
+                command,
+                on,
+                code,
+            } => {
+                let playing = Playing::Morse {
+                    device,
+                    command,
+                    on,
+                    code,
+                };
+                self.playing = Some((playing, 0));
             }
         }
         Ok(None)
@@ -777,25 +809,42 @@ impl ScriptRun {
         devices: &mut dyn Devices,
     ) -> Result<(), ZonkError> {
         let next = match playing {
-            Playing::Tune(device, tune) => {
-                let note = program.tunes.get(tune).and_then(|notes| notes.get(place));
-                note.map(|note| {
+            Playing::Tune {
+                device,
+                command,
+                tune,
+            } => match program.tunes.get(tune).and_then(|notes| notes.get(place)) {
+                Some(note) => {
                     let seconds = world.beats_last(note.beats);
-                    let sound = note.hz.map(|hz| (device, tone(hz)));
-                    (sound, seconds, gap(seconds))
-                })
-            }
-            Playing::SoundMorse(device, code) | Playing::LightMorse(device, code) => {
-                let act = match playing {
-                    Playing::LightMorse(..) => light(),
-                    _ => tone(MORSE_HZ),
-                };
-                let step = program.morse.get(code).and_then(|steps| steps.get(place));
-                step.map(|step| {
+                    let sound = match note.hz {
+                        Some(hz) => {
+                            let act = Act::new(command.name, vec![Value::number(hz)]);
+                            Some((device, (act, undo(command)?)))
+                        }
+                        None => None,
+                    };
+                    Some((sound, seconds, gap(seconds)))
+                }
+                None => None,
+            },
+            Playing::Morse {
+                device,
+                command,
+                on,
+                code,
+            } => match program.morse.get(code).and_then(|steps| steps.get(place)) {
+                Some(step) => {
                     let seconds = world.units_last(step.units);
-                    (step.on.then_some((device, act)), seconds, 0.0)
-                })
-            }
+                    let sound = if step.on {
+                        let act = Act::new(command.name, on.to_vec());
+                        Some((device, (act, undo(command)?)))
+                    } else {
+                        None
+                    };
+                    Some((sound, seconds, 0.0))
+                }
+                None => None,
+            },
         };
         if let Some((sound, seconds, gap)) = next {
             self.playing = Some((playing, place.saturating_add(1)));
@@ -971,21 +1020,15 @@ fn internal(detail: String) -> ZonkError {
     Internal { detail }.into()
 }
 
-/// A buzzer's tone, and the command that makes it quiet again. Until notes, tunes and Morse follow
-/// patterns their drivers declare, these name the tone driver's commands.
-fn tone(hz: f64) -> (Act, Act) {
-    (
-        Act::new("tone", vec![Value::number(hz)]),
-        Act::new("quiet", Vec::new()),
-    )
-}
-
-/// A light turned on, and the command that turns it off again, for Morse code.
-fn light() -> (Act, Act) {
-    (
-        Act::new("set", vec![Value::Boolean(true)]),
-        Act::new("set", vec![Value::Boolean(false)]),
-    )
+/// What undoes a command that is sent for a while. Its driver must name one.
+fn undo(command: &Command) -> Result<Act, ZonkError> {
+    let undo = command.undo.ok_or_else(|| {
+        internal(format!(
+            "nothing undoes {}, so it can't be sent for a while",
+            command.name
+        ))
+    })?;
+    Ok(Act::new(undo.command, undo.values.to_vec()))
 }
 
 /// The silence at the end of a note, so repeated notes sound separate.

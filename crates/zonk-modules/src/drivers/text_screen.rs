@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Screen, ScreenSettings, SocketKind, Wire};
-use zonk_engine::{Act, Action, Command, Do, Param, Places, Slot, Type, Undo};
+use zonk_engine::{Act, Command, Do, Param, Pattern, Places, Slot, Type, Undo};
 use zonk_errors::ZonkError;
 
 use super::{COLOR_PART, Driver, Part, Signal, settings, wrong_part};
@@ -44,17 +44,17 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "show",
-            Action::Do(Do { command: "show" }),
+            Pattern::Do(Do { command: "show" }),
             &[Slot::Socket, Slot::Line, Slot::Text],
         ),
         (
             "clear",
-            Action::Do(Do { command: "clear" }),
+            Pattern::Do(Do { command: "clear" }),
             &[Slot::Socket],
         ),
         (
             "color",
-            Action::Do(Do { command: "color" }),
+            Pattern::Do(Do { command: "color" }),
             &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
         ),
     ],
@@ -197,7 +197,7 @@ mod tests {
         assert!(DRIVER.action(&*plain, "color").is_none());
         assert_eq!(
             DRIVER.action(&*colored, "color").map(|(action, _)| action),
-            Some(Action::Do(Do { command: "color" }))
+            Some(Pattern::Do(Do { command: "color" }))
         );
         assert_eq!(colored.wire(), Wire::First, "it is found by its address");
     }

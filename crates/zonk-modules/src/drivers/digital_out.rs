@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Output, Place, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Command, Do, Field, Give, Param, Places, Reading, Slot, Type, Undo, Value,
+    Act, Command, Do, Field, Give, Morse, Param, Pattern, Places, Reading, Slot, Type, Undo, Value,
 };
 use zonk_errors::ZonkError;
 
@@ -34,13 +34,20 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "set",
-            Action::Do(Do { command: "set" }),
+            Pattern::Do(Do { command: "set" }),
             &[Slot::Socket, Slot::OnOff],
         ),
-        ("morse", Action::FlashMorse, &[Slot::Code, Slot::Socket]),
+        (
+            "morse",
+            Pattern::Morse(Morse {
+                command: "set",
+                values: &[Value::Boolean(true)],
+            }),
+            &[Slot::Code, Slot::Socket],
+        ),
         (
             "is_on",
-            Action::Give(Give {
+            Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
                 changed_by: None,

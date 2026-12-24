@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Rgb, SocketKind, Strip, Wire};
-use zonk_engine::{Act, Action, Command, Do, Param, Places, Slot, Type, Undo, Value};
+use zonk_engine::{Act, Command, Do, Param, Pattern, Places, Slot, Type, Undo, Value};
 use zonk_errors::ZonkError;
 
 use super::{COLOR_PART, Driver, Part, Signal, settings, wire, wrong_part};
@@ -44,15 +44,15 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "set_led",
-            Action::Do(Do { command: "set_led" }),
+            Pattern::Do(Do { command: "set_led" }),
             &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
         ),
         (
             "set_all",
-            Action::Do(Do { command: "set_all" }),
+            Pattern::Do(Do { command: "set_all" }),
             &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
         ),
-        ("off", Action::Do(Do { command: "off" }), &[Slot::Socket]),
+        ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
     ],
     read,
 };

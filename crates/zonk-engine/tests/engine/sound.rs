@@ -1,9 +1,9 @@
 //! Notes, tones, tunes and Morse code.
 
 use zonk_engine::{
-    Next,
+    Command, Next, Program,
     fixtures::log,
-    testing::{Bench, block, number, project, when_started},
+    testing::{Bench, TONE_COMMANDS, block, catalog, number, project, when_started},
 };
 
 use crate::blocks::{broadcast, buzzer, note, wait, when_received};
@@ -110,4 +110,24 @@ fn morse_code_flashes_and_sounds_in_time() {
     let mut bench = Bench::new(&[when_started(&[buzzer("play_morse", r#","CODE":".""#)])]);
     bench.until(5_000);
     assert_eq!(bench.devices.told, ["0 D5 600", "150 D5 quiet"]);
+}
+
+#[test]
+fn a_command_nothing_undoes_is_never_sent_for_a_while() {
+    // A driver whose tone isn't undone by anything is a mistake that the drivers' check catches.
+    const TONES: &[Command] = &[Command {
+        undo: None,
+        ..TONE_COMMANDS[0]
+    }];
+    let mut catalog = catalog();
+    for kind in ["mod:buzzer:play_note", "mod:buzzer:play_tune"] {
+        if let Some(found) = catalog.get_mut(kind) {
+            found.commands = TONES;
+        }
+    }
+    let text = project(&[when_started(&[note("A4", 0.5)])]);
+    let mut bench = Bench::from_program(Program::read(&text, &catalog).unwrap());
+    assert_eq!(bench.until(1_000), Next::Finished);
+    assert!(bench.devices.told.is_empty(), "{:?}", bench.devices.told);
+    assert_eq!(bench.problems().len(), 1, "{:?}", bench.problems());
 }

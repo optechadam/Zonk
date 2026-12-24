@@ -2,7 +2,10 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HIGHEST_HZ, HardwareError, LOWEST_HZ, Place, SocketKind, Tone, Wire};
-use zonk_engine::{Act, Action, Command, Do, Param, Past, Places, Range, Slot, Type, Undo};
+use zonk_engine::{
+    Act, Command, Do, ForATime, Morse, Param, Past, Pattern, Places, Range, Slot, Tune, Type, Undo,
+    Value,
+};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -35,17 +38,33 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "play",
-            Action::PlayNote,
+            Pattern::ForATime(ForATime { command: "tone" }),
             &[Slot::Note, Slot::Seconds, Slot::Socket],
         ),
         (
             "start",
-            Action::Do(Do { command: "tone" }),
+            Pattern::Do(Do { command: "tone" }),
             &[Slot::Socket, Slot::Hz],
         ),
-        ("stop", Action::Do(Do { command: "quiet" }), &[Slot::Socket]),
-        ("tune", Action::PlayTune, &[Slot::Tune, Slot::Socket]),
-        ("morse", Action::PlayMorse, &[Slot::Code, Slot::Socket]),
+        (
+            "stop",
+            Pattern::Do(Do { command: "quiet" }),
+            &[Slot::Socket],
+        ),
+        (
+            "tune",
+            Pattern::Tune(Tune { command: "tone" }),
+            &[Slot::Tune, Slot::Socket],
+        ),
+        (
+            "morse",
+            Pattern::Morse(Morse {
+                command: "tone",
+                // The pitch of Morse code.
+                values: &[Value::Number(600.0)],
+            }),
+            &[Slot::Code, Slot::Socket],
+        ),
     ],
     read,
 };

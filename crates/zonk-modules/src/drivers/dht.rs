@@ -3,7 +3,7 @@
 use serde::Deserialize;
 use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Change, ChangedBy, Field, Give, Places, Reading, Scale, Shown, Slot, Span, Type,
+    Act, Change, ChangedBy, Field, Give, Pattern, Places, Reading, Scale, Shown, Slot, Span, Type,
 };
 use zonk_errors::ZonkError;
 
@@ -58,7 +58,7 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "temperature",
-            Action::Give(Give {
+            Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 changed_by: Some(ChangedBy::Scale),
@@ -68,7 +68,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         (
             "humidity",
-            Action::Give(Give {
+            Pattern::Give(Give {
                 field: 1,
                 gives: Type::Number,
                 changed_by: None,

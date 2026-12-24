@@ -3,8 +3,8 @@
 use serde::Deserialize;
 use zonk_board::{Board, FURTHEST_CM, HardwareError, Place, Sensor, SocketKind, Wire};
 use zonk_engine::{
-    Act, Action, Change, ChangedBy, Compare, Field, Give, Places, Reading, Shown, Slot, Span, Type,
-    Unit, Watch, When,
+    Act, Change, ChangedBy, Compare, Field, Give, Pattern, Places, Reading, Shown, Slot, Span,
+    Type, Unit, Watch, When,
 };
 use zonk_errors::ZonkError;
 
@@ -42,7 +42,7 @@ pub(crate) const DRIVER: Driver = Driver {
     actions: &[
         (
             "distance",
-            Action::Give(Give {
+            Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 changed_by: Some(ChangedBy::Unit),
@@ -52,7 +52,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         (
             "closer_than",
-            Action::When(When {
+            Pattern::When(When {
                 field: 0,
                 watch: Watch::Passes {
                     compare: Some(Compare::Below),

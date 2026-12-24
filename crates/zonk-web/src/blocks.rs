@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
-use zonk_engine::{self as engine, Action, BuiltIn, Drawer, Slot, Takes, Type, Watch, When};
+use zonk_engine::{self as engine, BuiltIn, Drawer, Pattern, Slot, Takes, Type, Watch, When};
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
 /// The drawers that start with a button, and its words and what it does in the editor.
@@ -614,8 +614,8 @@ fn variables() -> Vec<Offer> {
 /// A "when" block's number for its reading to pass, kept inside the range the reading's driver
 /// declares.
 fn limit(block: &BlockText) -> Json {
-    let (start, range) = match block.action {
-        Action::When(When {
+    let (start, range) = match block.pattern {
+        Pattern::When(When {
             field,
             watch: Watch::Passes { start, .. },
         }) => (
@@ -638,7 +638,7 @@ fn limit(block: &BlockText) -> Json {
 
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
-    let shape = Shape::from(block.action.shape());
+    let shape = Shape::from(block.pattern.shape());
     let mut words = String::new();
     let mut slots = Vec::new();
     let mut numbers = Vec::new();
@@ -1695,7 +1695,7 @@ mod tests {
             drawer: Drawer::Events,
             parts: Vec::new(),
             signal: "lux".into(),
-            action,
+            pattern: action,
             readings: READINGS,
             commands: &[],
             slots: &[Slot::Socket, Slot::Limit],
@@ -1709,17 +1709,17 @@ mod tests {
             },
         };
         assert_eq!(
-            limit(&text(Action::When(bright))),
+            limit(&text(Pattern::When(bright))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 400, "min": -10, "max": 900 })
         );
         let elsewhere = When { field: 1, ..bright };
         assert_eq!(
-            limit(&text(Action::When(elsewhere))),
+            limit(&text(Pattern::When(elsewhere))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 400 }),
             "a reading it hasn't has no range to keep inside"
         );
         assert_eq!(
-            limit(&text(Action::Do(zonk_engine::Do { command: "set" }))),
+            limit(&text(Pattern::Do(zonk_engine::Do { command: "set" }))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
         );
     }
