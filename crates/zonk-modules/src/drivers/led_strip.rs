@@ -59,6 +59,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
         ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
     ],
+    standard: &[],
     read,
 };
 

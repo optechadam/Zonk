@@ -6,7 +6,8 @@ use std::fmt;
 use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
 use zonk_engine::{
-    Act, Command, Field, Input, InputKind, Param, Past, Pattern, Places, Range, Reading, Slot, Type,
+    Act, Command, Drawer, Field, Input, InputKind, Param, Past, Pattern, Places, Range, Reading,
+    Slot, Type,
 };
 use zonk_errors::ZonkError;
 
@@ -56,10 +57,30 @@ pub struct Driver {
     /// words must have. A block that sends a command fills its values from the slots after the
     /// socket, in this order.
     pub actions: &'static [(&'static str, Pattern, &'static [Slot])],
+    /// The blocks a module file gets when it takes this part's standard blocks, so files for
+    /// parts of this kind don't each write them out.
+    pub standard: &'static [StandardBlock],
     /// Reads a signal's settings, as its module file gives them without `type`, with the
     /// signal's name for faults.
     pub read: ReadSettings,
 }
+
+/// A block a driver offers every module file that takes its standard blocks, with
+/// `standard = ["signal"]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandardBlock {
+    /// Its ID in the module, so its type is `mod:<module>:<id>`.
+    pub id: &'static str,
+    /// The drawer it is in.
+    pub drawer: Drawer,
+    /// Its words and slots, with [`PART`] where the signal's name goes.
+    pub text: &'static str,
+    /// The action it uses.
+    pub action: &'static str,
+}
+
+/// Where the signal's name goes in a standard block's words.
+pub const PART: &str = "{part}";
 
 impl Driver {
     /// What a block can do with this part, and the slots its words must have.
@@ -324,7 +345,46 @@ pub(crate) fn check_driver(driver: &Driver) -> Result<(), String> {
         check_action(driver, action, slots)
             .map_err(|why| format!("{} {name}: {why}", driver.kind))?;
     }
+    let mut standard = BTreeSet::new();
+    for block in driver.standard {
+        if !standard.insert(block.id) {
+            return Err(format!(
+                "{} offers standard {} twice",
+                driver.kind, block.id
+            ));
+        }
+        check_standard(driver, block)
+            .map_err(|why| format!("{} standard {}: {why}", driver.kind, block.id))?;
+    }
     Ok(())
+}
+
+/// What is wrong with one of a driver's standard blocks, if anything: it must use an action the
+/// driver offers, go in a drawer for modules, and have words that name the part and have that
+/// action's slots.
+fn check_standard(driver: &Driver, block: &StandardBlock) -> Result<(), String> {
+    crate::file::check_id(block.id).map_err(|fault| fault.to_string())?;
+    let action = driver
+        .actions
+        .iter()
+        .find(|(name, _, _)| *name == block.action);
+    let Some(&(_, _, slots)) = action else {
+        return Err(format!("there is no {} action", block.action));
+    };
+    if !block.drawer.holds_modules() {
+        return Err(format!(
+            "the {} drawer doesn't hold modules",
+            block.drawer.id()
+        ));
+    }
+    if !block.text.contains(PART) {
+        return Err(format!(
+            "its words don't say where the part's name goes with {PART}"
+        ));
+    }
+    crate::file::parts_of(&block.text.replace(PART, "part"), slots)
+        .map(|_| ())
+        .map_err(|fault| fault.to_string())
 }
 
 /// What is wrong with one of a driver's commands, if anything.
@@ -719,6 +779,61 @@ mod tests {
     use super::*;
 
     const SET: Pattern = Pattern::Do(zonk_engine::Do { command: "set" });
+
+    #[test]
+    fn a_standard_block_uses_an_action_its_driver_offers_and_names_the_part() {
+        let block = |id, drawer, text, action| StandardBlock {
+            id,
+            drawer,
+            text,
+            action,
+        };
+        let level = block("level", Drawer::Sensors, "{part} level {socket}", "level");
+        let analog = |standard: Vec<StandardBlock>| {
+            check(&[&Driver {
+                standard: Box::leak(standard.into_boxed_slice()),
+                ..analog::DRIVER
+            }])
+        };
+        assert_eq!(analog(vec![level]), Ok(()));
+        let said = |error: &str| Err(format!("analog standard level: {error}"));
+        for (wrong, error) in [
+            (
+                block(
+                    "level",
+                    Drawer::Sensors,
+                    "{part} level {socket}",
+                    "brightness",
+                ),
+                said("there is no brightness action"),
+            ),
+            (
+                block("level", Drawer::Operators, "{part} level {socket}", "level"),
+                said("the math drawer doesn't hold modules"),
+            ),
+            (
+                block("level", Drawer::Sensors, "level {socket}", "level"),
+                said("its words don't say where the part's name goes with {part}"),
+            ),
+            (
+                block("level", Drawer::Sensors, "{part} level", "level"),
+                said("the text needs the slot {socket}"),
+            ),
+            (
+                block("Level", Drawer::Sensors, "{part} level {socket}", "level"),
+                Err(
+                    "analog standard Level: \"Level\" must use only small letters, digits and _"
+                        .into(),
+                ),
+            ),
+        ] {
+            assert_eq!(analog(vec![wrong]), error);
+        }
+        assert_eq!(
+            analog(vec![level, level]),
+            Err("analog offers standard level twice".into())
+        );
+    }
 
     #[test]
     fn the_docs_name_every_driver_and_every_action_it_offers() {

@@ -3,11 +3,11 @@
 use serde::Deserialize;
 use zonk_board::{Board, HIGHEST_LEVEL, HardwareError, Place, Sensor, SocketKind, Wire};
 use zonk_engine::{
-    Act, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Watch, When,
+    Act, Drawer, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Watch, When,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
+use super::{Driver, Part, Signal, StandardBlock, settings, wire, wrong_part};
 use crate::error::Fault;
 
 pub(crate) const DRIVER: Driver = Driver {
@@ -53,6 +53,21 @@ pub(crate) const DRIVER: Driver = Driver {
             }),
             &[Slot::Socket, Slot::Compare, Slot::Limit],
         ),
+    ],
+    // Named after the part, such as "light level", so each sensor's blocks read as its own.
+    standard: &[
+        StandardBlock {
+            id: "when_level",
+            drawer: Drawer::Events,
+            text: "when {part} level {socket} {compare} {limit}",
+            action: "passes",
+        },
+        StandardBlock {
+            id: "level",
+            drawer: Drawer::Sensors,
+            text: "{part} level {socket}",
+            action: "level",
+        },
     ],
     read,
 };
