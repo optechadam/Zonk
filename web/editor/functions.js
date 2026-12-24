@@ -107,8 +107,7 @@ class FieldPiece extends Blockly.Field {
 
   /** The renderer's shape for this type, as it draws the input's own block. */
   zonkShape() {
-    const constants = this.getConstants();
-    return { Boolean: constants.HEXAGONAL, String: constants.SQUARED }[this.zonkType] ?? constants.ROUNDED;
+    return this.getConstants().shapeOfType(this.zonkType);
   }
 
   updateSize_() {
