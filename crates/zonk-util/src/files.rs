@@ -2,9 +2,8 @@
 
 use std::{
     ffi::OsString,
-    fs::{self, File, Permissions},
+    fs::{self, File},
     io::{self, Write},
-    os::unix::fs::PermissionsExt,
     path::Path,
 };
 
@@ -18,11 +17,26 @@ pub enum Readers {
 }
 
 impl Readers {
-    const fn mode(self) -> u32 {
-        match self {
+    /// Lets only these readers read the file. Only Linux and other Unix systems have these
+    /// modes; on Windows a file stays as the system makes it.
+    #[cfg(unix)]
+    fn set(self, file: &File) -> io::Result<()> {
+        use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+        let mode = match self {
             Self::Owner => 0o600,
             Self::Everyone => 0o644,
-        }
+        };
+        file.set_permissions(Permissions::from_mode(mode))
+    }
+
+    #[cfg(not(unix))]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the same as on Unix, where it can fail"
+    )]
+    fn set(self, _file: &File) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -41,7 +55,7 @@ pub fn write_whole(path: &Path, bytes: &[u8], readers: Readers) -> io::Result<()
     let done = (|| {
         let mut file = File::create(&new)?;
         // Set every time, because a new file left from before may let others read it.
-        file.set_permissions(Permissions::from_mode(readers.mode()))?;
+        readers.set(&file)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&new, path)?;
@@ -60,13 +74,21 @@ pub fn write_whole(path: &Path, bytes: &[u8], readers: Readers) -> io::Result<()
 ///
 /// The error from the system, if the folder couldn't be opened or written.
 pub fn sync_folder(folder: &Path) -> io::Result<()> {
-    File::open(folder)?.sync_all()
+    #[cfg(unix)]
+    return File::open(folder)?.sync_all();
+    // Windows can't open a folder to write it, and makes a rename last by itself.
+    #[cfg(not(unix))]
+    return fs::metadata(folder).map(|_found| ());
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
     use super::*;
 
+    #[cfg(unix)]
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
@@ -88,6 +110,7 @@ mod tests {
         write_whole(&path, b"short", Readers::Everyone).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "short");
         assert_eq!(names(folder.path()), ["project.json"]);
+        #[cfg(unix)]
         assert_eq!(mode(&path), 0o644);
     }
 
@@ -110,6 +133,7 @@ mod tests {
         assert!(names(folder.path()).is_empty());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_for_its_owner_stays_theirs_even_if_others_could_read_it_before() {
         let folder = tempfile::tempdir().unwrap();
@@ -121,6 +145,7 @@ mod tests {
         assert_eq!((written.as_str(), mode(&path)), ("new", 0o600));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_new_file_left_from_before_lets_nobody_else_read_the_next_one() {
         let folder = tempfile::tempdir().unwrap();

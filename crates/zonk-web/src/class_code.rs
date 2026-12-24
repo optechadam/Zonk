@@ -217,7 +217,9 @@ fn kept_secret(read: io::Result<Vec<u8>>) -> io::Result<Option<[u8; 64]>> {
 
 #[cfg(test)]
 mod tests {
-    use std::{net::Ipv4Addr, os::unix::fs::PermissionsExt};
+    use std::net::Ipv4Addr;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -319,8 +321,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let secret = read_secret(folder.path()).unwrap();
         assert_eq!(read_secret(folder.path()), Ok(secret));
-        let about = fs::metadata(folder.path().join("secret")).unwrap();
-        assert_eq!(about.permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            let about = fs::metadata(folder.path().join("secret")).unwrap();
+            assert_eq!(about.permissions().mode() & 0o777, 0o600);
+        }
         assert_ne!(secret, [0; 64]);
         assert!(read_secret(&folder.path().join("none")).is_err());
     }
@@ -357,10 +362,14 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("secret");
         fs::write(&file, "short").unwrap();
+        #[cfg(unix)]
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
         let secret = read_secret(folder.path()).unwrap();
         assert_eq!(fs::read(&file).unwrap(), secret);
-        let about = fs::metadata(&file).unwrap();
-        assert_eq!(about.permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            let about = fs::metadata(&file).unwrap();
+            assert_eq!(about.permissions().mode() & 0o777, 0o600);
+        }
     }
 }

@@ -689,6 +689,7 @@ fn free_name(known: &Known, name: &str) -> Result<String, StoreError> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
     use std::io::Write as _;
 
     use zonk_util::log::logged;
@@ -714,8 +715,11 @@ mod tests {
         (folder, store)
     }
 
+    // Named pipes make a read or a write wait, as Linux, which runs the store on the Pi, does
+    // with them. Windows has none, and macOS lets a pipe be synced.
     /// Swaps a project's file for a pipe, so that reading it waits until the test writes to it.
     /// Returns the file's text, to write.
+    #[cfg(target_os = "linux")]
     fn slow_file(store: &Store, id: &ProjectId) -> (PathBuf, String) {
         let path = store.folder_of(id).join(PROJECT_FILE);
         let text = fs::read_to_string(&path).unwrap();
@@ -726,12 +730,14 @@ mod tests {
     }
 
     /// Opens a pipe to write to it. This waits until a read has started.
+    #[cfg(target_os = "linux")]
     fn when_read_starts(pipe: &Path) -> fs::File {
         fs::OpenOptions::new().write(true).open(pipe).unwrap()
     }
 
     /// What a change done on another thread gives back, or `None` if it took longer than
     /// five seconds.
+    #[cfg(target_os = "linux")]
     fn within<'scope, T: Send + 'scope>(
         scope: &'scope std::thread::Scope<'scope, '_>,
         change: impl FnOnce() -> T + Send + 'scope,
@@ -794,6 +800,7 @@ mod tests {
         changes.join().unwrap();
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_slow_log_write_holds_up_no_one_else() {
         let (_folder, store) = store();
@@ -1470,6 +1477,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_change_goes_ahead_while_a_project_is_read_slowly() {
         let (_folder, store) = store();
@@ -1488,6 +1496,7 @@ mod tests {
         assert_eq!(store.summary(&other.id).unwrap().name, "Renamed");
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_project_deleted_while_it_is_read_is_missing() {
         let (_folder, store) = store();
