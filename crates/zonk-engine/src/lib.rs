@@ -28,11 +28,11 @@ pub use catalog::{
     InputKind, ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Shape,
     Shown, Slot, Span, Tune, Undo, Watch, When,
 };
-pub use error::BlockError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::CHOSEN_NAMES;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
+pub use error::{BlockError, Wanted};
 pub use list::{Full, Item, Items, List, MOST_ITEMS};
 pub use program::{Device, DeviceId, Problem, Program, Scale, Unit};
 pub use run::{Next, Run};

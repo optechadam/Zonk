@@ -1339,6 +1339,17 @@ mod tests {
             .collect()
     }
 
+    /// Blocks the engine runs that the editor doesn't show yet. Each leaves this list in the
+    /// change that draws it, and the tests below then check it like the rest.
+    const NOT_SHOWN_YET: [BuiltIn; 6] = [
+        BuiltIn::ListJoin,
+        BuiltIn::ListRemove,
+        BuiltIn::ListInsert,
+        BuiltIn::ListPosition,
+        BuiltIn::ListLast,
+        BuiltIn::ListRandom,
+    ];
+
     #[test]
     fn every_built_in_block_is_drawn_just_as_the_engine_lists_it() {
         let (modules, blocks) = everything();
@@ -1349,6 +1360,10 @@ mod tests {
                 .iter()
                 .filter(|definition| definition["type"] == kind)
                 .collect();
+            if NOT_SHOWN_YET.contains(&built_in) {
+                assert!(found.is_empty(), "{kind} is shown, so take it off the list");
+                continue;
+            }
             if built_in.about().drawn_by_page {
                 assert!(found.is_empty(), "the page draws {kind}");
                 continue;

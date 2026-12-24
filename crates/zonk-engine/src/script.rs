@@ -5,12 +5,12 @@ use std::time::Duration;
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
 use crate::{
-    BlockError,
+    BlockError, Wanted,
     catalog::{Change, Command, Places},
     count::Count,
     list::{Full, List, MOST_ITEMS, Missing},
     program::{DeviceId, Does, Named, Program, Stop, UNNAMED_LIST},
-    value::{Type, Value},
+    value::{Type, Value, count_of},
     view::{Call, Doing, Listed, Question, Touched},
     world::{Act, Devices, LONGEST_LINE, Reading, Use, World, wrong_reading},
 };
@@ -667,6 +667,50 @@ impl ScriptRun {
                 list.remove(at);
             }
             Does::ListClear(place) => world.list_mut(place)?.clear(),
+            Does::ListRemove(place) => {
+                let item = self.take()?;
+                world.list_mut(place)?.remove_all(&item);
+            }
+            Does::ListInsert(place) => {
+                let (item, position) = self.take_two()?;
+                let name = || variable_name(program, place);
+                let list = world.list_mut(place)?;
+                let at = list.gap(position.as_number()).map_err(|missing| {
+                    let position = position.to_string();
+                    match missing {
+                        Missing::NotWhole => BlockError::BadPosition { position },
+                        Missing::PastEnd => BlockError::NoSuchGap {
+                            list: name(),
+                            length: list.len(),
+                            position,
+                        },
+                    }
+                })?;
+                list.insert(at, &item).map_err(|Full| full(name()))?;
+                self.touch(Named::Variable(place), at);
+            }
+            Does::PositionOf(named) => {
+                let (list, item) = self.take_two()?;
+                let found = list.as_list().and_then(|list| list.position(&item));
+                let place = found.ok_or_else(|| BlockError::NotInList {
+                    list: self.name_of(program, named),
+                    item: item.shown(),
+                })?;
+                self.values.push(Value::Number(count_of(place)));
+                self.touch(named, place);
+            }
+            Does::LastOf(named) => {
+                self.take_item(program, named, Wanted::Last, |list| {
+                    list.len().saturating_sub(1)
+                })?;
+            }
+            Does::RandomOf(named) => {
+                let random = world.random();
+                self.take_item(program, named, Wanted::Random, |list| {
+                    let last = count_of(list.len().saturating_sub(1));
+                    list.place(random.between(0.0, last)).unwrap_or(0)
+                })?;
+            }
             Does::Numbers { by } => {
                 let list = self.take_count(by)?.list();
                 let list = list.map_err(|Full| full(UNNAMED_LIST.into()))?;
@@ -1082,6 +1126,27 @@ impl ScriptRun {
     fn take(&mut self) -> Result<Value, ZonkError> {
         let value = self.values.pop();
         value.ok_or_else(|| internal("a step needed a value and none was there".into()))
+    }
+
+    /// Takes a list, and leaves the item at the place `pick` chooses. An empty list is a mistake
+    /// that says what was `wanted`.
+    fn take_item(
+        &mut self,
+        program: &Program,
+        named: Named,
+        wanted: Wanted,
+        pick: impl FnOnce(&List) -> usize,
+    ) -> Result<(), ZonkError> {
+        let list = self.take()?;
+        let list = list.as_list().ok_or_else(|| internal("no list".into()))?;
+        let place = pick(list);
+        let Some(item) = list.get(place) else {
+            let list = self.name_of(program, named);
+            return Err(BlockError::EmptyList { list, wanted }.into());
+        };
+        self.values.push(item);
+        self.touch(named, place);
+        Ok(())
     }
 
     /// The two newest values, oldest first.

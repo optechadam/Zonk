@@ -166,6 +166,18 @@ pub enum BuiltIn {
     ListIsEmpty,
     /// Whether a value is one of a list's items.
     ListContains,
+    /// Two lists of one type, as one new list.
+    ListJoin,
+    /// Takes every item equal to a value out of a list variable.
+    ListRemove,
+    /// Puts a value in a list variable at a position, and moves the rest up.
+    ListInsert,
+    /// Where a value comes first in a list.
+    ListPosition,
+    /// The last item of a list.
+    ListLast,
+    /// An item of a list, picked at random.
+    ListRandom,
     /// The numbers from one number to another, as a list. A slot `BY` is how far apart they are.
     Numbers,
     /// Runs its blocks once for each item of a list, with a variable set to the item.
@@ -195,7 +207,7 @@ const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
 
 impl BuiltIn {
     /// Every built-in block.
-    pub const ALL: [Self; 64] = [
+    pub const ALL: [Self; 70] = [
         Self::WhenStarted,
         Self::WhenReceived,
         Self::Broadcast,
@@ -258,6 +270,12 @@ impl BuiltIn {
         Self::ListLength,
         Self::ListIsEmpty,
         Self::ListContains,
+        Self::ListJoin,
+        Self::ListRemove,
+        Self::ListInsert,
+        Self::ListPosition,
+        Self::ListLast,
+        Self::ListRandom,
         Self::Numbers,
         Self::For,
     ];
@@ -458,6 +476,27 @@ impl BuiltIn {
                 &[("LIST", Takes::List), ("ITEM", Takes::Item)],
                 &[],
             ),
+            Self::ListJoin => about(
+                "zonk_list_join",
+                GivesNamed,
+                &[("A", Takes::List), ("B", Takes::List)],
+                &[],
+            ),
+            Self::ListRemove => about("zonk_list_remove", Step, &[("ITEM", Takes::Item)], &[]),
+            Self::ListInsert => about(
+                "zonk_list_insert",
+                Step,
+                &[("ITEM", Takes::Item), ("INDEX", Takes::Value(Number))],
+                &[],
+            ),
+            Self::ListPosition => about(
+                "zonk_list_position",
+                Gives(Number),
+                &[("ITEM", Takes::Item), ("LIST", Takes::List)],
+                &[],
+            ),
+            Self::ListLast => about("zonk_list_last", GivesNamed, &ONE_LIST, &[]),
+            Self::ListRandom => about("zonk_list_random", GivesNamed, &ONE_LIST, &[]),
             Self::For => about(
                 "zonk_for",
                 Step,
@@ -598,7 +637,12 @@ mod tests {
     ) -> String {
         let changes_list = matches!(
             built_in,
-            BuiltIn::ListAdd | BuiltIn::ListReplace | BuiltIn::ListDelete | BuiltIn::ListClear
+            BuiltIn::ListAdd
+                | BuiltIn::ListReplace
+                | BuiltIn::ListDelete
+                | BuiltIn::ListClear
+                | BuiltIn::ListRemove
+                | BuiltIn::ListInsert
         );
         let variable = if changes_list { "ListOfNumber" } else { "n" };
         let mut fields = vec![
