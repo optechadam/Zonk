@@ -135,6 +135,23 @@ pub enum Fault {
         /// What is wrong with it.
         fault: BlockFault,
     },
+    /// `standard` names a signal the file doesn't have.
+    #[error("standard names {signal}, but there is no signal called {signal}")]
+    UnknownStandard {
+        /// The name in `standard`.
+        signal: String,
+    },
+    /// `standard` names a signal whose type has no standard blocks.
+    #[error("standard names {signal}, but type {kind} has no standard blocks")]
+    NoStandard {
+        /// The signal's name.
+        signal: String,
+        /// Its `type`.
+        kind: String,
+    },
+    /// The file has no blocks of its own and takes no standard ones.
+    #[error("the module has no blocks: add [[blocks]], or standard = [\"signal\"]")]
+    NoBlocks,
     /// Two blocks have the same ID.
     #[error("two blocks are called {kind}")]
     BlockTwice {
@@ -310,6 +327,23 @@ mod tests {
                     signal: "lights".into(),
                 },
                 "signal lights: leds must be at least 1",
+            ),
+            (
+                Fault::UnknownStandard {
+                    signal: "lamp".into(),
+                },
+                "standard names lamp, but there is no signal called lamp",
+            ),
+            (
+                Fault::NoStandard {
+                    signal: "bulb".into(),
+                    kind: "digital_out".into(),
+                },
+                "standard names bulb, but type digital_out has no standard blocks",
+            ),
+            (
+                Fault::NoBlocks,
+                "the module has no blocks: add [[blocks]], or standard = [\"signal\"]",
             ),
             (
                 Fault::BlockTwice {

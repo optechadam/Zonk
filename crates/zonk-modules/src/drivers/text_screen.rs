@@ -84,6 +84,7 @@ pub(crate) const DRIVER: Driver = Driver {
             &[Slot::Socket, RED, GREEN, BLUE],
         ),
     ],
+    standard: &[],
     read,
 };
 

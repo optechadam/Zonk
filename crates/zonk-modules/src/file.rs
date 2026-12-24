@@ -7,7 +7,7 @@ use zonk_board::{SocketKind, Sockets, Wire};
 use zonk_engine::{Catalog, Command, Drawer, Field, ModuleBlock, Pattern, Slot};
 
 use crate::{
-    drivers::{self, DRIVERS, Driver, Drivers, Signal},
+    drivers::{self, DRIVERS, Driver, Drivers, PART, Signal},
     error::{BlockFault, Fault, ModuleError},
 };
 
@@ -181,6 +181,10 @@ struct ModuleFile {
     #[serde(default)]
     tested: bool,
     signals: BTreeMap<String, toml::Table>,
+    /// The signals whose drivers' standard blocks the module takes.
+    #[serde(default)]
+    standard: Vec<String>,
+    #[serde(default)]
     blocks: Vec<BlockFile>,
 }
 
@@ -379,7 +383,7 @@ fn read_module(drivers: &Drivers, text: &str, sockets: &Sockets) -> Result<Modul
         return Err(Fault::PinShared);
     }
     let mut blocks: Vec<BlockText> = Vec::new();
-    for block in file.blocks {
+    for block in blocks_wanted(file.standard, file.blocks, &signals)? {
         check_id(&block.id)?;
         let block = read_block(&file.id, &block, &signals).map_err(|fault| Fault::Block {
             block: block.id.clone(),
@@ -402,7 +406,58 @@ fn read_module(drivers: &Drivers, text: &str, sockets: &Sockets) -> Result<Modul
     })
 }
 
-fn check_id(id: &str) -> Result<(), Fault> {
+/// The blocks a module file asks for: the standard blocks of each signal it names in
+/// `standard`, in order, then its own. Its own block that uses the same action as a standard one
+/// takes that one's place, so a file can reword a standard block or give it another ID.
+fn blocks_wanted(
+    standard: Vec<String>,
+    own: Vec<BlockFile>,
+    signals: &BTreeMap<String, Wired>,
+) -> Result<Vec<BlockFile>, Fault> {
+    let mut wanted = Vec::new();
+    for signal in standard {
+        let wired = signals.get(&signal).ok_or_else(|| Fault::UnknownStandard {
+            signal: signal.clone(),
+        })?;
+        let offered = wired.driver.standard.iter();
+        let offered: Vec<_> = offered
+            .filter(|block| wired.signal.can(block.action))
+            .collect();
+        if offered.is_empty() {
+            return Err(Fault::NoStandard {
+                signal,
+                kind: wired.driver.kind.to_owned(),
+            });
+        }
+        wanted.extend(offered.into_iter().map(|block| BlockFile {
+            id: block.id.to_owned(),
+            category: block.drawer.id().to_owned(),
+            text: block.text.replace(PART, &signal),
+            uses: format!("{signal}.{}", block.action),
+        }));
+    }
+    let mut replaced = vec![false; wanted.len()];
+    for block in own {
+        let standard = wanted
+            .iter()
+            .zip(&replaced)
+            .position(|(standard, &replaced)| !replaced && standard.uses == block.uses);
+        let place = standard.and_then(|place| wanted.get_mut(place).zip(replaced.get_mut(place)));
+        match place {
+            Some((slot, done)) => {
+                *slot = block;
+                *done = true;
+            }
+            None => wanted.push(block),
+        }
+    }
+    if wanted.is_empty() {
+        return Err(Fault::NoBlocks);
+    }
+    Ok(wanted)
+}
+
+pub(crate) fn check_id(id: &str) -> Result<(), Fault> {
     let allowed = |letter: char| matches!(letter, 'a'..='z' | '0'..='9' | '_');
     if !id.is_empty() && id.chars().all(allowed) {
         Ok(())
@@ -446,7 +501,7 @@ fn read_block(
 }
 
 /// The words and slots in a block's text. Each slot it needs must be there once, and no other.
-fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Piece>, BlockFault> {
+pub(crate) fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Piece>, BlockFault> {
     let mut missing = needs.to_vec();
     let mut parts = Vec::new();
     let words = |parts: &mut Vec<Piece>, words: &str| {
@@ -1291,6 +1346,153 @@ use = "dial.level"
         );
         let all = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(found.modules.len(), all.modules.len());
+    }
+
+    /// The words of each block of the only module read, by block type.
+    fn words(found: &Modules) -> Vec<(String, String)> {
+        assert_eq!(found.problems, []);
+        let module = found
+            .modules
+            .iter()
+            .find(|module| module.id == "dial")
+            .unwrap();
+        module
+            .blocks
+            .iter()
+            .map(|block| {
+                let text = block.parts.iter().map(|part| match part {
+                    Piece::Words(words) => words.clone(),
+                    Piece::Slot(slot) => format!("{{{}}}", slot.name()),
+                });
+                (block.kind.clone(), text.collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_module_takes_its_driver_s_standard_blocks_and_can_reword_one() {
+        let dial = |rest: &str| {
+            let text = format!(
+                "schema = 1\nid = \"dial\"\nname = \"dial\"\nsockets = \"analog\"\n{rest}\n\
+                 [signals]\nturn = {{ type = \"analog\", pin = 1 }}\n"
+            );
+            Modules::read(&[("dial.toml".into(), text)], &Sockets::base_hat())
+        };
+        let pair = |kind: &str, text: &str| (format!("mod:dial:{kind}"), text.to_owned());
+        assert_eq!(
+            words(&dial("standard = [\"turn\"]")),
+            [
+                pair("when_level", "when turn level {socket} {compare} {limit}"),
+                pair("level", "turn level {socket}"),
+            ],
+            "the standard blocks, named after the signal"
+        );
+        let reworded = r#"
+schema = 1
+id = "dial"
+name = "dial"
+sockets = "analog"
+standard = ["turn"]
+
+[signals]
+turn = { type = "analog", pin = 1 }
+
+[[blocks]]
+id = "position"
+category = "sensors"
+text = "dial {socket} position"
+use = "turn.level"
+
+[[blocks]]
+id = "again"
+category = "sensors"
+text = "dial {socket} again"
+use = "turn.level"
+"#;
+        let found = Modules::read(
+            &[("dial.toml".into(), reworded.into())],
+            &Sockets::base_hat(),
+        );
+        assert_eq!(
+            words(&found),
+            [
+                pair("when_level", "when turn level {socket} {compare} {limit}"),
+                pair("position", "dial {socket} position"),
+                pair("again", "dial {socket} again"),
+            ],
+            "a block of the file's own that uses a standard block's action takes its place, once"
+        );
+        let refused = |top: &str| {
+            let text = GOOD.replace("[signals]", &format!("{top}\n[signals]"));
+            fault(&read(&text))
+        };
+        assert_eq!(
+            refused("standard = [\"lamp\"]"),
+            Fault::UnknownStandard {
+                signal: "lamp".into()
+            }
+        );
+        assert_eq!(
+            refused("standard = [\"bulb\"]"),
+            Fault::NoStandard {
+                signal: "bulb".into(),
+                kind: "digital_out".into(),
+            }
+        );
+        let (no_blocks, _) = GOOD.split_once("[[blocks]]").unwrap();
+        assert_eq!(fault(&read(no_blocks)), Fault::NoBlocks);
+    }
+
+    #[test]
+    fn a_standard_block_the_signal_cannot_do_is_left_out() {
+        use zonk_engine::Drawer;
+
+        use crate::drivers::StandardBlock;
+
+        let screen: &'static Driver = Box::leak(Box::new(Driver {
+            standard: &[
+                StandardBlock {
+                    id: "clear",
+                    drawer: Drawer::Screen,
+                    text: "clear {part} {socket}",
+                    action: "clear",
+                },
+                StandardBlock {
+                    id: "color",
+                    drawer: Drawer::Screen,
+                    text: "{part} {socket} color {red} {green} {blue}",
+                    action: "color",
+                },
+            ],
+            ..*drivers::driver("text_screen").unwrap()
+        }));
+        let drivers: Vec<&'static Driver> = DRIVERS
+            .into_iter()
+            .map(|driver| {
+                if driver.kind == "text_screen" {
+                    screen
+                } else {
+                    driver
+                }
+            })
+            .collect();
+        let dial = |backlight: bool| {
+            let text = format!(
+                "schema = 1\nid = \"dial\"\nname = \"dial\"\nsockets = \"i2c\"\n\
+                 standard = [\"screen\"]\n\n[signals]\n\
+                 screen = {{ type = \"text_screen\", backlight = {backlight} }}\n"
+            );
+            Modules::read_with(
+                &drivers,
+                &[("dial.toml".into(), text)],
+                &Sockets::base_hat(),
+            )
+        };
+        let kinds = |found: &Modules| -> Vec<String> {
+            words(found).into_iter().map(|(kind, _)| kind).collect()
+        };
+        assert_eq!(kinds(&dial(true)), ["mod:dial:clear", "mod:dial:color"]);
+        assert_eq!(kinds(&dial(false)), ["mod:dial:clear"]);
     }
 
     #[test]

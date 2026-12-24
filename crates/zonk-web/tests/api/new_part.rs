@@ -113,6 +113,7 @@ static DIMMER: Driver = Driver {
             &[Slot::Socket, Slot::Code],
         ),
     ],
+    standard: &[],
     read: read_dimmer,
 };
 

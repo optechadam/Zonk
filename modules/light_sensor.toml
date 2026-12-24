@@ -5,18 +5,10 @@ sockets = "analog"
 icon = "light"
 tested = true
 
+# A level block and a block for when the level goes above or below a number, from the
+# analog driver, named "light level".
+standard = ["light"]
+
 # 0 in the dark, up to 100 in bright light.
 [signals]
 light = { type = "analog", pin = 1 }
-
-[[blocks]]
-id = "when_level"
-category = "events"
-text = "when light level {socket} {compare} {limit}"
-use = "light.passes"
-
-[[blocks]]
-id = "level"
-category = "sensors"
-text = "light level {socket}"
-use = "light.level"

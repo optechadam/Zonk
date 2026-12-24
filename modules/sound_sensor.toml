@@ -5,18 +5,10 @@ sockets = "analog"
 icon = "sound"
 tested = false
 
+# A level block and a block for when the level goes above or below a number, from the
+# analog driver, named "sound level".
+standard = ["sound"]
+
 # How loud it is right now, from 0 in silence. A clap jumps up for a moment.
 [signals]
 sound = { type = "analog", pin = 1 }
-
-[[blocks]]
-id = "when_level"
-category = "events"
-text = "when sound level {socket} {compare} {limit}"
-use = "sound.passes"
-
-[[blocks]]
-id = "level"
-category = "sensors"
-text = "sound level {socket}"
-use = "sound.level"
