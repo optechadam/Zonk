@@ -29,7 +29,6 @@ zonk-runner.workspace = true
 zonk-store.workspace = true
 zonk-util.workspace = true
 zonk-web.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
