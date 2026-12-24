@@ -1,7 +1,7 @@
 //! Lists: a variable that holds several values of one type.
 
 use zonk_engine::{
-    MOST_ITEMS, Next, Report,
+    Listed, MOST_ITEMS, Next, Report,
     fixtures::{log_value, text, variable},
     testing::{Bench, block, project, slot, when_started, with_next},
 };
@@ -595,4 +595,103 @@ fn a_list_goes_into_a_function_and_comes_back() {
     bench.until(0);
     assert_eq!(bench.problems(), Vec::<String>::new());
     assert_eq!(bench.lines(), ["[]"]);
+}
+
+/// Steps once, then gives the item the stack's last block touched: the list's name and the
+/// item's position.
+fn touched_after_step(bench: &mut Bench) -> Option<(String, usize)> {
+    bench.run.step();
+    assert_eq!(bench.until(1_000), Next::Paused);
+    let inside = bench.run.inside();
+    let stack = inside.stacks.first().unwrap();
+    let touched = stack.touched?;
+    let name = match touched.list {
+        Listed::Variable(place) => inside.variables.get(place)?.0.clone(),
+        Listed::Input(place) => {
+            let call = stack.calls.first().unwrap();
+            call.inputs.get(place)?.0.clone()
+        }
+    };
+    Some((name, touched.position))
+}
+
+fn stepped(blocks: &[String]) -> Bench {
+    let mut bench = with_variables(&VARIABLES, blocks);
+    bench.run.step();
+    assert_eq!(bench.until(0), Next::Paused);
+    bench
+}
+
+#[test]
+fn the_debugger_sees_the_item_a_block_read_or_changed() {
+    let mut bench = stepped(&[
+        set("a", &numbers(&[3.0, 1.0, 4.0])),
+        log_value(&item_of(1.0, &variable("a"))),
+        replace("a", 2.0, &num(9.0)),
+        add("a", &num(5.0)),
+        delete("a", 0.0),
+        set("n", &length_of(&variable("a"))),
+        log_value(&item_of(0.0, &numbers(&[7.0]))),
+        set("b", &variable("a")),
+        add("b", &num(1.0)),
+        delete_all("b"),
+        log_value(&variable("n")),
+    ]);
+    assert_eq!(bench.run.inside().stacks[0].touched, None);
+    let item = |name: &str, position| Some((name.to_owned(), position));
+    let after: Vec<_> = (0..10).map(|_| touched_after_step(&mut bench)).collect();
+    assert_eq!(
+        after,
+        [
+            // Setting a whole list touches no one item.
+            None,
+            item("a", 1),
+            item("a", 2),
+            item("a", 3),
+            // A deleted item is gone, and reading the length or a list with no name marks none.
+            None,
+            None,
+            None,
+            None,
+            item("b", 3),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn an_item_stays_marked_until_the_stack_s_next_block_and_is_gone_when_it_ends() {
+    let mut bench = stepped(&[add("a", &num(1.0)), log_value(&variable("a"))]);
+    assert_eq!(touched_after_step(&mut bench), Some(("a".to_owned(), 0)));
+    // Looking again changes nothing.
+    assert_eq!(
+        bench.run.inside().stacks[0]
+            .touched
+            .map(|touched| touched.position),
+        Some(0)
+    );
+    bench.run.step();
+    assert_eq!(bench.until(1_000), Next::Finished);
+    assert_eq!(bench.run.inside().stacks[0].touched, None);
+}
+
+#[test]
+fn an_input_s_item_is_marked_only_inside_its_function() {
+    let mut bench = with_function(
+        &[
+            set("a", &numbers(&[4.0, 5.0])),
+            set("b", &call(&variable("a"))),
+            log_value(&variable("b")),
+        ],
+        &[log_value(&item_of(1.0, &input())), give_back(&input())],
+    );
+    bench.run.step();
+    assert_eq!(bench.until(0), Next::Paused);
+    // Past the set, into the function, then past the block that reads the input's item.
+    assert_eq!(touched_after_step(&mut bench), None);
+    assert_eq!(touched_after_step(&mut bench), None);
+    assert_eq!(touched_after_step(&mut bench), Some(("from".to_owned(), 1)));
+    // Back out of the function, its inputs are gone, so nothing is marked.
+    assert_eq!(touched_after_step(&mut bench), None);
+    assert!(bench.run.inside().stacks[0].calls.is_empty());
 }

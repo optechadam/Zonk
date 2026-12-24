@@ -638,7 +638,8 @@ fn step_over_and_step_out_run_functions_whole_and_pages_see_the_call_stack() {
             block: "call".into(),
             inputs: vec![VariableNow {
                 name: "times".into(),
-                value: ValueNow::Number(2.0)
+                value: ValueNow::Number(2.0),
+                touched: None,
             }],
         }]
     );
@@ -695,7 +696,8 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
         inside.variables,
         [VariableNow {
             name: "count".into(),
-            value: ValueNow::Number(0.0)
+            value: ValueNow::Number(0.0),
+            touched: None,
         }]
     );
     assert_eq!(inside.stacks[0].top, "top");
