@@ -2,7 +2,7 @@
 
 How each kind of part is described once, so a new kind needs one Rust file and a module file instead of edits across six crates. How Zonk is built is in [architecture.md](architecture.md), and module files are under [Modules](architecture.md#modules).
 
-Status: draft, to be agreed before any of it is built.
+Status: agreed, not built yet. The issues that build it are under [Work items](#work-items).
 
 ## Why
 
@@ -149,7 +149,7 @@ Each is one pull request with its own tests, in the "Device capabilities" milest
 
 After these, the brightness of a PWM light (#178) is the first new part built this way.
 
-## Open questions
+## Decisions and questions left
 
-- **Where the drivers live.** This draft puts them in `zonk-modules`, which already reads module files and knows sockets and wires. Connecting through the board traits is still "in the board's terms", which is that crate's job, and it needs no new crate. The other choice is a new crate, `zonk-parts`, that both `zonk-modules` and `zonk-runner` depend on. That keeps `zonk-modules` about files only, at the cost of one more crate.
-- **The wording of standard blocks** (item 9). The four analog modules word their blocks differently now, such as "knob position" and "light level". Standard blocks would make them alike, which changes words that the guide's samples use. Item 9 will ask before changing any words.
+- **Decided:** the drivers live in `zonk-modules`, which already reads module files and knows sockets and wires. Connecting through the board traits is still "in the board's terms", which is that crate's job, and it needs no new crate.
+- **Still to decide: the wording of standard blocks** (item 9). The four analog modules word their blocks differently now, such as "knob position" and "light level". Standard blocks would make them alike, which changes words that the guide's samples use. Item 9 will ask before changing any words.
