@@ -2,7 +2,9 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Output, Place, SocketKind, Wire};
-use zonk_engine::{Act, Action, Field, Give, Places, Reading, Slot, Type};
+use zonk_engine::{
+    Act, Action, Command, Do, Field, Give, Param, Places, Reading, Slot, Type, Undo, Value,
+};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -17,8 +19,24 @@ pub(crate) const DRIVER: Driver = Driver {
         shown: &[],
         range: None,
     }],
+    commands: &[Command {
+        name: "set",
+        takes: &[Param {
+            kind: Type::Boolean,
+            range: None,
+            places: Places::Exact,
+        }],
+        undo: Some(Undo {
+            command: "set",
+            values: &[Value::Boolean(false)],
+        }),
+    }],
     actions: &[
-        ("set", Action::Set, &[Slot::Socket, Slot::OnOff]),
+        (
+            "set",
+            Action::Do(Do { command: "set" }),
+            &[Slot::Socket, Slot::OnOff],
+        ),
         ("morse", Action::FlashMorse, &[Slot::Code, Slot::Socket]),
         (
             "is_on",
@@ -81,8 +99,8 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act {
-            Act::Light(on) => Ok(self.output.set(on)?),
+        match act.command {
+            "set" => Ok(self.output.set(act.truth(0)?)?),
             _ => Err(wrong_part(&self.socket)),
         }
     }
@@ -102,20 +120,20 @@ mod tests {
     use zonk_board::MemoryBoard;
 
     use super::*;
-    use crate::drivers::testing::connect;
+    use crate::drivers::testing::{connect, numbers, set};
 
     #[test]
     fn it_turns_on_and_off_reads_its_pin_back_and_goes_off_when_made_safe() {
         let board = MemoryBoard::new();
         let mut light = connect(&board, "D16", "type = \"digital_out\"\npin = 1");
         assert_eq!(light.read(), Ok(Reading::truth(false)));
-        light.act(Act::Light(true)).unwrap();
+        light.act(set(true)).unwrap();
         assert_eq!(light.read(), Ok(Reading::truth(true)));
         assert!(
             !light.is_sensor(),
             "an output isn't a sensor, though it reads back"
         );
-        assert_eq!(light.act(Act::Tone(440.0)), Err(wrong_part("D16")));
+        assert_eq!(light.act(numbers("tone", &[440.0])), Err(wrong_part("D16")));
         light.make_safe().unwrap();
         assert_eq!(board.told(), ["D16 on", "D16 off"]);
     }

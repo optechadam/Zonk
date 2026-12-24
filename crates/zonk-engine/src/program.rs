@@ -6,7 +6,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     BlockError,
-    catalog::{Change, NotYet, Places},
+    catalog::{Change, Command, NotYet, Places},
     music::{MorseStep, TuneNote},
     random::Random,
     value::{Type, Value},
@@ -189,28 +189,21 @@ pub(crate) enum Does {
         change: Option<Change>,
         places: Places,
     },
-    /// Takes a value and shows it on a screen's line.
-    Show(DeviceId, u8),
-    /// Clears a screen.
-    ClearScreen(DeviceId),
-    /// Takes three numbers, red, green and blue, and sets a screen's backlight to them.
-    ScreenColor(DeviceId),
-    /// Takes an angle and turns a servo to it.
-    TurnServo(DeviceId),
-    /// Leaves the value a device was last sent by an action, such as the angle a servo was told,
-    /// or stops the stack with `not_yet` if it hasn't been sent one.
+    /// Sends a device one of its commands. Each value it takes is in `fixed`, as a block's list
+    /// chose it, or taken in order from the values left by the steps before.
+    Send {
+        device: DeviceId,
+        command: &'static Command,
+        fixed: Vec<Option<Value>>,
+    },
+    /// Leaves the value a device was last sent by a command, such as the angle a servo was told,
+    /// rounded, or stops the stack with `not_yet` if it hasn't been sent one.
     LastSent {
         device: DeviceId,
-        action: &'static str,
+        command: &'static str,
+        places: Places,
         not_yet: NotYet,
     },
-    /// Takes an LED's number and three numbers, red, green and blue, and sets that LED of a
-    /// strip to them.
-    SetLed(DeviceId),
-    /// Takes three numbers, red, green and blue, and sets every LED of a strip to them.
-    SetAllLeds(DeviceId),
-    /// Turns every LED of a strip off.
-    LedsOff(DeviceId),
     /// Takes a value and leaves the answer.
     Unary(UnaryOp),
     /// Takes two values and leaves the answer.
@@ -273,12 +266,8 @@ pub(crate) enum Does {
         wait: bool,
     },
     Stop(Stop),
-    SetLight(DeviceId, bool),
     /// Takes seconds, and plays this tone for that long.
     PlayNote(DeviceId, f64),
-    /// Takes a tone.
-    StartTone(DeviceId),
-    StopTone(DeviceId),
     PlayTune(DeviceId, usize),
     PlayMorse(DeviceId, usize),
     FlashMorse(DeviceId, usize),

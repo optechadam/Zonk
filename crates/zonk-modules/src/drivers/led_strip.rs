@@ -3,31 +3,65 @@
 
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Rgb, SocketKind, Strip, Wire};
-use zonk_engine::{Act, Action, Slot, Value};
+use zonk_engine::{Act, Action, Command, Do, Param, Places, Slot, Type, Undo, Value};
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
+use super::{COLOR_PART, Driver, Part, Signal, settings, wire, wrong_part};
 use crate::error::Fault;
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "led_strip",
     socket: SocketKind::Pwm,
     readings: &[],
+    commands: &[
+        Command {
+            name: "set_led",
+            // The LED's number as the blocks gave it, so the strip can say when it has no such
+            // LED, then its color.
+            takes: &[
+                Param {
+                    kind: Type::Number,
+                    range: None,
+                    places: Places::Exact,
+                },
+                COLOR_PART,
+                COLOR_PART,
+                COLOR_PART,
+            ],
+            undo: OFF,
+        },
+        Command {
+            name: "set_all",
+            takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+            undo: OFF,
+        },
+        Command {
+            name: "off",
+            takes: &[],
+            undo: OFF,
+        },
+    ],
     actions: &[
         (
             "set_led",
-            Action::SetLed,
+            Action::Do(Do { command: "set_led" }),
             &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
         ),
         (
             "set_all",
-            Action::SetAllLeds,
+            Action::Do(Do { command: "set_all" }),
             &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
         ),
-        ("off", Action::LedsOff, &[Slot::Socket]),
+        ("off", Action::Do(Do { command: "off" }), &[Slot::Socket]),
     ],
     read,
 };
+
+/// What turns every LED off.
+const OFF: Option<Undo> = Some(Undo {
+    command: "off",
+    values: &[],
+});
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,15 +123,16 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act {
-            Act::Led { led, color } => {
-                let place = led_place(&self.socket, self.colors.len(), led)?;
+        match act.command {
+            "set_led" => {
+                let place = led_place(&self.socket, self.colors.len(), act.number(0)?)?;
+                let color = act.color(1)?;
                 if let Some(shown) = self.colors.get_mut(place) {
                     *shown = color;
                 }
             }
-            Act::AllLeds(color) => self.colors.fill(color),
-            Act::LedsOff => self.colors.fill(Rgb::OFF),
+            "set_all" => self.colors.fill(act.color(0)?),
+            "off" => self.colors.fill(Rgb::OFF),
             _ => return Err(wrong_part(&self.socket)),
         }
         Ok(self.strip.show(&self.colors)?)
@@ -128,7 +163,10 @@ mod tests {
     use zonk_board::MemoryBoard;
 
     use super::*;
-    use crate::drivers::{testing::connect, wrong_part};
+    use crate::drivers::{
+        testing::{connect, numbers, set},
+        wrong_part,
+    };
 
     const RING: &str = "type = \"led_strip\"\npin = 1\nleds = 255";
 
@@ -136,17 +174,17 @@ mod tests {
     fn a_strip_keeps_each_led_s_color_until_it_is_set_again_and_goes_dark_when_made_safe() {
         let board = MemoryBoard::new();
         let mut strip = connect(&board, "PWM", RING);
-        let (red, blue) = (Rgb::new(255, 0, 0), Rgb::new(0, 0, 255));
-        let led = |led: f64, color: Rgb| Act::Led { led, color };
+        let (red, blue) = ([255.0, 0.0, 0.0], [0.0, 0.0, 255.0]);
+        let led = |led: f64, [r, g, b]: [f64; 3]| numbers("set_led", &[led, r, g, b]);
         strip.act(led(0.0, red)).unwrap();
         strip.act(led(19.0, blue)).unwrap();
         strip.act(led(0.0, blue)).unwrap();
-        strip.act(Act::AllLeds(red)).unwrap();
-        strip.act(Act::LedsOff).unwrap();
+        strip.act(numbers("set_all", &red)).unwrap();
+        strip.act(numbers("off", &[])).unwrap();
         strip.act(led(3.0, red)).unwrap();
         assert_eq!(strip.read(), Err(wrong_part("PWM")));
         assert!(!strip.is_sensor());
-        assert_eq!(strip.act(Act::Light(true)), Err(wrong_part("PWM")));
+        assert_eq!(strip.act(set(true)), Err(wrong_part("PWM")));
         strip.make_safe().unwrap();
         let all_red: Vec<String> = (0..255).map(|led| format!("{led} 255 0 0")).collect();
         assert_eq!(
@@ -169,10 +207,7 @@ mod tests {
         let mut strip = connect(&board, "PWM", RING);
         for (led, says) in [(255.0, "255"), (300.0, "300"), (2.5, "2.5"), (-1.0, "-1")] {
             let error = strip
-                .act(Act::Led {
-                    led,
-                    color: Rgb::OFF,
-                })
+                .act(numbers("set_led", &[led, 0.0, 0.0, 0.0]))
                 .unwrap_err();
             assert_eq!(
                 error.message(),

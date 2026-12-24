@@ -1,8 +1,8 @@
 //! A buzzer, which plays a pitch until it is told to be quiet.
 
 use serde::Deserialize;
-use zonk_board::{Board, HardwareError, Place, SocketKind, Tone, Wire};
-use zonk_engine::{Act, Action, Slot};
+use zonk_board::{Board, HIGHEST_HZ, HardwareError, LOWEST_HZ, Place, SocketKind, Tone, Wire};
+use zonk_engine::{Act, Action, Command, Do, Param, Past, Places, Range, Slot, Type, Undo};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -12,19 +12,49 @@ pub(crate) const DRIVER: Driver = Driver {
     kind: "tone",
     socket: SocketKind::Digital,
     readings: &[],
+    commands: &[
+        Command {
+            name: "tone",
+            takes: &[Param {
+                kind: Type::Number,
+                range: Some(Range {
+                    least: LOWEST_HZ,
+                    most: HIGHEST_HZ,
+                    past: Past::Quietly,
+                }),
+                places: Places::Exact,
+            }],
+            undo: QUIET,
+        },
+        Command {
+            name: "quiet",
+            takes: &[],
+            undo: QUIET,
+        },
+    ],
     actions: &[
         (
             "play",
             Action::PlayNote,
             &[Slot::Note, Slot::Seconds, Slot::Socket],
         ),
-        ("start", Action::StartTone, &[Slot::Hz, Slot::Socket]),
-        ("stop", Action::StopTone, &[Slot::Socket]),
+        (
+            "start",
+            Action::Do(Do { command: "tone" }),
+            &[Slot::Socket, Slot::Hz],
+        ),
+        ("stop", Action::Do(Do { command: "quiet" }), &[Slot::Socket]),
         ("tune", Action::PlayTune, &[Slot::Tune, Slot::Socket]),
         ("morse", Action::PlayMorse, &[Slot::Code, Slot::Socket]),
     ],
     read,
 };
+
+/// What makes it quiet again.
+const QUIET: Option<Undo> = Some(Undo {
+    command: "quiet",
+    values: &[],
+});
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,9 +103,9 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act {
-            Act::Tone(hz) => Ok(self.tone.start(hz)?),
-            Act::Silence => Ok(self.tone.quiet()?),
+        match act.command {
+            "tone" => Ok(self.tone.start(act.number(0)?)?),
+            "quiet" => Ok(self.tone.quiet()?),
             _ => Err(wrong_part(&self.socket)),
         }
     }
@@ -90,18 +120,20 @@ impl Part for Connected {
 mod tests {
     use zonk_board::MemoryBoard;
 
-    use super::*;
-    use crate::drivers::{testing::connect, wrong_part};
+    use crate::drivers::{
+        testing::{connect, numbers, set},
+        wrong_part,
+    };
 
     #[test]
     fn it_plays_is_quiet_between_notes_and_stops_when_made_safe() {
         let board = MemoryBoard::new();
         let mut buzzer = connect(&board, "D5", "type = \"tone\"\npin = 1");
-        buzzer.act(Act::Tone(440.0)).unwrap();
-        buzzer.act(Act::Silence).unwrap();
+        buzzer.act(numbers("tone", &[440.0])).unwrap();
+        buzzer.act(numbers("quiet", &[])).unwrap();
         assert_eq!(buzzer.read(), Err(wrong_part("D5")));
         assert!(!buzzer.is_sensor());
-        assert_eq!(buzzer.act(Act::Light(true)), Err(wrong_part("D5")));
+        assert_eq!(buzzer.act(set(true)), Err(wrong_part("D5")));
         buzzer.make_safe().unwrap();
         assert_eq!(board.told(), ["D5 440", "D5 quiet", "D5 stopped"]);
     }

@@ -1,8 +1,10 @@
 //! A servo, which turns to an angle when given a steady pulse, in the PWM socket.
 
 use serde::Deserialize;
-use zonk_board::{Board, HardwareError, Place, Servo, SocketKind, Wire};
-use zonk_engine::{Act, Action, NotYet, Remembered, Slot, Type};
+use zonk_board::{Board, HardwareError, MOST_DEGREES, Place, Servo, SocketKind, Wire};
+use zonk_engine::{
+    Act, Action, Command, Do, NotYet, Param, Past, Places, Range, Remembered, Slot, Type, Undo,
+};
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, Signal, settings, wire, wrong_part};
@@ -12,13 +14,41 @@ pub(crate) const DRIVER: Driver = Driver {
     kind: "servo",
     socket: SocketKind::Pwm,
     readings: &[],
+    commands: &[
+        Command {
+            name: "turn",
+            takes: &[Param {
+                kind: Type::Number,
+                range: Some(Range {
+                    least: 0.0,
+                    most: MOST_DEGREES,
+                    past: Past::Says(
+                        "The servo turns from 0 to 180 degrees, so it went to {went} instead of \
+                         {asked}.",
+                    ),
+                }),
+                places: Places::Exact,
+            }],
+            undo: RELAX,
+        },
+        Command {
+            name: "relax",
+            takes: &[],
+            undo: RELAX,
+        },
+    ],
     actions: &[
-        ("turn", Action::TurnServo, &[Slot::Socket, Slot::Degrees]),
+        (
+            "turn",
+            Action::Do(Do { command: "turn" }),
+            &[Slot::Socket, Slot::Degrees],
+        ),
         (
             "angle",
             Action::Remembered(Remembered {
                 sent_by: "turn",
                 gives: Type::Number,
+                places: Places::Tenths,
                 not_yet: NotYet {
                     code: "servo_angle_unknown",
                     says: "I don't know which way the servo points yet. Turn it to an angle first, \
@@ -30,6 +60,12 @@ pub(crate) const DRIVER: Driver = Driver {
     ],
     read,
 };
+
+/// What lets it go limp.
+const RELAX: Option<Undo> = Some(Undo {
+    command: "relax",
+    values: &[],
+});
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,9 +114,9 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act {
-            Act::Angle(degrees) => Ok(self.servo.turn(degrees)?),
-            Act::Relax => Ok(self.servo.relax()?),
+        match act.command {
+            "turn" => Ok(self.servo.turn(act.number(0)?)?),
+            "relax" => Ok(self.servo.relax()?),
             _ => Err(wrong_part(&self.socket)),
         }
     }
@@ -95,17 +131,19 @@ impl Part for Connected {
 mod tests {
     use zonk_board::MemoryBoard;
 
-    use super::*;
-    use crate::drivers::{testing::connect, wrong_part};
+    use crate::drivers::{
+        testing::{connect, numbers, set},
+        wrong_part,
+    };
 
     #[test]
     fn a_servo_turns_and_goes_limp_when_the_project_is_made_safe() {
         let board = MemoryBoard::new();
         let mut servo = connect(&board, "PWM", "type = \"servo\"\npin = 1");
-        servo.act(Act::Angle(45.0)).unwrap();
-        servo.act(Act::Relax).unwrap();
-        servo.act(Act::Angle(170.0)).unwrap();
-        assert_eq!(servo.act(Act::Light(true)), Err(wrong_part("PWM")));
+        servo.act(numbers("turn", &[45.0])).unwrap();
+        servo.act(numbers("relax", &[])).unwrap();
+        servo.act(numbers("turn", &[170.0])).unwrap();
+        assert_eq!(servo.act(set(true)), Err(wrong_part("PWM")));
         assert_eq!(servo.read(), Err(wrong_part("PWM")));
         assert!(!servo.is_sensor());
         servo.make_safe().unwrap();

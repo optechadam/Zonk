@@ -28,42 +28,91 @@ const PRINTS_PER_SECOND: u32 = 50;
 const SLOW_LEAST: Duration = Duration::from_millis(100);
 const SLOW_MOST: Duration = Duration::from_secs(2);
 
-/// What an output should do.
+/// What an output should do: one of the commands its driver declares, with its values.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Act {
-    /// Turns on or off.
-    Light(bool),
-    /// Makes a tone, in hertz, until told otherwise.
-    Tone(f64),
-    /// Makes no sound.
-    Silence,
-    /// Shows text on a screen's line, counted from 1.
-    Show {
-        /// The line.
-        line: u8,
-        /// What to show.
-        text: String,
-    },
-    /// Sets a screen's backlight color: red, green and blue, each from 0 to 255.
-    ScreenColor(u8, u8, u8),
-    /// Clears a screen and turns its color backlight off.
-    ClearScreen,
-    /// Turns a servo to an angle from 0 to 180 degrees, and holds it there.
-    Angle(f64),
-    /// Lets a servo go limp.
-    Relax,
-    /// Sets one LED of a strip, counted from 0, to a color. The number is as the blocks gave it,
-    /// so the strip can say when it has no such LED.
-    Led {
-        /// Which LED.
-        led: f64,
-        /// Its color.
-        color: Rgb,
-    },
-    /// Sets every LED of a strip to a color.
-    AllLeds(Rgb),
-    /// Turns every LED of a strip off.
-    LedsOff,
+pub struct Act {
+    /// The command, by the name its driver gives it, such as `turn`.
+    pub command: &'static str,
+    /// Its values, in order, each of the type the command takes.
+    pub values: Vec<Value>,
+}
+
+impl Act {
+    /// A command with these values.
+    #[must_use]
+    pub const fn new(command: &'static str, values: Vec<Value>) -> Self {
+        Self { command, values }
+    }
+
+    /// The number in this place.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one, as the engine sends what the command takes.
+    pub fn number(&self, place: usize) -> Result<f64, ZonkError> {
+        match self.values.get(place) {
+            Some(&Value::Number(number)) => Ok(number),
+            _ => Err(self.missing("number", place)),
+        }
+    }
+
+    /// The boolean in this place.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one.
+    pub fn truth(&self, place: usize) -> Result<bool, ZonkError> {
+        match self.values.get(place) {
+            Some(&Value::Boolean(truth)) => Ok(truth),
+            _ => Err(self.missing("boolean", place)),
+        }
+    }
+
+    /// The string in this place.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one.
+    pub fn text(&self, place: usize) -> Result<&str, ZonkError> {
+        match self.values.get(place) {
+            Some(Value::String(text)) => Ok(text),
+            _ => Err(self.missing("string", place)),
+        }
+    }
+
+    /// The whole number from 0 to 255 in this place, as in a color.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if there isn't one.
+    pub fn byte(&self, place: usize) -> Result<u8, ZonkError> {
+        let number = self.number(place)?;
+        // The workspace allows no `as` casts, and there are only 256 to try.
+        let byte = (0..=u8::MAX).find(|byte| f64::from(*byte).total_cmp(&number).is_eq());
+        byte.ok_or_else(|| self.missing("whole number from 0 to 255", place))
+    }
+
+    /// The color whose red, green and blue are in this place and the two after it.
+    ///
+    /// # Errors
+    ///
+    /// A mistake inside Zonk if they aren't whole numbers from 0 to 255.
+    pub fn color(&self, place: usize) -> Result<Rgb, ZonkError> {
+        let red = self.byte(place)?;
+        let green = self.byte(place.saturating_add(1))?;
+        let blue = self.byte(place.saturating_add(2))?;
+        Ok(Rgb::new(red, green, blue))
+    }
+
+    fn missing(&self, kind: &str, place: usize) -> ZonkError {
+        Internal {
+            detail: format!(
+                "{} has no {kind} in place {place}: {:?}",
+                self.command, self.values
+            ),
+        }
+        .into()
+    }
 }
 
 /// What a sensor says.
@@ -209,7 +258,7 @@ pub(crate) struct World {
     /// was told, for a part that can't say it back.
     sent: BTreeMap<(DeviceId, &'static str), Value>,
     /// The "turn servo" steps that have said, in this run, that their angle was past an end.
-    servo_ends_said: BTreeSet<usize>,
+    ends_said: BTreeSet<usize>,
     /// How many questions have been asked, so they are answered in order.
     asked: u64,
     on: BTreeMap<DeviceId, Output>,
@@ -238,7 +287,7 @@ impl World {
             breakpoints: BTreeSet::new(),
             slow: None,
             sent: BTreeMap::new(),
-            servo_ends_said: BTreeSet::new(),
+            ends_said: BTreeSet::new(),
             asked: 0,
             on: BTreeMap::new(),
             uses: 0,
@@ -391,10 +440,10 @@ impl World {
         found.map(|(_, value)| value)
     }
 
-    /// Whether this "turn servo" step has yet to say, in this run, that its angle was past an
-    /// end. Asking marks it as said.
+    /// Whether this step has yet to say, in this run, that a number it sent was past an end of
+    /// its range. Asking marks it as said.
     pub(crate) fn first_past_end(&mut self, step: usize) -> bool {
-        self.servo_ends_said.insert(step)
+        self.ends_said.insert(step)
     }
 
     /// Moves the clock. Returns whether a new tick began.
@@ -430,19 +479,14 @@ impl World {
     }
 
     /// Turns something on. It stays on until it is turned off, replaced or ended.
+    /// Sends an output a command, and keeps the one that undoes it for when it is used no more.
     pub(crate) fn turn_on(
         &mut self,
         devices: &mut dyn Devices,
         device: DeviceId,
         act: Act,
+        off: Act,
     ) -> Result<Use, ZonkError> {
-        let off = match act {
-            Act::Light(_) => Act::Light(false),
-            Act::Tone(_) | Act::Silence => Act::Silence,
-            Act::Show { .. } | Act::ScreenColor(..) | Act::ClearScreen => Act::ClearScreen,
-            Act::Angle(_) | Act::Relax => Act::Relax,
-            Act::Led { .. } | Act::AllLeds(_) | Act::LedsOff => Act::LedsOff,
-        };
         devices.act(device, act)?;
         self.uses = self.uses.saturating_add(1);
         let number = self.uses;
@@ -456,6 +500,7 @@ impl World {
         Ok(Use { device, number })
     }
 
+    /// Sends an output the command that undoes it, and forgets that it is on.
     pub(crate) fn turn_off(
         &mut self,
         devices: &mut dyn Devices,
@@ -573,6 +618,49 @@ mod tests {
 
     fn world() -> World {
         World::new(vec![Value::number(1.0)], 3, 1)
+    }
+
+    #[test]
+    fn a_driver_takes_each_value_of_its_command_by_its_place_and_type() {
+        let act = Act::new(
+            "show",
+            vec![
+                Value::number(2.0),
+                Value::String("hi".into()),
+                Value::Boolean(true),
+                Value::number(255.0),
+                Value::number(0.0),
+                Value::number(12.0),
+            ],
+        );
+        assert_eq!(act.number(0), Ok(2.0));
+        assert_eq!(act.text(1), Ok("hi"));
+        assert_eq!(act.truth(2), Ok(true));
+        assert_eq!(act.byte(3), Ok(255));
+        assert_eq!(act.color(3), Ok(Rgb::new(255, 0, 12)));
+        let missing = |kind: &str, place: usize| -> Result<(), ZonkError> {
+            Err(Internal {
+                detail: format!("show has no {kind} in place {place}: {:?}", act.values),
+            }
+            .into())
+        };
+        assert_eq!(act.number(1).map(drop), missing("number", 1));
+        assert_eq!(act.text(0).map(drop), missing("string", 0));
+        assert_eq!(act.truth(9).map(drop), missing("boolean", 9));
+        assert_eq!(act.byte(0).map(drop), Ok(()));
+        let past = Act::new("color", vec![Value::number(256.0), Value::number(2.5)]);
+        let byte = |place: usize| -> Result<(), ZonkError> {
+            Err(Internal {
+                detail: format!(
+                    "color has no whole number from 0 to 255 in place {place}: {:?}",
+                    past.values
+                ),
+            }
+            .into())
+        };
+        assert_eq!(past.byte(0).map(drop), byte(0));
+        assert_eq!(past.byte(1).map(drop), byte(1));
+        assert_eq!(past.color(0).map(drop), byte(0));
     }
 
     #[test]

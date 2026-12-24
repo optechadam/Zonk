@@ -8,7 +8,9 @@ use zonk_errors::{Internal, ProjectError, ZonkError};
 use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
-    catalog::{Action, Catalog, Change, ChangedBy, Compare, ModuleBlock, Shape, Watch, When},
+    catalog::{
+        Action, Catalog, Change, ChangedBy, Compare, Do, ModuleBlock, Shape, Slot, Watch, When,
+    },
     music::{note_hz, read_morse, read_tune},
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Problem, Program,
@@ -20,12 +22,6 @@ use crate::{
 
 const MOST_SCRIPTS: usize = 200;
 
-/// The three number slots of a block that takes a color.
-const COLOR: [(&str, Type); 3] = [
-    ("RED", Type::Number),
-    ("GREEN", Type::Number),
-    ("BLUE", Type::Number),
-];
 /// As long as a line in the log. Comparing much longer text would hold up other scripts.
 const LONGEST_TEXT: usize = 200;
 
@@ -620,11 +616,7 @@ impl<'a> Compiler<'a> {
         };
         let device = self.device(block, found)?;
         let does = match found.action {
-            Action::Set => match choice(block, "STATE")? {
-                "on" => Does::SetLight(device, true),
-                "off" => Does::SetLight(device, false),
-                other => return Err(unknown_choice(block, other)),
-            },
+            Action::Do(what) => self.send(block, found, device, what)?,
             Action::FlashMorse | Action::PlayMorse => {
                 let steps = read_morse(choice(block, "CODE")?).map_err(|error| at(block, error))?;
                 self.program.morse.push(steps);
@@ -640,36 +632,7 @@ impl<'a> Compiler<'a> {
                 let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
                 return self.with_number(block, "SECONDS", Does::PlayNote(device, hz));
             }
-            Action::StartTone => return self.with_number(block, "HZ", Does::StartTone(device)),
-            Action::StopTone => Does::StopTone(device),
             Action::PlayTune => Does::PlayTune(device, self.tune(block)?),
-            Action::Show => {
-                let line = match choice(block, "LINE")? {
-                    "1" => 1,
-                    "2" => 2,
-                    other => return Err(unknown_choice(block, other)),
-                };
-                self.any_value(block, "TEXT")?;
-                Does::Show(device, line)
-            }
-            Action::ClearScreen => Does::ClearScreen(device),
-            Action::TurnServo => {
-                return self.with_number(block, "DEGREES", Does::TurnServo(device));
-            }
-            Action::ScreenColor => {
-                self.takes(block, &COLOR)?;
-                Does::ScreenColor(device)
-            }
-            Action::SetLed => {
-                self.takes(block, &[("LED", Type::Number)])?;
-                self.takes(block, &COLOR)?;
-                Does::SetLed(device)
-            }
-            Action::SetAllLeds => {
-                self.takes(block, &COLOR)?;
-                Does::SetAllLeds(device)
-            }
-            Action::LedsOff => Does::LedsOff(device),
             // Their shape isn't a step, so they never get here.
             Action::When(_) | Action::Give(_) | Action::Remembered(_) => {
                 return Err(unknown_block(block));
@@ -837,25 +800,17 @@ impl<'a> Compiler<'a> {
             },
             Action::Remembered(remembered) => Does::LastSent {
                 device,
-                action: remembered.sent_by,
+                command: remembered.sent_by,
+                places: remembered.places,
                 not_yet: remembered.not_yet,
             },
             // Their shape isn't a value, so they never get here.
-            Action::Set
+            Action::Do(_)
             | Action::FlashMorse
             | Action::When(_)
             | Action::PlayNote
-            | Action::StartTone
-            | Action::StopTone
             | Action::PlayTune
-            | Action::PlayMorse
-            | Action::Show
-            | Action::ClearScreen
-            | Action::ScreenColor
-            | Action::TurnServo
-            | Action::SetLed
-            | Action::SetAllLeds
-            | Action::LedsOff => return Err(unknown_block(block)),
+            | Action::PlayMorse => return Err(unknown_block(block)),
         };
         Ok((does, gives))
     }
@@ -873,12 +828,55 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
-    /// Fills a module block's slots that must each hold a value of a type.
-    fn takes(&mut self, block: &'a Block, slots: &[(&str, Type)]) -> Outcome {
-        for &(slot, wanted) in slots {
-            self.value(block, slot, wanted)?;
+    /// The step that sends a block's command. Each slot after the socket gives one of its values,
+    /// in order: a list's choice now, or a value worked out by the steps added here.
+    fn send(
+        &mut self,
+        block: &'a Block,
+        found: &ModuleBlock,
+        device: DeviceId,
+        what: Do,
+    ) -> Outcome<Does> {
+        let command = found
+            .commands
+            .iter()
+            .find(|command| command.name == what.command);
+        let Some(command) = command else {
+            let detail = format!("{} has no {} command", block.kind, what.command);
+            return Err(at(block, Internal { detail }));
+        };
+        let mut fixed = Vec::new();
+        for &slot in found.slots.iter().filter(|&&slot| slot != Slot::Socket) {
+            fixed.push(match slot {
+                Slot::OnOff => match choice(block, "STATE")? {
+                    "on" => Some(Value::Boolean(true)),
+                    "off" => Some(Value::Boolean(false)),
+                    other => return Err(unknown_choice(block, other)),
+                },
+                Slot::Line => match choice(block, "LINE")? {
+                    "1" => Some(Value::number(1.0)),
+                    "2" => Some(Value::number(2.0)),
+                    other => return Err(unknown_choice(block, other)),
+                },
+                Slot::Text => {
+                    self.any_value(block, "TEXT")?;
+                    None
+                }
+                Slot::Hz | Slot::Degrees | Slot::Led | Slot::Red | Slot::Green | Slot::Blue => {
+                    self.value(block, &slot.name().to_uppercase(), Type::Number)?;
+                    None
+                }
+                other => {
+                    let detail = format!("{} can't send a {} slot", block.kind, other.name());
+                    return Err(at(block, Internal { detail }));
+                }
+            });
         }
-        Ok(())
+        Ok(Does::Send {
+            device,
+            command,
+            fixed,
+        })
     }
 
     /// Fills a module block's number slot, then adds a step.
@@ -1371,10 +1369,20 @@ fn scale(block: &Block) -> Outcome<Scale> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::Places;
+    use crate::catalog::{Command, Places};
     use crate::testing::{
-        block, block_error, catalog, number, project, slot, when_started, with_next,
+        LIGHT_COMMANDS, RING_COMMANDS, SCREEN_COMMANDS, SERVO_COMMANDS, block, block_error,
+        catalog, number, project, slot, when_started, with_next,
     };
+
+    /// The step that sends the first device this command.
+    fn send(command: &'static Command, fixed: Vec<Option<Value>>) -> Does {
+        Does::Send {
+            device: DeviceId::new(0),
+            command,
+            fixed,
+        }
+    }
 
     fn read(stacks: &[String]) -> Outcome<Program> {
         Program::read(&project(stacks), &catalog())
@@ -1850,6 +1858,60 @@ mod tests {
     }
 
     #[test]
+    fn a_block_sends_its_command_with_its_list_s_choice_and_the_values_in_its_slots() {
+        let light = |state: &str| {
+            let fields = format!(r#""SOCKET":"D16","STATE":"{state}""#);
+            block("mod:led_button:set_light", "l", &fields, "")
+        };
+        for (state, on) in [("on", true), ("off", false)] {
+            assert_eq!(
+                steps(&[light(state)])[0],
+                send(&LIGHT_COMMANDS[0], vec![Some(Value::Boolean(on))])
+            );
+        }
+        assert_eq!(
+            problem(light("dim")),
+            (
+                BlockError::UnknownChoice {
+                    choice: "dim".into()
+                },
+                "l".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_block_whose_command_or_slot_its_driver_lacks_is_a_mistake_in_the_driver() {
+        let off = block("mod:ring:off", "o", r#""SOCKET":"PWM""#, "");
+        let text = project(&[when_started(&[off])]);
+        let mut lacking = catalog();
+        if let Some(found) = lacking.get_mut("mod:ring:off") {
+            found.commands = &[];
+        }
+        let problem = Program::read(&text, &lacking).unwrap_err();
+        assert_eq!(problem.block.as_deref(), Some("o"));
+        assert_eq!(
+            problem
+                .error
+                .downcast_ref::<Internal>()
+                .map(|found| found.detail.as_str()),
+            Some("mod:ring:off has no off command")
+        );
+        let mut odd = catalog();
+        if let Some(found) = odd.get_mut("mod:ring:off") {
+            found.slots = &[Slot::Socket, Slot::Seconds];
+        }
+        let problem = Program::read(&text, &odd).unwrap_err();
+        assert_eq!(
+            problem
+                .error
+                .downcast_ref::<Internal>()
+                .map(|found| found.detail.as_str()),
+            Some("mod:ring:off can't send a seconds slot")
+        );
+    }
+
+    #[test]
     fn a_screen_has_two_lines_and_colors_take_numbers() {
         let text = block("zonk_text", "t", r#""TEXT":"Hi""#, "");
         let show = |line: &str| {
@@ -1857,12 +1919,9 @@ mod tests {
             block("mod:screen:show", "s", &fields, &slot("TEXT", &text))
         };
         let program = read(&[when_started(&[show("2")])]).unwrap();
-        assert!(
-            program
-                .steps
-                .iter()
-                .any(|step| step.does == Does::Show(DeviceId::new(0), 2))
-        );
+        assert!(program.steps.iter().any(
+            |step| step.does == send(&SCREEN_COMMANDS[0], vec![Some(Value::number(2.0)), None])
+        ));
         assert!(matches!(
             block_error(&read(&[when_started(&[show("3")])]).unwrap_err().error),
             BlockError::UnknownChoice { .. }
@@ -1898,10 +1957,11 @@ mod tests {
         let program = read(&[when_started(&[set(&number("LED", 4.0)), all, off])]).unwrap();
         let ring = DeviceId::new(0);
         let does: Vec<_> = program.steps.iter().map(|step| step.does.clone()).collect();
+        assert_eq!(ring, DeviceId::new(0));
         for wanted in [
-            Does::SetLed(ring),
-            Does::SetAllLeds(ring),
-            Does::LedsOff(ring),
+            send(&RING_COMMANDS[0], vec![None; 4]),
+            send(&RING_COMMANDS[1], vec![None; 3]),
+            send(&RING_COMMANDS[2], Vec::new()),
         ] {
             assert!(does.contains(&wanted), "{wanted:?} in {does:?}");
         }
@@ -1956,7 +2016,7 @@ mod tests {
             program
                 .steps
                 .iter()
-                .any(|step| step.does == Does::TurnServo(DeviceId::new(0)))
+                .any(|step| step.does == send(&SERVO_COMMANDS[0], vec![None]))
         );
         assert!(matches!(
             block_error(&read(&[when_started(&[turn(&text)])]).unwrap_err().error),

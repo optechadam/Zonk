@@ -5,11 +5,11 @@ use std::collections::BTreeMap;
 
 use crate::{
     program::{Scale, Unit},
-    value::Type,
+    value::{Type, Value},
 };
 
 /// A block that a module file describes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModuleBlock {
     /// The module's ID.
     pub module: String,
@@ -21,6 +21,11 @@ pub struct ModuleBlock {
     pub action: Action,
     /// What that part reads, as its driver declares it.
     pub readings: &'static [Field],
+    /// What that part can be told, as its driver declares it.
+    pub commands: &'static [Command],
+    /// The block's slots, in the order its driver lists them. The slots after the socket fill a
+    /// command's values in this order.
+    pub slots: &'static [Slot],
     /// The sockets the module can be plugged into.
     pub sockets: Vec<String>,
 }
@@ -28,34 +33,16 @@ pub struct ModuleBlock {
 /// What a module's block can do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-    /// Turns a light or relay on or off.
-    Set,
     /// Flashes Morse code.
     FlashMorse,
     /// Plays a note for a time.
     PlayNote,
-    /// Starts a tone.
-    StartTone,
-    /// Stops the sound.
-    StopTone,
     /// Plays a tune.
     PlayTune,
     /// Plays Morse code.
     PlayMorse,
-    /// Shows text on a screen's line.
-    Show,
-    /// Clears a screen.
-    ClearScreen,
-    /// Sets a screen's backlight color.
-    ScreenColor,
-    /// Turns a servo to an angle.
-    TurnServo,
-    /// Sets one LED of a strip or ring to a color.
-    SetLed,
-    /// Sets every LED of a strip or ring to a color.
-    SetAllLeds,
-    /// Turns every LED of a strip or ring off.
-    LedsOff,
+    /// Sends its part a command now.
+    Do(Do),
     /// Gives one of its part's readings.
     Give(Give),
     /// Gives the last value this run sent its part with a command.
@@ -86,20 +73,9 @@ impl Action {
             Self::When(_) => Shape::Event,
             Self::Give(give) => Shape::Gives(give.gives),
             Self::Remembered(remembered) => Shape::Gives(remembered.gives),
-            Self::Set
-            | Self::FlashMorse
-            | Self::PlayNote
-            | Self::StartTone
-            | Self::StopTone
-            | Self::PlayTune
-            | Self::PlayMorse
-            | Self::Show
-            | Self::ClearScreen
-            | Self::ScreenColor
-            | Self::TurnServo
-            | Self::SetLed
-            | Self::SetAllLeds
-            | Self::LedsOff => Shape::Step,
+            Self::Do(_) | Self::FlashMorse | Self::PlayNote | Self::PlayTune | Self::PlayMorse => {
+                Shape::Step
+            }
         }
     }
 
@@ -204,6 +180,15 @@ impl Places {
             Self::Tenths => (number * 10.0).round() / 10.0,
         }
     }
+
+    /// The value, rounded if it is a number.
+    #[must_use]
+    pub fn value(self, value: Value) -> Value {
+        match value {
+            Value::Number(number) => Value::number(self.round(number)),
+            other => other,
+        }
+    }
 }
 
 /// A block that gives one of its part's readings.
@@ -236,8 +221,87 @@ pub struct Remembered {
     pub sent_by: &'static str,
     /// Its type.
     pub gives: Type,
+    /// How closely it is given.
+    pub places: Places,
     /// The mistake before anything was sent: a code for the log and a sentence for the kid.
     pub not_yet: NotYet,
+}
+
+/// Something a part can be told, as its driver declares it, such as a servo's `turn`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Command {
+    /// Its name, such as `turn`.
+    pub name: &'static str,
+    /// The values it takes, in order.
+    pub takes: &'static [Param],
+    /// The command that undoes it, when a note ends or the part isn't used any more. `None` if
+    /// there is nothing to undo.
+    pub undo: Option<Undo>,
+}
+
+/// One value a command takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Param {
+    /// Its type. A string takes a value of any type, written as the console would.
+    pub kind: Type,
+    /// For a number, the numbers it can be, if not any.
+    pub range: Option<Range>,
+    /// For a number, how closely it is sent.
+    pub places: Places,
+}
+
+/// The numbers a command's value can be.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Range {
+    /// The lowest.
+    pub least: f64,
+    /// The highest.
+    pub most: f64,
+    /// What happens to a number past either end. It goes to that end either way.
+    pub past: Past,
+}
+
+/// What a command says when a block gives it a number past an end of its range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Past {
+    /// Nothing, as for a color.
+    Quietly,
+    /// These words in the console, once for each block in a run, so a loop doesn't fill it.
+    /// `{went}` becomes the end it went to and `{asked}` the number it was given.
+    Says(&'static str),
+}
+
+impl Past {
+    /// What it says when a number past the end went to `went` instead of `asked`, if anything.
+    #[must_use]
+    pub fn words(self, asked: f64, went: f64) -> Option<String> {
+        let Self::Says(words) = self else {
+            return None;
+        };
+        let (asked, went) = (Value::Number(asked), Value::Number(went));
+        Some(
+            words
+                .replace("{went}", &went.to_string())
+                .replace("{asked}", &asked.to_string()),
+        )
+    }
+}
+
+/// The command, and its values, that undoes another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Undo {
+    /// Its name, such as `relax`.
+    pub command: &'static str,
+    /// Its values, such as `false` for a light's `set`.
+    pub values: &'static [Value],
+}
+
+/// A block that sends its part one command now, with the values its slots give, in order. What
+/// the command does stays until the part is undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Do {
+    /// The command, by its name.
+    pub command: &'static str,
 }
 
 /// A block that starts its stack when one of its part's readings changes.
@@ -508,6 +572,8 @@ pub type Catalog = BTreeMap<String, ModuleBlock>;
 mod tests {
     use super::*;
 
+    const SET: Do = Do { command: "set" };
+
     const PRESSED: When = When {
         field: 0,
         watch: Watch::TurnsTrue,
@@ -534,10 +600,11 @@ mod tests {
         let sent = Remembered {
             sent_by: "turn",
             gives: Type::Number,
+            places: Places::Tenths,
             not_yet,
         };
         assert_eq!(Action::Remembered(sent).gives(), Some(Type::Number));
-        assert_eq!(Action::Set.gives(), None);
+        assert_eq!(Action::Do(SET).gives(), None);
         assert_eq!(Action::When(PRESSED).shape(), Shape::Event);
     }
 
@@ -550,6 +617,21 @@ mod tests {
         assert_eq!(Places::Exact.round(2.345), 2.345);
         assert_eq!(Places::Whole.round(62.5), 63.0);
         assert_eq!(Places::Tenths.round(118.11), 118.1);
+        assert_eq!(Places::Whole.value(Value::number(2.6)), Value::number(3.0));
+        assert_eq!(
+            Places::Whole.value(Value::Boolean(true)),
+            Value::Boolean(true)
+        );
+    }
+
+    #[test]
+    fn a_number_past_an_end_says_where_it_went_in_the_driver_s_words_or_nothing() {
+        let says = Past::Says("It goes from 0 to 9, so it went to {went} instead of {asked}.");
+        assert_eq!(
+            says.words(12.5, 9.0).as_deref(),
+            Some("It goes from 0 to 9, so it went to 9 instead of 12.5.")
+        );
+        assert_eq!(Past::Quietly.words(300.0, 255.0), None);
     }
 
     #[test]
@@ -621,13 +703,12 @@ mod tests {
             },
         };
         assert_eq!(Action::When(passes).shape(), Shape::Event);
-        assert_eq!(Action::Set.shape(), Shape::Step);
+        assert_eq!(Action::Do(SET).shape(), Shape::Step);
         for action in [
-            Action::Set,
+            Action::Do(SET),
             Action::When(PRESSED),
             Action::When(passes),
-            Action::TurnServo,
-            Action::LedsOff,
+            Action::PlayNote,
         ] {
             assert_eq!(action.gives(), None, "{action:?}");
         }

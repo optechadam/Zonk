@@ -165,6 +165,10 @@ fn screen_colors_are_whole_numbers_from_0_to_255() {
         bench.devices.told,
         ["0 I2C color 0 128 255", "0 I2C color 0 255 12"]
     );
+    assert!(
+        bench.printed().is_empty(),
+        "a color past either end goes to it quietly"
+    );
 }
 
 #[test]
