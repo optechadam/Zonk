@@ -64,7 +64,7 @@ A **Start from this project** button comes later, in #315. Anything else Obsidia
 
 ## Problems
 
-A pathway that can't be read is left out of the list, and the status page says why, with the file and the line, in words a teacher can act on,, such as "1 Day one/2 Buttons.md, line 12: the link [[Loop]] goes to no lesson". These make a pathway unreadable:
+A pathway that can't be read is left out of the list, and the status page says why, with the file and the line, in words a teacher can act on, such as "1 Day one/2 Buttons.md, line 12: the link [[Loop]] goes to no lesson". These make a pathway unreadable:
 
 - No `Pathway.md`, or one without a `title`
 - No tab, or a tab with no lessons
