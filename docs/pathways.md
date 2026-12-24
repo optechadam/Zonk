@@ -59,7 +59,7 @@ A **Start from this project** button comes later, in #315. Anything else Obsidia
 ## Limits
 
 - A zip is at most 20 MB, and what it holds at most 50 MB, in at most 500 files. A folder has the same limits.
-- Only `.md` notes and `.png`, `.jpg`, `.jpeg` and `.svg` pictures are read, and `.json` starter projects later. Everything else is left out, including `.obsidian/`, `.trash/` and `.canvas` files.
+- Only `.md` notes and `.png`, `.jpg`, `.jpeg` and `.svg` pictures are read, and `.json` starter projects later. Everything else is left out, including `.obsidian/`, `.trash/`, `.canvas` files, other hidden files and the `__MACOSX` folder that a Mac puts in zips it makes.
 - A zip is read in memory and never unpacked onto the card. A name that climbs out of the vault, such as `../settings.toml`, or starts at the root, and links in a folder, are refused.
 
 ## Problems

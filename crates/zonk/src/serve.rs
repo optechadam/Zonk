@@ -19,6 +19,7 @@ use zonk_web::{Access, App, Setup, WebError};
 use crate::{
     error::ProgramError,
     options::{Options, ask_password},
+    pathways::pathway_files,
     say,
     settings::{Machine, Teacher, module_files},
     starts::{Moment, Start},
@@ -156,6 +157,8 @@ fn app(
     let (files, unreadable) = module_files(machine);
     let mut problems: Vec<ZonkError> = unreadable.into_iter().map(ZonkError::from).collect();
     problems.extend(settings_problem);
+    let (pathways, unreadable) = pathway_files(machine);
+    problems.extend(unreadable);
     let on_network = !machine.address.is_loopback();
     if on_network && access == Access::Open {
         tracing::warn!("anyone on the network can use the editor, because there is no class code");
@@ -176,7 +179,7 @@ fn app(
         sockets,
         store,
         problems,
-        pathways: Vec::new(),
+        pathways,
     };
     let folder: &Path = &machine.data_folder;
     Ok((Arc::new(App::new(setup, folder)?), recorder))

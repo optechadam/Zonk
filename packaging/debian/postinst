@@ -17,7 +17,7 @@ fi
 
 # The teacher's settings, where any computer can open them. Never changes ones that are there.
 if [ -d /boot/firmware ]; then
-    mkdir -p /boot/firmware/zonk/modules
+    mkdir -p /boot/firmware/zonk/modules /boot/firmware/zonk/pathways
     [ -e /boot/firmware/zonk/settings.toml ] ||
         cp /usr/share/zonk/settings.toml /boot/firmware/zonk/settings.toml
 fi

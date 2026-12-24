@@ -4,6 +4,7 @@ mod error;
 mod hardware_test;
 mod name;
 mod options;
+mod pathways;
 mod play;
 mod serve;
 mod settings;

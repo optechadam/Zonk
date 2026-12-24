@@ -48,6 +48,14 @@ pub enum ProgramError {
         /// What the system reported.
         detail: String,
     },
+    /// The folder of teachers' pathways is there but can't be looked in.
+    #[error("pathways_unreadable folder={folder:?} detail={detail:?}")]
+    PathwaysUnreadable {
+        /// The folder.
+        folder: String,
+        /// What the system reported.
+        detail: String,
+    },
 }
 
 impl Problem for ProgramError {
@@ -60,6 +68,7 @@ impl Problem for ProgramError {
             Self::NoPasswordPrompt { .. } => "no_password_prompt",
             Self::LeftOn => "left_on",
             Self::PrintFailed { .. } => "print_failed",
+            Self::PathwaysUnreadable { .. } => "pathways_unreadable",
         }
     }
 
@@ -80,6 +89,11 @@ impl Problem for ProgramError {
             }
             Self::LeftOn => "Something may still be on. Try: zonk all-off".into(),
             Self::PrintFailed { .. } => "I couldn't write in the terminal. Try again.".into(),
+            Self::PathwaysUnreadable { folder, .. } => {
+                format!(
+                    "I can't look in {folder} for pathways. Check the SD card, then restart the Pi."
+                )
+            }
         }
     }
 
@@ -91,7 +105,8 @@ impl Problem for ProgramError {
             | Self::CtrlCUnavailable { .. }
             | Self::NoPasswordPrompt { .. }
             | Self::LeftOn
-            | Self::PrintFailed { .. } => Kind::PiFailed,
+            | Self::PrintFailed { .. }
+            | Self::PathwaysUnreadable { .. } => Kind::PiFailed,
         }
     }
 }
@@ -119,6 +134,10 @@ mod tests {
             NoPasswordPrompt { detail: detail() },
         LeftOn,
             PrintFailed { detail: detail() },
+            PathwaysUnreadable {
+                folder: "/boot/firmware/zonk/pathways".into(),
+                detail: detail(),
+            },
         ]
     }
 
@@ -150,8 +169,8 @@ mod tests {
         .concat();
         check_every(&errors, &chosen);
         // Shared 3, hardware 15, modules 1, drivers 1, blocks 48, storage 12, running 3, web 15,
-        // program 7.
-        assert_eq!(errors.len(), 105);
+        // program 8.
+        assert_eq!(errors.len(), 106);
     }
 
     /// The teacher guide's table of list messages says each one as Zonk does.
