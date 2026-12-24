@@ -3,7 +3,7 @@
 use std::fmt;
 
 use thiserror::Error;
-use zonk_engine::{Drawer, Slot};
+use zonk_engine::Drawer;
 use zonk_errors::{Kind, Problem};
 
 use crate::{PART_ICONS, SocketKind, file::BOARD_VOLTAGE, file::SCHEMA};
@@ -169,10 +169,10 @@ pub enum BlockFault {
         name: String,
     },
     /// The text is missing a slot the block needs.
-    #[error("the text needs the slot {{{}}}", slot.name())]
+    #[error("the text needs the slot {{{name}}}")]
     MissingSlot {
-        /// The slot.
-        slot: Slot,
+        /// The slot's name.
+        name: String,
     },
     /// The text has a } before any {.
     #[error("the text has a }} without a {{")]
@@ -330,7 +330,9 @@ mod tests {
                 "block set: the slot {note} isn't needed, or is there twice",
             ),
             (
-                block(BlockFault::MissingSlot { slot: Slot::OnOff }),
+                block(BlockFault::MissingSlot {
+                    name: "on_off".into(),
+                }),
                 "block set: the text needs the slot {on_off}",
             ),
             (

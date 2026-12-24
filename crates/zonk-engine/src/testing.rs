@@ -11,9 +11,9 @@ pub use crate::fixtures::{block, number, project, slot, when_started, when_start
 use crate::{
     BlockError,
     catalog::{
-        Catalog, ChangedBy, Command, Compare, Do, Field, ForATime, Give, ModuleBlock, Morse,
-        NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Span, Tune, Undo, Watch,
-        When,
+        Catalog, ChangedBy, Choice, Command, Compare, Do, Field, ForATime, Give, Input, InputKind,
+        ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Span,
+        Tune, Undo, Watch, When,
     },
     program::{DeviceId, Program},
     run::{Next, Run},
@@ -317,7 +317,110 @@ pub const RING_COMMANDS: &[Command] = &[
         takes: &[],
         undo: LEDS_OFF,
     },
+    // No built-in driver has it, so it shows that any driver can declare its own inputs.
+    Command {
+        name: "spin",
+        takes: &[
+            Param {
+                kind: Type::Number,
+                range: Some(Range {
+                    least: 0.0,
+                    most: 10.0,
+                    past: Past::Quietly,
+                }),
+                places: Places::Whole,
+            },
+            Param {
+                kind: Type::Boolean,
+                range: None,
+                places: Places::Exact,
+            },
+        ],
+        undo: LEDS_OFF,
+    },
 ];
+
+/// A number input, as a driver declares one.
+const fn number_input(name: &'static str, field: &'static str, start: f64) -> Slot {
+    Slot::Input(Input {
+        name,
+        field,
+        kind: InputKind::Number { start },
+    })
+}
+
+/// On or off, as the light's driver declares it.
+pub const ON_OFF: Slot = Slot::Input(Input {
+    name: "on_off",
+    field: "STATE",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "on",
+            id: "on",
+            value: Value::Boolean(true),
+        },
+        Choice {
+            shown: "off",
+            id: "off",
+            value: Value::Boolean(false),
+        },
+    ]),
+});
+/// The screen's line, as its driver declares it.
+pub const LINE: Slot = Slot::Input(Input {
+    name: "line",
+    field: "LINE",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "1",
+            id: "1",
+            value: Value::Number(1.0),
+        },
+        Choice {
+            shown: "2",
+            id: "2",
+            value: Value::Number(2.0),
+        },
+    ]),
+});
+/// The screen's text, as its driver declares it.
+pub const TEXT: Slot = Slot::Input(Input {
+    name: "text",
+    field: "TEXT",
+    kind: InputKind::Text { start: "hello" },
+});
+/// The buzzer's pitch, as its driver declares it.
+pub const HZ: Slot = number_input("hz", "HZ", 440.0);
+/// The servo's angle, as its driver declares it.
+pub const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
+/// Which LED of a ring, as its driver declares it.
+pub const LED: Slot = number_input("led", "LED", 0.0);
+/// How much red, as the screen's and ring's drivers declare it.
+pub const RED: Slot = number_input("red", "RED", 0.0);
+/// How much green, as the screen's and ring's drivers declare it.
+pub const GREEN: Slot = number_input("green", "GREEN", 128.0);
+/// How much blue, as the screen's and ring's drivers declare it.
+pub const BLUE: Slot = number_input("blue", "BLUE", 255.0);
+
+/// How many times the ring spins, an input no built-in driver has.
+const TURNS: Slot = number_input("turns", "TURNS", 3.0);
+/// Which way the ring spins, a list no built-in driver has.
+const WAY: Slot = Slot::Input(Input {
+    name: "way",
+    field: "WAY",
+    kind: InputKind::Choice(&[
+        Choice {
+            shown: "clockwise",
+            id: "clockwise",
+            value: Value::Boolean(true),
+        },
+        Choice {
+            shown: "back",
+            id: "back",
+            value: Value::Boolean(false),
+        },
+    ]),
+});
 
 /// The blocks of one part of a module.
 struct Part {
@@ -347,7 +450,7 @@ pub fn catalog() -> Catalog {
                 (
                     "set_light",
                     Pattern::Do(Do { command: "set" }),
-                    &[Slot::Socket, Slot::OnOff],
+                    &[Slot::Socket, ON_OFF],
                 ),
                 (
                     "flash_morse",
@@ -387,7 +490,7 @@ pub fn catalog() -> Catalog {
                 (
                     "start",
                     Pattern::Do(Do { command: "tone" }),
-                    &[Slot::Socket, Slot::Hz],
+                    &[Slot::Socket, HZ],
                 ),
                 (
                     "stop",
@@ -482,7 +585,7 @@ pub fn catalog() -> Catalog {
                 (
                     "show",
                     Pattern::Do(Do { command: "show" }),
-                    &[Slot::Socket, Slot::Line, Slot::Text],
+                    &[Slot::Socket, LINE, TEXT],
                 ),
                 (
                     "clear",
@@ -492,7 +595,7 @@ pub fn catalog() -> Catalog {
                 (
                     "color",
                     Pattern::Do(Do { command: "color" }),
-                    &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+                    &[Slot::Socket, RED, GREEN, BLUE],
                 ),
             ],
         },
@@ -507,7 +610,7 @@ pub fn catalog() -> Catalog {
                 (
                     "turn",
                     Pattern::Do(Do { command: "turn" }),
-                    &[Slot::Socket, Slot::Degrees],
+                    &[Slot::Socket, DEGREES],
                 ),
                 ("angle", Pattern::Remembered(ANGLE), &[Slot::Socket]),
             ],
@@ -523,14 +626,19 @@ pub fn catalog() -> Catalog {
                 (
                     "set_led",
                     Pattern::Do(Do { command: "set_led" }),
-                    &[Slot::Socket, Slot::Led, Slot::Red, Slot::Green, Slot::Blue],
+                    &[Slot::Socket, LED, RED, GREEN, BLUE],
                 ),
                 (
                     "set_all",
                     Pattern::Do(Do { command: "set_all" }),
-                    &[Slot::Socket, Slot::Red, Slot::Green, Slot::Blue],
+                    &[Slot::Socket, RED, GREEN, BLUE],
                 ),
                 ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
+                (
+                    "spin",
+                    Pattern::Do(Do { command: "spin" }),
+                    &[Slot::Socket, TURNS, WAY],
+                ),
             ],
         },
     ];

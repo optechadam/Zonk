@@ -493,21 +493,18 @@ impl Drawer {
     }
 }
 
-/// A slot in a module block's words, such as `{socket}`. Each kind of block needs its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A slot in a module block's words, such as `{socket}`. The engine names only the slots that
+/// mean something to a pattern; every other value a block sends is an input its driver declares.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Slot {
     /// Which socket the module is in.
     Socket,
-    /// On or off.
-    OnOff,
     /// Morse code.
     Code,
     /// A note, such as C4.
     Note,
     /// How long, in seconds.
     Seconds,
-    /// A pitch in hertz.
-    Hz,
     /// A tune.
     Tune,
     /// Centimeters or inches.
@@ -518,43 +515,22 @@ pub enum Slot {
     Compare,
     /// Celsius or Fahrenheit.
     Scale,
-    /// Text to show.
-    Text,
-    /// A screen's line.
-    Line,
-    /// How much red.
-    Red,
-    /// How much green.
-    Green,
-    /// How much blue.
-    Blue,
-    /// A servo's angle.
-    Degrees,
-    /// Which LED of a strip or ring, counted from 0 as in most code.
-    Led,
+    /// A value the block sends, as its driver declares it.
+    Input(Input),
 }
 
 impl Slot {
-    /// Every slot.
-    pub const ALL: [Self; 18] = [
+    /// Every slot a pattern needs. Inputs are each driver's own.
+    pub const ALL: [Self; 9] = [
         Self::Socket,
-        Self::OnOff,
         Self::Code,
         Self::Note,
         Self::Seconds,
-        Self::Hz,
         Self::Tune,
         Self::Unit,
         Self::Limit,
         Self::Compare,
         Self::Scale,
-        Self::Text,
-        Self::Line,
-        Self::Red,
-        Self::Green,
-        Self::Blue,
-        Self::Degrees,
-        Self::Led,
     ];
 
     /// Its name between braces in a module file.
@@ -562,31 +538,77 @@ impl Slot {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Socket => "socket",
-            Self::OnOff => "on_off",
             Self::Code => "code",
             Self::Note => "note",
             Self::Seconds => "seconds",
-            Self::Hz => "hz",
             Self::Tune => "tune",
             Self::Unit => "unit",
             Self::Limit => "limit",
             Self::Compare => "compare",
             Self::Scale => "scale",
-            Self::Text => "text",
-            Self::Line => "line",
-            Self::Red => "red",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Degrees => "degrees",
-            Self::Led => "led",
+            Self::Input(input) => input.name,
         }
     }
 
-    /// The slot with this name.
+    /// The pattern slot with this name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|slot| slot.name() == name)
     }
+}
+
+/// A value a block sends its part, declared by the part's driver. The editor draws every input
+/// from this alone, so a new part's block needs no code in the editor.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Input {
+    /// Its name between braces in a module file, such as `degrees`.
+    pub name: &'static str,
+    /// The name the editor gives its socket or list, such as `DEGREES`.
+    pub field: &'static str,
+    /// What goes in it.
+    pub kind: InputKind,
+}
+
+impl Input {
+    /// The type of value it sends: none for a list with no choices, which the driver check turns
+    /// down.
+    #[must_use]
+    pub fn gives(self) -> Option<Type> {
+        match self.kind {
+            InputKind::Number { .. } => Some(Type::Number),
+            InputKind::Text { .. } => Some(Type::String),
+            InputKind::Choice(choices) => choices.first().map(|choice| choice.value.kind()),
+        }
+    }
+}
+
+/// What goes in an input.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum InputKind {
+    /// A socket for a number block, which starts holding this number. The command it fills says
+    /// how far the number may go.
+    Number {
+        /// The number it starts with.
+        start: f64,
+    },
+    /// A socket for a block of any type, sent as text. It starts holding this text.
+    Text {
+        /// The text it starts with.
+        start: &'static str,
+    },
+    /// A list to pick from. The first choice is picked to begin with.
+    Choice(&'static [Choice]),
+}
+
+/// One choice in an input's list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    /// The words the list shows.
+    pub shown: &'static str,
+    /// The name a saved project keeps.
+    pub id: &'static str,
+    /// The value the block sends when it is picked.
+    pub value: Value,
 }
 
 /// The module blocks that are available, by block type.
@@ -668,6 +690,38 @@ mod tests {
             let there = Change::Heat(Scale::Fahrenheit).of(celsius);
             assert!((Change::Heat(Scale::Fahrenheit).back(there) - celsius).abs() < 1e-9);
         }
+    }
+
+    #[test]
+    fn an_input_gives_the_type_of_what_goes_in_it_and_is_named_as_its_driver_says() {
+        let input = |kind| Input {
+            name: "speed",
+            field: "SPEED",
+            kind,
+        };
+        let number = input(InputKind::Number { start: 3.0 });
+        assert_eq!(number.gives(), Some(Type::Number));
+        assert_eq!(Slot::Input(number).name(), "speed");
+        assert_eq!(
+            Slot::from_name("speed"),
+            None,
+            "inputs are each driver's own"
+        );
+        assert_eq!(
+            input(InputKind::Text { start: "hi" }).gives(),
+            Some(Type::String)
+        );
+        let fast = Choice {
+            shown: "fast",
+            id: "fast",
+            value: Value::Boolean(true),
+        };
+        let choices: &'static [Choice] = Box::leak(Box::new([fast]));
+        assert_eq!(
+            input(InputKind::Choice(choices)).gives(),
+            Some(Type::Boolean)
+        );
+        assert_eq!(input(InputKind::Choice(&[])).gives(), None);
     }
 
     #[test]

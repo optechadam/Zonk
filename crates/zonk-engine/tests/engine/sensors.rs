@@ -2,9 +2,9 @@
 
 use zonk_board::HardwareError;
 use zonk_engine::{
-    DeviceId, Next, Reading, Report,
+    BlockError, DeviceId, Next, Program, Reading, Report,
     fixtures::{change, log, log_value, repeat, variable},
-    testing::{Bench, block, when_started, with_next},
+    testing::{Bench, block, block_error, catalog, number, project, when_started, with_next},
 };
 use zonk_errors::ZonkError;
 
@@ -211,6 +211,32 @@ fn a_strip_s_colors_are_whole_numbers_from_0_to_255_and_off_lets_the_project_end
             "0 PWM ring off"
         ],
         "the LED's number goes to the strip as it is, so the strip can say it has none"
+    );
+}
+
+#[test]
+fn a_block_sends_the_inputs_its_driver_declares_even_ones_no_built_in_driver_has() {
+    let spin = |turns: f64, way: &str| {
+        let fields = format!(r#""SOCKET":"PWM","WAY":"{way}""#);
+        block("mod:ring:spin", "spin", &fields, &number("TURNS", turns))
+    };
+    let mut bench = Bench::new(&[when_started(&[spin(2.6, "back"), spin(12.0, "clockwise")])]);
+    bench.until(100);
+    assert_eq!(
+        bench.devices.told,
+        [
+            "0 PWM spin [Number(3.0), Boolean(false)]",
+            "0 PWM spin [Number(10.0), Boolean(true)]"
+        ],
+        "the number is rounded and kept in its range, and the choice sends its value"
+    );
+    let wrong = project(&[when_started(&[spin(1.0, "sideways")])]);
+    let problem = Program::read(&wrong, &catalog()).unwrap_err();
+    assert_eq!(
+        block_error(&problem.error),
+        BlockError::UnknownChoice {
+            choice: "sideways".into()
+        }
     );
 }
 

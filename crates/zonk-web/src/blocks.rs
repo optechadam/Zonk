@@ -2,7 +2,9 @@
 
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
-use zonk_engine::{self as engine, BuiltIn, Drawer, Pattern, Slot, Takes, Type, Watch, When};
+use zonk_engine::{
+    self as engine, BuiltIn, Drawer, InputKind, Pattern, Slot, Takes, Type, Watch, When,
+};
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
 /// The drawers that start with a button, and its words and what it does in the editor.
@@ -657,7 +659,6 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 fields.insert("SOCKET".into(), json!(module.default_socket()));
                 socket(sockets)
             }
-            Slot::OnOff => choices("STATE", &[("on", "on"), ("off", "off")]),
             Slot::Unit => choices("UNIT", &[("cm", "cm"), ("inches", "in")]),
             Slot::Scale => choices("SCALE", &[("°C", "C"), ("°F", "F")]),
             Slot::Note => {
@@ -673,39 +674,24 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 numbers.push(("SECONDS", 0.25));
                 number("SECONDS")
             }
-            Slot::Hz => {
-                numbers.push(("HZ", 440.0));
-                number("HZ")
-            }
-            // The middle, so the first try shows which way is which.
-            Slot::Degrees => {
-                numbers.push(("DEGREES", 90.0));
-                number("DEGREES")
-            }
-            Slot::Text => {
-                strings.push(("TEXT", "hello"));
-                any("TEXT")
-            }
-            Slot::Line => choices("LINE", &[("1", "1"), ("2", "2")]),
-            // The first LED, counted from 0 as in most code.
-            Slot::Led => {
-                numbers.push(("LED", 0.0));
-                number("LED")
-            }
             Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
-            // A blue, so the first try shows that the numbers mix.
-            Slot::Red => {
-                numbers.push(("RED", 0.0));
-                number("RED")
-            }
-            Slot::Green => {
-                numbers.push(("GREEN", 128.0));
-                number("GREEN")
-            }
-            Slot::Blue => {
-                numbers.push(("BLUE", 255.0));
-                number("BLUE")
-            }
+            Slot::Input(input) => match input.kind {
+                InputKind::Number { start } => {
+                    numbers.push((input.field, start));
+                    number(input.field)
+                }
+                InputKind::Text { start } => {
+                    strings.push((input.field, start));
+                    any(input.field)
+                }
+                InputKind::Choice(list) => {
+                    let options: Vec<(&str, &str)> = list
+                        .iter()
+                        .map(|choice| (choice.shown, choice.id))
+                        .collect();
+                    choices(input.field, &options)
+                }
+            },
         });
         words.push_str(&format!("%{}", slots.len()));
     }
@@ -1721,6 +1707,83 @@ mod tests {
         assert_eq!(
             limit(&text(Pattern::Do(zonk_engine::Do { command: "set" }))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
+        );
+    }
+
+    #[test]
+    fn a_block_draws_the_inputs_its_driver_declares_even_ones_no_built_in_driver_has() {
+        use zonk_engine::{Choice, Input, Value};
+
+        const TURNS: Slot = Slot::Input(Input {
+            name: "turns",
+            field: "TURNS",
+            kind: InputKind::Number { start: 3.0 },
+        });
+        const WAY: Slot = Slot::Input(Input {
+            name: "way",
+            field: "WAY",
+            kind: InputKind::Choice(&[
+                Choice {
+                    shown: "clockwise",
+                    id: "right",
+                    value: Value::Boolean(true),
+                },
+                Choice {
+                    shown: "back",
+                    id: "left",
+                    value: Value::Boolean(false),
+                },
+            ]),
+        });
+        const NAME: Slot = Slot::Input(Input {
+            name: "name",
+            field: "NAME",
+            kind: InputKind::Text { start: "Ada" },
+        });
+        let (modules, _) = everything();
+        let module = modules.modules().first().unwrap();
+        let words = |text: &str| Piece::Words(text.into());
+        let spin = BlockText {
+            kind: "mod:fan:spin".into(),
+            drawer: Drawer::Sound,
+            parts: vec![
+                words("spin "),
+                Piece::Slot(TURNS),
+                words(" times "),
+                Piece::Slot(WAY),
+                words(" for "),
+                Piece::Slot(NAME),
+                words(" on "),
+                Piece::Slot(Slot::Socket),
+            ],
+            signal: "fan".into(),
+            pattern: Pattern::Do(zonk_engine::Do { command: "spin" }),
+            readings: &[],
+            commands: &[],
+            slots: &[Slot::Socket, TURNS, WAY, NAME],
+        };
+        let drawn = module_block(module, &spin, &["D5".into()]);
+        let definition = &drawn.definition;
+        assert_eq!(definition["message0"], "spin %1 times %2 for %3 on %4");
+        assert_eq!(
+            definition["args0"][0],
+            json!({ "type": "input_value", "name": "TURNS", "check": "Number" })
+        );
+        assert_eq!(
+            definition["args0"][1],
+            json!({ "type": "field_dropdown", "name": "WAY", "options": [["clockwise", "right"], ["back", "left"]] })
+        );
+        assert_eq!(
+            definition["args0"][2],
+            json!({ "type": "input_value", "name": "NAME" })
+        );
+        let start = &drawn.start;
+        assert_eq!(start["inputs"]["TURNS"]["shadow"]["fields"]["NUM"], 3.0);
+        assert_eq!(start["inputs"]["NAME"]["shadow"]["fields"]["TEXT"], "Ada");
+        assert_eq!(
+            start["fields"]["WAY"],
+            Json::Null,
+            "a list starts on its first choice"
         );
     }
 

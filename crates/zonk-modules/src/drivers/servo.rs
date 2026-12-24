@@ -7,8 +7,11 @@ use zonk_engine::{
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
+use super::{Driver, Part, Signal, number_input, settings, wire, wrong_part};
 use crate::error::Fault;
+
+/// An angle, starting in the middle, so the first try shows which way is which.
+const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "servo",
@@ -41,7 +44,7 @@ pub(crate) const DRIVER: Driver = Driver {
         (
             "turn",
             Pattern::Do(Do { command: "turn" }),
-            &[Slot::Socket, Slot::Degrees],
+            &[Slot::Socket, DEGREES],
         ),
         (
             "angle",

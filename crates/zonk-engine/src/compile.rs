@@ -9,8 +9,8 @@ use crate::{
     BlockError,
     built_in::{BuiltIn, Takes},
     catalog::{
-        Catalog, Change, ChangedBy, Command, Compare, ModuleBlock, Pattern, Shape, Slot, Watch,
-        When,
+        Catalog, Change, ChangedBy, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot,
+        Watch, When,
     },
     music::{note_hz, read_morse, read_tune},
     program::{
@@ -853,29 +853,27 @@ impl<'a> Compiler<'a> {
         let slots = found.slots.iter().copied();
         for slot in slots.filter(|&slot| slot != Slot::Socket && slot != Slot::Seconds) {
             fixed.push(match slot {
-                Slot::OnOff => match choice(block, "STATE")? {
-                    "on" => Some(Value::Boolean(true)),
-                    "off" => Some(Value::Boolean(false)),
-                    other => return Err(unknown_choice(block, other)),
-                },
-                Slot::Line => match choice(block, "LINE")? {
-                    "1" => Some(Value::number(1.0)),
-                    "2" => Some(Value::number(2.0)),
-                    other => return Err(unknown_choice(block, other)),
-                },
                 Slot::Note => {
                     let name = choice(block, "NOTE")?;
                     let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
                     Some(Value::number(hz))
                 }
-                Slot::Text => {
-                    self.any_value(block, "TEXT")?;
-                    None
-                }
-                Slot::Hz | Slot::Degrees | Slot::Led | Slot::Red | Slot::Green | Slot::Blue => {
-                    self.value(block, &slot.name().to_uppercase(), Type::Number)?;
-                    None
-                }
+                Slot::Input(input) => match input.kind {
+                    InputKind::Number { .. } => {
+                        self.value(block, input.field, Type::Number)?;
+                        None
+                    }
+                    InputKind::Text { .. } => {
+                        self.any_value(block, input.field)?;
+                        None
+                    }
+                    InputKind::Choice(choices) => {
+                        let picked = choice(block, input.field)?;
+                        let chosen = choices.iter().find(|choice| choice.id == picked);
+                        let chosen = chosen.ok_or_else(|| unknown_choice(block, picked))?;
+                        Some(chosen.value.clone())
+                    }
+                },
                 other => {
                     let detail = format!("{} can't send a {} slot", block.kind, other.name());
                     return Err(at(block, Internal { detail }));

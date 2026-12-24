@@ -159,7 +159,7 @@ pub struct BlockText {
 }
 
 /// A piece of a module block's words: words to show, or a slot such as `{socket}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Piece {
     /// Words, as they are written.
     Words(String),
@@ -455,16 +455,16 @@ fn parts_of(text: &str, needs: &[Slot]) -> Result<Vec<Piece>, BlockFault> {
         }
     }
     for (name, after) in slots {
-        let place = Slot::from_name(name)
-            .and_then(|slot| missing.iter().position(|&wanted| wanted == slot));
+        let place = missing.iter().position(|wanted| wanted.name() == name);
         let place = place.ok_or_else(|| BlockFault::ExtraSlot {
             name: name.to_owned(),
         })?;
         parts.push(Piece::Slot(missing.remove(place)));
         words(&mut parts, after);
     }
-    if let Some(&slot) = missing.first() {
-        return Err(BlockFault::MissingSlot { slot });
+    if let Some(slot) = missing.first() {
+        let name = slot.name().to_owned();
+        return Err(BlockFault::MissingSlot { name });
     }
     Ok(parts)
 }
@@ -502,7 +502,9 @@ mod tests {
         assert_eq!(refused("{socket} {socket}"), extra("socket"));
         assert_eq!(
             refused("nothing"),
-            BlockFault::MissingSlot { slot: Slot::Socket }
+            BlockFault::MissingSlot {
+                name: "socket".into()
+            }
         );
         assert_eq!(refused("a } b {socket}"), BlockFault::CloseFirst);
         assert_eq!(refused("{socket"), BlockFault::Unclosed);
@@ -875,7 +877,9 @@ use = "bulb.set"
         let signals = air.unwrap().signals.clone();
         assert_eq!(
             read_block("weather", &no_scale, &signals).unwrap_err(),
-            BlockFault::MissingSlot { slot: Slot::Scale }
+            BlockFault::MissingSlot {
+                name: "scale".into()
+            }
         );
     }
 
@@ -986,7 +990,7 @@ use = "lights.off"
         };
         assert_eq!(fault(&read(&digital)), needs);
         let no_led = STICK.replace("LED {led} to", "LED to");
-        let missing = BlockFault::MissingSlot { slot: Slot::Led };
+        let missing = BlockFault::MissingSlot { name: "led".into() };
         assert_eq!(fault(&read(&no_led)), in_block("set_led", missing));
         assert!(
             fault(&read(&STICK.replace("leds = 10", "leds = 300")))
@@ -1170,7 +1174,9 @@ use = "dial.level"
             (
                 " {on_off}",
                 "",
-                set(BlockFault::MissingSlot { slot: Slot::OnOff }),
+                set(BlockFault::MissingSlot {
+                    name: "on_off".into(),
+                }),
             ),
             ("{on_off}", "{on_off} {note}", extra("note")),
             ("{on_off}", "{socket}", extra("socket")),
