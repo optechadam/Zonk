@@ -2,7 +2,7 @@
 // own block shape. A block of the wrong type doesn't snap in, and the editor says why.
 
 import { button, dialog, make } from "./page.js";
-import { SHADOWS, TYPES, inOrder, isList, nameOf, namesOf } from "./type-list.js";
+import { EVERY_TYPE, SHADOWS, inOrder, isList, nameOf, namesOf } from "./type-list.js";
 
 const Blockly = globalThis.Blockly;
 
@@ -148,7 +148,9 @@ extension("zonk_typed_variable", function () {
     const type = typeOfVariable(variable);
     if (this.outputConnection) this.setOutput(true, type);
     const value = this.getInput("VALUE");
-    if (value) retypeSpace(value, type);
+    // A list's space has no typing box. Going back to another type, an empty space gets one.
+    const wasList = Boolean(value?.connection.getCheck()?.every(isList)) && !value.connection.targetBlock();
+    if (value) retypeSpace(value, type, { fillEmpty: wasList });
   };
   this.setTooltip(() => {
     const variable = this.getField("VAR")?.getVariable();
@@ -246,7 +248,7 @@ export function explainRefusals(workspace, tell) {
 
 /** The name a new variable of this type starts with: num, then num2, num3 and so on. */
 export function suggestName(type, taken) {
-  const short = TYPES.find((found) => found.type === type)?.short ?? "num";
+  const short = EVERY_TYPE.find((found) => found.type === type)?.short ?? "num";
   const used = new Set(taken.map((name) => name.toLowerCase()));
   if (!used.has(short)) return short;
   let number = 2;
@@ -271,8 +273,8 @@ export async function makeVariable(workspace) {
     const input = make("input", { id: "variable-name", maxlength: 40, autofocus: true, autocomplete: "off" });
     input.value = suggestName(type, taken);
     const problem = make("p", { class: "problem", role: "alert" });
-    const hint = make("p", { class: "hint", id: "type-hint" }, TYPES[0].example);
-    const choices = TYPES.map((found) =>
+    const hint = make("p", { class: "hint", id: "type-hint" }, EVERY_TYPE[0].example);
+    const choices = EVERY_TYPE.map((found) =>
       make("label", { class: "type-choice" },
         make("input", {
           type: "radio", name: "variable-type", value: found.type, checked: found.type === type,
@@ -334,8 +336,9 @@ export function variablesDrawer(templates) {
     if (first) {
       items.push({ kind: "label", text: "Your variables" });
       items.push(...variables.map((variable) => using(get, variable)));
+      // A space for a list starts empty: a list has no typing box.
       const shadow = SHADOWS[typeOfVariable(first)];
-      items.push({ ...using(set, first), inputs: { VALUE: { shadow } } });
+      items.push({ ...using(set, first), inputs: shadow ? { VALUE: { shadow } } : {} });
     }
     const number = variables.find((variable) => typeOfVariable(variable) === "Number");
     if (number) items.push(using(change, number));

@@ -401,6 +401,131 @@ fn each_type_has_its_own_shape() {
     }
 }
 
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_list_variable_of_each_type_is_made_and_kept() {
+    let lists = [
+        ("ListOfNumber", "nums", "Numbers in order"),
+        ("ListOfString", "strs", "Strings in order"),
+        ("ListOfBoolean", "bools", "Trues and falses in order"),
+    ];
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let id = browser.open_project("Lists", &json!({}));
+        for (place, (kind, name, example)) in lists.into_iter().enumerate() {
+            press_new_variable(&browser);
+            // The three types come first, then the three lists.
+            if place == 0 {
+                assert_eq!(
+                    browser.run("return [...document.querySelectorAll('input[name=variable-type]')].map((choice) => choice.value)"),
+                    json!(["Number", "String", "Boolean", "ListOfNumber", "ListOfString", "ListOfBoolean"])
+                );
+            }
+            browser.click(&format!("input[value={kind}]"));
+            browser.wait_for(&format!(
+                "return document.querySelector('#variable-name').value === {}",
+                json!(name)
+            ));
+            browser.wait_for_words(example);
+            if place == 0 {
+                browser.take_picture(if dark {
+                    "new-list-variable-dark"
+                } else {
+                    "new-list-variable"
+                });
+            }
+            browser.press("Make it");
+            browser.until("the list variable is saved", || {
+                let saved = browser.saved(&id);
+                let made = saved["variables"].as_array().cloned().unwrap_or_default();
+                made.iter()
+                    .any(|made| made["name"] == name && made["type"] == kind)
+            });
+        }
+        browser.wait_for("return Blockly.getMainWorkspace().getFlyout().getWorkspace().getTopBlocks().length === 6");
+        // Each has its own block, "set" starts with an empty space, and "change by" isn't there.
+        assert_eq!(
+            drawer(&browser),
+            json!([
+                ["zonk_print", null, null, null],
+                ["zonk_log", null, null, null],
+                ["variables_get", "bools", "ListOfBoolean", null],
+                ["variables_get", "nums", "ListOfNumber", null],
+                ["variables_get", "strs", "ListOfString", null],
+                ["variables_set", "bools", "ListOfBoolean", null],
+            ])
+        );
+        let found = browser.run(
+            "const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+             const constants = flyout.getRenderer().getConstants();
+             const blocks = flyout.getTopBlocks(true).filter((block) => block.getField('VAR'));
+             const tip = (block) => Blockly.Tooltip.getTooltipOfObject(block);
+             return {
+                shapes: blocks.map((block) => constants.shapeFor(block.outputConnection ?? block.getInput('VALUE').connection).type === constants.SHAPES.LIST),
+                tips: blocks.map(tip),
+             };",
+        );
+        assert_eq!(found["shapes"], json!([true, true, true, true]));
+        assert_eq!(
+            found["tips"],
+            json!([
+                "bools is a list of booleans variable.",
+                "nums is a list of numbers variable.",
+                "strs is a list of strings variable.",
+                "bools is a list of booleans variable. Put a list of booleans in it.",
+            ])
+        );
+        browser.take_picture(if dark {
+            "list-variables-drawer-dark"
+        } else {
+            "list-variables-drawer"
+        });
+        // Opened again, each is still a list of its type, and nothing is called damaged.
+        browser.reopen(&id);
+        let kept = browser.run(
+            "return Blockly.getMainWorkspace().getVariableMap().getAllVariables()
+                .map((variable) => [variable.getName(), variable.getType()]).sort();",
+        );
+        assert_eq!(
+            kept,
+            json!([
+                ["bools", "ListOfBoolean"],
+                ["nums", "ListOfNumber"],
+                ["strs", "ListOfString"]
+            ])
+        );
+        assert_eq!(
+            browser
+                .run("return document.body.innerText.includes('Part of this project is damaged');"),
+            json!(false)
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn picking_a_list_variable_in_set_empties_its_space() {
+    let browser = Browser::logged_in();
+    let mut whole = started(&[json!({
+        "type": "variables_set", "id": "set", "fields": { "VAR": { "id": "n" } },
+        "inputs": { "VALUE": { "shadow": { "type": "zonk_number", "id": "box", "fields": { "NUM": 0 } } } },
+    })]);
+    whole["variables"] = json!([
+        { "name": "count", "id": "n", "type": "Number" },
+        { "name": "nums", "id": "ln", "type": "ListOfNumber" },
+    ]);
+    browser.open_project("Pick a list", &whole);
+    assert_eq!(set_space(&browser, "set")[0], "zonk_number");
+    browser.run("Blockly.getMainWorkspace().getBlockById('set').getField('VAR').setValue('ln');");
+    assert_eq!(
+        set_space(&browser, "set"),
+        json!([null, null, null, ["ListOfNumber"]])
+    );
+    // Back to a number, the typing box comes back.
+    browser.run("Blockly.getMainWorkspace().getBlockById('set').getField('VAR').setValue('n');");
+    assert_eq!(set_space(&browser, "set")[0], "zonk_number");
+}
+
 /// A project with a list variable of each item type, and these loose blocks.
 fn with_lists(loose: &[Json]) -> Json {
     let mut whole = started(&[
