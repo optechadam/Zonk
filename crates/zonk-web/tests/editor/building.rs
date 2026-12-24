@@ -270,6 +270,67 @@ fn the_size_is_remembered_and_the_drawer_keeps_its_own() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_center_button_fits_every_block_on_the_screen() {
+    // Whether every block is wholly inside the part of the page that shows the blocks.
+    const ALL_IN_VIEW: &str = "
+        const workspace = Blockly.getMainWorkspace();
+        const view = workspace.getParentSvg().getBoundingClientRect();
+        const left = view.left + workspace.getToolbox().getWidth();
+        return workspace.getAllBlocks(false).every((block) => {
+            const box = block.pathObject.svgPath.getBoundingClientRect();
+            return box.left >= left && box.right <= view.right && box.top >= view.top && box.bottom <= view.bottom;
+        });";
+    const SCALE: &str = "return Blockly.getMainWorkspace().getScale();";
+    let button = |browser: &Browser| {
+        let middle = browser.run(
+            // The button's group is as big as the whole picture its icon is cut from, so its
+            // outline is measured, which is the size of what a person sees.
+            "const box = document.querySelector('.blocklyZoomReset .blocklyFocusRing').getBoundingClientRect();
+             return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];",
+        );
+        (middle[0].as_i64().unwrap(), middle[1].as_i64().unwrap())
+    };
+    let browser = Browser::logged_in_calm();
+    // Sixteen blocks in one stack are taller than the screen.
+    let many: Vec<Json> = (0..16).map(|at| wait(&format!("wait{at}"), 1.0)).collect();
+    browser.open_project("Tall", &started(&many));
+    assert_eq!(browser.run(SCALE), 1);
+    assert_eq!(
+        browser.run(ALL_IN_VIEW),
+        false,
+        "the stack starts too tall to see"
+    );
+    browser.click_at(button(&browser));
+    browser.wait_for(ALL_IN_VIEW);
+    let small = browser.run(SCALE).as_f64().unwrap();
+    assert!(
+        (0.5..1.0).contains(&small),
+        "the blocks shrank to fit: {small}"
+    );
+
+    // Blocks that were made bigger, and moved out of sight, come back, and the keyboard works too.
+    browser.run(
+        "const workspace = Blockly.getMainWorkspace();
+         workspace.setScale(2);
+         workspace.scroll(-3000, -3000);",
+    );
+    assert_eq!(browser.run(ALL_IN_VIEW), false);
+    browser.run("document.querySelector('.blocklyZoomReset').focus();");
+    browser.keys("\u{e007}");
+    browser.wait_for(ALL_IN_VIEW);
+    assert_eq!(browser.run(SCALE).as_f64().unwrap(), small);
+
+    // A few blocks fit as they are, so they go back to the size they start at, and no bigger.
+    browser.open_project("Short", &started(&[wait("wait", 1.0)]));
+    browser.run("Blockly.getMainWorkspace().setScale(0.5); Blockly.getMainWorkspace().scroll(-3000, -3000);");
+    assert_eq!(browser.run(ALL_IN_VIEW), false);
+    browser.click_at(button(&browser));
+    browser.wait_for(ALL_IN_VIEW);
+    assert_eq!(browser.run(SCALE), 1);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn ctrl_and_the_wheel_zoom_the_blocks_around_the_pointer_and_not_the_page() {
     const NOW: &str = "
         const workspace = Blockly.getMainWorkspace();

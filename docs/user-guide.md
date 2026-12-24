@@ -1030,6 +1030,7 @@ Step into `countdown` and watch its call stack: `from` goes down with each round
 - **Move around your blocks:** turn the mouse wheel to go up and down, and hold Shift while you turn it to go left and right. You can also drag the empty space behind your blocks.
 - **Read the lessons:** press **Lessons** at the right edge of the page. Each lesson is one part of this guide, and shows its blocks just as they look in your drawers. You can't drag them out, so build them yourself. A word with a dotted line under it is a part of Zonk: press it, and a ring goes around that part on the page. Steps with numbers have **Show me step by step**, which goes through them one at a time with **Back** and **Next** and rings the part each step needs. The lessons and the debugger share that space, so opening one closes the other. The button with an arrow coming out of a box opens the lessons in a tab of their own, which you can put beside your blocks.
 - **Make blocks bigger or smaller:** press **+** or **−** at the bottom right, or hold Ctrl and turn the mouse wheel over your blocks. On a Mac, hold Cmd, or pinch on the trackpad. The blocks grow around the pointer, and the rest of the page stays the same size. Zonk remembers the size you pick.
+- **See all your blocks:** press the button just above those two. Zonk makes the blocks as small as it takes to show every one, and puts them in the middle. A small project goes back to the size it started at.
 
 ## Your work is saved for you
 
