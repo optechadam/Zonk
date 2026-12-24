@@ -6,7 +6,8 @@ use std::{cmp::Ordering, fmt};
 
 use crate::{
     BlockError,
-    list::{Item, List},
+    list::{Full, Item, List, MOST_ITEMS},
+    program::UNNAMED_LIST,
 };
 
 /// The most letters a string can have, so a script can't fill the Pi's memory.
@@ -268,6 +269,28 @@ impl Value {
         Self::Number(count_of(self.as_list().map_or(0, List::len)))
     }
 
+    /// This list and another of the same type as one new list, this one's items first.
+    /// `ListFull` if the answer would have too many items.
+    pub fn list_joined(&self, other: &Self) -> Result<Self, BlockError> {
+        let (Some(first), Some(second)) = (self.as_list(), other.as_list()) else {
+            return Ok(self.clone());
+        };
+        let joined = first.joined(second).map_err(|Full| BlockError::ListFull {
+            list: UNNAMED_LIST.to_owned(),
+            most: MOST_ITEMS,
+        })?;
+        Ok(Self::List(joined))
+    }
+
+    /// This value as a message shows it: a string in quotes, cut short if it is long.
+    #[must_use]
+    pub fn shown(&self) -> String {
+        match self {
+            Self::String(text) => format!("\"{}\"", start_of(text)),
+            Self::Number(_) | Self::Boolean(_) | Self::List(_) => self.to_string(),
+        }
+    }
+
     /// The string with every capital made small. `StringTooLong` in the rare case that this
     /// makes it too long.
     pub fn lowercase(&self) -> Result<Self, BlockError> {
@@ -420,7 +443,7 @@ fn count(text: &str) -> f64 {
     count_of(text.chars().count())
 }
 
-fn count_of(letters: usize) -> f64 {
+pub(crate) fn count_of(letters: usize) -> f64 {
     u32::try_from(letters).map_or(f64::MAX, f64::from)
 }
 
@@ -486,6 +509,33 @@ mod tests {
         for unknown in ["", "List", "ListOfList", "ListOfListOfNumber", "number"] {
             assert_eq!(Type::checked(unknown), None, "{unknown}");
         }
+    }
+
+    #[test]
+    fn two_lists_join_and_a_value_is_shown_for_a_message() {
+        assert_eq!(
+            list(&[1.0]).list_joined(&list(&[2.0])),
+            Ok(list(&[1.0, 2.0]))
+        );
+        assert_eq!(
+            list(&[1.0]).list_joined(&Value::Number(2.0)),
+            Ok(list(&[1.0]))
+        );
+        let half = list(&vec![0.0; crate::MOST_ITEMS / 2 + 1]);
+        let full = half.list_joined(&half).unwrap_err();
+        assert!(
+            zonk_errors::Problem::message(&full)
+                .starts_with("The list can hold 1,000 items at most")
+        );
+        assert_eq!(Value::Number(9.0).shown(), "9");
+        assert_eq!(Value::Boolean(true).shown(), "true");
+        assert_eq!(Value::String("kiwi".into()).shown(), "\"kiwi\"");
+        assert_eq!(list(&[1.0]).shown(), "[1]");
+        let long = Value::String("a".repeat(500)).shown();
+        assert!(
+            long.ends_with("…\"") && long.chars().count() < 100,
+            "{long}"
+        );
     }
 
     fn list(items: &[f64]) -> Value {

@@ -600,10 +600,25 @@ impl<'a> Compiler<'a> {
                 self.step(block, Does::ListClear(variable));
                 Ok(())
             }
+            BuiltIn::ListRemove => {
+                let (variable, item, name) = self.list_variable(block)?;
+                self.item(block, "ITEM", item, &name)?;
+                self.step(block, Does::ListRemove(variable));
+                Ok(())
+            }
+            BuiltIn::ListInsert => {
+                let (variable, item, name) = self.list_variable(block)?;
+                self.item(block, "ITEM", item, &name)?;
+                self.fill_then(block, built_in, Does::ListInsert(variable))
+            }
             // Their shape isn't a step, so they never get here.
             BuiltIn::WhenStarted
             | BuiltIn::WhenReceived
             | BuiltIn::List
+            | BuiltIn::ListJoin
+            | BuiltIn::ListPosition
+            | BuiltIn::ListLast
+            | BuiltIn::ListRandom
             | BuiltIn::Numbers
             | BuiltIn::ListItem
             | BuiltIn::ListLength
@@ -830,6 +845,26 @@ impl<'a> Compiler<'a> {
                 self.item(block, "ITEM", item, &name)?;
                 (Does::Binary(BinaryOp::ListContains), None)
             }
+            BuiltIn::ListJoin => {
+                let (item, _) = self.list(block, "A")?;
+                let kind = Type::List(item);
+                self.value(block, "B", kind)?;
+                (Does::Binary(BinaryOp::ListJoin), Some(kind))
+            }
+            BuiltIn::ListPosition => {
+                let (item, named) = self.list(block, "LIST")?;
+                let name = self.name_of(named);
+                self.item(block, "ITEM", item, &name)?;
+                (Does::PositionOf(named), None)
+            }
+            BuiltIn::ListLast => {
+                let (item, named) = self.list(block, "LIST")?;
+                (Does::LastOf(named), Some(item.kind()))
+            }
+            BuiltIn::ListRandom => {
+                let (item, named) = self.list(block, "LIST")?;
+                (Does::RandomOf(named), Some(item.kind()))
+            }
             // Their shape isn't a value, so they never get here.
             BuiltIn::WhenStarted
             | BuiltIn::WhenReceived
@@ -860,7 +895,9 @@ impl<'a> Compiler<'a> {
             | BuiltIn::ListAdd
             | BuiltIn::ListReplace
             | BuiltIn::ListDelete
-            | BuiltIn::ListClear => return Err(unknown_block(block)),
+            | BuiltIn::ListClear
+            | BuiltIn::ListRemove
+            | BuiltIn::ListInsert => return Err(unknown_block(block)),
         };
         match listed.or(named) {
             Some(gives) => Ok((does, gives)),
@@ -2773,6 +2810,125 @@ mod tests {
             list_problem(&[log_of(&length)]).0,
             wrong(Type::String, Type::List(Item::String))
         );
+    }
+
+    #[test]
+    fn joining_takes_two_lists_of_one_type_and_gives_that_type() {
+        let join = |a: &str, b: &str| with("zonk_list_join", "join", "", &[("A", a), ("B", b)]);
+        let (numbers, strings) = (Type::List(Item::Number), Type::List(Item::String));
+        let both = join(&get("nums"), &get("more"));
+        assert!(with_variables(LISTS, &[set_to("nums", &both)]).is_ok());
+        assert_eq!(
+            list_problem(&[set_to("strs", &both)]),
+            (wrong(strings, numbers), Some("join".into()))
+        );
+        assert_eq!(
+            list_problem(&[log_of(&join(&get("nums"), &get("strs")))]).0,
+            wrong(numbers, strings)
+        );
+        assert_eq!(
+            list_problem(&[log_of(&join(&get("strs"), &get("bools")))]).0,
+            wrong(strings, Type::List(Item::Boolean))
+        );
+        // No list + item: "add" does that job.
+        assert_eq!(
+            list_problem(&[log_of(&join(&get("nums"), &num("n", 1.0)))]).0,
+            wrong(numbers, Type::Number)
+        );
+        assert_eq!(
+            list_problem(&[log_of(&join(&num("n", 1.0), &get("nums")))]).0,
+            BlockError::NotAList {
+                found: Type::Number
+            }
+        );
+        let empty = with("zonk_list_join", "join", "", &[("A", &get("nums"))]);
+        assert!(with_variables(LISTS, &[log_of(&empty)]).is_err());
+    }
+
+    #[test]
+    fn remove_and_insert_take_an_item_of_the_list_s_type() {
+        let hello = text("wrong", "hello");
+        let insert = |list: &str, item: &str, at: &str| {
+            changes("zonk_list_insert", list, &[("ITEM", item), ("INDEX", at)])
+        };
+        let remove = |list: &str, item: &str| changes("zonk_list_remove", list, &[("ITEM", item)]);
+        let zero = num("at", 0.0);
+        assert!(with_variables(LISTS, &[remove("nums", &num("n", 1.0))]).is_ok());
+        assert!(with_variables(LISTS, &[remove("strs", &hello)]).is_ok());
+        assert!(with_variables(LISTS, &[insert("strs", &hello, &zero)]).is_ok());
+        for block in [remove("nums", &hello), insert("nums", &hello, &zero)] {
+            assert_eq!(
+                list_problem(&[block]),
+                (
+                    cant_hold("scores", Item::Number, "\"hello\""),
+                    Some("wrong".into())
+                )
+            );
+        }
+        assert_eq!(
+            list_problem(&[insert("nums", &num("n", 1.0), &text("at", "0"))]),
+            (wrong(Type::Number, Type::String), Some("at".into()))
+        );
+        for block in [
+            changes("zonk_list_remove", "nums", &[]),
+            changes("zonk_list_insert", "nums", &[("ITEM", &zero)]),
+            changes("zonk_list_insert", "nums", &[("INDEX", &zero)]),
+        ] {
+            assert!(with_variables(LISTS, &[block]).is_err());
+        }
+    }
+
+    #[test]
+    fn position_last_and_random_take_a_list_and_give_a_number_or_an_item() {
+        let position = |item: &str, list: &str| {
+            with(
+                "zonk_list_position",
+                "where",
+                "",
+                &[("ITEM", item), ("LIST", list)],
+            )
+        };
+        let one = |kind: &str, list: &str| with(kind, "one", "", &[("LIST", list)]);
+        let hello = text("wrong", "hello");
+        assert!(
+            with_variables(
+                LISTS,
+                &[set_to(
+                    "nums",
+                    &list_block("Number", &[&position(&hello, &get("strs"))])
+                )]
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            list_problem(&[log_of(&position(&hello, &get("nums")))]),
+            (
+                cant_hold("scores", Item::Number, "\"hello\""),
+                Some("wrong".into())
+            )
+        );
+        assert_eq!(
+            list_problem(&[log_of(&position(&hello, &list_block("Number", &[])))]).0,
+            cant_hold("The list", Item::Number, "\"hello\"")
+        );
+        for kind in ["zonk_list_last", "zonk_list_random"] {
+            for (list, item) in [("nums", "Number"), ("strs", "String"), ("bools", "Boolean")] {
+                let holds = list_block(item, &[&one(kind, &get(list))]);
+                assert!(with_variables(LISTS, &[log_of(&holds)]).is_ok(), "{kind}");
+            }
+            let holds = list_block("String", &[&one(kind, &get("nums"))]);
+            assert_eq!(
+                list_problem(&[log_of(&holds)]).0,
+                cant_hold("This", Item::String, "a number")
+            );
+            assert_eq!(
+                list_problem(&[log_of(&one(kind, &num("n", 1.0)))]).0,
+                BlockError::NotAList {
+                    found: Type::Number
+                }
+            );
+            assert!(with_variables(LISTS, &[log_of(&with(kind, "one", "", &[]))]).is_err());
+        }
     }
 
     fn list_block(kind: &str, items: &[&str]) -> String {

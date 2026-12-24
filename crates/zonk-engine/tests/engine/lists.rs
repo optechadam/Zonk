@@ -695,3 +695,340 @@ fn an_input_s_item_is_marked_only_inside_its_function() {
     assert_eq!(touched_after_step(&mut bench), None);
     assert!(bench.run.inside().stacks[0].calls.is_empty());
 }
+
+pub(crate) fn join(first: &str, second: &str) -> String {
+    with("zonk_list_join", "join", "", &[("A", first), ("B", second)])
+}
+
+pub(crate) fn remove(list: &str, item: &str) -> String {
+    change_list("zonk_list_remove", list, &[("ITEM", item)])
+}
+
+pub(crate) fn insert(list: &str, item: &str, position: f64) -> String {
+    let position = num(position);
+    change_list(
+        "zonk_list_insert",
+        list,
+        &[("ITEM", item), ("INDEX", &position)],
+    )
+}
+
+pub(crate) fn position_of(item: &str, list: &str) -> String {
+    with(
+        "zonk_list_position",
+        "where",
+        "",
+        &[("ITEM", item), ("LIST", list)],
+    )
+}
+
+pub(crate) fn last_of(list: &str) -> String {
+    with("zonk_list_last", "last", "", &[("LIST", list)])
+}
+
+pub(crate) fn random_of(list: &str) -> String {
+    with("zonk_list_random", "random", "", &[("LIST", list)])
+}
+
+#[test]
+fn joining_two_lists_gives_a_new_one_and_leaves_both_alone() {
+    assert_eq!(
+        written(&[
+            set("a", &numbers(&[1.0, 2.0])),
+            set("b", &numbers(&[3.0])),
+            log_value(&join(&variable("a"), &variable("b"))),
+            log_value(&join(&variable("b"), &variable("a"))),
+            log_value(&join(&variable("a"), &variable("a"))),
+            log_value(&variable("a")),
+            log_value(&variable("b")),
+        ]),
+        ["[1, 2, 3]", "[3, 1, 2]", "[1, 2, 1, 2]", "[1, 2]", "[3]"]
+    );
+    assert_eq!(
+        written(&[
+            log_value(&join(&variable("a"), &variable("b"))),
+            log_value(&join(&variable("a"), &numbers(&[7.0]))),
+            log_value(&join(&strings(&["R"]), &variable("words"))),
+            log_value(&join(&strings(&["R"]), &strings(&["G", "B"]))),
+            log_value(&join(
+                &variable("flags"),
+                &list_of("Boolean", &[truth(true)])
+            )),
+        ]),
+        ["[]", "[7]", r#"["R"]"#, r#"["R", "G", "B"]"#, "[true]"]
+    );
+}
+
+/// Blocks that leave 600 items in the list `a`.
+fn six_hundred() -> Vec<String> {
+    vec![
+        set("a", &count(1.0, 600.0, None)),
+        log_value(&length_of(&variable("a"))),
+    ]
+}
+
+#[test]
+fn joining_past_a_thousand_items_stops_the_stack() {
+    let mut blocks = six_hundred();
+    blocks.push(set("b", &join(&variable("a"), &variable("a"))));
+    blocks.push(log_value(&text("t", "not reached")));
+    let (lines, said) = run(&blocks);
+    assert_eq!(lines, ["600"]);
+    assert_eq!(
+        said,
+        [
+            "The list can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it."
+        ]
+    );
+    // Exactly a thousand fits.
+    assert_eq!(
+        written(&[
+            set("a", &count(1.0, 500.0, None)),
+            log_value(&length_of(&join(&variable("a"), &variable("a")))),
+        ]),
+        ["1000"]
+    );
+}
+
+#[test]
+fn remove_takes_out_every_match_and_no_match_is_fine() {
+    assert_eq!(
+        written(&[
+            set("a", &numbers(&[3.0, 1.0, 3.0, 4.0, 3.0])),
+            remove("a", &num(3.0)),
+            log_value(&variable("a")),
+            remove("a", &num(9.0)),
+            log_value(&variable("a")),
+            remove("a", &num(1.0)),
+            remove("a", &num(4.0)),
+            log_value(&variable("a")),
+            remove("a", &num(4.0)),
+            log_value(&variable("a")),
+        ]),
+        ["[1, 4]", "[1, 4]", "[]", "[]"]
+    );
+    assert_eq!(
+        written(&[
+            set("words", &strings(&["R", "G", "r", "R"])),
+            remove("words", &text("t", "R")),
+            log_value(&variable("words")),
+            set(
+                "flags",
+                &list_of("Boolean", &[truth(true), truth(false), truth(true)])
+            ),
+            remove("flags", &truth(true)),
+            log_value(&variable("flags")),
+        ]),
+        [r#"["G", "r"]"#, "[false]"]
+    );
+}
+
+#[test]
+fn insert_puts_an_item_in_and_moves_the_rest_up() {
+    assert_eq!(
+        written(&[
+            insert("a", &num(5.0), 0.0),
+            log_value(&variable("a")),
+            insert("a", &num(1.0), 0.0),
+            log_value(&variable("a")),
+            insert("a", &num(9.0), 2.0),
+            log_value(&variable("a")),
+            insert("a", &num(3.0), 1.0),
+            log_value(&variable("a")),
+            insert("words", &text("t", "G"), 0.0),
+            insert("words", &text("t", "R"), 0.0),
+            log_value(&variable("words")),
+            insert("flags", &truth(false), 0.0),
+            log_value(&variable("flags")),
+        ]),
+        [
+            "[5]",
+            "[1, 5]",
+            "[1, 5, 9]",
+            "[1, 3, 5, 9]",
+            r#"["R", "G"]"#,
+            "[false]"
+        ]
+    );
+}
+
+#[test]
+fn inserting_past_the_end_or_at_a_position_that_isnt_whole_is_a_mistake() {
+    let three = set("a", &numbers(&[1.0, 2.0, 3.0]));
+    let (lines, said) = run(&[
+        three.clone(),
+        insert("a", &num(0.0), 4.0),
+        log_value(&variable("a")),
+    ]);
+    assert_eq!(
+        said,
+        ["a has 3 items, so a new one can go at 0 to 3, not at 4."]
+    );
+    assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+    assert_eq!(
+        mistake(&[insert("a", &num(0.0), 1.0)]),
+        "a is empty, so a new item can only go at 0, not at 1."
+    );
+    assert_eq!(
+        mistake(&[set("a", &numbers(&[1.0])), insert("a", &num(0.0), 7.0)]),
+        "a has 1 item, so a new one can go at 0 or 1, not at 7."
+    );
+    for (position, written) in [(-1.0, "-1"), (1.5, "1.5")] {
+        assert_eq!(
+            mistake(&[three.clone(), insert("a", &num(0.0), position)]),
+            format!("There's no item {written}. Positions are whole numbers: 0, 1, 2 and so on.")
+        );
+    }
+}
+
+#[test]
+fn inserting_into_a_full_list_stops_the_stack() {
+    let (lines, said) = run(&[
+        set("a", &count(1.0, 1000.0, None)),
+        insert("a", &num(0.0), 0.0),
+        log_value(&text("t", "not reached")),
+    ]);
+    assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+    assert_eq!(
+        said,
+        [
+            "a can hold 1,000 items at most, so I stopped this stack. Check for a loop that keeps adding to it."
+        ]
+    );
+    assert_eq!(
+        written(&[
+            set("a", &count(1.0, 999.0, None)),
+            insert("a", &num(0.0), 999.0),
+            log_value(&length_of(&variable("a"))),
+            log_value(&last_of(&variable("a"))),
+        ]),
+        ["1000", "0"]
+    );
+}
+
+#[test]
+fn position_of_is_where_a_value_comes_first() {
+    assert_eq!(
+        written(&[
+            set("a", &numbers(&[3.0, 1.0, 3.0])),
+            log_value(&position_of(&num(3.0), &variable("a"))),
+            log_value(&position_of(&num(1.0), &variable("a"))),
+            log_value(&position_of(&text("t", "B"), &strings(&["R", "G", "B"]))),
+            log_value(&position_of(
+                &truth(false),
+                &list_of("Boolean", &[truth(true), truth(false)])
+            )),
+        ]),
+        ["0", "1", "2", "1"]
+    );
+}
+
+#[test]
+fn position_of_a_value_that_isnt_there_stops_the_stack() {
+    let (lines, said) = run(&[
+        set("a", &numbers(&[3.0, 1.0])),
+        log_value(&position_of(&num(9.0), &variable("a"))),
+        log_value(&text("t", "not reached")),
+    ]);
+    assert_eq!(said, ["a doesn't contain 9. Check with contains first."]);
+    assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+    assert_eq!(
+        mistake(&[log_value(&position_of(&num(0.0), &variable("a")))]),
+        "a doesn't contain 0. Check with contains first."
+    );
+    assert_eq!(
+        mistake(&[log_value(&position_of(
+            &text("t", "kiwi"),
+            &strings(&["Kiwi"])
+        ))]),
+        "The list doesn't contain \"kiwi\". Check with contains first."
+    );
+}
+
+#[test]
+fn last_item_of_gives_the_item_at_the_end() {
+    assert_eq!(
+        written(&[
+            set("a", &numbers(&[3.0, 1.0, 4.0])),
+            log_value(&last_of(&variable("a"))),
+            add("a", &num(7.0)),
+            log_value(&last_of(&variable("a"))),
+            log_value(&last_of(&numbers(&[5.0]))),
+            log_value(&last_of(&strings(&["R", "G"]))),
+            log_value(&last_of(&list_of("Boolean", &[truth(true), truth(false)]))),
+        ]),
+        ["4", "7", "5", "G", "false"]
+    );
+}
+
+#[test]
+fn the_last_or_a_random_item_of_an_empty_list_stops_the_stack() {
+    for (block, wanted) in [
+        (last_of(&variable("a")), "last item"),
+        (random_of(&variable("a")), "random item"),
+    ] {
+        let (lines, said) = run(&[log_value(&block), log_value(&text("t", "not reached"))]);
+        assert_eq!(
+            said,
+            [format!(
+                "a is empty, so there's no {wanted}. Check with \"is empty?\" first."
+            )]
+        );
+        assert!(lines.is_empty(), "the stack stopped: {lines:?}");
+    }
+    assert_eq!(
+        mistake(&[log_value(&last_of(&list_of("String", &[])))]),
+        "The list is empty, so there's no last item. Check with \"is empty?\" first."
+    );
+    assert_eq!(
+        mistake(&[log_value(&random_of(&list_of("Number", &[])))]),
+        "The list is empty, so there's no random item. Check with \"is empty?\" first."
+    );
+}
+
+#[test]
+fn random_item_of_picks_from_the_list_with_the_engine_s_random_numbers() {
+    // The loop fills `b` with picks until it is full, which stops the stack.
+    let picks = || {
+        let mut bench = with_variables(
+            &VARIABLES,
+            &[
+                set("a", &numbers(&[10.0, 20.0, 30.0])),
+                around("zonk_forever", &[add("b", &random_of(&variable("a")))]),
+            ],
+        );
+        assert_eq!(bench.until(60_000), Next::Finished);
+        let inside = bench.run.inside();
+        let found = inside.variables.iter().find(|(name, _)| name == "b");
+        found.map(|(_, value)| value.to_string()).unwrap()
+    };
+    let first = picks();
+    let count = |item: &str| first.matches(item).count();
+    assert_eq!(count("10") + count("20") + count("30"), MOST_ITEMS);
+    for item in ["10", "20", "30"] {
+        assert!(count(item) > 250, "{item} was picked {} times", count(item));
+    }
+    // The test bench's random numbers start the same way each time.
+    assert_eq!(picks(), first);
+    assert_eq!(
+        written(&[log_value(&random_of(&strings(&["only"])))]),
+        ["only"]
+    );
+}
+
+#[test]
+fn the_debugger_sees_the_item_that_was_inserted_found_or_picked() {
+    let mut bench = stepped(&[
+        set("a", &numbers(&[1.0, 2.0, 3.0])),
+        insert("a", &num(9.0), 1.0),
+        log_value(&position_of(&num(3.0), &variable("a"))),
+        log_value(&last_of(&variable("a"))),
+        remove("a", &num(9.0)),
+        log_value(&variable("n")),
+    ]);
+    assert_eq!(touched_after_step(&mut bench), None);
+    assert_eq!(touched_after_step(&mut bench), Some(("a".into(), 1)));
+    assert_eq!(touched_after_step(&mut bench), Some(("a".into(), 3)));
+    assert_eq!(touched_after_step(&mut bench), Some(("a".into(), 3)));
+    assert_eq!(touched_after_step(&mut bench), None);
+}

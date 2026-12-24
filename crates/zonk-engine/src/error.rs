@@ -5,6 +5,29 @@ use zonk_errors::Kind;
 
 use crate::{Item, NotYet, Type};
 
+/// What a block asked a list for, that an empty list doesn't have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wanted {
+    /// Its last item.
+    Last,
+    /// One of its items, picked at random.
+    Random,
+}
+
+impl Wanted {
+    /// Every one.
+    pub const ALL: [Self; 2] = [Self::Last, Self::Random];
+
+    /// What a message calls it.
+    #[must_use]
+    pub const fn words(self) -> &'static str {
+        match self {
+            Self::Last => "last item",
+            Self::Random => "random item",
+        }
+    }
+}
+
 /// A mistake in the blocks, or something a block can't do with the values it was given.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BlockError {
@@ -202,6 +225,32 @@ pub enum BlockError {
         /// The position that was asked for, as it is written.
         position: String,
     },
+    /// A new item can't go at a position, because the list is shorter than that.
+    #[error("no_such_gap list={list:?} length={length} position={position}")]
+    NoSuchGap {
+        /// The list's name, or words for a list with no name.
+        list: String,
+        /// How many items it has.
+        length: usize,
+        /// The position that was asked for, as it is written.
+        position: String,
+    },
+    /// A value was looked for in a list that doesn't have it.
+    #[error("not_in_list list={list:?} item={item}")]
+    NotInList {
+        /// The list's name, or words for a list with no name.
+        list: String,
+        /// The value that was looked for, as it is written.
+        item: String,
+    },
+    /// A block asked an empty list for one of its items.
+    #[error("empty_list list={list:?} wanted={wanted:?}")]
+    EmptyList {
+        /// The list's name, or words for a list with no name.
+        list: String,
+        /// What the block asked for.
+        wanted: Wanted,
+    },
     /// A list was given more items than Zonk allows.
     #[error("list_full list={list:?} most={most}")]
     ListFull {
@@ -302,6 +351,9 @@ impl zonk_errors::Problem for BlockError {
             Self::CaseTwice { .. } => "case_twice",
             Self::NoSuchItem { .. } => "no_such_item",
             Self::BadPosition { .. } => "bad_position",
+            Self::NoSuchGap { .. } => "no_such_gap",
+            Self::NotInList { .. } => "not_in_list",
+            Self::EmptyList { .. } => "empty_list",
             Self::ListFull { .. } => "list_full",
             Self::ListCantHold { .. } => "list_cant_hold",
             Self::NotAList { .. } => "not_a_list",
@@ -428,6 +480,26 @@ impl zonk_errors::Problem for BlockError {
             },
             Self::BadPosition { position } => format!(
                 "There's no item {position}. Positions are whole numbers: 0, 1, 2 and so on."
+            ),
+            Self::NoSuchGap {
+                list,
+                length,
+                position,
+            } => match length {
+                0 => format!(
+                    "{list} is empty, so a new item can only go at 0, not at {position}."
+                ),
+                1 => format!("{list} has 1 item, so a new one can go at 0 or 1, not at {position}."),
+                _ => format!(
+                    "{list} has {length} items, so a new one can go at 0 to {length}, not at {position}."
+                ),
+            },
+            Self::NotInList { list, item } => {
+                format!("{list} doesn't contain {item}. Check with contains first.")
+            }
+            Self::EmptyList { list, wanted } => format!(
+                "{list} is empty, so there's no {}. Check with \"is empty?\" first.",
+                wanted.words()
             ),
             Self::ListFull { list, most } => format!(
                 "{list} can hold {} items at most, so I stopped this stack. Check for a loop that keeps adding to it.",
@@ -581,6 +653,19 @@ pub fn every_error() -> Vec<BlockError> {
         BadPosition {
             position: "1.5".into(),
         },
+        NoSuchGap {
+            list: "scores".into(),
+            length: 5,
+            position: "7".into(),
+        },
+        NotInList {
+            list: "scores".into(),
+            item: "9".into(),
+        },
+        EmptyList {
+            list: "scores".into(),
+            wanted: Wanted::Last,
+        },
         ListFull {
             list: "scores".into(),
             most: 1_000,
@@ -674,6 +759,43 @@ mod tests {
             cant_hold.to_string(),
             "list_cant_hold list=\"scores\" item=number found=\"\\\"hello\\\"\""
         );
+        let gap = |length| BlockError::NoSuchGap {
+            list: "scores".into(),
+            length,
+            position: "7".into(),
+        };
+        assert_eq!(
+            gap(0).message(),
+            "scores is empty, so a new item can only go at 0, not at 7."
+        );
+        assert_eq!(
+            gap(1).message(),
+            "scores has 1 item, so a new one can go at 0 or 1, not at 7."
+        );
+        assert_eq!(
+            gap(5).message(),
+            "scores has 5 items, so a new one can go at 0 to 5, not at 7."
+        );
+        let missing = BlockError::NotInList {
+            list: "scores".into(),
+            item: "9".into(),
+        };
+        assert_eq!(
+            missing.message(),
+            "scores doesn't contain 9. Check with contains first."
+        );
+        for wanted in Wanted::ALL {
+            let list = "The list".into();
+            assert_eq!(
+                BlockError::EmptyList { list, wanted }.message(),
+                format!(
+                    "The list is empty, so there's no {}. Check with \"is empty?\" first.",
+                    wanted.words()
+                )
+            );
+        }
+        assert_eq!(Wanted::Last.words(), "last item");
+        assert_eq!(Wanted::Random.words(), "random item");
         let full = BlockError::ListFull {
             list: "scores".into(),
             most: 1_000,
