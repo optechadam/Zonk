@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
 use zonk_engine::{
     Act, Command, Drawer, Field, Input, InputKind, Param, Past, Pattern, Places, Range, Reading,
-    Slot, Type,
+    Slot, Type, Value,
 };
 use zonk_errors::ZonkError;
 
@@ -389,8 +389,6 @@ fn check_standard(driver: &Driver, block: &StandardBlock) -> Result<(), String> 
 
 /// What is wrong with one of a driver's commands, if anything.
 fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
-    use zonk_engine::Value;
-
     for param in command.takes {
         let Some(range) = param.range else {
             continue;
@@ -724,6 +722,55 @@ pub(crate) mod testing {
         let id: SocketId = socket.parse().unwrap();
         let place = zonk_board::Place::new(id, signal.wire());
         signal.connect(board, &place, socket.into()).unwrap()
+    }
+}
+
+/// Checks that a connected part does every command its driver declares, and every command that
+/// undoes one. Each is sent once, with values inside the ranges the driver declares. A part
+/// that answers that it can't do one fails, with words that name the driver and the command.
+///
+/// [`check_driver`] can't see inside [`Part::act`], so a command that is declared but has no arm
+/// there, or an arm with a misspelled name, is found here. A test for a driver outside Zonk can
+/// use it too, with a part connected to the in-memory board.
+///
+/// # Errors
+///
+/// What to fix, for whoever wrote the driver.
+pub fn check_part(driver: &Driver, part: &mut dyn Part) -> Result<(), String> {
+    let cant = wrong_part(part.socket());
+    let mut send = |command: &'static str, values: Vec<Value>, what: &str| {
+        if part.act(Act::new(command, values)) == Err(cant.clone()) {
+            let kind = driver.kind;
+            return Err(format!(
+                "`{kind}` declares {what} `{command}`, but its part doesn't do it"
+            ));
+        }
+        Ok(())
+    };
+    for command in driver.commands {
+        let values = command.takes.iter().map(inside).collect();
+        send(command.name, values, "the command")?;
+        if let Some(undo) = command.undo {
+            let what = format!("that `{}` is undone by", command.name);
+            send(undo.command, undo.values.to_vec(), &what)?;
+        }
+    }
+    Ok(())
+}
+
+/// A value a command's parameter takes: for a number, the middle of its range.
+fn inside(param: &Param) -> Value {
+    match param.kind {
+        Type::Number => {
+            let middle = param.range.map_or(1.0, |range| {
+                let middle = range.least + (range.most - range.least) / 2.0;
+                param.places.round(middle).clamp(range.least, range.most)
+            });
+            Value::number(middle)
+        }
+        Type::String => Value::String("a".into()),
+        Type::Boolean => Value::Boolean(true),
+        Type::List(item) => Value::List(zonk_engine::List::empty(item)),
     }
 }
 
@@ -1458,6 +1505,99 @@ mod tests {
                 signal: "lamp".into(),
                 pin: 3
             }
+        );
+    }
+
+    /// A part that does these commands, and no others.
+    struct Does(&'static [&'static str]);
+    impl Part for Does {
+        fn socket(&self) -> &str {
+            "D5"
+        }
+        fn act(&mut self, act: Act) -> Result<(), ZonkError> {
+            if self.0.contains(&act.command) {
+                Ok(())
+            } else {
+                Err(wrong_part(self.socket()))
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_must_do_every_command_its_driver_declares_and_each_one_s_undo() {
+        // A light declares `set`, undone by `set`.
+        let light = driver("digital_out").unwrap();
+        assert_eq!(check_part(light, &mut Does(&["set"])), Ok(()));
+        assert_eq!(
+            check_part(light, &mut Does(&["sett"])).unwrap_err(),
+            "`digital_out` declares the command `set`, but its part doesn't do it"
+        );
+        // A servo's `turn` is undone by another command, `relax`.
+        let servo = driver("servo").unwrap();
+        assert_eq!(check_part(servo, &mut Does(&["turn", "relax"])), Ok(()));
+        assert_eq!(
+            check_part(servo, &mut Does(&["turn"])).unwrap_err(),
+            "`servo` declares that `turn` is undone by `relax`, but its part doesn't do it"
+        );
+        // A part that fails another way, as a board does, is not one that can't do it.
+        struct Broken;
+        impl Part for Broken {
+            fn socket(&self) -> &str {
+                "D5"
+            }
+            fn act(&mut self, _act: Act) -> Result<(), ZonkError> {
+                Err(HardwareError::SocketBusy {
+                    socket: "D5".into(),
+                }
+                .into())
+            }
+        }
+        assert_eq!(check_part(light, &mut Broken), Ok(()));
+    }
+
+    #[test]
+    fn a_value_sent_to_check_a_command_is_inside_what_it_takes() {
+        let number = |range, places| Param {
+            kind: Type::Number,
+            range,
+            places,
+        };
+        let range = |least, most| {
+            Some(Range {
+                least,
+                most,
+                past: Past::Quietly,
+            })
+        };
+        assert_eq!(inside(&number(None, Places::Exact)), Value::number(1.0));
+        assert_eq!(
+            inside(&number(range(0.0, 180.0), Places::Whole)),
+            Value::number(90.0)
+        );
+        assert_eq!(
+            inside(&number(range(0.0, 255.0), Places::Whole)),
+            Value::number(128.0)
+        );
+        // Rounding never takes it past an end.
+        assert_eq!(
+            inside(&number(range(0.6, 0.9), Places::Whole)),
+            Value::number(0.9)
+        );
+        assert_eq!(
+            inside(&number(range(0.0, 0.5), Places::Tenths)),
+            Value::number(0.3)
+        );
+        let of = |kind| Param {
+            kind,
+            range: None,
+            places: Places::Exact,
+        };
+        assert_eq!(inside(&of(Type::String)), Value::String("a".into()));
+        assert_eq!(inside(&of(Type::Boolean)), Value::Boolean(true));
+        let item = zonk_engine::Item::Number;
+        assert_eq!(
+            inside(&of(Type::List(item))),
+            Value::List(zonk_engine::List::empty(item))
         );
     }
 

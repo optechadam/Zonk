@@ -778,6 +778,36 @@ use = "bulb.set"
     ];
 
     #[test]
+    fn every_built_in_driver_does_each_command_it_declares() {
+        let found = Modules::read(&[], &Sockets::base_hat());
+        assert_eq!(found.problems, []);
+        for driver in crate::DRIVERS {
+            // The first part of this kind in the module files that come with Zonk, on the
+            // socket its blocks start with.
+            let wired = found.modules.iter().find_map(|module| {
+                let mut signals = module.signals.values();
+                let wired = signals.find(|wired| wired.driver.kind == driver.kind)?;
+                Some((module, wired))
+            });
+            let (module, wired) =
+                wired.unwrap_or_else(|| panic!("no module uses `{}`", driver.kind));
+            let board = zonk_board::MemoryBoard::new();
+            let socket = &module.default_socket;
+            let place = zonk_board::Place::new(socket.parse().unwrap(), wired.signal.wire());
+            let mut part = wired
+                .signal
+                .connect(&board, &place, socket.clone())
+                .unwrap();
+            assert_eq!(
+                crate::drivers::check_part(driver, &mut *part),
+                Ok(()),
+                "{}",
+                module.id
+            );
+        }
+    }
+
+    #[test]
     fn new_blocks_start_on_the_boards_first_socket_of_their_kind() {
         let found = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(found.problems, []);
