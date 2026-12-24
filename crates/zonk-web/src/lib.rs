@@ -12,6 +12,8 @@ mod lessons;
 mod live;
 mod samples;
 mod server;
+#[cfg(test)]
+mod stored;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
 

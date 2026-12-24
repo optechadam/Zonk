@@ -19,6 +19,10 @@ test-editor:
 test-doc:
     cargo test --locked --workspace --doc
 
+# Stores again the copies of what each module block is and does, after a change that is meant
+store:
+    ZONK_STORE=1 cargo nextest run --locked -p zonk-web --lib stored::
+
 # Build the program for the Raspberry Pi
 build-pi:
     cargo build --release --locked --target aarch64-unknown-linux-gnu -p zonk
