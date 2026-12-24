@@ -75,6 +75,14 @@ pub enum WebError {
         /// The socket.
         socket: String,
     },
+    /// The folder of teachers' pathways is there but can't be looked in.
+    #[error("pathways_unreadable folder={folder:?} detail={detail:?}")]
+    PathwaysUnreadable {
+        /// The folder.
+        folder: String,
+        /// What the system reported.
+        detail: String,
+    },
     /// A teacher's pathway can't be read, so it was left out.
     #[error("pathway_unreadable pathway={pathway:?} reason=[{fault}]")]
     PathwayUnreadable {
@@ -137,6 +145,7 @@ impl Problem for WebError {
             Self::StartsSkipped { .. } => "starts_skipped",
             Self::StartClash { .. } => "start_clash",
             Self::StartBlocked { .. } => "start_blocked",
+            Self::PathwaysUnreadable { .. } => "pathways_unreadable",
             Self::PathwayUnreadable { .. } => "pathway_unreadable",
             Self::PathwayNote { .. } => "pathway_note",
             Self::PathwaySameName { .. } => "pathway_same_name",
@@ -183,6 +192,11 @@ impl Problem for WebError {
             } => format!(
                 "{project} also starts with the Pi and needs the {module} on {socket}, so it won't start."
             ),
+            Self::PathwaysUnreadable { folder, .. } => {
+                format!(
+                    "I can't look in {folder} for pathways. Check the SD card, then restart the Pi."
+                )
+            }
             Self::PathwayUnreadable { pathway, fault } => format!(
                 "I left out the pathway {pathway}: {}",
                 ended(&fault.to_string())
@@ -214,7 +228,9 @@ impl Problem for WebError {
             }
             // A project that couldn't start with the Pi failed for the same reason as its cause.
             Self::NotStarted { reason, .. } => reason.kind(),
-            Self::WebUnavailable { .. } | Self::StartsSkipped { .. } => Kind::PiFailed,
+            Self::WebUnavailable { .. }
+            | Self::StartsSkipped { .. }
+            | Self::PathwaysUnreadable { .. } => Kind::PiFailed,
             Self::BadRequest { .. } | Self::PathwayUnreadable { .. } | Self::PathwayNote { .. } => {
                 Kind::Mistake
             }
@@ -258,6 +274,10 @@ pub fn every_error() -> Vec<WebError> {
             project: "doorbell".into(),
             module: "buzzer".into(),
             socket: socket(),
+        },
+        PathwaysUnreadable {
+            folder: "/boot/firmware/zonk/pathways".into(),
+            detail: "Permission denied (os error 13)".into(),
         },
         PathwayUnreadable {
             pathway: "Club week".into(),
@@ -325,6 +345,13 @@ mod tests {
                 WebError::WebUnavailable {
                     port: 80,
                     detail: "taken".into(),
+                },
+                Kind::PiFailed,
+            ),
+            (
+                WebError::PathwaysUnreadable {
+                    folder: "pathways".into(),
+                    detail: "denied".into(),
                 },
                 Kind::PiFailed,
             ),

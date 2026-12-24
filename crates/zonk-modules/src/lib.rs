@@ -4,6 +4,7 @@
 mod drivers;
 mod error;
 mod file;
+mod folder;
 
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use drivers::every_error as driver_errors;
@@ -12,4 +13,5 @@ pub use drivers::{DRIVERS, Driver, PART, Part, Signal, StandardBlock};
 pub use error::every_error;
 pub use error::{BlockFault, Fault, ModuleError};
 pub use file::{BlockText, Module, Modules, PART_ICONS, Piece};
+pub use folder::module_files_in;
 pub use zonk_board::SocketKind;

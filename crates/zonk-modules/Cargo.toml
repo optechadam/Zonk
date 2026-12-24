@@ -24,6 +24,7 @@ zonk-engine.workspace = true
 zonk-errors.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 zonk-board = { workspace = true, features = ["memory"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }

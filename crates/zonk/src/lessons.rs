@@ -5,16 +5,10 @@ use std::path::Path;
 
 use zonk_errors::{ZonkError, words};
 use zonk_hat::Hat;
-use zonk_modules::Modules;
-use zonk_web::read_pathway;
+use zonk_modules::module_files_in;
+use zonk_web::check_pathway;
 
-use crate::{
-    error::ProgramError,
-    options::Flag,
-    pathways::{pathway_id, read_pathway_at},
-    say,
-    settings::module_files_in,
-};
+use crate::{error::ProgramError, options::Flag, say};
 
 /// The options of `zonk lessons check`.
 pub const FLAGS: [Flag; 1] = [Flag {
@@ -65,42 +59,13 @@ fn read_typed<'a>(typed: &[&'a str]) -> Result<(&'a str, Option<&'a str>), ZonkE
 /// Its samples are read with the built-in modules and the module files in `modules`. A pathway
 /// with nothing wrong gets one line that says how much it has.
 fn check(path: &Path, modules: Option<&Path>) -> Result<(Vec<String>, usize), ZonkError> {
-    let not_a_pathway = || {
-        ZonkError::from(ProgramError::BadCommand {
-            hint: words::NOT_A_PATHWAY.into(),
-        })
-    };
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned());
-    let id = name
-        .and_then(|name| pathway_id(&name, path.is_dir()))
-        .ok_or_else(not_a_pathway)?;
-    let mut lines = Vec::new();
     let (files, unreadable) = modules.map(module_files_in).unwrap_or_default();
-    let sockets = Hat::all_sockets();
-    let modules = Modules::read(&files, &sockets);
-    let module_problems = unreadable
-        .into_iter()
-        .chain(modules.problems().iter().cloned());
-    lines.extend(module_problems.map(|problem| format!("{}: {}", problem.file, problem.fault)));
-    let read = read_pathway_at(path, &id).map(|files| files.ok_or(()));
-    match read {
-        Ok(Err(())) => return Err(not_a_pathway()),
-        Ok(Ok(files)) => match read_pathway(&files, &modules, &sockets) {
-            Ok((pathway, notes)) => {
-                lines.extend(notes.iter().map(ToString::to_string));
-                if lines.is_empty() {
-                    let lessons = pathway.tabs.iter().map(|tab| tab.lessons.len()).sum();
-                    return Ok((vec![words::pathway_fine(pathway.tabs.len(), lessons)], 0));
-                }
-            }
-            Err(fault) => lines.push(words::pathway_unreadable(&fault.to_string())),
-        },
-        Err(fault) => lines.push(words::pathway_unreadable(&fault.to_string())),
-    }
-    let problems = lines.len();
-    Ok((lines, problems))
+    check_pathway(path, &files, &unreadable, &Hat::all_sockets()).ok_or_else(|| {
+        ProgramError::BadCommand {
+            hint: words::NOT_A_PATHWAY.into(),
+        }
+        .into()
+    })
 }
 
 #[cfg(test)]
