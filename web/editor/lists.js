@@ -4,7 +4,7 @@
 // "+ by" adds the step. A space for an item takes the type of the list beside it.
 
 import { growing } from "./grow.js";
-import { LISTS, SHADOWS, TYPES, isList, itemOf, listOf, nameOf, namesOf } from "./type-list.js";
+import { LISTS, NUMBER, SHADOWS, STRING, TYPES, isList, itemOf, listOf, nameOf, namesOf } from "./type-list.js";
 import {
   extension, isOpening, onlyVariables, retypeSpace, sayMovedOut, tellStudent, typeOfBlock,
   typeOfVariable, variablesOf,
@@ -26,8 +26,8 @@ const CHANGES_A_LIST = [
 /** The blocks that give one item, so they take the type of the list's items. */
 const GIVES_AN_ITEM = ["zonk_list_item", "zonk_list_last", "zonk_list_random"];
 /** The lists that blocks which don't take every list take, by block type. */
-const NUMBERS_ONLY = ["ListOfNumber"];
-const SORTABLE = ["ListOfNumber", "ListOfString"];
+const NUMBERS_ONLY = [listOf(NUMBER)];
+const SORTABLE = [listOf(NUMBER), listOf(STRING)];
 const TAKES_ONLY = new Map([
   ["zonk_list_sum", NUMBERS_ONLY],
   ["zonk_list_average", NUMBERS_ONLY],
@@ -155,7 +155,7 @@ const numbersGrow = growing({
   saved: { end: "by" },
   end: {
     add(block) {
-      const space = block.appendValueInput("BY").setCheck("Number").appendField("by");
+      const space = block.appendValueInput("BY").setCheck(NUMBER).appendField("by");
       if (!isOpening()) space.connection.setShadowState({ type: "zonk_number", fields: { NUM: 1 } });
     },
     inputs: ["BY"],
@@ -169,9 +169,9 @@ Blockly.Blocks.zonk_numbers = {
   zonkShape: "value",
   zonkSlots: new Map([["FROM", "value"], ["TO", "value"], ["BY", "value"]]),
   init() {
-    this.appendValueInput("FROM").setCheck("Number").appendField("numbers from");
-    this.appendValueInput("TO").setCheck("Number").appendField("to");
-    this.setOutput(true, "ListOfNumber");
+    this.appendValueInput("FROM").setCheck(NUMBER).appendField("numbers from");
+    this.appendValueInput("TO").setCheck(NUMBER).appendField("to");
+    this.setOutput(true, listOf(NUMBER));
     this.setStyle(STYLE);
     this.setInputsInline(true);
     this.setTooltip(

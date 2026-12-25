@@ -4,7 +4,7 @@
 // ID, so renaming one changes nothing else in the saved file.
 
 import { button, confirmWith, dialog, make } from "./page.js";
-import { SHADOWS, nameOf } from "./type-list.js";
+import { NUMBER, SHADOWS, nameOf } from "./type-list.js";
 import { isOpening, retypeSpace, suggestName, typeChoices } from "./types.js";
 
 const Blockly = globalThis.Blockly;
@@ -301,7 +301,7 @@ Blockly.Blocks.zonk_change_input = {
   zonkShape: "statement",
   zonkSlots: new Map([["DELTA", "value"]]),
   init() {
-    this.appendValueInput("DELTA").setCheck("Number").appendField("change").appendField(inputField(), "INPUT").appendField("by");
+    this.appendValueInput("DELTA").setCheck(NUMBER).appendField("change").appendField(inputField(), "INPUT").appendField("by");
     this.setPreviousStatement(true);
     this.setNextStatement(true);
     this.setInputsInline(true);
@@ -373,7 +373,7 @@ function askFunction(workspace, found = null) {
     const rows = make("ol", { class: "function-inputs" });
     const inputs = [];
     const addInput = (input) => {
-      const row = { id: input?.id ?? null, type: input?.type ?? "Number" };
+      const row = { id: input?.id ?? null, type: input?.type ?? NUMBER };
       const number = inputs.length + 1;
       const box = make("input", { id: `input-name-${number}`, maxlength: MOST_LETTERS, autocomplete: "off", "aria-label": `Name of input ${number}` });
       const taken = () => inputs.filter((other) => other !== row).map((other) => other.box.value.trim());
@@ -577,7 +577,7 @@ function drawer(newFunction) {
       if (first) {
         items.push({ kind: "block", type: "zonk_set_input", fields: { INPUT: first.id }, inputs: { VALUE: space(first.type) } });
       }
-      const number = found.inputs.find((input) => input.type === "Number");
+      const number = found.inputs.find((input) => input.type === NUMBER);
       if (number) {
         items.push({ kind: "block", type: "zonk_change_input", fields: { INPUT: number.id }, inputs: { DELTA: { shadow: { type: "zonk_number", fields: { NUM: 1 } } } } });
       }

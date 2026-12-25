@@ -5,7 +5,7 @@
 // from before "if" could grow an else. Nothing else changes. The engine on the Pi upgrades those blocks the same way.
 
 import { everyBlock } from "./opening.js";
-import { SHADOWS, inOrder, nameOf, namesOf } from "./type-list.js";
+import { BOOLEAN, NUMBER, SHADOWS, STRING, inOrder, nameOf, namesOf } from "./type-list.js";
 
 /** The ends of the types of blocks Zonk once had, and the choice of the block that took their place. */
 const OLDER_LEVEL_EVENTS = [[":when_above", "above"], [":when_below", "below"]];
@@ -34,11 +34,11 @@ export function upgrade(saved, definitions) {
   const project = structuredClone(saved ?? {});
   const variables = new Map();
   for (const variable of project.variables ?? []) {
-    if (!variable.type) variable.type = "Number";
+    if (!variable.type) variable.type = NUMBER;
     variables.set(variable.id, variable.type);
   }
   const known = new Map(definitions.map((definition) => [definition.type, definition]));
-  const variableType = (block) => variables.get(block.fields?.VAR?.id) ?? "Number";
+  const variableType = (block) => variables.get(block.fields?.VAR?.id) ?? NUMBER;
   const gives = (block) => {
     if (block.type === "variables_get") return variableType(block);
     return known.get(block.type)?.output ?? null;
@@ -77,7 +77,7 @@ export function upgrade(saved, definitions) {
   everyBlock(project, (block, place, parent) => {
     // A copied block carries its variable along, with the type it had.
     for (const value of Object.values(block.fields ?? {})) {
-      if (value && typeof value === "object" && "type" in value && !value.type) value.type = "Number";
+      if (value && typeof value === "object" && "type" in value && !value.type) value.type = NUMBER;
     }
     tops.set(block, place === "top" ? block : tops.get(parent));
     if (!parent || place === "next" || parent.inputs?.[place]?.block !== block) return;
@@ -97,8 +97,8 @@ export function upgrade(saved, definitions) {
     const [left, right] = [side("A"), side("B")];
     if (inOrder(block.fields?.OP)) {
       for (const one of [left, right]) {
-        if (one.real && one.type === "Boolean") {
-          misfits.push({ parent: block, place: one.name, block: one.slot.block, needs: ["Number", "String"], found: "Boolean" });
+        if (one.real && one.type === BOOLEAN) {
+          misfits.push({ parent: block, place: one.name, block: one.slot.block, needs: [NUMBER, STRING], found: BOOLEAN });
           one.type = null;
         }
       }
