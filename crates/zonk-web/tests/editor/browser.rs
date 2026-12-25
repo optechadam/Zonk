@@ -463,6 +463,11 @@ impl Browser {
         self.server = Server::start(&self.board, &self.store, folder, access, port, pathways);
     }
 
+    /// Makes Zonk tell pages that connect from now on that its live messages have this version.
+    pub fn set_live_version(&self, version: u32) {
+        zonk_web::testing::set_live_version(&self.server.app, version);
+    }
+
     /// Makes the page think that the Pi can't be reached, until it is loaded again.
     pub fn cut_off(&self) {
         self.run("window.fetch = () => Promise.reject(new Error('cut off'));");

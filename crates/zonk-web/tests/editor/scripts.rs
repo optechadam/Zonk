@@ -175,3 +175,55 @@ fn saving_keeps_changes_until_the_pi_has_them() {
             .contains(&json!("offline"))
     );
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_live_message_goes_to_whoever_asked_for_its_kind() {
+    let browser = page();
+    let found = browser.run(
+        "const sockets = [];
+         globalThis.WebSocket = class {
+            static OPEN = 1;
+            readyState = 1;
+            sent = [];
+            constructor(url) { this.url = url; sockets.push(this); }
+            send(text) { this.sent.push(JSON.parse(text)); }
+            close() {}
+         };
+         const { Live, VERSION } = await import('/editor/live.js');
+         const heard = [];
+         let outdated = 0;
+         const live = new Live({ outdated: () => { outdated += 1; } });
+         live.on('seen', (message) => heard.push(['first', message.asked]));
+         live.on('seen', (message) => heard.push(['second', message.asked]));
+         live.on('other', (message) => heard.push(['other', message.words]));
+         const [socket] = sockets;
+         const say = (message) => socket.onmessage({ data: JSON.stringify(message) });
+         socket.onopen();
+         live.watch('a');
+         say({ kind: 'seen', version: VERSION, asked: 'a' });
+         say({ kind: 'wave', at: 'everyone' });
+         say({ kind: 'other', words: 'hi' });
+         say({ kind: 'seen', asked: 'b' });
+         const before = [...heard];
+         say({ kind: 'seen', version: VERSION + 1, asked: 'c' });
+         say({ kind: 'seen', asked: 'd' });
+         return { before, after: heard.length, outdated, sent: socket.sent, url: socket.url.includes('/api/live?page=') };",
+    );
+    assert_eq!(
+        found,
+        json!({
+            "before": [
+                ["first", "a"], ["second", "a"], ["other", "hi"], ["first", "b"], ["second", "b"],
+            ],
+            // After a version it doesn't know, the page hands nothing out.
+            "after": 5,
+            "outdated": 1,
+            "sent": [
+                { "kind": "watching", "project": null },
+                { "kind": "watching", "project": "a" },
+            ],
+            "url": true,
+        })
+    );
+}

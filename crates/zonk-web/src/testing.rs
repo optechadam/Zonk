@@ -105,6 +105,11 @@ pub fn looks(app: &App) -> u64 {
     app.looks.load(Ordering::Relaxed)
 }
 
+/// Makes Zonk tell pages that its live messages have this version, as a newer Zonk would.
+pub fn set_live_version(app: &App, version: u32) {
+    app.live_version.store(version, Ordering::Relaxed);
+}
+
 /// Pretends that the page editing `id` went silent a while ago.
 pub fn lose_page(app: &App, id: &ProjectId) {
     app.lose_page(id);
