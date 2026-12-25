@@ -9,7 +9,7 @@ use std::{
 
 use tokio::sync::oneshot;
 use zonk_board::{Board, Sockets};
-use zonk_errors::ZonkError;
+use zonk_errors::{ZonkError, words};
 use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::{Recorder, Runner, record};
@@ -73,8 +73,8 @@ pub fn run(options: Options) -> Result<(), ZonkError> {
             // The system's log has it too, so it doesn't matter if this can't be shown.
             tracing::info!(%address, "the editor is ready");
             drop(say(&format!(
-                "The editor is ready on port {}. Press Ctrl+C to stop.\n{}",
-                address.port(),
+                "{}\n{}",
+                words::editor_ready(address.port()),
                 who_can_reach(address.ip()),
             )));
         },
@@ -84,10 +84,9 @@ pub fn run(options: Options) -> Result<(), ZonkError> {
 /// Says who can open the editor, because by default other computers can't.
 const fn who_can_reach(address: IpAddr) -> &'static str {
     if address.is_loopback() {
-        "Only this computer can open it. To let others in, add --listen 0.0.0.0, or set address in \
-         zonk.toml."
+        words::EDITOR_ONLY_HERE
     } else {
-        "Other computers on the network can open it."
+        words::EDITOR_ON_THE_NETWORK
     }
 }
 
