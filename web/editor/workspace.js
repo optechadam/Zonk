@@ -262,16 +262,16 @@ export class Blocks {
     this.#changed = changed;
     defineBlocks(blocks);
     // The Variables drawer shows the variables there are, so it is made each time it opens.
-    const variables = toolbox.contents.find((drawer) => drawer.categorystyle === "variables_category");
+    const variables = toolbox.contents.find((drawer) => drawer.toolboxitemid === "drawer-variables");
     const drawVariables = variablesDrawer(variables?.contents ?? []);
     if (variables) {
       variables.custom = "ZONK_VARIABLES";
       delete variables.contents;
     }
     // So is the Lists drawer: some of its blocks name a variable.
-    const made = [["lists_category", "ZONK_LISTS", listsDrawer]]
-      .map(([style, name, draw]) => {
-        const drawer = toolbox.contents.find((found) => found.categorystyle === style);
+    const made = [["drawer-lists", "ZONK_LISTS", listsDrawer]]
+      .map(([id, name, draw]) => {
+        const drawer = toolbox.contents.find((found) => found.toolboxitemid === id);
         if (!drawer) return null;
         const drawn = draw(drawer.contents ?? []);
         drawer.custom = name;
@@ -320,7 +320,7 @@ export class Blocks {
       if (!(await makeVariable(this.#workspace))) return;
       // The drawer shows the new variable at once, in its type's shape.
       const toolbox = this.#workspace.getToolbox();
-      const drawer = toolbox.getToolboxItems().find((item) => item.getName?.() === "Variables");
+      const drawer = toolbox.getToolboxItemById("drawer-variables");
       if (toolbox.getSelectedItem() === drawer) toolbox.refreshSelection();
       else toolbox.setSelectedItem(drawer);
     });
@@ -366,7 +366,7 @@ export class Blocks {
   /** Opens the drawer with a new function's blocks, and puts its function block in view beside it. */
   #placeFunction(found) {
     const toolbox = this.#workspace.getToolbox();
-    const drawer = toolbox.getToolboxItems().find((item) => item.getName?.() === "Functions");
+    const drawer = toolbox.getToolboxItemById("drawer-functions");
     if (toolbox.getSelectedItem() !== drawer) toolbox.setSelectedItem(drawer);
     const view = this.#workspace.getMetricsManager().getViewMetrics(true);
     // The caller groups this with making the function, so one Undo takes both away.
