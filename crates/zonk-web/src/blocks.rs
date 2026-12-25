@@ -3,8 +3,9 @@
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
 use zonk_engine::{
-    self as engine, BuiltIn, Drawer, InputKind, Item, Pattern, Slot, StartBlock, StepBlock, Takes,
-    Type, ValueBlock, Watch, When,
+    self as engine, BooleanChoice, BuiltIn, CompareChoice, Drawer, InputKind, Item, LoopChoice,
+    MathChoice, Pattern, Pick, Slot, SortChoice, StartBlock, StepBlock, StopChoice, Takes, Type,
+    ValueBlock, Watch, When,
 };
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
@@ -250,7 +251,10 @@ fn control() -> Vec<Offer> {
         StepBlock::RepeatWhileUntil,
         "repeat %1 %2 %3 %4",
         vec![
-            choices("MODE", &[("while", "while"), ("until", "until")]),
+            picks(|mode| match mode {
+                LoopChoice::While => "while",
+                LoopChoice::Until => "until",
+            }),
             value("CONDITION"),
             new_line(),
             inside("DO"),
@@ -316,15 +320,12 @@ fn control() -> Vec<Offer> {
     offers.push(step(
         StepBlock::Stop,
         "stop %1",
-        vec![choices(
-            "WHAT",
-            &[
-                ("this stack", "this"),
-                ("this loop", "loop"),
-                ("other stacks", "others"),
-                ("everything", "all"),
-            ],
-        )],
+        vec![picks(|what| match what {
+            StopChoice::This => "this stack",
+            StopChoice::Loop => "this loop",
+            StopChoice::Others => "other stacks",
+            StopChoice::All => "everything",
+        })],
         "Stops this stack, the loop it is in, the other stacks, or the whole project. \
          This loop means the closest loop around it.",
     ));
@@ -335,15 +336,12 @@ fn math() -> Vec<Offer> {
     let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Operators), words, slots, tip);
     let pair = [("A", 0.0), ("B", 0.0)];
     let mut offers = Vec::new();
-    let sums = choices(
-        "OP",
-        &[
-            ("+", "plus"),
-            ("−", "minus"),
-            ("×", "times"),
-            ("÷", "divide"),
-        ],
-    );
+    let sums = picks(|sign| match sign {
+        MathChoice::Plus => "+",
+        MathChoice::Minus => "−",
+        MathChoice::Times => "×",
+        MathChoice::Divide => "÷",
+    });
     let sum = gives(
         ValueBlock::Math,
         "%1 %2 %3",
@@ -486,20 +484,20 @@ fn logic() -> Vec<Offer> {
     let mut offers = vec![gives(
         ValueBlock::Boolean,
         "%1",
-        vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
+        vec![picks(|value| match value {
+            BooleanChoice::True => "true",
+            BooleanChoice::False => "false",
+        })],
         "True or false.",
     )];
-    let signs = choices(
-        "OP",
-        &[
-            ("<", "less"),
-            ("≤", "less_or_equal"),
-            ("=", "equal"),
-            ("≠", "not_equal"),
-            ("≥", "more_or_equal"),
-            (">", "more"),
-        ],
-    );
+    let signs = picks(|sign| match sign {
+        CompareChoice::Less => "<",
+        CompareChoice::LessOrEqual => "≤",
+        CompareChoice::Equal => "=",
+        CompareChoice::NotEqual => "≠",
+        CompareChoice::MoreOrEqual => "≥",
+        CompareChoice::More => ">",
+    });
     let mut compare = gives(
         ValueBlock::Compare,
         "%1 %2 %3",
@@ -837,7 +835,10 @@ fn lists() -> Vec<Offer> {
                 "sort %1 %2",
                 vec![
                     value("LIST"),
-                    choices("ORDER", &[("up", "up"), ("down", "down")]),
+                    picks(|order| match order {
+                        SortChoice::Up => "up",
+                        SortChoice::Down => "down",
+                    }),
                 ],
                 "A new list with the items in order. Up puts the smallest first, and down the \
                  largest. Strings go in dictionary order, with capitals first. The list you \
@@ -1228,6 +1229,13 @@ fn message() -> Json {
     json!({ "type": "field_zonk_message", "name": "MESSAGE" })
 }
 
+/// A list on a built-in block. The engine names its field and each choice, and `words` gives
+/// what each choice says, so a new choice doesn't build until it has words.
+fn picks<C: Pick>(words: impl Fn(C) -> &'static str) -> Json {
+    let options = C::ALL.iter().map(|&choice| (words(choice), choice.name()));
+    choices(C::FIELD, &options.collect::<Vec<_>>())
+}
+
 fn choices(name: &str, options: &[(&str, &str)]) -> Json {
     json!({ "type": "field_dropdown", "name": name, "options": options })
 }
@@ -1573,6 +1581,13 @@ mod tests {
                 let field = list["name"].as_str().unwrap();
                 let ids = choice_ids(definition, field);
                 assert_eq!(ids, built_in.choices(field), "{kind} {field}");
+                // Each choice says something: a choice with no words would be an empty line.
+                let options = list["options"].as_array().unwrap();
+                assert_eq!(options.len(), ids.len(), "{kind} {field}");
+                for option in options {
+                    let words = option[0].as_str().unwrap();
+                    assert!(!words.trim().is_empty(), "{kind} {field} {option}");
+                }
             }
         }
         let from_modules: BTreeSet<&str> = modules
