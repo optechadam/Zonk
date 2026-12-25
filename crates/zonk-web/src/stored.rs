@@ -1,6 +1,7 @@
-//! Stored copies of every built-in module block: how the editor defines it, and what it does
-//! when it runs. Changing how parts are described inside Zonk must leave both alone, because
-//! saved projects depend on the first and students on the second.
+//! Stored copies of every built-in block and every built-in module block: how the editor
+//! defines it, and for a module's block, what it does when it runs. Changing how blocks and
+//! parts are described inside Zonk must leave both alone, because saved projects depend on the
+//! first and students on the second.
 //!
 //! To change a copy on purpose, run `just store` and check the difference with `git diff`
 //! before committing it.
@@ -111,6 +112,35 @@ fn every_module_block_is_defined_as_the_stored_copy_says() {
     let mut text = serde_json::to_string_pretty(&copy).unwrap();
     text.push('\n');
     check("module_blocks.json", &text);
+}
+
+/// Each built-in block's definition, and what each drawer holds that isn't a module's block:
+/// its buttons, its headings and each built-in block as it starts, in order.
+fn built_in_blocks(blocks: &Json) -> (Vec<Json>, Vec<Json>) {
+    let definitions = blocks["blocks"].as_array().unwrap();
+    let definitions: Vec<Json> = definitions
+        .iter()
+        .filter(|block| !is_module_block(block))
+        .cloned()
+        .collect();
+    let drawers = blocks["toolbox"]["contents"].as_array().unwrap();
+    let drawers = drawers.iter().map(|drawer| {
+        let inside = drawer["contents"].as_array().unwrap().iter();
+        let inside: Vec<&Json> = inside.filter(|start| !is_module_block(start)).collect();
+        json!({ "drawer": drawer["toolboxitemid"], "contents": inside })
+    });
+    (definitions, drawers.collect())
+}
+
+#[test]
+fn every_built_in_block_is_defined_as_the_stored_copy_says() {
+    let (_, _, blocks) = built_in();
+    let (definitions, drawers) = built_in_blocks(&blocks);
+    assert!(definitions.len() > 60, "{}", definitions.len());
+    let copy = json!({ "definitions": definitions, "drawers": drawers });
+    let mut text = serde_json::to_string_pretty(&copy).unwrap();
+    text.push('\n');
+    check("built_in_blocks.json", &text);
 }
 
 /// A saved block from the drawer's start, with every field filled as Blockly would fill it,

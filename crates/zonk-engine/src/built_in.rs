@@ -23,6 +23,17 @@ pub enum Takes {
     Stack,
 }
 
+/// A list to pick from, as a block shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Menu {
+    /// The field of the block that keeps what was picked.
+    pub field: &'static str,
+    /// The name a saved project keeps for each choice.
+    pub names: &'static [&'static str],
+    /// What each choice says, in the same order.
+    pub words: &'static [&'static str],
+}
+
 /// One list to pick from on a built-in block. Each choice has the name a saved project keeps, and
 /// it is written once, here: the listing of the block, the compiler and the editor all take it
 /// from the list's type.
@@ -33,6 +44,14 @@ pub trait Pick: Copy + Sized + 'static {
     const ALL: &'static [Self];
     /// The name of each choice, in the same order.
     const NAMES: &'static [&'static str];
+    /// What each choice says on the block, in the same order.
+    const WORDS: &'static [&'static str];
+    /// The list as a block shows it.
+    const MENU: Menu = Menu {
+        field: Self::FIELD,
+        names: Self::NAMES,
+        words: Self::WORDS,
+    };
 
     /// The name a saved project keeps for it.
     fn name(self) -> &'static str;
@@ -47,10 +66,10 @@ pub trait Pick: Copy + Sized + 'static {
     }
 }
 
-/// Makes the type of each list, with the name of each choice.
+/// Makes the type of each list, with the name of each choice and what it says on the block.
 macro_rules! choices {
     ($($(#[$about:meta])* $list:ident in $field:literal {
-        $($(#[$about_choice:meta])* $choice:ident = $name:literal,)*
+        $($(#[$about_choice:meta])* $choice:ident = $name:literal => $words:literal,)*
     })*) => {$(
         $(#[$about])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +81,7 @@ macro_rules! choices {
             const FIELD: &'static str = $field;
             const ALL: &'static [Self] = &[$(Self::$choice,)*];
             const NAMES: &'static [&'static str] = &[$($name,)*];
+            const WORDS: &'static [&'static str] = &[$($words,)*];
 
             fn name(self) -> &'static str {
                 match self {
@@ -76,65 +96,65 @@ choices! {
     /// Whether a loop goes on while something is true, or until it is.
     LoopChoice in "MODE" {
         /// It goes on while it is true.
-        While = "while",
+        While = "while" => "while",
         /// It goes on until it is true.
-        Until = "until",
+        Until = "until" => "until",
     }
 
     /// What a "stop" block stops.
     StopChoice in "WHAT" {
         /// The stack it is in.
-        This = "this",
+        This = "this" => "this stack",
         /// The closest loop around it.
-        Loop = "loop",
+        Loop = "loop" => "this loop",
         /// Every other stack.
-        Others = "others",
+        Others = "others" => "other stacks",
         /// The whole project.
-        All = "all",
+        All = "all" => "everything",
     }
 
     /// The sign of a sum.
     MathChoice in "OP" {
         /// Adds.
-        Plus = "plus",
+        Plus = "plus" => "+",
         /// Takes away.
-        Minus = "minus",
+        Minus = "minus" => "−",
         /// Multiplies.
-        Times = "times",
+        Times = "times" => "×",
         /// Divides.
-        Divide = "divide",
+        Divide = "divide" => "÷",
     }
 
     /// The value of a "true or false" block.
     BooleanChoice in "BOOL" {
         /// True.
-        True = "true",
+        True = "true" => "true",
         /// False.
-        False = "false",
+        False = "false" => "false",
     }
 
     /// How two values are compared.
     CompareChoice in "OP" {
         /// The first is less.
-        Less = "less",
+        Less = "less" => "<",
         /// The first is less, or they are equal.
-        LessOrEqual = "less_or_equal",
+        LessOrEqual = "less_or_equal" => "≤",
         /// They are equal.
-        Equal = "equal",
+        Equal = "equal" => "=",
         /// They aren't equal.
-        NotEqual = "not_equal",
+        NotEqual = "not_equal" => "≠",
         /// The first is more, or they are equal.
-        MoreOrEqual = "more_or_equal",
+        MoreOrEqual = "more_or_equal" => "≥",
         /// The first is more.
-        More = "more",
+        More = "more" => ">",
     }
 
     /// Which way a list is sorted.
     SortChoice in "ORDER" {
         /// The smallest first.
-        Up = "up",
+        Up = "up" => "up",
         /// The largest first.
-        Down = "down",
+        Down = "down" => "down",
     }
 }
 

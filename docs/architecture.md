@@ -135,7 +135,7 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 Errors aren't the only sentences that come from Rust. A run says when it starts, stops and finishes, the console notes where a servo went, and `zonk run`, `zonk serve` and `zonk help` print lines of their own. Keeping them in one place makes it possible to check the voice of all of them, and to translate them later.
 
 - **Errors** stay in each area's `error.rs`, behind `Problem::message()`, beside their codes.
-- **Block words and tooltips** stay with their blocks: the catalog in `zonk-engine`, `blocks.rs` in `zonk-web` and each module file. Each belongs to one block, and the block tests check them.
+- **Block words and tooltips** stay with their blocks: the catalog and `block_words.rs` in `zonk-engine`, and each module file. `blocks.rs` in `zonk-web` only draws them, so the blocks can be listed in words without the web server. Each belongs to one block, and the block tests check them.
 - **Every other sentence** comes from the `words` module in `zonk-errors`. That covers what a run says when it starts, stops, finishes or gets a sensor back, notes in the console, what `zonk run`, `zonk serve` and `zonk test` print, and the command-line hints and `zonk help`.
 - The pages' own text, in `web/editor/`, isn't covered here.
 
