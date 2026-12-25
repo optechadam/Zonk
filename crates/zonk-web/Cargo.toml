@@ -25,6 +25,7 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+zonk-blocks.workspace = true
 zonk-board.workspace = true
 zonk-engine.workspace = true
 zonk-errors.workspace = true

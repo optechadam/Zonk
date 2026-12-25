@@ -6,7 +6,7 @@
 use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use serde_json::{Value as Json, json};
 
-use crate::samples::{Samples, Unreadable};
+use zonk_blocks::{Samples, Unreadable};
 
 const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 /// Where links to the other documents go. They need the internet.
@@ -227,7 +227,7 @@ mod tests {
     use zonk_modules::Modules;
 
     use super::*;
-    use crate::blocks::editor_blocks;
+    use zonk_blocks::editor_blocks;
 
     /// The blocks of the editor, with every module.
     fn editor() -> Json {

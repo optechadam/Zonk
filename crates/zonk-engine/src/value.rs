@@ -18,7 +18,7 @@ const MOST_PLACES: u8 = 10;
 const SHOWN_LETTERS: usize = 20;
 
 /// The type of a value. Each one has its own block shape.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Type {
     /// Any number, whole or with decimals.
     Number,
