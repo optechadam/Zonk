@@ -14,8 +14,14 @@ test:
 
 # Tests the crates that build on any computer, as CI does on Windows and macOS. The Pi's own
 # crates, zonk-hat and zonk, are left out.
-test-anywhere:
+test-anywhere: util-alone
     cargo nextest run --locked --no-tests=pass --no-fail-fast -p zonk-board -p zonk-engine -p zonk-errors -p zonk-lessons -p zonk-modules -p zonk-runner -p zonk-store -p zonk-util -p zonk-web -p zonk-wire -p zonk-brand
+
+# Checks that zonk-util by itself builds without tokio, for a program that wants only its files
+# and locks.
+util-alone:
+    cargo check --locked -p zonk-util
+    cargo tree --locked -p zonk-util -e normal --prefix none | grep -c '^tokio ' | grep -qx 0
 
 # Tries the editor in a real browser. Needs Firefox and geckodriver
 test-editor:

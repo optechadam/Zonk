@@ -3,6 +3,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+#[cfg(feature = "changes")]
 use tokio::sync::watch;
 
 /// Locks a mutex, even one that a crashed thread held. A crash in one project's thread or one
@@ -13,13 +14,16 @@ pub fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Waits for the changes that a [`Changes`] counts.
+#[cfg(feature = "changes")]
 pub type Watch = watch::Receiver<u64>;
 
 /// Counts changes to something, so that whoever shows it can wait for the next one instead of
-/// looking again and again.
+/// looking again and again. It needs the `changes` feature, which brings tokio.
+#[cfg(feature = "changes")]
 #[derive(Debug)]
 pub struct Changes(watch::Sender<u64>);
 
+#[cfg(feature = "changes")]
 impl Changes {
     /// No changes yet, and nobody waiting.
     #[must_use]
@@ -39,6 +43,7 @@ impl Changes {
     }
 }
 
+#[cfg(feature = "changes")]
 impl Default for Changes {
     fn default() -> Self {
         Self::new()
@@ -67,6 +72,7 @@ mod tests {
         assert_eq!(*lock(&shared), 3);
     }
 
+    #[cfg(feature = "changes")]
     #[test]
     fn whoever_watches_hears_of_each_change_once() {
         let changes = Changes::default();
@@ -87,6 +93,7 @@ mod tests {
         assert!(second.has_changed().unwrap());
     }
 
+    #[cfg(feature = "changes")]
     #[tokio::test]
     async fn a_change_wakes_whoever_waits() {
         let changes = std::sync::Arc::new(Changes::new());
