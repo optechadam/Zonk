@@ -9,7 +9,7 @@ use crate::value::{Type, Value};
 pub const MOST_ITEMS: usize = 1_000;
 
 /// The type of a list's items. A list can't hold lists, so this has no list of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Item {
     /// Numbers.
     Number,

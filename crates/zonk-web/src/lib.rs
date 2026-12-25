@@ -3,7 +3,6 @@
 mod answer;
 mod api;
 mod app;
-mod blocks;
 mod class_code;
 mod error;
 mod files;
@@ -11,7 +10,6 @@ mod guard;
 mod lessons;
 mod live;
 mod pathways;
-mod samples;
 mod server;
 #[cfg(test)]
 mod stored;

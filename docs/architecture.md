@@ -57,6 +57,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
 | `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; holding a project's connected parts while it runs | GPIO, the web |
 | `zonk-wire` | What a running project is doing now, and what the API takes and sends, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
+| `zonk-blocks` | Every block and drawer in the form the editor reads, and the reader of blocks written as text, as the guides and lessons write them | GPIO, the web, the runner |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files, reading and checking pathways | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
@@ -135,7 +136,7 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 Errors aren't the only sentences that come from Rust. A run says when it starts, stops and finishes, the console notes where a servo went, and `zonk run`, `zonk serve` and `zonk help` print lines of their own. Keeping them in one place makes it possible to check the voice of all of them, and to translate them later.
 
 - **Errors** stay in each area's `error.rs`, behind `Problem::message()`, beside their codes.
-- **Block words and tooltips** stay with their blocks: the catalog and `block_words.rs` in `zonk-engine`, and each module file. `blocks.rs` in `zonk-web` only draws them, so the blocks can be listed in words without the web server. Each belongs to one block, and the block tests check them.
+- **Block words and tooltips** stay with their blocks: the catalog and `block_words.rs` in `zonk-engine`, and each module file. `zonk-blocks` only draws them, so the blocks can be listed in words without the web server. Each belongs to one block, and the block tests check them.
 - **Every other sentence** comes from the `words` module in `zonk-errors`. That covers what a run says when it starts, stops, finishes or gets a sensor back, notes in the console, what `zonk run`, `zonk serve` and `zonk test` print, and the command-line hints and `zonk help`.
 - The pages' own text, in `web/editor/`, isn't covered here.
 

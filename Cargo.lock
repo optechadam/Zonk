@@ -1752,6 +1752,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "zonk-blocks"
+version = "0.4.0"
+dependencies = [
+ "serde_json",
+ "zonk-board",
+ "zonk-engine",
+ "zonk-modules",
+]
+
+[[package]]
 name = "zonk-board"
 version = "0.4.0"
 dependencies = [
@@ -1892,6 +1902,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "zip",
+ "zonk-blocks",
  "zonk-board",
  "zonk-engine",
  "zonk-errors",

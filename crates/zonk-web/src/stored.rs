@@ -14,7 +14,7 @@ use zonk_engine::{Next, Program, Report, Run};
 use zonk_modules::Modules;
 use zonk_runner::Connected;
 
-use crate::blocks::editor_blocks;
+use zonk_blocks::editor_blocks;
 
 /// When the sensors change from their first readings to their second, so event blocks fire.
 const CHANGE: Duration = Duration::from_millis(1_000);

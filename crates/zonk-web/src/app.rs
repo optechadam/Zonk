@@ -10,6 +10,7 @@ use std::{
 
 use axum::body::Bytes;
 use serde_json::value::RawValue;
+use zonk_blocks::editor_blocks;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy, clash};
@@ -24,7 +25,6 @@ use zonk_wire::{
 use crate::{
     WebError,
     answer::Failure,
-    blocks::editor_blocks,
     class_code::{Access, ClassCode, read_secret},
     lessons::lessons_json,
     pathways::{PathwayFiles, Served},

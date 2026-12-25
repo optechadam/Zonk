@@ -21,21 +21,23 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde_json::{Map, Value as Json, json};
-use zonk_engine::{StepBlock, ValueBlock};
+use zonk_engine::{Item, StepBlock, Type, ValueBlock};
 
 /// How much further in a line goes for the blocks inside the one above it.
 const INDENT: usize = 2;
 
 /// Why a sample can't be shown as blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Unreadable {
+pub struct Unreadable {
     /// The line of the sample, counted from 1.
-    pub(crate) line: usize,
-    pub(crate) problem: Problem,
+    pub line: usize,
+    /// What is wrong with it.
+    pub problem: Problem,
 }
 
+/// What is wrong with a line of a sample.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Problem {
+pub enum Problem {
     /// A bracket or a quote isn't closed, or is closed without being opened.
     Unclosed,
     /// The line isn't indented by a whole step, or more than one step past the line above.
@@ -66,73 +68,28 @@ impl fmt::Display for Problem {
     }
 }
 
-/// The type of a value, as blocks name it in their checks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Type {
-    Number,
-    String,
-    Boolean,
-    ListOfNumber,
-    ListOfString,
-    ListOfBoolean,
+/// Each type that isn't a list, with the type of a list of it.
+fn items() -> [(Type, Type); 3] {
+    Item::ALL.map(|item| (item.kind(), Type::List(item)))
 }
 
-impl Type {
-    /// The types that aren't lists, each with the type of a list of it.
-    const ITEMS: [(Self, Self); 3] = [
-        (Self::Number, Self::ListOfNumber),
-        (Self::String, Self::ListOfString),
-        (Self::Boolean, Self::ListOfBoolean),
-    ];
+/// The type a function's line names, as its block shows it.
+fn type_worded(word: &str) -> Option<Type> {
+    let all = items().into_iter().flat_map(|(item, list)| [item, list]);
+    all.into_iter().find(|kind| kind.name() == word)
+}
 
-    fn named(name: &str) -> Option<Self> {
-        let all = Self::ITEMS
-            .into_iter()
-            .flat_map(|(item, list)| [item, list]);
-        all.into_iter().find(|kind| kind.name() == name)
-    }
+/// The type of a list of these, or nothing for a list: lists don't hold lists.
+fn list_of(kind: Type) -> Option<Type> {
+    let found = items().into_iter().find(|(item, _)| *item == kind);
+    found.map(|(_, list)| list)
+}
 
-    /// The type a function's line names, as its block shows it.
-    fn word(word: &str) -> Option<Self> {
-        let all = Self::ITEMS
-            .into_iter()
-            .flat_map(|(item, list)| [item, list]);
-        all.into_iter().find(|kind| kind.words() == word)
-    }
-
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Number => "Number",
-            Self::String => "String",
-            Self::Boolean => "Boolean",
-            Self::ListOfNumber => "ListOfNumber",
-            Self::ListOfString => "ListOfString",
-            Self::ListOfBoolean => "ListOfBoolean",
-        }
-    }
-
-    /// The type as people read it.
-    const fn words(self) -> &'static str {
-        match self {
-            Self::Number => "number",
-            Self::String => "string",
-            Self::Boolean => "boolean",
-            Self::ListOfNumber => "list of numbers",
-            Self::ListOfString => "list of strings",
-            Self::ListOfBoolean => "list of booleans",
-        }
-    }
-
-    /// The type of a list of these, or nothing for a list: lists don't hold lists.
-    fn list(self) -> Option<Self> {
-        let found = Self::ITEMS.into_iter().find(|(item, _)| *item == self);
-        found.map(|(_, list)| list)
-    }
-
-    /// The type of this list's items, or nothing for a type that isn't a list.
-    fn item(self) -> Option<Self> {
-        let found = Self::ITEMS.into_iter().find(|(_, list)| *list == self);
-        found.map(|(item, _)| item)
+/// The type of this list's items, or nothing for a type that isn't a list.
+fn item_of(kind: Type) -> Option<Type> {
+    match kind {
+        Type::List(item) => Some(item.kind()),
+        Type::Number | Type::String | Type::Boolean => None,
     }
 }
 
@@ -243,7 +200,7 @@ impl Slot {
             "input_value" => match arg.get("check") {
                 // A slot for a list of any item type lists all three.
                 Some(Json::Array(checks)) if all_lists(checks) => Self::AnyList,
-                check => Self::Value(check.and_then(Json::as_str).and_then(Type::named)),
+                check => Self::Value(check.and_then(Json::as_str).and_then(Type::checked)),
             },
             "field_dropdown" | "field_zonk_socket" => {
                 let options = arg.get("options")?.as_array()?.iter().map(|option| {
@@ -257,7 +214,7 @@ impl Slot {
             "field_zonk_variable" => {
                 let types = arg.get("variableTypes").and_then(Json::as_array);
                 let types = types.into_iter().flatten().filter_map(Json::as_str);
-                Self::Variable(types.filter_map(Type::named).collect())
+                Self::Variable(types.filter_map(Type::checked).collect())
             }
             "field_zonk_message" => Self::Message,
             "field_zonk_tune" => Self::Tune,
@@ -273,7 +230,7 @@ impl Slot {
     fn takes(&self, gives: Option<Type>) -> bool {
         match self {
             Self::Value(wanted) => fits(*wanted, gives),
-            Self::AnyList => gives.is_none_or(|kind| kind.item().is_some()),
+            Self::AnyList => gives.is_none_or(|kind| item_of(kind).is_some()),
             _ => false,
         }
     }
@@ -282,8 +239,8 @@ impl Slot {
 /// Whether a slot's checks are the list types, and nothing else.
 fn all_lists(checks: &[Json]) -> bool {
     let is_list = |check: &Json| {
-        let kind = check.as_str().and_then(Type::named);
-        kind.is_some_and(|kind| kind.item().is_some())
+        let kind = check.as_str().and_then(Type::checked);
+        kind.is_some_and(|kind| item_of(kind).is_some())
     };
     !checks.is_empty() && checks.iter().all(is_list)
 }
@@ -401,7 +358,7 @@ impl Template {
             });
         }
         let shape = if let Some(output) = definition.get("output") {
-            Shape::Gives(output.as_str().and_then(Type::named))
+            Shape::Gives(output.as_str().and_then(Type::checked))
         } else if definition.get("previousStatement").is_none() {
             Shape::Event
         } else {
@@ -493,14 +450,14 @@ struct Line {
 
 /// Reads samples with the blocks of this Pi.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Samples {
+pub struct Samples {
     templates: Vec<Template>,
 }
 
 impl Samples {
     /// Learns the words of every block in the editor's list. Blocks that need something text
     /// can't say are left out.
-    pub(crate) fn new(definitions: &[Json]) -> Self {
+    pub fn new(definitions: &[Json]) -> Self {
         let mut templates: Vec<Template> = definitions
             .iter()
             .filter_map(Template::from_definition)
@@ -513,7 +470,7 @@ impl Samples {
     }
 
     /// A sample as a project that the editor can show: its blocks, variables, messages and tunes.
-    pub(crate) fn read(&self, text: &str) -> Result<Json, Unreadable> {
+    pub fn read(&self, text: &str) -> Result<Json, Unreadable> {
         let mut lines = lines(text)?;
         let functions = functions(&mut lines)?;
         let mut templates = self.templates.clone();
@@ -555,7 +512,7 @@ impl Samples {
                 Named::Variable(name) => {
                     let kind = types.get(name).copied().unwrap_or(Type::Number);
                     variables.push(
-                        json!({ "name": name, "id": variable_id(name), "type": kind.name() }),
+                        json!({ "name": name, "id": variable_id(name), "type": kind.check() }),
                     );
                 }
                 Named::Message(name) => {
@@ -614,7 +571,7 @@ impl Function {
             .map(|input| {
                 let (name, kind) = input.split_once(':')?;
                 let name = name.trim();
-                variable_name(name).then_some((name.to_owned(), Type::word(kind.trim())?))
+                variable_name(name).then_some((name.to_owned(), type_worded(kind.trim())?))
             })
             .collect::<Option<Vec<_>>>()?;
         // What it gives back can be more than one word, such as "list of numbers".
@@ -628,7 +585,7 @@ impl Function {
                         Token::Group(_) | Token::Quote(_) => None,
                     })
                     .collect();
-                Some(Type::word(&words?.join(" "))?)
+                Some(type_worded(&words?.join(" "))?)
             }
             _ => return None,
         };
@@ -734,14 +691,14 @@ impl Function {
             .inputs
             .iter()
             .map(|(input, kind)| {
-                json!({ "id": self.input_id(input), "name": input, "type": kind.name() })
+                json!({ "id": self.input_id(input), "name": input, "type": kind.check() })
             })
             .collect();
         json!({
             "id": self.id(),
             "name": self.name,
             "inputs": inputs,
-            "gives": self.gives.map(Type::name),
+            "gives": self.gives.map(Type::check),
         })
     }
 }
@@ -836,7 +793,9 @@ fn switches() -> Vec<Template> {
                     rows,
                     typed_variable: false,
                     lists: None,
-                    extra: Some(json!({ "cases": cases, "default": default, "type": kind.name() })),
+                    extra: Some(
+                        json!({ "cases": cases, "default": default, "type": kind.check() }),
+                    ),
                     fields: Vec::new(),
                 });
             }
@@ -900,9 +859,9 @@ const MOST_SAMPLE_ITEMS: usize = 12;
 /// It is written `list of numbers [3] [1] [4]`, and `empty list of numbers` with no items.
 fn list_builders() -> Vec<Template> {
     let mut templates = Vec::new();
-    for (item, list) in Type::ITEMS {
+    for (item, list) in items() {
         for items in 0..=MOST_SAMPLE_ITEMS {
-            let words = list.words().split(' ');
+            let words = list.name().split(' ');
             let empty = (items == 0).then_some("empty");
             let mut parts: Vec<Part> = empty
                 .into_iter()
@@ -923,7 +882,7 @@ fn list_builders() -> Vec<Template> {
                 typed_variable: false,
                 lists: None,
                 extra: Some(json!({ "items": items })),
-                fields: vec![("TYPE", json!(item.name()))],
+                fields: vec![("TYPE", json!(item.check()))],
             });
         }
     }
@@ -950,7 +909,7 @@ fn counts() -> [Template; 2] {
         }
         Template {
             kind: ValueBlock::Numbers.kind().to_owned(),
-            shape: Shape::Gives(Some(Type::ListOfNumber)),
+            shape: Shape::Gives(Some(Type::List(Item::Number))),
             rows: vec![Row {
                 parts,
                 inside: None,
@@ -1410,7 +1369,7 @@ impl<'a> Reader<'a> {
             gives = self.variable_type(name);
         }
         if ITEM_OF.contains(&template.kind.as_str()) {
-            gives = self.list_of(&fills).and_then(Type::item);
+            gives = self.list_of(&fills).and_then(item_of);
         }
         if template.lists == Some(Lists::Join) {
             gives = JOINED.iter().find_map(|slot| Self::given(&fills, slot));
@@ -1507,11 +1466,11 @@ impl<'a> Reader<'a> {
                     (named, list, item, Self::variable_of(fills))
                 {
                     // "add [5] to scores" makes scores a list of numbers.
-                    if let Some(list) = item.list() {
+                    if let Some(list) = list_of(item) {
                         self.need(variable, list);
                     }
                 }
-                match (list.and_then(Type::item), item) {
+                match (list.and_then(item_of), item) {
                     (Some(wanted), Some(item)) => wanted == item,
                     _ => true,
                 }
@@ -1523,7 +1482,7 @@ impl<'a> Reader<'a> {
             }
             Some(Lists::For) => {
                 // Its first space takes a variable's block and nothing else.
-                let item = Self::given(fills, LIST_SLOT).and_then(Type::item);
+                let item = Self::given(fills, LIST_SLOT).and_then(item_of);
                 let Some(variable) = Self::variable_in(fills, LOOP_VARIABLE_SLOT) else {
                     return false;
                 };
@@ -1632,13 +1591,8 @@ mod tests {
     use zonk_engine::{Program, Reading, Report, testing::Bench};
     use zonk_modules::Modules;
 
-    use std::path::Path;
-
     use super::*;
-    use crate::{
-        blocks::editor_blocks,
-        pathways::{PathwayFiles, Tab, picture_type, read_pathway},
-    };
+    use crate::editor::editor_blocks;
 
     const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 
@@ -1690,85 +1644,6 @@ mod tests {
             let read = Program::read(&project.to_string(), &catalog);
             assert!(read.is_ok(), "{read:?}\n{text}\n{project:#}");
         }
-    }
-
-    /// The example pathway in `pathways/example`, read as the SD card's reader reads a folder.
-    fn example() -> PathwayFiles {
-        let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pathways/example");
-        let mut files = PathwayFiles {
-            id: "example".into(),
-            notes: Vec::new(),
-            pictures: Vec::new(),
-        };
-        let mut folders = vec![top.clone()];
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(folder).unwrap() {
-                let path = entry.unwrap().path();
-                // Names in a vault use `/`, whatever the system uses.
-                let parts = path.strip_prefix(&top).unwrap().components();
-                let parts: Vec<_> = parts
-                    .map(|part| part.as_os_str().to_string_lossy())
-                    .collect();
-                let name = parts.join("/");
-                if path.is_dir() {
-                    folders.push(path);
-                } else if name.ends_with(".md") {
-                    files
-                        .notes
-                        .push((name, std::fs::read_to_string(path).unwrap()));
-                } else {
-                    assert!(picture_type(&name).is_some(), "{name} isn't read");
-                    files.pictures.push((name, std::fs::read(path).unwrap()));
-                }
-            }
-        }
-        files
-    }
-
-    #[test]
-    fn the_example_pathway_reads_with_no_problems_and_every_sample_runs() {
-        let files = example();
-        let (modules, _) = everything();
-        let read = read_pathway(&files, &modules, &MemoryBoard::new().sockets());
-        let (pathway, notes) = read.unwrap();
-        assert_eq!(notes, []);
-        assert_eq!(pathway.title, "Club week");
-        assert_eq!(pathway.license.as_deref(), Some("CC BY-SA 4.0"));
-        let titles = |tab: &Tab| -> Vec<String> {
-            tab.lessons
-                .iter()
-                .map(|lesson| lesson.title.clone())
-                .collect()
-        };
-        let tabs: Vec<(&str, Vec<String>)> = pathway
-            .tabs
-            .iter()
-            .map(|tab| (tab.title.as_str(), titles(tab)))
-            .collect();
-        let named =
-            |names: &[&str]| -> Vec<String> { names.iter().map(|&name| name.into()).collect() };
-        assert_eq!(
-            tabs,
-            [
-                (
-                    "Sound and buttons",
-                    named(&["Say hello", "Play a note", "Doorbell project"])
-                ),
-                ("Loops", named(&["Repeat", "Forever", "Alarm project"])),
-                (
-                    "Variables",
-                    named(&["Make a variable", "Count up", "Counter project"])
-                ),
-            ]
-        );
-        assert!(pathway.tabs.iter().all(|tab| !tab.intro.is_empty()));
-        let all: Vec<String> = files
-            .notes
-            .iter()
-            .flat_map(|(_, text)| samples_in(text))
-            .collect();
-        assert_eq!(all.len(), 9);
-        each_runs(&all);
     }
 
     /// The sample in the guide that has this line.
@@ -3060,14 +2935,20 @@ when started
 
     #[test]
     fn each_type_has_its_words_and_a_list_has_items() {
-        assert_eq!(Type::word("list of strings"), Some(Type::ListOfString));
-        assert_eq!(Type::named("ListOfBoolean"), Some(Type::ListOfBoolean));
-        assert_eq!(Type::word("list"), None);
-        assert_eq!(Type::Number.list(), Some(Type::ListOfNumber));
-        assert_eq!(Type::ListOfNumber.list(), None, "no lists of lists");
-        assert_eq!(Type::ListOfString.item(), Some(Type::String));
-        assert_eq!(Type::String.item(), None);
-        assert!(Slot::AnyList.takes(None) && Slot::AnyList.takes(Some(Type::ListOfBoolean)));
+        assert_eq!(
+            type_worded("list of strings"),
+            Some(Type::List(Item::String))
+        );
+        assert_eq!(
+            Type::checked("ListOfBoolean"),
+            Some(Type::List(Item::Boolean))
+        );
+        assert_eq!(type_worded("list"), None);
+        assert_eq!(list_of(Type::Number), Some(Type::List(Item::Number)));
+        assert_eq!(list_of(Type::List(Item::Number)), None, "no lists of lists");
+        assert_eq!(item_of(Type::List(Item::String)), Some(Type::String));
+        assert_eq!(item_of(Type::String), None);
+        assert!(Slot::AnyList.takes(None) && Slot::AnyList.takes(Some(Type::List(Item::Boolean))));
         assert!(!Slot::AnyList.takes(Some(Type::Boolean)));
         assert!(
             !Slot::Number.takes(Some(Type::Number)),
