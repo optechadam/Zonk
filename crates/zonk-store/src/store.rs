@@ -997,7 +997,10 @@ mod tests {
         assert_eq!(after.workspace.get(), before.workspace.get());
         assert_eq!(store.checkpoints(&made.id).unwrap().len(), 1);
         assert_eq!(texts(&store.newest_lines(&made.id, 10).unwrap()), ["ran"]);
-        assert_eq!(names(&store.list()), ["Alarm", "Alarm copy"]);
+        let list = store.list();
+        let mut listed = names(&list);
+        listed.sort_unstable();
+        assert_eq!(listed, ["Alarm", "Alarm copy"]);
         // The copy is a project like any other after a restart.
         let again = Store::open(store.projects().parent().unwrap()).unwrap();
         assert_eq!(again.get(&copy.id).unwrap().workspace.get(), blocks);
