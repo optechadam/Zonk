@@ -1001,15 +1001,80 @@ mod tests {
         drawn
     }
 
+    /// One of the page's scripts.
+    fn script(name: &str) -> String {
+        let path = format!("{}/../../web/editor/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    /// The simple types, each with the name `type-list.js` gives it for the other scripts.
+    const NAMED_BY_THE_PAGE: [(Type, &str); 3] = [
+        (Type::Number, "NUMBER"),
+        (Type::String, "STRING"),
+        (Type::Boolean, "BOOLEAN"),
+    ];
+
+    /// How a script writes a type: by the name `type-list.js` gives it, never as a string.
+    fn named_by_the_page(kind: Type) -> String {
+        let simple = |kind: Type| {
+            let found = NAMED_BY_THE_PAGE.iter().find(|(named, _)| *named == kind);
+            found.map_or("", |(_, name)| name)
+        };
+        match kind {
+            Type::List(item) => format!("listOf({})", simple(item.kind())),
+            kind => simple(kind).to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_pages_list_of_types_has_every_type_of_the_engine_under_its_names() {
+        let list = script("type-list.js");
+        for (kind, constant) in NAMED_BY_THE_PAGE {
+            let (check, name) = (kind.check(), kind.name());
+            let named = format!("export const {constant} = \"{check}\";");
+            assert!(list.contains(&named), "{named}");
+            let row = format!("{{ type: {constant}, name: \"{name}\", ");
+            assert!(list.contains(&row), "{row}");
+        }
+        for item in Item::ALL {
+            let list_type = Type::List(item);
+            let (check, name) = (list_type.check(), list_type.name());
+            let of = named_by_the_page(item.kind());
+            let row = format!("{{ type: \"{check}\", item: {of}, name: \"{name}\", ");
+            assert!(list.contains(&row), "{row}");
+        }
+        // And no type the engine doesn't have.
+        assert_eq!(list.matches("{ type: ").count(), 3 + 2 * Item::ALL.len());
+    }
+
+    #[test]
+    fn only_the_pages_list_of_types_writes_the_name_of_a_type() {
+        let folder = format!("{}/../../web/editor", env!("CARGO_MANIFEST_DIR"));
+        let mut read = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.ends_with(".js") || name == "type-list.js" {
+                continue;
+            }
+            read += 1;
+            let text = std::fs::read_to_string(&path).unwrap();
+            for kind in [Type::Number, Type::String, Type::Boolean]
+                .into_iter()
+                .chain(Item::ALL.map(Type::List))
+            {
+                for quote in ['"', '\'', '`'] {
+                    let written = format!("{quote}{}{quote}", kind.check());
+                    assert!(!text.contains(&written), "{name} writes {written}");
+                }
+            }
+        }
+        assert!(read > 10, "only {read} scripts were read");
+    }
+
     #[test]
     fn the_page_draws_the_blocks_the_engine_lists_for_it_with_their_slots() {
-        let scripts: Vec<String> = PAGE_SCRIPTS
-            .iter()
-            .map(|name| {
-                let path = format!("{}/../../web/editor/{name}", env!("CARGO_MANIFEST_DIR"));
-                std::fs::read_to_string(path).unwrap()
-            })
-            .collect();
+        let scripts: Vec<String> = PAGE_SCRIPTS.iter().map(|name| script(name)).collect();
         let drawn: BTreeMap<String, &str> =
             scripts.iter().flat_map(|script| drawn_in(script)).collect();
         let listed: BTreeSet<&str> = BuiltIn::ALL
@@ -1039,7 +1104,7 @@ mod tests {
                     about.kind
                 );
                 if let Takes::Value(kind) = takes {
-                    let check = Kind::from(kind).check();
+                    let check = named_by_the_page(kind);
                     let typed = format!("appendValueInput(\"{name}\").setCheck({check})");
                     assert!(own.contains(&typed), "{} {name}", about.kind);
                 }

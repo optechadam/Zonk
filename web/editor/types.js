@@ -2,11 +2,11 @@
 // own block shape. A block of the wrong type doesn't snap in, and the editor says why.
 
 import { button, dialog, make } from "./page.js";
-import { EVERY_TYPE, LISTS, SHADOWS, TYPES, inOrder, isList, nameOf, namesOf } from "./type-list.js";
+import { BOOLEAN, EVERY_TYPE, LISTS, NUMBER, SHADOWS, STRING, TYPES, inOrder, isList, nameOf, namesOf } from "./type-list.js";
 
 const Blockly = globalThis.Blockly;
 
-const SHADOW_TYPES = { zonk_number: "Number", zonk_text: "String", zonk_boolean: "Boolean" };
+const SHADOW_TYPES = { zonk_number: NUMBER, zonk_text: STRING, zonk_boolean: BOOLEAN };
 
 /** Registers something with Blockly once, even if this file is run again. */
 function once(type, name, register) {
@@ -14,7 +14,7 @@ function once(type, name, register) {
 }
 
 /** A variable's type. Variables saved before types are numbers. */
-export const typeOfVariable = (variable) => variable?.getType() || "Number";
+export const typeOfVariable = (variable) => variable?.getType() || NUMBER;
 
 /** The type a block gives, or `null` if it could be anything. */
 export const typeOfBlock = (block) => block?.outputConnection?.getCheck()?.[0] ?? null;
@@ -88,7 +88,7 @@ class Constants extends Blockly.zelos.ConstantProvider {
     const { INPUT_VALUE, OUTPUT_VALUE } = Blockly.ConnectionType;
     if (connection.type === INPUT_VALUE || connection.type === OUTPUT_VALUE) {
       const checks = connection.getCheck() ?? connection.targetConnection?.getCheck();
-      if (checks?.length === 1 && checks[0] === "String") return this.SQUARED;
+      if (checks?.length === 1 && checks[0] === STRING) return this.SQUARED;
       // A space for a list of any item type lists all three.
       if (checks?.length && checks.every(isList)) return this.LIST;
       // Six sides mean a boolean and nothing else. Zelos draws them for any space that takes a
@@ -191,7 +191,7 @@ extension("zonk_same_type", function () {
     const b = this.getInput("B").connection;
     if (left && !right) matchShadow(b, typeOfBlock(left));
     else if (right && !left) matchShadow(a, typeOfBlock(right));
-    else if (!left && !right) matchShadow(b, SHADOW_TYPES[a.getShadowState(true)?.type] ?? "Number");
+    else if (!left && !right) matchShadow(b, SHADOW_TYPES[a.getShadowState(true)?.type] ?? NUMBER);
   });
 });
 
@@ -242,7 +242,7 @@ function whyNot(input, output) {
     return `That space needs ${namesOf(needs)}, and this block gives a ${nameOf(found)}.`;
   }
   if (parent.type !== "zonk_compare" || !found) return null;
-  if (found === "Boolean" && inOrder(parent.getFieldValue("OP"))) {
+  if (found === BOOLEAN && inOrder(parent.getFieldValue("OP"))) {
     return "<, ≤, ≥ and > only put numbers or strings in order. Use = or ≠ to compare booleans.";
   }
   const other = parent.inputList.find((slot) => slot.connection && slot.connection !== input)?.connection;
@@ -331,7 +331,7 @@ const A_LIST = "List";
  * starts picked, `nothing` adds the choice of no type, which is `null`, and `onpick` hears each
  * type that is picked.
  */
-export function typeChoices({ name, itemName, legend, unseen = false, picked = "Number", nothing = false, describedby = null, onpick }) {
+export function typeChoices({ name, itemName, legend, unseen = false, picked = NUMBER, nothing = false, describedby = null, onpick }) {
   let holds = isList(picked) ? picked : LISTS[0].type;
   const choice = (group, value, words, checked, onchange) => {
     const radio = make("input", { type: "radio", name: group, value, checked, onchange });
@@ -364,7 +364,7 @@ export function typeChoices({ name, itemName, legend, unseen = false, picked = "
 export async function makeVariable(workspace) {
   const taken = variablesOf(workspace).map((variable) => variable.getName());
   const answer = await dialog("New variable", (close) => {
-    let type = "Number";
+    let type = NUMBER;
     const input = make("input", { id: "variable-name", maxlength: 40, autofocus: true, autocomplete: "off" });
     input.value = suggestName(type, taken);
     const problem = make("p", { class: "problem", role: "alert" });
@@ -433,7 +433,7 @@ export function variablesDrawer(templates) {
       const shadow = SHADOWS[typeOfVariable(first)];
       items.push({ ...using(set, first), inputs: shadow ? { VALUE: { shadow } } : {} });
     }
-    const number = variables.find((variable) => typeOfVariable(variable) === "Number");
+    const number = variables.find((variable) => typeOfVariable(variable) === NUMBER);
     if (number) items.push(using(change, number));
     return items.filter(Boolean);
   };

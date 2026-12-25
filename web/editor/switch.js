@@ -3,6 +3,7 @@
 // and the default's own "−" takes it off.
 
 import { growing } from "./grow.js";
+import { NUMBER, STRING } from "./type-list.js";
 import { isOpening } from "./types.js";
 
 const Blockly = globalThis.Blockly;
@@ -10,7 +11,7 @@ const Blockly = globalThis.Blockly;
 export const SWITCH = "zonk_switch";
 const STYLE = "control_blocks";
 /** The types a switch can check, as Blockly's checks name them. */
-const CHECKS = ["Number", "String"];
+const CHECKS = [NUMBER, STRING];
 
 /** The type of the block in the switch's space, or `null` if it doesn't say. */
 function typeInside(block) {
@@ -20,7 +21,7 @@ function typeInside(block) {
 
 /** A case's value as the other type: a number as its digits, and digits as their number. */
 function converted(value, kind) {
-  if (kind === "String") return String(value ?? "");
+  if (kind === STRING) return String(value ?? "");
   const number = Number(String(value ?? "").trim());
   return String(value ?? "").trim() !== "" && Number.isFinite(number) ? number : null;
 }
@@ -62,7 +63,7 @@ class RoundNumber extends Blockly.FieldNumber {
 
 /** A field for a case's value, of the type the switch checks. */
 function caseField(kind, value) {
-  return kind === "String" ? new Blockly.FieldTextInput(value ?? "") : new RoundNumber(value ?? 0);
+  return kind === STRING ? new Blockly.FieldTextInput(value ?? "") : new RoundNumber(value ?? 0);
 }
 
 /** The next whole number above every case's value, so a new case doesn't match an old one. */
@@ -86,7 +87,7 @@ const grows = growing({
   middle: {
     add(block, number) {
       const value = nextValue(block);
-      const start = block.zonkKind === "String" ? String(value) : value;
+      const start = block.zonkKind === STRING ? String(value) : value;
       block
         .appendDummyInput(`CASE_ROW${number}`)
         .appendField("case")
@@ -117,7 +118,7 @@ Blockly.Blocks[SWITCH] = {
   // For a project with blocks this Pi lacks: which kind of slot each input is.
   zonkSlots: slotsWith(new Map([["VALUE", "value"], ["DEFAULT", "statement"]])),
   init() {
-    this.zonkKind = "Number";
+    this.zonkKind = NUMBER;
     // What each case held before its type changed, so changing back brings it back.
     this.zonkKept = new Map();
     this.appendValueInput("VALUE").setCheck(CHECKS).appendField("switch");
@@ -140,7 +141,7 @@ Blockly.Blocks[SWITCH] = {
   },
 
   loadExtraState(state) {
-    this.zonkSetKind(CHECKS.includes(state?.type) ? state.type : "Number");
+    this.zonkSetKind(CHECKS.includes(state?.type) ? state.type : NUMBER);
     grows.loadExtraState.call(this, state);
   },
 
@@ -156,7 +157,7 @@ Blockly.Blocks[SWITCH] = {
       const old = this.getFieldValue(name);
       const memory = this.zonkKept.get(name);
       const unchanged = memory && String(memory.to) === String(old);
-      const value = unchanged ? memory.from : (converted(old, kind) ?? (kind === "String" ? "" : 0));
+      const value = unchanged ? memory.from : (converted(old, kind) ?? (kind === STRING ? "" : 0));
       this.zonkKept.set(name, { from: old, to: value });
       const row = this.getInput(`CASE_ROW${number}`);
       row.removeField(name);

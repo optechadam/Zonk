@@ -1,11 +1,19 @@
 // The types and what goes with each. Nothing here needs Blockly, so the code that upgrades
 // old projects before Blockly sees them uses it too.
 
+/**
+ * The three types that aren't lists, as Blockly names them in checks and saved projects. Every
+ * other script takes a type's name from here, so each is written once.
+ */
+export const NUMBER = "Number";
+export const STRING = "String";
+export const BOOLEAN = "Boolean";
+
 /** The three types, as Blockly names them, as students see them, and short names for variables. */
 export const TYPES = [
-  { type: "Number", name: "number", short: "num", example: "Any number, such as 7 or -2.5." },
-  { type: "String", name: "string", short: "str", example: "Text: letters, digits, spaces and symbols in a row, such as \"hello\"." },
-  { type: "Boolean", name: "boolean", short: "bool", example: "True or false." },
+  { type: NUMBER, name: "number", short: "num", example: "Any number, such as 7 or -2.5." },
+  { type: STRING, name: "string", short: "str", example: "Text: letters, digits, spaces and symbols in a row, such as \"hello\"." },
+  { type: BOOLEAN, name: "boolean", short: "bool", example: "True or false." },
 ];
 
 /**
@@ -13,9 +21,9 @@ export const TYPES = [
  * shape, and the words say which it is.
  */
 export const LISTS = [
-  { type: "ListOfNumber", item: "Number", name: "list of numbers", short: "nums", example: "Numbers in order, such as [3, 1, 4]." },
-  { type: "ListOfString", item: "String", name: "list of strings", short: "strs", example: "Strings in order, such as [\"red\", \"green\"]." },
-  { type: "ListOfBoolean", item: "Boolean", name: "list of booleans", short: "bools", example: "Trues and falses in order, such as [true, false]." },
+  { type: "ListOfNumber", item: NUMBER, name: "list of numbers", short: "nums", example: "Numbers in order, such as [3, 1, 4]." },
+  { type: "ListOfString", item: STRING, name: "list of strings", short: "strs", example: "Strings in order, such as [\"red\", \"green\"]." },
+  { type: "ListOfBoolean", item: BOOLEAN, name: "list of booleans", short: "bools", example: "Trues and falses in order, such as [true, false]." },
 ];
 
 /** Every type a variable, a function's input or a function's answer can have. */
@@ -41,9 +49,9 @@ export function namesOf(types) {
 
 /** What an empty space of each type holds, so it can be typed in. */
 export const SHADOWS = {
-  Number: { type: "zonk_number", fields: { NUM: 0 } },
-  String: { type: "zonk_text", fields: { TEXT: "" } },
-  Boolean: { type: "zonk_boolean", fields: { BOOL: "true" } },
+  [NUMBER]: { type: "zonk_number", fields: { NUM: 0 } },
+  [STRING]: { type: "zonk_text", fields: { TEXT: "" } },
+  [BOOLEAN]: { type: "zonk_boolean", fields: { BOOL: "true" } },
 };
 
 /** Only = and ≠ take booleans. The others put two values in order. */

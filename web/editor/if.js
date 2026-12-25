@@ -3,6 +3,7 @@
 // last one. "+ else" adds the else, and the else's own "−" takes it off.
 
 import { growing } from "./grow.js";
+import { BOOLEAN } from "./type-list.js";
 
 const Blockly = globalThis.Blockly;
 
@@ -25,7 +26,7 @@ const grows = growing({
   saved: { middles: "elseIfs", end: "else" },
   middle: {
     add(block, number) {
-      block.appendValueInput(condition(number)).setCheck("Boolean").appendField("else if");
+      block.appendValueInput(condition(number)).setCheck(BOOLEAN).appendField("else if");
       block.appendDummyInput(then(number)).appendField("then");
       block.appendStatementInput(stack(number));
     },
@@ -53,7 +54,7 @@ Blockly.Blocks[IF] = {
   // For a project with blocks this Pi lacks: which kind of slot each input is.
   zonkSlots: slotsWith(new Map([["CONDITION", "value"], ["DO", "statement"], ["ELSE", "statement"]])),
   init() {
-    this.appendValueInput("CONDITION").setCheck("Boolean").appendField("if");
+    this.appendValueInput("CONDITION").setCheck(BOOLEAN).appendField("if");
     this.appendDummyInput("THEN").appendField("then");
     this.appendStatementInput("DO");
     this.setPreviousStatement(true);
