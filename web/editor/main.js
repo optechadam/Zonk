@@ -98,8 +98,9 @@ function hide(key) {
   blocks?.resize();
 }
 
+/** Hides every notice but the one that asks for a refresh, which stays true whatever is opened. */
 function hideAll() {
-  at("notices").replaceChildren();
+  for (const card of at("notices").querySelectorAll(':scope > :not([data-key="outdated"])')) card.remove();
 }
 
 /** Shows what went wrong, and marks the block it happened on. */
