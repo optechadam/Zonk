@@ -116,6 +116,52 @@ sentences! {
     /// The last line of the help.
     HELP_WITHOUT_OPTIONS =
         "Without options, zonk serve uses /etc/zonk/zonk.toml and the class code on the SD card.";
+
+    // What `zonk serve` says about who can open the editor.
+
+    /// Only the computer Zonk runs on can open the editor.
+    EDITOR_ONLY_HERE =
+        "Only this computer can open it. To let others in, add --listen 0.0.0.0, or set address in \
+         zonk.toml.";
+    /// Any computer on the network can open the editor.
+    EDITOR_ON_THE_NETWORK = "Other computers on the network can open it.";
+
+    // Notes in the console.
+
+    /// A servo was told to turn past one of its ends. The engine puts the angle it went to and
+    /// the angle asked for where `{went}` and `{asked}` are.
+    SERVO_PAST_END =
+        "The servo turns from 0 to 180 degrees, so it went to {went} instead of {asked}.";
+
+    // What `zonk test` prints. A line that begins with two spaces is one of a list under the
+    // line before it.
+
+    /// The light stopped blinking.
+    TEST_LIGHT_DONE = "Done. The light should be off.";
+    /// The button went down.
+    TEST_PRESSED = "  pressed";
+    /// The button came up.
+    TEST_LET_GO = "  let go";
+    /// The servo was let go.
+    TEST_SERVO_DONE = "Done. The arm should turn by hand now.";
+    /// What the LED strip does after each LED was lit on its own.
+    TEST_STRIP_THEN = "Then all of them turn red, green and blue, a second each.";
+    /// The LED strip was turned off.
+    TEST_STRIP_DONE = "Done. The LEDs should be dark.";
+    /// The buzzer played its tune.
+    TEST_SONG_DONE = "Done. That was Jingle Bells.";
+    /// The distance sensor has no distance to give yet.
+    TEST_WAITING = "  waiting";
+    /// What to do while an analog sensor is read.
+    TEST_ANALOG = "Cover the sensor, turn the knob or clap, and watch the level change.";
+    /// The analog sensor has no level to give yet.
+    TEST_NO_READING = "  no reading yet";
+    /// What to do while a temperature and humidity sensor is read.
+    TEST_AIR = "Breathe on the sensor, and watch the humidity go up.";
+    /// What the screen shows first.
+    TEST_SCREEN_TEXT = "The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".";
+    /// The screen was cleared.
+    TEST_SCREEN_EMPTY = "Now the screen should be empty.";
 }
 
 /// A sensor that was lost gives readings again. `part` names it and its socket, such as
@@ -183,6 +229,146 @@ pub fn pathway_unreadable(why: &str) -> String {
     format!("I can't read this pathway: {why}.")
 }
 
+/// The editor can be opened, and on which port.
+#[must_use]
+pub fn editor_ready(port: u16) -> String {
+    format!("The editor is ready on port {port}. Press Ctrl+C to stop.")
+}
+
+/// `zonk test light` is about to blink a light.
+#[must_use]
+pub fn test_light(socket: &str, blinks: u32) -> String {
+    format!("The light on {socket} blinks {blinks} times.")
+}
+
+/// `zonk test button` is about to watch a button, and whether it is down now.
+#[must_use]
+pub fn test_button(pressed: bool, socket: &str, seconds: u64) -> String {
+    format!("Pressed now: {pressed}. Press the button on {socket}; you have {seconds} seconds.")
+}
+
+/// How many times the button went down.
+#[must_use]
+pub fn test_presses(presses: u32) -> String {
+    format!("Done. I counted {presses} presses.")
+}
+
+/// `zonk test servo` is about to turn a servo.
+#[must_use]
+pub fn test_servo(socket: &str, places: usize, seconds: u64) -> String {
+    format!("The servo on {socket} turns to {places} places, {seconds} seconds each.")
+}
+
+/// Where the servo turns next. `place` says it in words, such as "the middle".
+#[must_use]
+pub fn test_servo_place(degrees: f64, place: &str) -> String {
+    format!("  {degrees:.0} degrees: {place}")
+}
+
+/// `zonk test strip` is about to light an LED strip. `last` is the number of its last LED.
+#[must_use]
+pub fn test_strip(socket: &str, last: u8) -> String {
+    format!("Each LED on {socket} lights white on its own, from LED 0 to LED {last}.")
+}
+
+/// Every LED of the strip turns one color, such as "red".
+#[must_use]
+pub fn test_strip_color(color: &str) -> String {
+    format!("  all {color}")
+}
+
+/// How long the buzzer took to go quiet.
+#[must_use]
+pub fn test_silent(microseconds: u128) -> String {
+    format!("Silent {microseconds} microseconds after asking.")
+}
+
+/// One distance.
+#[must_use]
+pub fn test_distance(cm: f64) -> String {
+    format!("  {cm:.1} cm")
+}
+
+/// A distance that couldn't be read, and why, as the message of its error.
+#[must_use]
+pub fn test_no_distance(why: &str) -> String {
+    format!("  {why}")
+}
+
+/// How the distance sensor's pings went.
+#[must_use]
+pub fn test_pings(pings: u32, no_answer: u32, late: u32) -> String {
+    format!("{pings} pings: {no_answer} without an answer, {late} too late to time.")
+}
+
+/// One level from an analog sensor.
+#[must_use]
+pub fn test_level(level: f64) -> String {
+    format!("  {level:.1}")
+}
+
+/// What the sensor's wire did during one reading, for whoever is finding out why readings are
+/// thrown away.
+fn wire(edges: usize, missed: u32) -> String {
+    format!("({edges} edges, {missed} missed)")
+}
+
+/// One good reading of temperature and humidity.
+#[must_use]
+pub fn test_air(celsius: f64, humidity: f64, edges: usize, missed: u32) -> String {
+    format!(
+        "  {celsius:.1} °C, humidity {humidity:.0}%  {}",
+        wire(edges, missed)
+    )
+}
+
+/// A reading thrown away because it was cut short.
+#[must_use]
+pub fn test_air_cut_short(bits: usize, edges: usize, missed: u32) -> String {
+    format!("  thrown away: {bits} bits of 40  {}", wire(edges, missed))
+}
+
+/// A reading thrown away because its check didn't add up.
+#[must_use]
+pub fn test_air_bad_check(edges: usize, missed: u32) -> String {
+    format!(
+        "  thrown away: the check didn't match  {}",
+        wire(edges, missed)
+    )
+}
+
+/// A reading thrown away because no room is that hot, cold, dry or damp.
+#[must_use]
+pub fn test_air_out_of_range(edges: usize, missed: u32) -> String {
+    format!(
+        "  thrown away: numbers out of range  {}",
+        wire(edges, missed)
+    )
+}
+
+/// How many of the readings of temperature and humidity were good.
+#[must_use]
+pub fn test_air_tries(tries: u32, good: u32) -> String {
+    format!("{tries} tries: {good} good.")
+}
+
+/// The color the screen's light turns next, such as "red".
+#[must_use]
+pub fn test_screen_light(color: &str) -> String {
+    format!("The light should be {color}.")
+}
+
+/// The I2C bus answered, and what on it did, by address. Nothing may have.
+#[must_use]
+pub fn test_bus(answering: &[String]) -> String {
+    let answering = if answering.is_empty() {
+        "nothing".to_owned()
+    } else {
+        answering.join(", ")
+    };
+    format!("The bus works. Answering: {answering}")
+}
+
 /// Every sentence, with sample values filled in, and the sample values themselves, which keep
 /// the case they were typed in.
 #[cfg(test)]
@@ -205,6 +391,27 @@ fn every() -> (Vec<String>, Vec<&'static str>) {
         pathway_fine(2, 5),
         pathway_fine(1, 1),
         pathway_unreadable("there is no Pathway.md at the top of the pathway"),
+        editor_ready(8080),
+        test_light("D16", 5),
+        test_button(false, "D16", 20),
+        test_presses(3),
+        test_servo("PWM", 5, 2),
+        test_servo_place(90.0, "the middle"),
+        test_strip("D18", 254),
+        test_strip_color("red"),
+        test_silent(1200),
+        test_distance(31.4),
+        test_no_distance("I can't hear the distance sensor on D22."),
+        test_pings(100, 2, 1),
+        test_level(512.5),
+        test_air(21.5, 40.0, 84, 0),
+        test_air_cut_short(38, 80, 4),
+        test_air_bad_check(84, 0),
+        test_air_out_of_range(84, 0),
+        test_air_tries(15, 14),
+        test_screen_light("red"),
+        test_bus(&[]),
+        test_bus(&["0x04".to_owned(), "0x3e".to_owned()]),
     ]);
     (every, samples)
 }
@@ -229,6 +436,31 @@ mod tests {
         let (every, _) = every();
         let different: BTreeSet<_> = every.iter().collect();
         assert_eq!(different.len(), every.len());
+    }
+
+    #[test]
+    fn what_zonk_test_prints_has_its_values_in_it() {
+        assert_eq!(test_bus(&[]), "The bus works. Answering: nothing");
+        assert_eq!(
+            test_bus(&["0x04".to_owned(), "0x3e".to_owned()]),
+            "The bus works. Answering: 0x04, 0x3e"
+        );
+        assert_eq!(
+            test_servo_place(45.0, "a quarter"),
+            "  45 degrees: a quarter"
+        );
+        assert_eq!(
+            test_air(21.46, 39.6, 84, 2),
+            "  21.5 °C, humidity 40%  (84 edges, 2 missed)"
+        );
+        assert_eq!(
+            test_air_cut_short(38, 80, 4),
+            "  thrown away: 38 bits of 40  (80 edges, 4 missed)"
+        );
+        assert_eq!(
+            editor_ready(80),
+            "The editor is ready on port 80. Press Ctrl+C to stop."
+        );
     }
 
     #[test]

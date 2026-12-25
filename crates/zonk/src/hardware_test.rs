@@ -9,7 +9,7 @@ use std::{
 use zonk_board::{
     Board, InputSettings, Output, Place, Pull, Rgb, ScreenSettings, SocketId, Tone, Wire,
 };
-use zonk_errors::{CommandError, Problem, ZonkError};
+use zonk_errors::{CommandError, Problem, ZonkError, words};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
 use crate::{
@@ -110,11 +110,11 @@ fn number(text: &str) -> Result<f64, ZonkError> {
 
 fn light(socket: &str) -> Result<(), ZonkError> {
     let mut light = Hat::open()?.output(&Place::new(socket.parse()?, Wire::First))?;
-    say(&format!("The light on {socket} blinks {BLINKS} times."))?;
+    say(&words::test_light(socket, BLINKS))?;
     for _ in 0..BLINKS {
         blink(light.as_mut())?;
     }
-    say("Done. The light should be off.")
+    say(words::TEST_LIGHT_DONE)
 }
 
 fn blink(light: &mut dyn Output) -> Result<(), ZonkError> {
@@ -133,10 +133,7 @@ fn button(socket: &str) -> Result<(), ZonkError> {
     };
     let mut button = Hat::open()?.input(&place, settings)?;
     let mut pressed = button.is_on()?;
-    say(&format!(
-        "Pressed now: {pressed}. Press the button on {socket}; you have {} seconds.",
-        LISTEN_FOR.as_secs()
-    ))?;
+    say(&words::test_button(pressed, socket, LISTEN_FOR.as_secs()))?;
     let end = Instant::now() + LISTEN_FOR;
     let mut presses = 0_u32;
     while Instant::now() < end {
@@ -145,26 +142,26 @@ fn button(socket: &str) -> Result<(), ZonkError> {
         if now != pressed {
             pressed = now;
             presses = presses.saturating_add(u32::from(pressed));
-            say(if pressed { "  pressed" } else { "  let go" })?;
+            say(if pressed {
+                words::TEST_PRESSED
+            } else {
+                words::TEST_LET_GO
+            })?;
         }
     }
-    say(&format!("Done. I counted {presses} presses."))
+    say(&words::test_presses(presses))
 }
 
 fn servo(socket: &str) -> Result<(), ZonkError> {
     let mut servo = Hat::open()?.servo(&Place::new(socket.parse()?, Wire::First))?;
-    say(&format!(
-        "The servo on {socket} turns to {} places, {} seconds each.",
-        SWEEP.len(),
-        HOLD_EACH.as_secs()
-    ))?;
+    say(&words::test_servo(socket, SWEEP.len(), HOLD_EACH.as_secs()))?;
     for (degrees, where_to) in SWEEP {
-        say(&format!("  {degrees:.0} degrees: {where_to}"))?;
+        say(&words::test_servo_place(degrees, where_to))?;
         servo.turn(degrees)?;
         thread::sleep(HOLD_EACH);
     }
     servo.relax()?;
-    say("Done. The arm should turn by hand now.")
+    say(words::TEST_SERVO_DONE)
 }
 
 /// Lights each LED on its own, from the first, then all of them in each color. Goes through the
@@ -176,11 +173,8 @@ fn strip(socket: &str, leds: &str) -> Result<(), ZonkError> {
         })
     })?;
     let mut strip = Hat::open()?.strip(&Place::new(socket.parse()?, Wire::First), leds)?;
-    say(&format!(
-        "Each LED on {socket} lights white on its own, from LED 0 to LED {}. Then all of them \
-         turn red, green and blue, a second each.",
-        leds.saturating_sub(1)
-    ))?;
+    say(&words::test_strip(socket, leds.saturating_sub(1)))?;
+    say(words::TEST_STRIP_THEN)?;
     let [(white, _), colors @ ..] = STRIP_COLORS;
     for led in 0..leds {
         let mut lit = vec![Rgb::OFF; usize::from(led)];
@@ -189,12 +183,12 @@ fn strip(socket: &str, leds: &str) -> Result<(), ZonkError> {
         thread::sleep(EACH_LED);
     }
     for (color, name) in colors {
-        say(&format!("  all {name}"))?;
+        say(&words::test_strip_color(name))?;
         strip.show(&vec![color; usize::from(leds)])?;
         thread::sleep(EACH_COLOR);
     }
     strip.show(&[])?;
-    say("Done. The LEDs should be dark.")
+    say(words::TEST_STRIP_DONE)
 }
 
 fn buzzer(socket: &str) -> Result<Box<dyn Tone>, ZonkError> {
@@ -207,10 +201,7 @@ fn tone(socket: &str, hz: f64) -> Result<(), ZonkError> {
     thread::sleep(TONE_FOR);
     let asked = Instant::now();
     buzzer.stop()?;
-    say(&format!(
-        "Silent {} microseconds after asking.",
-        asked.elapsed().as_micros()
-    ))
+    say(&words::test_silent(asked.elapsed().as_micros()))
 }
 
 fn song(socket: &str) -> Result<(), ZonkError> {
@@ -226,7 +217,7 @@ fn song(socket: &str) -> Result<(), ZonkError> {
         buzzer.stop()?;
         thread::sleep(due.saturating_duration_since(Instant::now()));
     }
-    say("Done. That was Jingle Bells.")
+    say(words::TEST_SONG_DONE)
 }
 
 fn distance(socket: &str) -> Result<(), ZonkError> {
@@ -240,28 +231,26 @@ fn distance(socket: &str) -> Result<(), ZonkError> {
         let reading = filter.add(echo);
         if count % PINGS_PER_LINE == 0 {
             say(&match reading {
-                Ok(Some(cm)) => format!("  {cm:.1} cm"),
-                Ok(None) => "  waiting".into(),
-                Err(error) => format!("  {}", error.message()),
+                Ok(Some(cm)) => words::test_distance(cm),
+                Ok(None) => words::TEST_WAITING.into(),
+                Err(error) => words::test_no_distance(&error.message()),
             })?;
         }
         thread::sleep(BETWEEN_PINGS);
     }
-    say(&format!(
-        "{PINGS} pings: {no_answer} without an answer, {late} too late to time."
-    ))
+    say(&words::test_pings(PINGS, no_answer, late))
 }
 
 /// Reads a sensor the way a project does, in the background, for ten seconds.
 fn analog(socket: &str) -> Result<(), ZonkError> {
     let hat = Hat::open()?;
     let mut sensor = hat.analog(&Place::new(socket.parse()?, Wire::First))?;
-    say("Cover the sensor, turn the knob or clap, and watch the level change.")?;
+    say(words::TEST_ANALOG)?;
     for _ in 0..LEVEL_READS {
         thread::sleep(BETWEEN_READS);
         match sensor.latest()? {
-            Some(level) => say(&format!("  {level:.1}"))?,
-            None => say("  no reading yet")?,
+            Some(level) => say(&words::test_level(level))?,
+            None => say(words::TEST_NO_READING)?,
         }
     }
     Ok(())
@@ -270,32 +259,22 @@ fn analog(socket: &str) -> Result<(), ZonkError> {
 /// Asks a temperature and humidity sensor for a reading every two seconds, and says how each went.
 fn air(socket: &str) -> Result<(), ZonkError> {
     let mut sensor = Hat::open()?.dht(socket)?;
-    say("Breathe on the sensor, and watch the humidity go up.")?;
+    say(words::TEST_AIR)?;
     let mut good = 0_u32;
     for _ in 0..AIR_TRIES {
         thread::sleep(BETWEEN_TRIES);
         let Heard { edges, missed, air } = sensor.ask()?;
-        let kernel = format!("({edges} edges, {missed} missed)");
         say(&match air {
             Ok(air) => {
                 good = good.saturating_add(1);
-                format!(
-                    "  {:.1} °C, humidity {:.0}%  {kernel}",
-                    air.celsius, air.humidity
-                )
+                words::test_air(air.celsius, air.humidity, edges, missed)
             }
-            Err(Garbled::TooFewBits(bits)) => {
-                format!("  thrown away: {bits} bits of 40  {kernel}")
-            }
-            Err(Garbled::Checksum) => {
-                format!("  thrown away: the check didn't match  {kernel}")
-            }
-            Err(Garbled::OutOfRange) => {
-                format!("  thrown away: numbers out of range  {kernel}")
-            }
+            Err(Garbled::TooFewBits(bits)) => words::test_air_cut_short(bits, edges, missed),
+            Err(Garbled::Checksum) => words::test_air_bad_check(edges, missed),
+            Err(Garbled::OutOfRange) => words::test_air_out_of_range(edges, missed),
         })?;
     }
-    say(&format!("{AIR_TRIES} tries: {good} good."))
+    say(&words::test_air_tries(AIR_TRIES, good))
 }
 
 /// Shows text on a screen on I2C, and with `colors`, changes its light.
@@ -305,7 +284,7 @@ fn screen(colors: bool) -> Result<(), ZonkError> {
     let mut screen = hat.screen(&Place::new(SocketId::I2C, Wire::First), settings)?;
     screen.show(1, "Hello from Zonk")?;
     screen.show(2, "Line 2: 21°C")?;
-    say("The screen should say \"Hello from Zonk\" and \"Line 2: 21°C\".")?;
+    say(words::TEST_SCREEN_TEXT)?;
     thread::sleep(TEXT_FOR);
     if colors {
         for (name, red, green, blue) in [
@@ -315,12 +294,12 @@ fn screen(colors: bool) -> Result<(), ZonkError> {
             ("white", 255, 255, 255),
         ] {
             screen.color(red, green, blue)?;
-            say(&format!("The light should be {name}."))?;
+            say(&words::test_screen_light(name))?;
             thread::sleep(COLOR_FOR);
         }
     }
     screen.clear()?;
-    say("Now the screen should be empty.")
+    say(words::TEST_SCREEN_EMPTY)
 }
 
 fn bus() -> Result<(), ZonkError> {
@@ -329,14 +308,7 @@ fn bus() -> Result<(), ZonkError> {
         .iter()
         .map(|address| address.to_string())
         .collect();
-    say(&format!(
-        "The bus works. Answering: {}",
-        if found.is_empty() {
-            "nothing".into()
-        } else {
-            found.join(", ")
-        }
-    ))
+    say(&words::test_bus(&found))
 }
 
 #[cfg(test)]
