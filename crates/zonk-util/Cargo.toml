@@ -11,14 +11,18 @@ publish.workspace = true
 workspace = true
 
 [features]
+# `Changes`, which wakes async code when something changed. It is the only thing here that needs
+# tokio, so a program that wants only the files and the locks doesn't build it.
+changes = ["dep:tokio"]
 # `logged`, which catches what a test logs.
 test-fixtures = ["dep:tracing-subscriber"]
 
 [dependencies]
-tokio.workspace = true
+tokio = { workspace = true, optional = true }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, optional = true }
 
 [dev-dependencies]
+tokio.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true

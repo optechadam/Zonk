@@ -21,7 +21,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 zonk-errors.workspace = true
-zonk-util.workspace = true
+zonk-util = { workspace = true, features = ["changes"] }
 
 [dev-dependencies]
 tempfile.workspace = true

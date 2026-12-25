@@ -31,7 +31,7 @@ zonk-errors.workspace = true
 zonk-modules.workspace = true
 zonk-runner.workspace = true
 zonk-store.workspace = true
-zonk-util.workspace = true
+zonk-util = { workspace = true, features = ["changes"] }
 zonk-wire.workspace = true
 zip.workspace = true
 
