@@ -301,6 +301,9 @@ fn a_page_older_than_its_pi_asks_to_be_refreshed() {
     browser.go("/");
     browser.wait_for_words(asks);
     browser.take_picture("outdated");
+    // Opening a project clears the other messages, and this one stays: it is still true.
+    browser.open_project("Sounds", &started(&[light("other", "off")]));
+    assert_eq!(browser.run(&says), true);
     // It doesn't say that the Pi can't be reached, and its button loads the page again.
     assert_eq!(
         browser.run("return document.body.innerText.includes(\"I can't reach the Pi\")"),
