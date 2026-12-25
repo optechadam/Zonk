@@ -72,7 +72,7 @@ function showFunctions(workspace, list) {
     Blockly.Events.enable();
   }
   const toolbox = workspace.getToolbox?.();
-  if (toolbox?.getSelectedItem()?.getName?.() === "Functions") toolbox.refreshSelection();
+  if (toolbox?.getSelectedItem()?.getId?.() === "drawer-functions") toolbox.refreshSelection();
 }
 
 /** Changes the list of functions, as an edit that can be undone. */
@@ -620,7 +620,7 @@ export function addFunctions(workspace, copied) {
  * and give what it returns to `useFunctions`.
  */
 export function functionsDrawer(toolbox) {
-  const drawerItem = toolbox.contents.find((item) => item.categorystyle === "functions_category");
+  const drawerItem = toolbox.contents.find((item) => item.toolboxitemid === "drawer-functions");
   const newFunction = drawerItem?.contents?.find((item) => item.kind === "button");
   if (drawerItem) {
     drawerItem.custom = "ZONK_FUNCTIONS";

@@ -120,6 +120,8 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
             json!({
                 "kind": "category",
                 "name": name,
+                // The page finds a drawer by this, not by its title.
+                "toolboxitemid": format!("drawer-{id}"),
                 "categorystyle": format!("{id}_category"),
                 "cssconfig": {
                     "icon": format!("blocklyToolboxCategoryIcon zonk-drawer-icon zonk-icon-{id}"),
@@ -1451,6 +1453,16 @@ mod tests {
             json!([{ "kind": "button", "text": "Make a function", "callbackkey": "zonk_new_function" }])
         );
         assert_eq!(functions.unwrap()["categorystyle"], "functions_category");
+        // The page finds each drawer by an ID made from its own, never by its title.
+        let ids: Vec<&str> = drawers
+            .iter()
+            .map(|drawer| drawer["toolboxitemid"].as_str().unwrap())
+            .collect();
+        let wanted: Vec<String> = Drawer::ALL
+            .iter()
+            .map(|drawer| format!("drawer-{}", drawer.id()))
+            .collect();
+        assert_eq!(ids, wanted);
         // Each drawer shows its own icon, beside Blockly's own class for it.
         for drawer in Drawer::ALL {
             let found = drawers

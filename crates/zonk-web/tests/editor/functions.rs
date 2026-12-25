@@ -722,3 +722,65 @@ fn the_debugger_steps_into_over_and_out_of_a_function_and_shows_the_call_stack()
     );
     assert_eq!(printed, json!(["one", "two"]));
 }
+
+/// What the open drawer offers: the type of each block, and the words on it.
+fn offered(browser: &Browser) -> Vec<String> {
+    let found = browser.run(
+        "const flyout = Blockly.getMainWorkspace().getFlyout().getWorkspace();
+         return flyout.getTopBlocks(true).map((block) => `${block.type} ${block.toString()}`);",
+    );
+    let found = found.as_array().unwrap().iter();
+    found.map(|one| one.as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_new_variable_and_a_new_function_each_show_in_their_open_drawer_at_once() {
+    let browser = Browser::logged_in();
+    browser.open_project("Drawers", &started(&[]));
+    // The page finds both drawers by the IDs the server gives them, whatever their titles say.
+    let found = browser.run(
+        "const toolbox = Blockly.getMainWorkspace().getToolbox();
+         return ['drawer-variables', 'drawer-functions'].map((id) => toolbox.getToolboxItemById(id)?.getName());",
+    );
+    assert_eq!(found, json!(["Variables", "Functions"]));
+
+    browser.open_drawer("Variables");
+    assert!(
+        !offered(&browser)
+            .iter()
+            .any(|block| block.contains("speed"))
+    );
+    let button = browser.run(
+        "const box = document.querySelector('.blocklyFlyoutButton').getBoundingClientRect();
+         return [Math.round(box.left + 20), Math.round(box.top + 20)];",
+    );
+    let button = (button[0].as_i64().unwrap(), button[1].as_i64().unwrap());
+    browser.drag(button, button);
+    browser.wait_for("return !!document.querySelector('#variable-name')");
+    set_value(&browser, "#variable-name", "speed");
+    browser.keys("\u{e007}");
+    browser.until("the Variables drawer shows the new variable", || {
+        offered(&browser)
+            .iter()
+            .any(|block| block.contains("speed"))
+    });
+    let open = "return Blockly.getMainWorkspace().getToolbox().getSelectedItem()?.getId()";
+    assert_eq!(browser.run(open), "drawer-variables");
+
+    browser.open_drawer("Functions");
+    assert!(
+        !offered(&browser)
+            .iter()
+            .any(|block| block.contains("blink"))
+    );
+    make_a_function(&browser);
+    browser.type_in("#function-name", "blink");
+    browser.press("Make it");
+    browser.until("the Functions drawer shows the new function", || {
+        offered(&browser)
+            .iter()
+            .any(|block| block.contains("blink"))
+    });
+    assert_eq!(browser.run(open), "drawer-functions");
+}

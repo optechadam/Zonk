@@ -15,9 +15,11 @@ const at = (selector) => () => document.querySelector(selector);
 /** The first one of these with exactly these words. */
 const withWords = (selector, words) => () =>
   [...document.querySelectorAll(selector)].find((part) => part.textContent.trim() === words && shown(part));
-/** A drawer of blocks, by its name. */
-const drawer = (name) => () =>
-  withWords(".blocklyToolboxCategoryLabel", name)()?.closest(".blocklyToolboxCategory");
+/** A drawer of blocks, by the ID the server gives it, so a changed title still finds it. */
+const drawer = (id) => () => {
+  const row = globalThis.Blockly?.getMainWorkspace()?.getToolbox()?.getToolboxItemById(`drawer-${id}`)?.getClickTarget?.();
+  return row && shown(row) ? row : undefined;
+};
 /** A button at the top of the open drawer. */
 const drawerButton = (words) => () =>
   [...document.querySelectorAll(".blocklyFlyoutButton")].find((button) => button.textContent.trim() === words);
@@ -46,9 +48,9 @@ const PARTS = new Map([
   ["Debugger", [at("#debugger")]],
   ["Lessons", [at("#lessons")]],
   ["Console", [at(".console-toggle")]],
-  ["Functions", [drawer("Functions")]],
-  ["Make a function", [drawerButton("Make a function"), drawer("Functions")]],
-  ["New variable", [drawerButton("New variable"), drawer("Variables")]],
+  ["Functions", [drawer("functions")]],
+  ["Make a function", [drawerButton("Make a function"), drawer("functions")]],
+  ["New variable", [drawerButton("New variable"), drawer("variables")]],
   ["+", [at(".blocklyZoomIn")]],
   ["−", [at(".blocklyZoomOut")]],
   ...["Step", "Step over", "Step out", "Pause", "Continue", "Slow motion"].map((words) => [words, inDebugger(words)]),
