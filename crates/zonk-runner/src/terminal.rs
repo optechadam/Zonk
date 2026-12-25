@@ -85,7 +85,13 @@ pub fn watch(
                     not_safe,
                 });
             }
-            _ => {}
+            // These are only lines to show. Each kind is named, so a new one must be placed.
+            EntryKind::Started
+            | EntryKind::Problem
+            | EntryKind::SensorBack
+            | EntryKind::Wrote
+            | EntryKind::LinesSkipped
+            | EntryKind::Printed => {}
         }
     }
 }
@@ -304,6 +310,56 @@ mod tests {
         );
         assert!(lines[0].contains("block=none output_not_safe"), "{lines:?}");
         assert_eq!(lines[1], "Stopped.");
+    }
+
+    #[test]
+    fn only_the_end_of_a_run_ends_the_watch_whatever_kinds_of_line_come_first() {
+        let (sender, events) = channel::<Event>();
+        let kinds = [
+            EntryKind::Started,
+            EntryKind::Problem,
+            EntryKind::SensorBack,
+            EntryKind::Wrote,
+            EntryKind::LinesSkipped,
+            EntryKind::Printed,
+            EntryKind::Finished,
+            // The watch has ended by now, so this one is never shown.
+            EntryKind::Printed,
+        ];
+        for kind in kinds {
+            let event = Event {
+                project: "mine".into(),
+                entry: entry(kind, kind.name()),
+            };
+            sender.send(event).unwrap();
+        }
+        let mut lines = Vec::new();
+        let mut show = |line: &str| {
+            lines.push(
+                line.split_whitespace()
+                    .next()
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+            Ok(())
+        };
+        let watched = watch(&events, "mine", &mut show, &mut || {}).unwrap();
+        assert_eq!(
+            watched,
+            Watched {
+                finished: true,
+                not_safe: false
+            }
+        );
+        let shown = [
+            "problem",
+            "sensor_back",
+            "wrote",
+            "lines_skipped",
+            "printed",
+            "finished",
+        ];
+        assert_eq!(lines, shown);
     }
 
     #[test]
