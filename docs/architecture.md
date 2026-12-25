@@ -147,7 +147,7 @@ Errors aren't the only sentences that come from Rust. A run says when it starts,
 
 **The cost.** `zonk-errors` is the crate every other crate uses, so changing a sentence rebuilds them all. Sentences change rarely, and one place to read them all is worth it.
 
-**Moving them.** The runner's lines, `zonk run` and the command line move first, unchanged. The console notes from the engine, `zonk serve`, the web server's fallback answer and the steps of `zonk test` follow.
+**Where the servo's note is.** A part's driver says what the console notes when a number goes past an end, so the driver names the sentence and `words` holds it.
 
 ## Engine
 
