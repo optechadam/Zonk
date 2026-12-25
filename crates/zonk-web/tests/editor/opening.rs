@@ -311,3 +311,71 @@ fn a_page_older_than_its_pi_asks_to_be_refreshed() {
     browser.wait_for(&format!("{says} === false"));
     browser.wait_for_words("Lights");
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_is_duplicated_from_my_projects() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        // What isn't on a block comes along too: a variable, a tune and a function.
+        let mut blocks = started(&[light("light", "on")]);
+        blocks["variables"] = json!([{ "id": "n", "name": "count", "type": "Number" }]);
+        blocks["zonk_tunes"] = json!([{ "id": "t", "name": "Bell", "notes": [] }]);
+        blocks["zonk_functions"] =
+            json!([{ "id": "f", "name": "blink", "inputs": [], "gives": null }]);
+        let id = browser.open_project("Lights", &blocks);
+        let before = browser.saved_text(&id);
+        browser.press("Lights");
+        browser.press("Duplicate");
+        // It offers the project's name with "copy" after it, ready to type over.
+        assert_eq!(
+            browser.run("return document.querySelector('#answer').value"),
+            "Lights copy"
+        );
+        browser.take_picture(&format!(
+            "duplicate-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        browser.type_in("#answer", "Lamps\u{e007}");
+        let named = |name: &str| {
+            format!(
+                "[...document.querySelectorAll('dialog[open] .item')]
+                    .find((item) => item.querySelector('strong')?.textContent === {})",
+                json!(name)
+            )
+        };
+        browser.wait_for(&format!("return Boolean({})", named("Lamps")));
+        browser.take_picture(&format!(
+            "my-projects-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        // Every button in the list is big enough for a finger.
+        assert_eq!(
+            browser.run(
+                "return [...document.querySelectorAll('dialog[open] .list button')]
+                    .every((button) => button.getBoundingClientRect().height >= 44
+                        && button.getBoundingClientRect().width >= 44)"
+            ),
+            true
+        );
+        // The first project is still there and still open, just as it was.
+        assert_eq!(
+            browser.run(&format!("return Boolean({})", named("Lights"))),
+            true
+        );
+        assert_eq!(browser.saved_text(&id), before);
+        let copy = browser.store.list();
+        let copy = copy.iter().find(|project| project.name == "Lamps").unwrap();
+        assert_ne!(copy.id, id);
+        // The copy opens with the same blocks and everything that came with them.
+        browser.run(&format!("{}.click()", named("Lamps")));
+        browser.wait_for("return document.querySelector('#name').textContent === 'Lamps'");
+        let saved: Json = serde_json::from_str(&browser.saved_text(&copy.id)).unwrap();
+        assert_eq!(saved["blocks"], blocks["blocks"]);
+        assert_eq!(saved["variables"][0]["name"], "count");
+        assert_eq!(saved["zonk_tunes"][0]["name"], "Bell");
+        assert_eq!(saved["zonk_functions"][0]["name"], "blink");
+        browser
+            .wait_for("return document.querySelectorAll('#blocks .blocklyDraggable').length === 2");
+    }
+}

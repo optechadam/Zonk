@@ -16,9 +16,9 @@ use zonk_store::{ProjectId, StoreError};
 use zonk_wire::{
     RunId,
     api::{
-        Breakpoints, Done, Hello, HowToRun, LogForm, Login, Made, Name, NewCheckpoint, NewProject,
-        Opened, Order, Page, Save, Saved, Slow, StartNow, Started, Status, Switch, Trouble,
-        TryTune, Trying, Typed, Warned,
+        Breakpoints, Done, Duplicate, Hello, HowToRun, LogForm, Login, Made, Name, NewCheckpoint,
+        NewProject, Opened, Order, Page, Save, Saved, Slow, StartNow, Started, Status, Switch,
+        Trouble, TryTune, Trying, Typed, Warned,
     },
 };
 
@@ -48,6 +48,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/api/projects/{id}/open", post(open))
         .route("/api/projects/{id}/close", post(close))
         .route("/api/projects/{id}/name", post(rename))
+        .route("/api/projects/{id}/duplicate", post(duplicate))
         .route("/api/projects/{id}/start-with-pi", post(start_with_pi))
         .route("/api/starts", get(starts).post(order_starts))
         .route("/api/projects/{id}/run", post(run))
@@ -204,6 +205,16 @@ async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name
     let id = project_id(&id)?;
     work(app, move |app| app.rename(&id, &new.page, &new.name)).await?;
     done()
+}
+
+async fn duplicate(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Body(copy): Body<Duplicate>,
+) -> Answer {
+    let id = project_id(&id)?;
+    let made = work(app, move |app| app.duplicate(&id, &copy.name));
+    answer(&made.await?.summary())
 }
 
 async fn start_with_pi(

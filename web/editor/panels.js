@@ -45,6 +45,14 @@ export function chooseProject(current) {
             await post(project(id, "/name"), { page, name: words });
             await fill();
           })),
+          button("Duplicate", trying(problem, async () => {
+            // A name has room for 40 letters, so a long one is cut to leave room for " copy".
+            const start = Array.from(name).slice(0, 35).join("").trimEnd();
+            const words = await askFor(`Duplicate ${name}`, { value: `${start} copy`, done: "Make a copy" });
+            if (!words) return;
+            await post(project(id, "/duplicate"), { name: words });
+            await fill();
+          })),
           button("Delete", trying(problem, async () => {
             const sure = await confirmWith(`Delete ${name}?`,
               "It stops if it's running. You can get it back from Deleted projects.", "Delete it");

@@ -197,3 +197,60 @@ async fn going_back_puts_old_blocks_back() {
         .await;
     assert_eq!(gone.code(), "checkpoint_missing");
 }
+
+#[tokio::test]
+async fn a_project_is_duplicated_whoever_has_it_open() {
+    let bench = bench().await;
+    let blocks = r#"{"blocks": [1], "zonk_functions": []}"#;
+    let id = bench.project("Alarm", blocks).await;
+    let path = format!("/api/projects/{id}");
+    // Another page is changing it. A copy changes nothing of it, so anyone can ask for one.
+    bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await;
+    let copy = bench
+        .post(
+            &format!("{path}/duplicate"),
+            json!({ "name": "Alarm copy" }),
+        )
+        .await;
+    assert_eq!(copy.code(), "ok");
+    let copy = copy.json();
+    assert_eq!(copy["name"], "Alarm copy");
+    assert_eq!(copy["start_with_pi"], false);
+    let copy_id = copy["id"].as_str().unwrap();
+    assert_ne!(copy_id, id);
+    let opened = bench
+        .post(
+            &format!("/api/projects/{copy_id}/open"),
+            json!({ "page": "b" }),
+        )
+        .await;
+    assert!(
+        opened
+            .text
+            .contains(r#""workspace":{"blocks": [1], "zonk_functions": []}"#)
+    );
+    assert_eq!(opened.json()["editor"], "you");
+    // A taken name gets a number, as a new project's does.
+    let again = bench
+        .post(
+            &format!("{path}/duplicate"),
+            json!({ "name": "alarm copy" }),
+        )
+        .await;
+    assert_eq!(again.json()["name"], "alarm copy 2");
+    let empty = bench
+        .post(&format!("{path}/duplicate"), json!({ "name": " " }))
+        .await;
+    assert_eq!(empty.code(), "bad_name");
+    let missing = bench
+        .post(
+            &format!("/api/projects/{}/duplicate", "0".repeat(32)),
+            json!({ "name": "Copy" }),
+        )
+        .await;
+    assert_eq!(missing.code(), "project_missing");
+    let listed = bench.get("/api/projects").await.json();
+    assert_eq!(listed.as_array().unwrap().len(), 3);
+}

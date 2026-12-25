@@ -245,6 +245,12 @@ impl App {
         self.store.create(name, workspace.unwrap_or("{}"))
     }
 
+    /// Makes a copy of a project as it was last saved. Any page may, whoever is changing the
+    /// project, because nothing of the project changes.
+    pub(crate) fn duplicate(&self, id: &ProjectId, name: &str) -> Result<Project, ZonkError> {
+        self.store.duplicate(id, name)
+    }
+
     /// Gives a project a new name, if this page may change it.
     pub(crate) fn rename(&self, id: &ProjectId, page: &str, name: &str) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
