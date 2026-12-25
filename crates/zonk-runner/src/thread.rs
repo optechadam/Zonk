@@ -66,8 +66,9 @@ pub(crate) struct Job<D> {
 
 /// Where a running project tells what happens.
 pub(crate) trait Audience {
-    /// Changes what pages see.
-    fn show(&self, change: &mut dyn FnMut(&mut Live));
+    /// Changes what pages see. The change says whether it changed anything, so nobody has to
+    /// compare what there was with what there is.
+    fn show(&self, change: &mut dyn FnMut(&mut Live) -> bool);
     /// Adds to the log.
     fn tell(&self, event: Event);
 }
@@ -108,6 +109,7 @@ impl<D: Devices> Job<D> {
             live.inside = None;
             live.blocks.clear();
             live.readings.clear();
+            true
         });
         phase
     }
@@ -200,10 +202,18 @@ impl<D: Devices> Job<D> {
         let readings = self.readings();
         let inside = Some(inside_now(self.run.inside()));
         audience.show(&mut |live| {
+            let same = live.phase == phase
+                && live.inside == inside
+                && live.blocks == blocks
+                && live.readings == readings;
+            if same {
+                return false;
+            }
             live.phase = phase;
             live.inside.clone_from(&inside);
             live.blocks = std::mem::take(&mut blocks);
             live.readings.clone_from(&readings);
+            true
         });
         busy
     }
@@ -236,7 +246,10 @@ impl<D: Devices> Job<D> {
                 self.problem(began, audience, kind, &problem.error, problem.block);
             }
             Report::Wrote(line) => {
-                audience.show(&mut |live| live.add_line(line.clone()));
+                audience.show(&mut |live| {
+                    live.add_line(line.clone());
+                    true
+                });
                 audience.tell(self.event(began, EntryKind::Wrote, line));
             }
             Report::LinesSkipped => {
@@ -247,14 +260,23 @@ impl<D: Devices> Job<D> {
                 ));
             }
             // What was typed is shown already, in the console of the page or terminal it came from.
-            Report::Answered(line) => audience.show(&mut |live| live.add_printed(line.clone())),
+            Report::Answered(line) => audience.show(&mut |live| {
+                live.add_printed(line.clone());
+                true
+            }),
             // The console never goes in the log, but a terminal shows it too.
             Report::Printed(line) => {
-                audience.show(&mut |live| live.add_printed(line.clone()));
+                audience.show(&mut |live| {
+                    live.add_printed(line.clone());
+                    true
+                });
                 audience.tell(self.event(began, EntryKind::Printed, line));
             }
             Report::PrintsSkipped => {
-                audience.show(&mut |live| live.add_printed(words::LINES_LEFT_OUT.into()));
+                audience.show(&mut |live| {
+                    live.add_printed(words::LINES_LEFT_OUT.into());
+                    true
+                });
                 audience.tell(self.event(began, EntryKind::Printed, words::LINES_LEFT_OUT.into()));
             }
             Report::SensorBack(device) => {
@@ -278,6 +300,7 @@ impl<D: Devices> Job<D> {
                 block: block.clone(),
                 message: message.clone(),
             });
+            true
         });
         let mut event = self.event(began, kind, message);
         event.entry.detail = Some(error.to_string());
@@ -343,8 +366,8 @@ mod tests {
     struct Listener(Mutex<(Live, Vec<EntryKind>, Vec<Option<String>>)>);
 
     impl Audience for Listener {
-        fn show(&self, change: &mut dyn FnMut(&mut Live)) {
-            change(&mut self.0.lock().unwrap().0);
+        fn show(&self, change: &mut dyn FnMut(&mut Live) -> bool) {
+            let _changed: bool = change(&mut self.0.lock().unwrap().0);
         }
 
         fn tell(&self, event: Event) {
