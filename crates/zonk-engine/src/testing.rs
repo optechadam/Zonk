@@ -304,10 +304,7 @@ pub const SERVO_COMMANDS: &[Command] = &[
             range: Some(Range {
                 least: 0.0,
                 most: MOST_DEGREES,
-                past: Past::Says(
-                    "The servo turns from 0 to 180 degrees, so it went to {went} instead of \
-                     {asked}.",
-                ),
+                past: Past::Says(zonk_errors::words::SERVO_PAST_END),
             }),
             places: Places::Exact,
         }],

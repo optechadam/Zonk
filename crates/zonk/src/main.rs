@@ -3,6 +3,7 @@
 mod error;
 mod hardware_test;
 mod lessons;
+mod logging;
 mod name;
 mod options;
 mod pathways;
