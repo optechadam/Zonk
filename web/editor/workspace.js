@@ -241,6 +241,16 @@ export class Blocks {
   #breakpoints = new Set();
   #paused = null;
   #breakpointsChanged = () => {};
+  /** The `Blocks` of each block area, so a menu item or a shortcut finds the one it was used on. */
+  static #all = new WeakMap();
+
+  // Menu items and shortcuts belong to the whole page, so they are set up once, when this script
+  // loads. Each finds the `Blocks` it is for from the block area it was used on.
+  static {
+    Blocks.#offerBreakpoints();
+    Blocks.#useOwnClipboard();
+    countDeletes();
+  }
 
   /**
    * `changed(workspace)` is called after each real change. `openTune` opens the tune grid, and
@@ -290,6 +300,9 @@ export class Blocks {
       move: { scrollbars: true, drag: true, wheel: true },
       zoom: { controls: true, pinch: true, startScale: START_SCALE, maxScale: LARGEST, minScale: SMALLEST },
     });
+    Blocks.#all.set(this.#workspace, this);
+    // Whoever has only the element, such as a test in a real browser, finds its `Blocks` here.
+    element.zonkBlocks = this;
     this.#setUpDrawer();
     this.#rememberSize();
     this.#zoomWithWheel();
@@ -323,22 +336,24 @@ export class Blocks {
         this.noticeChange();
       });
     });
-    this.#useOwnClipboard();
-    this.#offerBreakpoints();
-    countDeletes();
+    this.#forgetBreakpoints();
   }
 
-  /** Adds "Add breakpoint" to a block's menu, and forgets the breakpoints of deleted blocks. */
-  #offerBreakpoints() {
-    const registry = Blockly.ContextMenuRegistry.registry;
-    registry.register({
+  /** Adds "Add breakpoint" to the menu of a block in any block area. */
+  static #offerBreakpoints() {
+    const of = (block) => Blocks.#all.get(block?.workspace);
+    Blockly.ContextMenuRegistry.registry.register({
       id: "zonkBreakpoint",
       scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
       weight: 0,
-      displayText: ({ block }) => (this.#breakpoints.has(block.id) ? "Remove breakpoint" : "Add breakpoint"),
-      preconditionFn: ({ block }) => (canPauseAt(block) && block.workspace === this.#workspace ? "enabled" : "hidden"),
-      callback: ({ block }) => this.toggleBreakpoint(block.id),
+      displayText: ({ block }) => (of(block)?.#breakpoints.has(block.id) ? "Remove breakpoint" : "Add breakpoint"),
+      preconditionFn: ({ block }) => (canPauseAt(block) && of(block) ? "enabled" : "hidden"),
+      callback: ({ block }) => of(block)?.toggleBreakpoint(block.id),
     });
+  }
+
+  /** Forgets the breakpoints of deleted blocks. */
+  #forgetBreakpoints() {
     this.#workspace.addChangeListener((event) => {
       if (event.type !== Blockly.Events.BLOCK_DELETE || this.#loading) return;
       const gone = event.ids.filter((id) => this.#breakpoints.has(id));
@@ -704,7 +719,7 @@ export class Blocks {
 
   // Blockly copies one block, and forgets it when another project opens. Here a copy takes
   // everything below it, as in Scratch, and stays in the browser.
-  #useOwnClipboard() {
+  static #useOwnClipboard() {
     const registry = Blockly.ShortcutRegistry.registry;
     // A shortcut has to go before another can have its keys.
     const take = (name) => {
@@ -714,38 +729,47 @@ export class Blocks {
     };
     const replace = (name, action) => {
       const stock = take(name);
-      const callback = (workspace, ...rest) =>
-        workspace === this.#workspace && action() ? true : stock.callback(workspace, ...rest);
+      const callback = (workspace, ...rest) => {
+        const mine = Blocks.#all.get(workspace);
+        return mine && action(mine) ? true : stock.callback(workspace, ...rest);
+      };
       registry.register({ ...stock, callback });
     };
-    const chosen = () => {
+    const chosen = (mine) => {
       const block = Blockly.common.getSelected();
       // A function block isn't copied, so each function has one.
-      return block instanceof Blockly.BlockSvg && block.workspace === this.#workspace && block.isDeletable() &&
+      return block instanceof Blockly.BlockSvg && block.workspace === mine.#workspace && block.isDeletable() &&
         block.type !== DEFINE
         ? block
         : null;
     };
-    replace("copy", () => this.#copy(chosen()));
-    replace("cut", () => {
-      const block = chosen();
-      if (!this.#copy(block)) return false;
+    replace("copy", (mine) => mine.#copy(chosen(mine)));
+    replace("cut", (mine) => {
+      const block = chosen(mine);
+      if (!mine.#copy(block)) return false;
       Blockly.Events.setGroup(true);
       block.dispose(false);
       Blockly.Events.setGroup(false);
       return true;
     });
-    replace("duplicate", () => this.#duplicate(chosen()));
+    replace("duplicate", (mine) => mine.#duplicate(chosen(mine)));
     const paste = take("paste");
     registry.register({
       ...paste,
       preconditionFn: (workspace, ...rest) =>
-        (!workspace.isReadOnly() && kept.get(CLIPBOARD) !== null) ||
+        (Blocks.#all.has(workspace) && !workspace.isReadOnly() && kept.get(CLIPBOARD) !== null) ||
         paste.preconditionFn(workspace, ...rest),
-      callback: (...all) => this.#paste(this.#copied()) || paste.callback(...all),
+      callback: (workspace, ...rest) => {
+        const mine = Blocks.#all.get(workspace);
+        return mine?.#paste(mine.#copied()) || paste.callback(workspace, ...rest);
+      },
     });
     const menu = Blockly.ContextMenuRegistry.registry.getItem("blockDuplicate");
-    menu.callback = ({ block }) => this.#duplicate(block);
+    const duplicate = menu.callback;
+    menu.callback = (scope, ...rest) => {
+      const mine = Blocks.#all.get(scope.block?.workspace);
+      return mine ? mine.#duplicate(scope.block) : duplicate(scope, ...rest);
+    };
   }
 
   #take(block) {

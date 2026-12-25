@@ -629,6 +629,35 @@ export function functionsDrawer(toolbox) {
   return drawer(newFunction);
 }
 
+/** The block areas that have functions. */
+const withFunctions = new WeakSet();
+
+// A function block's menu items belong to the whole page, so they are added once, when this
+// script loads. Each works on the block area of the block it was used on.
+{
+  const registry = Blockly.ContextMenuRegistry.registry;
+  const changes = (block) =>
+    block?.type === DEFINE && !block.isInFlyout && withFunctions.has(block.workspace) &&
+    !block.workspace.isReadOnly();
+  registry.register({
+    id: "zonkChangeFunction",
+    scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+    weight: -2,
+    displayText: "Change name or inputs",
+    preconditionFn: ({ block }) => (changes(block) ? "enabled" : "hidden"),
+    callback: ({ block }) => changeFunction(block.workspace, block.getFieldValue("FUNCTION")),
+  });
+  registry.register({
+    id: "zonkDeleteFunction",
+    scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+    weight: 5,
+    displayText: "Delete function",
+    // Unused, it can go like any block, with Blockly's own Delete.
+    preconditionFn: ({ block }) => (changes(block) && !block.isDeletable() ? "enabled" : "hidden"),
+    callback: ({ block }) => deleteFunction(block),
+  });
+}
+
 /**
  * Sets up functions in the block area. `place(found)` puts a new function's function block where
  * the student can see it.
@@ -636,27 +665,7 @@ export function functionsDrawer(toolbox) {
 export function useFunctions(workspace, drawn, { place }) {
   workspace.registerToolboxCategoryCallback("ZONK_FUNCTIONS", drawn);
   workspace.registerButtonCallback("zonk_new_function", () => makeFunction(workspace, place));
-  const registry = Blockly.ContextMenuRegistry.registry;
-  const mine = (block) => block?.type === DEFINE && block.workspace === workspace && !block.isInFlyout;
-  if (!registry.getItem("zonkChangeFunction")) {
-    registry.register({
-      id: "zonkChangeFunction",
-      scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
-      weight: -2,
-      displayText: "Change name or inputs",
-      preconditionFn: ({ block }) => (mine(block) && !workspace.isReadOnly() ? "enabled" : "hidden"),
-      callback: ({ block }) => changeFunction(workspace, block.getFieldValue("FUNCTION")),
-    });
-    registry.register({
-      id: "zonkDeleteFunction",
-      scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
-      weight: 5,
-      displayText: "Delete function",
-      // Unused, it can go like any block, with Blockly's own Delete.
-      preconditionFn: ({ block }) => (mine(block) && !block.isDeletable() && !workspace.isReadOnly() ? "enabled" : "hidden"),
-      callback: ({ block }) => deleteFunction(block),
-    });
-  }
+  withFunctions.add(workspace);
   workspace.addChangeListener((event) => {
     if (event.isUiEvent) return;
     forgetDeleted(workspace, event);
