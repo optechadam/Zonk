@@ -3,7 +3,8 @@
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
 use zonk_engine::{
-    self as engine, BuiltIn, Drawer, InputKind, Item, Pattern, Slot, Takes, Type, Watch, When,
+    self as engine, BuiltIn, Drawer, InputKind, Item, Pattern, Slot, StartBlock, StepBlock, Takes,
+    Type, ValueBlock, Watch, When,
 };
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
@@ -159,14 +160,14 @@ fn built_in() -> Vec<Offer> {
     offers.extend(variables());
     offers.extend(lists());
     offers.push(listed(
-        BuiltIn::Timer,
+        ValueBlock::Timer,
         Some(Drawer::Sensors),
         "timer",
         vec![],
         "Seconds since the project started or the timer was reset.",
     ));
     offers.push(listed(
-        BuiltIn::ResetTimer,
+        StepBlock::ResetTimer,
         Some(Drawer::Sensors),
         "reset timer",
         vec![],
@@ -174,7 +175,7 @@ fn built_in() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         listed(
-            BuiltIn::SetTempo,
+            StepBlock::SetTempo,
             Some(Drawer::Sound),
             "set tempo to %1 beats per minute",
             vec![value("TEMPO")],
@@ -184,7 +185,7 @@ fn built_in() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         listed(
-            BuiltIn::SetMorseDot,
+            StepBlock::SetMorseDot,
             Some(Drawer::Sound),
             "set Morse dot to %1 seconds",
             vec![value("SECONDS")],
@@ -195,11 +196,11 @@ fn built_in() -> Vec<Offer> {
     // These are only used inside other blocks, so they have no drawer.
     for (kind, field) in [
         (
-            BuiltIn::Number,
+            ValueBlock::Number,
             json!({ "type": "field_number", "name": "NUM", "value": 0 }),
         ),
         (
-            BuiltIn::Text,
+            ValueBlock::Text,
             json!({ "type": "field_input", "name": "TEXT", "text": "" }),
         ),
     ] {
@@ -213,28 +214,28 @@ fn built_in() -> Vec<Offer> {
 fn events() -> Vec<Offer> {
     vec![
         listed(
-            BuiltIn::WhenStarted,
+            StartBlock::WhenStarted,
             Some(Drawer::Events),
             "when started",
             vec![],
             "Runs the blocks below when you press ZONK!, or when the Pi turns on.",
         ),
         listed(
-            BuiltIn::WhenReceived,
+            StartBlock::WhenReceived,
             Some(Drawer::Events),
             "when I receive %1",
             vec![message()],
             "Runs the blocks below when another stack broadcasts this message.",
         ),
         listed(
-            BuiltIn::Broadcast,
+            StepBlock::Broadcast,
             Some(Drawer::Events),
             "broadcast %1",
             vec![message()],
             "Starts every \"when I receive\" stack with this message.",
         ),
         listed(
-            BuiltIn::BroadcastWait,
+            StepBlock::BroadcastWait,
             Some(Drawer::Events),
             "broadcast %1 and wait",
             vec![message()],
@@ -246,7 +247,7 @@ fn events() -> Vec<Offer> {
 fn control() -> Vec<Offer> {
     let step = |kind, words, slots, tip| listed(kind, Some(Drawer::Control), words, slots, tip);
     let repeat_while_until = step(
-        BuiltIn::RepeatWhileUntil,
+        StepBlock::RepeatWhileUntil,
         "repeat %1 %2 %3 %4",
         vec![
             choices("MODE", &[("while", "while"), ("until", "until")]),
@@ -260,7 +261,7 @@ fn control() -> Vec<Offer> {
     let mut offers = vec![
         with_numbers(
             step(
-                BuiltIn::Wait,
+                StepBlock::Wait,
                 "wait %1 seconds",
                 vec![value("SECONDS")],
                 "Waits before going on. Other stacks keep going.",
@@ -269,7 +270,7 @@ fn control() -> Vec<Offer> {
         ),
         with_numbers(
             step(
-                BuiltIn::Repeat,
+                StepBlock::Repeat,
                 "repeat %1 %2 %3",
                 vec![value("TIMES"), new_line(), inside("DO")],
                 "Runs the blocks inside this many times.",
@@ -278,7 +279,7 @@ fn control() -> Vec<Offer> {
         ),
         with_extension(
             step(
-                BuiltIn::For,
+                StepBlock::For,
                 "for %1 in %2 %3 %4",
                 vec![value("VAR"), value("LIST"), new_line(), inside("DO")],
                 "Runs the blocks inside once for each item of the list, in order, with the \
@@ -288,16 +289,16 @@ fn control() -> Vec<Offer> {
             "zonk_for",
         ),
         step(
-            BuiltIn::Forever,
+            StepBlock::Forever,
             "forever %1 %2",
             vec![new_line(), inside("DO")],
             "Runs the blocks inside again and again, until the project stops or a \
              \"stop this loop\" inside it.",
         ),
         // One "if": "+" adds an else if, and "+ else" adds the else.
-        drawn_by_page(BuiltIn::If, Drawer::Control, json!({})),
+        drawn_by_page(StepBlock::If, Drawer::Control, json!({})),
         drawn_by_page(
-            BuiltIn::Switch,
+            StepBlock::Switch,
             Drawer::Control,
             json!({
                 "extraState": { "cases": 1, "default": false, "type": "Number" },
@@ -305,7 +306,7 @@ fn control() -> Vec<Offer> {
             }),
         ),
         step(
-            BuiltIn::WaitUntil,
+            StepBlock::WaitUntil,
             "wait until %1",
             vec![value("CONDITION")],
             "Waits until this is true.",
@@ -313,7 +314,7 @@ fn control() -> Vec<Offer> {
     ];
     offers.extend(one_for_each(&repeat_while_until, "MODE"));
     offers.push(step(
-        BuiltIn::Stop,
+        StepBlock::Stop,
         "stop %1",
         vec![choices(
             "WHAT",
@@ -344,7 +345,7 @@ fn math() -> Vec<Offer> {
         ],
     );
     let sum = gives(
-        BuiltIn::Math,
+        ValueBlock::Math,
         "%1 %2 %3",
         vec![value("A"), sums, value("B")],
         "Does a sum with two numbers. Pick the sign from the list.",
@@ -353,7 +354,7 @@ fn math() -> Vec<Offer> {
     offers.push(with_numbers(sum, &pair));
     offers.push(with_numbers(
         gives(
-            BuiltIn::Remainder,
+            ValueBlock::Remainder,
             "remainder of %1 ÷ %2",
             vec![value("A"), value("B")],
             "What is left over after dividing. 7 ÷ 3 leaves 1.",
@@ -362,7 +363,7 @@ fn math() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         gives(
-            BuiltIn::WholePart,
+            ValueBlock::WholePart,
             "whole part of %1 ÷ %2",
             vec![value("A"), value("B")],
             "How many whole times the second number fits in the first, rounded down. 7 ÷ 2 gives 3, \
@@ -372,7 +373,7 @@ fn math() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         gives(
-            BuiltIn::Round,
+            ValueBlock::Round,
             "round %1",
             vec![value("NUMBER")],
             "The nearest whole number.",
@@ -381,7 +382,7 @@ fn math() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         gives(
-            BuiltIn::Random,
+            ValueBlock::Random,
             "random number from %1 to %2",
             vec![value("FROM"), value("TO")],
             "A surprise number. Both ends are included.",
@@ -391,7 +392,7 @@ fn math() -> Vec<Offer> {
     let string = |kind, words, slots, tip| listed(kind, Some(Drawer::Operators), words, slots, tip);
     offers.push(with_numbers(
         string(
-            BuiltIn::NumberAsString,
+            ValueBlock::NumberAsString,
             "%1 as a string",
             vec![value("NUMBER")],
             "Writes this number as a string, such as \"2.5\".",
@@ -400,7 +401,7 @@ fn math() -> Vec<Offer> {
     ));
     offers.push(with_numbers(
         string(
-            BuiltIn::Format,
+            ValueBlock::Format,
             "format %1 with %2 decimal places",
             vec![value("NUMBER"), value("PLACES")],
             "Writes this number as a string, rounded to this many places after the point.",
@@ -417,7 +418,7 @@ fn strings() -> Vec<Offer> {
     vec![
         with_strings(
             gives(
-                BuiltIn::Join,
+                ValueBlock::Join,
                 "%1 + %2",
                 vec![value("A"), value("B")],
                 "Joins two strings into one: \"ice\" + \"cream\" is \"icecream\".",
@@ -427,7 +428,7 @@ fn strings() -> Vec<Offer> {
         with_numbers(
             with_strings(
                 gives(
-                    BuiltIn::StringTimes,
+                    ValueBlock::StringTimes,
                     "%1 × %2",
                     vec![value("TEXT"), value("TIMES")],
                     "This string, this many times in a row: \"ha\" × 3 is \"hahaha\".",
@@ -438,7 +439,7 @@ fn strings() -> Vec<Offer> {
         ),
         with_strings(
             gives(
-                BuiltIn::Length,
+                ValueBlock::Length,
                 "length of %1",
                 vec![value("TEXT")],
                 "How many letters, digits, spaces and symbols this string has.",
@@ -448,7 +449,7 @@ fn strings() -> Vec<Offer> {
         with_strings(
             with_numbers(
                 gives(
-                    BuiltIn::Letter,
+                    ValueBlock::Letter,
                     "letter %1 of %2",
                     vec![value("INDEX"), value("TEXT")],
                     "The letter at this position. Positions count from 0, so the first letter \
@@ -460,7 +461,7 @@ fn strings() -> Vec<Offer> {
         ),
         with_strings(
             gives(
-                BuiltIn::Lowercase,
+                ValueBlock::Lowercase,
                 "%1 in lowercase",
                 vec![value("TEXT")],
                 "This string with no capitals. Use it to compare without capitals.",
@@ -469,7 +470,7 @@ fn strings() -> Vec<Offer> {
         ),
         with_strings(
             gives(
-                BuiltIn::AsNumber,
+                ValueBlock::AsNumber,
                 "%1 as a number",
                 vec![value("TEXT")],
                 "The number written in this string. Stops if it isn't a number.",
@@ -483,7 +484,7 @@ fn logic() -> Vec<Offer> {
     let gives = |kind, words, slots, tip| listed(kind, Some(Drawer::Logic), words, slots, tip);
     // One of each: the dropdown picks true or false, and the sign.
     let mut offers = vec![gives(
-        BuiltIn::Boolean,
+        ValueBlock::Boolean,
         "%1",
         vec![choices("BOOL", &[("true", "true"), ("false", "false")])],
         "True or false.",
@@ -500,7 +501,7 @@ fn logic() -> Vec<Offer> {
         ],
     );
     let mut compare = gives(
-        BuiltIn::Compare,
+        ValueBlock::Compare,
         "%1 %2 %3",
         vec![value("A"), signs, value("B")],
         "Compares two values of the same type. Strings go in dictionary order, and capitals count.",
@@ -512,26 +513,26 @@ fn logic() -> Vec<Offer> {
     );
     offers.push(with_numbers(compare, &[("A", 0.0), ("B", 0.0)]));
     offers.push(gives(
-        BuiltIn::And,
+        ValueBlock::And,
         "%1 and %2",
         vec![value("A"), value("B")],
         "True if both of these are true.",
     ));
     offers.push(gives(
-        BuiltIn::Or,
+        ValueBlock::Or,
         "%1 or %2",
         vec![value("A"), value("B")],
         "True if at least one of these is true.",
     ));
     offers.push(gives(
-        BuiltIn::Not,
+        ValueBlock::Not,
         "not %1",
         vec![value("A")],
         "True if this is false.",
     ));
     offers.push(with_strings(
         gives(
-            BuiltIn::Contains,
+            ValueBlock::Contains,
             "%1 contains %2",
             vec![value("TEXT"), value("PART")],
             "True if the second string is inside the first. Capitals count.",
@@ -540,7 +541,7 @@ fn logic() -> Vec<Offer> {
     ));
     offers.push(with_strings(
         gives(
-            BuiltIn::IsNumber,
+            ValueBlock::IsNumber,
             "is %1 a number?",
             vec![value("TEXT")],
             "True if this string is a number that \"as a number\" can read.",
@@ -549,7 +550,7 @@ fn logic() -> Vec<Offer> {
     ));
     offers.push(with_shadow(
         listed(
-            BuiltIn::BooleanAsString,
+            ValueBlock::BooleanAsString,
             Some(Drawer::Logic),
             "%1 as a string",
             vec![value("VALUE")],
@@ -594,7 +595,7 @@ fn with_extension(mut offer: Offer, extension: &str) -> Offer {
 fn counting(from: f64, to: f64) -> Json {
     let number =
         |value: f64| json!({ "shadow": { "type": "zonk_number", "fields": { "NUM": value } } });
-    json!({ "type": BuiltIn::Numbers.kind(), "inputs": { "FROM": number(from), "TO": number(to) } })
+    json!({ "type": ValueBlock::Numbers.kind(), "inputs": { "FROM": number(from), "TO": number(to) } })
 }
 
 impl Offer {
@@ -628,15 +629,15 @@ fn number_list(values: &[f64]) -> Offer {
         "extraState": { "items": values.len() },
         "inputs": inputs,
     });
-    drawn_by_page(BuiltIn::List, Drawer::Lists, settings)
+    drawn_by_page(ValueBlock::List, Drawer::Lists, settings)
 }
 
 /// The Lists drawer. The page's script gives each item's space the type of the list beside it.
 fn lists() -> Vec<Offer> {
-    let block = |kind, words, slots, tip| {
+    fn block(kind: impl Into<BuiltIn>, words: &str, slots: Vec<Json>, tip: &str) -> Offer {
         let offer = listed(kind, Some(Drawer::Lists), words, slots, tip);
         with_extension(offer, "zonk_list_items")
-    };
+    }
     let first = [("INDEX", 0.0)];
     // An item's space starts as a number. The page changes it to fit the list.
     let item = [("ITEM", 0.0)];
@@ -653,7 +654,7 @@ fn lists() -> Vec<Offer> {
     offers.extend([
         with_numbers(
             block(
-                BuiltIn::ListAdd,
+                StepBlock::ListAdd,
                 "add %1 to %2",
                 vec![value("ITEM"), list_variable()],
                 "Adds this to the end of the list. A list holds 1,000 items at most.",
@@ -662,7 +663,7 @@ fn lists() -> Vec<Offer> {
         ),
         reads(with_numbers(
             block(
-                BuiltIn::ListItem,
+                ValueBlock::ListItem,
                 "item %1 of %2",
                 vec![value("INDEX"), value("LIST")],
                 "The item at this position. Positions count from 0, so the first item is item 0.",
@@ -671,7 +672,7 @@ fn lists() -> Vec<Offer> {
         )),
         with_numbers(
             block(
-                BuiltIn::ListReplace,
+                StepBlock::ListReplace,
                 "replace item %1 of %2 with %3",
                 vec![value("INDEX"), list_variable(), value("ITEM")],
                 "Puts this in the list in place of the item at this position. Positions count \
@@ -681,7 +682,7 @@ fn lists() -> Vec<Offer> {
         ),
         with_numbers(
             block(
-                BuiltIn::ListDelete,
+                StepBlock::ListDelete,
                 "delete item %1 of %2",
                 vec![value("INDEX"), list_variable()],
                 "Takes the item at this position out of the list. The items after it move up \
@@ -690,26 +691,26 @@ fn lists() -> Vec<Offer> {
             &first,
         ),
         block(
-            BuiltIn::ListClear,
+            StepBlock::ListClear,
             "delete all of %1",
             vec![list_variable()],
             "Takes every item out of the list, so it is empty.",
         ),
         reads(block(
-            BuiltIn::ListLength,
+            ValueBlock::ListLength,
             "length of %1",
             vec![value("LIST")],
             "How many items the list has.",
         )),
         reads(block(
-            BuiltIn::ListIsEmpty,
+            ValueBlock::ListIsEmpty,
             "%1 is empty?",
             vec![value("LIST")],
             "True if the list has no items.",
         )),
         reads(with_numbers(
             block(
-                BuiltIn::ListContains,
+                ValueBlock::ListContains,
                 "%1 contains %2?",
                 vec![value("LIST"), value("ITEM")],
                 "True if this is one of the list's items.",
@@ -722,12 +723,12 @@ fn lists() -> Vec<Offer> {
     if let Some(numbers) = numbers.as_object_mut() {
         numbers.remove("type");
     }
-    offers.push(drawn_by_page(BuiltIn::Numbers, Drawer::Lists, numbers));
+    offers.push(drawn_by_page(ValueBlock::Numbers, Drawer::Lists, numbers));
     let plain = |kind, words, slots, tip| listed(kind, Some(Drawer::Lists), words, slots, tip);
     offers.extend([
         with_extension(
             plain(
-                BuiltIn::ListJoin,
+                ValueBlock::ListJoin,
                 "%1 + %2",
                 vec![value("A"), value("B")],
                 "A new list with the items of the first list, then the items of the second. \
@@ -737,7 +738,7 @@ fn lists() -> Vec<Offer> {
         ),
         with_numbers(
             block(
-                BuiltIn::ListRemove,
+                StepBlock::ListRemove,
                 "remove %1 from %2",
                 vec![value("ITEM"), list_variable()],
                 "Takes every item equal to this out of the list. If there is none, nothing \
@@ -747,7 +748,7 @@ fn lists() -> Vec<Offer> {
         ),
         with_numbers(
             block(
-                BuiltIn::ListInsert,
+                StepBlock::ListInsert,
                 "insert %1 at %2 of %3",
                 vec![value("ITEM"), value("INDEX"), list_variable()],
                 "Puts this in the list at this position, and moves the items from there on up \
@@ -757,7 +758,7 @@ fn lists() -> Vec<Offer> {
         ),
         reads(with_numbers(
             block(
-                BuiltIn::ListPosition,
+                ValueBlock::ListPosition,
                 "position of %1 in %2",
                 vec![value("ITEM"), value("LIST")],
                 "Where this comes first in the list, counting from 0. Check with contains \
@@ -766,20 +767,20 @@ fn lists() -> Vec<Offer> {
             &item,
         )),
         reads(block(
-            BuiltIn::ListLast,
+            ValueBlock::ListLast,
             "last item of %1",
             vec![value("LIST")],
             "The item at the end of the list. The list can't be empty.",
         )),
         reads(block(
-            BuiltIn::ListRandom,
+            ValueBlock::ListRandom,
             "random item of %1",
             vec![value("LIST")],
             "One item of the list, picked by chance. The list can't be empty.",
         )),
         with_strings(
             plain(
-                BuiltIn::Split,
+                ValueBlock::Split,
                 "split %1 by %2",
                 vec![value("TEXT"), value("BY")],
                 "Cuts the string at each place the second string comes, and gives the pieces \
@@ -789,7 +790,7 @@ fn lists() -> Vec<Offer> {
         ),
         with_strings(
             reads(plain(
-                BuiltIn::ListToString,
+                ValueBlock::ListToString,
                 "join %1 with %2",
                 vec![value("LIST"), value("WITH")],
                 "One string with every item of the list, and the second string between each \
@@ -799,7 +800,7 @@ fn lists() -> Vec<Offer> {
         ),
         with_strings(
             plain(
-                BuiltIn::Letters,
+                ValueBlock::Letters,
                 "letters of %1",
                 vec![value("TEXT")],
                 "Each letter of the string, as a list of strings.",
@@ -810,29 +811,29 @@ fn lists() -> Vec<Offer> {
     let tool = |kind, words, tip| reads(plain(kind, words, vec![value("LIST")], tip));
     offers.extend([
         tool(
-            BuiltIn::ListSum,
+            ValueBlock::ListSum,
             "sum of %1",
             "All the numbers in the list added up. An empty list gives 0.",
         ),
         tool(
-            BuiltIn::ListAverage,
+            ValueBlock::ListAverage,
             "average of %1",
             "The sum of the list's numbers divided by how many there are. The list can't be \
              empty.",
         ),
         tool(
-            BuiltIn::ListSmallest,
+            ValueBlock::ListSmallest,
             "smallest of %1",
             "The smallest number in the list. The list can't be empty.",
         ),
         tool(
-            BuiltIn::ListLargest,
+            ValueBlock::ListLargest,
             "largest of %1",
             "The largest number in the list. The list can't be empty.",
         ),
         with_extension(
             reads(plain(
-                BuiltIn::ListSort,
+                ValueBlock::ListSort,
                 "sort %1 %2",
                 vec![
                     value("LIST"),
@@ -846,7 +847,7 @@ fn lists() -> Vec<Offer> {
         ),
         with_extension(
             reads(plain(
-                BuiltIn::ListReverse,
+                ValueBlock::ListReverse,
                 "reverse %1",
                 vec![value("LIST")],
                 "A new list with the items from last to first. The list you give it stays as \
@@ -864,14 +865,14 @@ fn variables() -> Vec<Offer> {
     // A variable holds a value of any type, lists included.
     let typed = [SIMPLE_TYPES, list_types()].concat();
     let mut get = listed(
-        BuiltIn::GetVariable,
+        ValueBlock::GetVariable,
         Some(Drawer::Variables),
         "%1",
         vec![variable(&typed)],
         "What is in this variable. Its shape shows its type.",
     );
     let mut put = listed(
-        BuiltIn::SetVariable,
+        StepBlock::SetVariable,
         Some(Drawer::Variables),
         "set %1 to %2",
         vec![variable(&typed), value("VALUE")],
@@ -889,7 +890,7 @@ fn variables() -> Vec<Offer> {
         with_numbers(put, &[("VALUE", 0.0)]),
         with_numbers(
             listed(
-                BuiltIn::ChangeVariable,
+                StepBlock::ChangeVariable,
                 Some(Drawer::Variables),
                 "change %1 by %2",
                 vec![variable(&["Number"]), value("DELTA")],
@@ -899,7 +900,7 @@ fn variables() -> Vec<Offer> {
         ),
         with_strings(
             listed(
-                BuiltIn::Print,
+                StepBlock::Print,
                 Some(Drawer::Variables),
                 "print %1",
                 vec![value("TEXT")],
@@ -909,7 +910,7 @@ fn variables() -> Vec<Offer> {
         ),
         with_strings(
             listed(
-                BuiltIn::Ask,
+                ValueBlock::Ask,
                 Some(Drawer::Variables),
                 "ask %1",
                 vec![value("QUESTION")],
@@ -919,7 +920,7 @@ fn variables() -> Vec<Offer> {
         ),
         with_strings(
             listed(
-                BuiltIn::AskNumber,
+                ValueBlock::AskNumber,
                 Some(Drawer::Variables),
                 "ask for a number %1",
                 vec![value("QUESTION")],
@@ -929,7 +930,7 @@ fn variables() -> Vec<Offer> {
         ),
         with_strings(
             listed(
-                BuiltIn::Log,
+                StepBlock::Log,
                 Some(Drawer::Variables),
                 "log %1",
                 vec![value("TEXT")],
@@ -1090,7 +1091,8 @@ fn offer(
 
 /// A built-in block the page's script draws, so it has no definition here, offered in a drawer
 /// with these settings.
-fn drawn_by_page(built_in: BuiltIn, drawer: Drawer, settings: Json) -> Offer {
+fn drawn_by_page(built_in: impl Into<BuiltIn>, drawer: Drawer, settings: Json) -> Offer {
+    let built_in = built_in.into();
     let mut start = json!({ "kind": "block", "type": built_in.kind() });
     if let (Some(start), Json::Object(settings)) = (start.as_object_mut(), settings) {
         start.extend(settings);
@@ -1104,12 +1106,13 @@ fn drawn_by_page(built_in: BuiltIn, drawer: Drawer, settings: Json) -> Offer {
 
 /// A built-in block, with its shape and the types of its slots from the engine's list.
 fn listed(
-    built_in: BuiltIn,
+    built_in: impl Into<BuiltIn>,
     drawer: Option<Drawer>,
     words: &str,
     mut slots: Vec<Json>,
     tip: &str,
 ) -> Offer {
+    let built_in = built_in.into();
     for slot in &mut slots {
         let name = slot["name"].as_str().unwrap_or_default();
         let takes = built_in.slots().iter().find(|(listed, _)| *listed == name);

@@ -39,13 +39,32 @@ pub struct About {
     pub drawn_by_page: bool,
 }
 
-/// A block built into Zonk.
+/// A block built into Zonk, by where it goes. The compiler reads each shape in its own place, so
+/// it never meets a block of another shape there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BuiltIn {
+    /// It starts a stack, or holds a function's blocks.
+    Starts(StartBlock),
+    /// It goes in a stack and does something.
+    Step(StepBlock),
+    /// It goes in a slot and gives a value.
+    Value(ValueBlock),
+}
+
+/// A built-in block that starts a stack, or holds a function's blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartBlock {
     /// Starts a stack when the project starts.
     WhenStarted,
     /// Starts a stack when its message is broadcast.
     WhenReceived,
+    /// The blocks of a function go under it.
+    Function,
+}
+
+/// A built-in block that goes in a stack and does something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepBlock {
     /// Broadcasts a message.
     Broadcast,
     /// Broadcasts a message and waits for the stacks it starts.
@@ -67,6 +86,49 @@ pub enum BuiltIn {
     Switch,
     /// Stops a stack, a loop, the other stacks or everything.
     Stop,
+    /// Puts a value in a variable.
+    SetVariable,
+    /// Adds to a number variable.
+    ChangeVariable,
+    /// Shows a value in the console.
+    Print,
+    /// Writes a value in the project's log.
+    Log,
+    /// Sets the timer back to 0.
+    ResetTimer,
+    /// How fast tunes play.
+    SetTempo,
+    /// How long a Morse dot lasts.
+    SetMorseDot,
+    /// Runs a function.
+    Call,
+    /// Puts a value in one of a function's inputs.
+    SetInput,
+    /// Adds to a function's number input.
+    ChangeInput,
+    /// Leaves a function.
+    Return,
+    /// Leaves a function, giving back a value.
+    ReturnValue,
+    /// Adds a value at the end of a list variable.
+    ListAdd,
+    /// Puts a value in place of an item of a list variable.
+    ListReplace,
+    /// Takes an item out of a list variable.
+    ListDelete,
+    /// Takes every item out of a list variable.
+    ListClear,
+    /// Takes every item equal to a value out of a list variable.
+    ListRemove,
+    /// Puts a value in a list variable at a position, and moves the rest up.
+    ListInsert,
+    /// Runs its blocks once for each item of a list, with a variable set to the item.
+    For,
+}
+
+/// A built-in block that goes in a slot and gives a value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueBlock {
     /// Adds, takes away, multiplies or divides.
     Math,
     /// What is left after dividing.
@@ -109,59 +171,25 @@ pub enum BuiltIn {
     BooleanAsString,
     /// What is in a variable.
     GetVariable,
-    /// Puts a value in a variable.
-    SetVariable,
-    /// Adds to a number variable.
-    ChangeVariable,
-    /// Shows a value in the console.
-    Print,
-    /// Writes a value in the project's log.
-    Log,
     /// Asks a question in the console.
     Ask,
     /// Asks for a number in the console.
     AskNumber,
     /// Seconds since the start or the reset.
     Timer,
-    /// Sets the timer back to 0.
-    ResetTimer,
-    /// How fast tunes play.
-    SetTempo,
-    /// How long a Morse dot lasts.
-    SetMorseDot,
     /// A number typed in a slot.
     Number,
     /// A string typed in a slot.
     Text,
-    /// The blocks of a function go under it.
-    Function,
-    /// Runs a function.
-    Call,
     /// Runs a function and gives back its answer.
     CallValue,
     /// One of a function's inputs.
     Input,
-    /// Puts a value in one of a function's inputs.
-    SetInput,
-    /// Adds to a function's number input.
-    ChangeInput,
-    /// Leaves a function.
-    Return,
-    /// Leaves a function, giving back a value.
-    ReturnValue,
     /// A list of the values in its slots `ITEM0`, `ITEM1` and so on, of the item type its field
     /// `TYPE` names. With no slots, the empty list.
     List,
-    /// Adds a value at the end of a list variable.
-    ListAdd,
     /// The item at a position in a list.
     ListItem,
-    /// Puts a value in place of an item of a list variable.
-    ListReplace,
-    /// Takes an item out of a list variable.
-    ListDelete,
-    /// Takes every item out of a list variable.
-    ListClear,
     /// How many items a list has.
     ListLength,
     /// Whether a list has no items.
@@ -170,10 +198,6 @@ pub enum BuiltIn {
     ListContains,
     /// Two lists of one type, as one new list.
     ListJoin,
-    /// Takes every item equal to a value out of a list variable.
-    ListRemove,
-    /// Puts a value in a list variable at a position, and moves the rest up.
-    ListInsert,
     /// Where a value comes first in a list.
     ListPosition,
     /// The last item of a list.
@@ -202,8 +226,6 @@ pub enum BuiltIn {
     ListReverse,
     /// The numbers from one number to another, as a list. A slot `BY` is how far apart they are.
     Numbers,
-    /// Runs its blocks once for each item of a list, with a variable set to the item.
-    For,
 }
 
 const NUMBERS: [&str; 2] = ["A", "B"];
@@ -231,100 +253,167 @@ const NUMBER_LIST: [(&str, Takes); 1] = [("LIST", Takes::Value(Type::List(Item::
 impl BuiltIn {
     /// Every built-in block.
     pub const ALL: [Self; 80] = [
-        Self::WhenStarted,
-        Self::WhenReceived,
-        Self::Broadcast,
-        Self::BroadcastWait,
-        Self::Wait,
-        Self::WaitUntil,
-        Self::Repeat,
-        Self::RepeatWhileUntil,
-        Self::Forever,
-        Self::If,
-        Self::Switch,
-        Self::Stop,
-        Self::Math,
-        Self::Remainder,
-        Self::WholePart,
-        Self::Round,
-        Self::Random,
-        Self::NumberAsString,
-        Self::Format,
-        Self::Join,
-        Self::StringTimes,
-        Self::Length,
-        Self::Lowercase,
-        Self::AsNumber,
-        Self::Boolean,
-        Self::Compare,
-        Self::And,
-        Self::Or,
-        Self::Not,
-        Self::Contains,
-        Self::IsNumber,
-        Self::BooleanAsString,
-        Self::GetVariable,
-        Self::SetVariable,
-        Self::ChangeVariable,
-        Self::Print,
-        Self::Log,
-        Self::Ask,
-        Self::AskNumber,
-        Self::Timer,
-        Self::ResetTimer,
-        Self::SetTempo,
-        Self::SetMorseDot,
-        Self::Number,
-        Self::Text,
-        Self::Function,
-        Self::Call,
-        Self::CallValue,
-        Self::Input,
-        Self::SetInput,
-        Self::ChangeInput,
-        Self::Return,
-        Self::ReturnValue,
-        Self::List,
-        Self::ListAdd,
-        Self::ListItem,
-        Self::ListReplace,
-        Self::ListDelete,
-        Self::ListClear,
-        Self::ListLength,
-        Self::ListIsEmpty,
-        Self::ListContains,
-        Self::ListJoin,
-        Self::ListRemove,
-        Self::ListInsert,
-        Self::ListPosition,
-        Self::ListLast,
-        Self::ListRandom,
-        Self::Split,
-        Self::ListToString,
-        Self::Letters,
-        Self::Letter,
-        Self::ListSum,
-        Self::ListAverage,
-        Self::ListSmallest,
-        Self::ListLargest,
-        Self::ListSort,
-        Self::ListReverse,
-        Self::Numbers,
-        Self::For,
+        Self::Starts(StartBlock::WhenStarted),
+        Self::Starts(StartBlock::WhenReceived),
+        Self::Step(StepBlock::Broadcast),
+        Self::Step(StepBlock::BroadcastWait),
+        Self::Step(StepBlock::Wait),
+        Self::Step(StepBlock::WaitUntil),
+        Self::Step(StepBlock::Repeat),
+        Self::Step(StepBlock::RepeatWhileUntil),
+        Self::Step(StepBlock::Forever),
+        Self::Step(StepBlock::If),
+        Self::Step(StepBlock::Switch),
+        Self::Step(StepBlock::Stop),
+        Self::Value(ValueBlock::Math),
+        Self::Value(ValueBlock::Remainder),
+        Self::Value(ValueBlock::WholePart),
+        Self::Value(ValueBlock::Round),
+        Self::Value(ValueBlock::Random),
+        Self::Value(ValueBlock::NumberAsString),
+        Self::Value(ValueBlock::Format),
+        Self::Value(ValueBlock::Join),
+        Self::Value(ValueBlock::StringTimes),
+        Self::Value(ValueBlock::Length),
+        Self::Value(ValueBlock::Lowercase),
+        Self::Value(ValueBlock::AsNumber),
+        Self::Value(ValueBlock::Boolean),
+        Self::Value(ValueBlock::Compare),
+        Self::Value(ValueBlock::And),
+        Self::Value(ValueBlock::Or),
+        Self::Value(ValueBlock::Not),
+        Self::Value(ValueBlock::Contains),
+        Self::Value(ValueBlock::IsNumber),
+        Self::Value(ValueBlock::BooleanAsString),
+        Self::Value(ValueBlock::GetVariable),
+        Self::Step(StepBlock::SetVariable),
+        Self::Step(StepBlock::ChangeVariable),
+        Self::Step(StepBlock::Print),
+        Self::Step(StepBlock::Log),
+        Self::Value(ValueBlock::Ask),
+        Self::Value(ValueBlock::AskNumber),
+        Self::Value(ValueBlock::Timer),
+        Self::Step(StepBlock::ResetTimer),
+        Self::Step(StepBlock::SetTempo),
+        Self::Step(StepBlock::SetMorseDot),
+        Self::Value(ValueBlock::Number),
+        Self::Value(ValueBlock::Text),
+        Self::Starts(StartBlock::Function),
+        Self::Step(StepBlock::Call),
+        Self::Value(ValueBlock::CallValue),
+        Self::Value(ValueBlock::Input),
+        Self::Step(StepBlock::SetInput),
+        Self::Step(StepBlock::ChangeInput),
+        Self::Step(StepBlock::Return),
+        Self::Step(StepBlock::ReturnValue),
+        Self::Value(ValueBlock::List),
+        Self::Step(StepBlock::ListAdd),
+        Self::Value(ValueBlock::ListItem),
+        Self::Step(StepBlock::ListReplace),
+        Self::Step(StepBlock::ListDelete),
+        Self::Step(StepBlock::ListClear),
+        Self::Value(ValueBlock::ListLength),
+        Self::Value(ValueBlock::ListIsEmpty),
+        Self::Value(ValueBlock::ListContains),
+        Self::Value(ValueBlock::ListJoin),
+        Self::Step(StepBlock::ListRemove),
+        Self::Step(StepBlock::ListInsert),
+        Self::Value(ValueBlock::ListPosition),
+        Self::Value(ValueBlock::ListLast),
+        Self::Value(ValueBlock::ListRandom),
+        Self::Value(ValueBlock::Split),
+        Self::Value(ValueBlock::ListToString),
+        Self::Value(ValueBlock::Letters),
+        Self::Value(ValueBlock::Letter),
+        Self::Value(ValueBlock::ListSum),
+        Self::Value(ValueBlock::ListAverage),
+        Self::Value(ValueBlock::ListSmallest),
+        Self::Value(ValueBlock::ListLargest),
+        Self::Value(ValueBlock::ListSort),
+        Self::Value(ValueBlock::ListReverse),
+        Self::Value(ValueBlock::Numbers),
+        Self::Step(StepBlock::For),
     ];
 
     /// Everything about the block.
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one table, a line or two for each block"
-    )]
     pub const fn about(self) -> About {
-        use Shape::{Event, Gives, GivesNamed, Step};
-        use Type::{Boolean, Number, String};
+        match self {
+            Self::Starts(block) => block.about(),
+            Self::Step(block) => block.about(),
+            Self::Value(block) => block.about(),
+        }
+    }
+
+    /// The type of block, as Blockly saves it.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        self.about().kind
+    }
+
+    /// Where it goes.
+    #[must_use]
+    pub const fn shape(self) -> Shape {
+        self.about().shape
+    }
+
+    /// Its slots, by name, in the order they are worked out.
+    #[must_use]
+    pub const fn slots(self) -> &'static [(&'static str, Takes)] {
+        self.about().slots
+    }
+
+    /// What each choice of one of its fields is saved as. Empty if it has no such field.
+    #[must_use]
+    pub fn choices(self, field: &str) -> &'static [&'static str] {
+        self.about()
+            .choices
+            .iter()
+            .find(|(name, _)| *name == field)
+            .map_or(&[], |(_, choices)| choices)
+    }
+
+    /// The block of this type, if it is built in.
+    #[must_use]
+    pub fn from_kind(kind: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|built_in| built_in.kind() == kind)
+    }
+}
+
+impl StartBlock {
+    /// The type of block, as Blockly saves it.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        self.about().kind
+    }
+
+    /// Everything about the block.
+    #[must_use]
+    pub const fn about(self) -> About {
+        use Shape::Event;
         match self {
             Self::WhenStarted => about("zonk_when_started", Event, &[], &[]),
             Self::WhenReceived => about("zonk_when_received", Event, &[], &[]),
+            Self::Function => by_page("zonk_function", Event, &[]),
+        }
+    }
+}
+
+impl StepBlock {
+    /// The type of block, as Blockly saves it.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        self.about().kind
+    }
+
+    /// Everything about the block.
+    #[must_use]
+    pub const fn about(self) -> About {
+        use Shape::Step;
+        use Type::Number;
+        match self {
             Self::Broadcast => about("zonk_broadcast", Step, &[], &[]),
             Self::BroadcastWait => about("zonk_broadcast_wait", Step, &[], &[]),
             Self::Wait => about("zonk_wait", Step, &SECONDS, &[]),
@@ -364,6 +453,75 @@ impl BuiltIn {
                 &[],
                 &[("WHAT", &["this", "loop", "others", "all"])],
             ),
+            Self::SetVariable => about("variables_set", Step, &ANY_VALUE, &[]),
+            Self::ChangeVariable => about("math_change", Step, &DELTA, &[]),
+            Self::Print => about("zonk_print", Step, &ANY_TEXT, &[]),
+            Self::Log => about("zonk_log", Step, &ANY_TEXT, &[]),
+            Self::ResetTimer => about("zonk_reset_timer", Step, &[], &[]),
+            Self::SetTempo => about(
+                "zonk_set_tempo",
+                Step,
+                &[("TEMPO", Takes::Value(Number))],
+                &[],
+            ),
+            Self::SetMorseDot => about("zonk_set_morse_dot", Step, &SECONDS, &[]),
+            Self::Call => by_page("zonk_call", Step, &[]),
+            Self::SetInput => by_page("zonk_set_input", Step, &ANY_VALUE),
+            Self::ChangeInput => by_page("zonk_change_input", Step, &DELTA),
+            Self::Return => by_page("zonk_return", Step, &[]),
+            Self::ReturnValue => by_page("zonk_return_value", Step, &ANY_VALUE),
+            Self::ListAdd => about("zonk_list_add", Step, &[("ITEM", Takes::Item)], &[]),
+            Self::ListReplace => about(
+                "zonk_list_replace",
+                Step,
+                &[("INDEX", Takes::Value(Number)), ("ITEM", Takes::Item)],
+                &[],
+            ),
+            Self::ListDelete => about(
+                "zonk_list_delete",
+                Step,
+                &[("INDEX", Takes::Value(Number))],
+                &[],
+            ),
+            Self::ListClear => about("zonk_list_clear", Step, &[], &[]),
+            Self::ListRemove => about("zonk_list_remove", Step, &[("ITEM", Takes::Item)], &[]),
+            Self::ListInsert => about(
+                "zonk_list_insert",
+                Step,
+                &[("ITEM", Takes::Item), ("INDEX", Takes::Value(Number))],
+                &[],
+            ),
+            Self::For => about(
+                "zonk_for",
+                Step,
+                &[
+                    ("VAR", Takes::Variable),
+                    ("LIST", Takes::List),
+                    ("DO", Takes::Stack),
+                ],
+                &[],
+            ),
+        }
+    }
+}
+
+impl ValueBlock {
+    /// The type of block, as Blockly saves it.
+    #[must_use]
+    pub const fn kind(self) -> &'static str {
+        self.about().kind
+    }
+
+    /// Everything about the block.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table, a line or two for each block"
+    )]
+    pub const fn about(self) -> About {
+        use Shape::{Gives, GivesNamed};
+        use Type::{Boolean, Number, String};
+        match self {
             Self::Math => about(
                 "zonk_math",
                 Gives(Number),
@@ -454,53 +612,21 @@ impl BuiltIn {
                 &[],
             ),
             Self::GetVariable => about("variables_get", GivesNamed, &[], &[]),
-            Self::SetVariable => about("variables_set", Step, &ANY_VALUE, &[]),
-            Self::ChangeVariable => about("math_change", Step, &DELTA, &[]),
-            Self::Print => about("zonk_print", Step, &ANY_TEXT, &[]),
-            Self::Log => about("zonk_log", Step, &ANY_TEXT, &[]),
             Self::Ask => about("zonk_ask", Gives(String), &QUESTION, &[]),
             Self::AskNumber => about("zonk_ask_number", Gives(Number), &QUESTION, &[]),
             Self::Timer => about("zonk_timer", Gives(Number), &[], &[]),
-            Self::ResetTimer => about("zonk_reset_timer", Step, &[], &[]),
-            Self::SetTempo => about(
-                "zonk_set_tempo",
-                Step,
-                &[("TEMPO", Takes::Value(Number))],
-                &[],
-            ),
-            Self::SetMorseDot => about("zonk_set_morse_dot", Step, &SECONDS, &[]),
             Self::Number => about("zonk_number", Gives(Number), &[], &[]),
             Self::Text => about("zonk_text", Gives(String), &[], &[]),
-            Self::Function => by_page("zonk_function", Event, &[]),
-            Self::Call => by_page("zonk_call", Step, &[]),
             Self::CallValue => by_page("zonk_call_value", GivesNamed, &[]),
             Self::Input => by_page("zonk_input", GivesNamed, &[]),
-            Self::SetInput => by_page("zonk_set_input", Step, &ANY_VALUE),
-            Self::ChangeInput => by_page("zonk_change_input", Step, &DELTA),
-            Self::Return => by_page("zonk_return", Step, &[]),
-            Self::ReturnValue => by_page("zonk_return_value", Step, &ANY_VALUE),
             // Each item adds a slot `ITEMn`, counting from 0.
             Self::List => by_page("zonk_list", GivesNamed, &[]),
-            Self::ListAdd => about("zonk_list_add", Step, &[("ITEM", Takes::Item)], &[]),
             Self::ListItem => about(
                 "zonk_list_item",
                 GivesNamed,
                 &[("INDEX", Takes::Value(Number)), ("LIST", Takes::List)],
                 &[],
             ),
-            Self::ListReplace => about(
-                "zonk_list_replace",
-                Step,
-                &[("INDEX", Takes::Value(Number)), ("ITEM", Takes::Item)],
-                &[],
-            ),
-            Self::ListDelete => about(
-                "zonk_list_delete",
-                Step,
-                &[("INDEX", Takes::Value(Number))],
-                &[],
-            ),
-            Self::ListClear => about("zonk_list_clear", Step, &[], &[]),
             Self::ListLength => about("zonk_list_length", Gives(Number), &ONE_LIST, &[]),
             Self::ListIsEmpty => about("zonk_list_is_empty", Gives(Boolean), &ONE_LIST, &[]),
             Self::ListContains => about(
@@ -513,13 +639,6 @@ impl BuiltIn {
                 "zonk_list_join",
                 GivesNamed,
                 &[("A", Takes::List), ("B", Takes::List)],
-                &[],
-            ),
-            Self::ListRemove => about("zonk_list_remove", Step, &[("ITEM", Takes::Item)], &[]),
-            Self::ListInsert => about(
-                "zonk_list_insert",
-                Step,
-                &[("ITEM", Takes::Item), ("INDEX", Takes::Value(Number))],
                 &[],
             ),
             Self::ListPosition => about(
@@ -568,16 +687,6 @@ impl BuiltIn {
                 &[("ORDER", &["up", "down"])],
             ),
             Self::ListReverse => about("zonk_list_reverse", GivesNamed, &ONE_LIST, &[]),
-            Self::For => about(
-                "zonk_for",
-                Step,
-                &[
-                    ("VAR", Takes::Variable),
-                    ("LIST", Takes::List),
-                    ("DO", Takes::Stack),
-                ],
-                &[],
-            ),
             // The "+ by" button adds a slot `BY`.
             Self::Numbers => by_page(
                 "zonk_numbers",
@@ -586,41 +695,37 @@ impl BuiltIn {
             ),
         }
     }
+}
 
-    /// The type of block, as Blockly saves it.
+impl ValueBlock {
+    /// The type of value it gives, if that is always the same. `None` if it gives the type of
+    /// what it names: a variable, a function or one of its inputs.
     #[must_use]
-    pub const fn kind(self) -> &'static str {
-        self.about().kind
+    pub const fn gives(self) -> Option<Type> {
+        match self.about().shape {
+            Shape::Gives(kind) => Some(kind),
+            // Only the first of these is the shape of a block that gives a value, which a test
+            // checks for every block.
+            Shape::GivesNamed | Shape::Event | Shape::Step => None,
+        }
     }
+}
 
-    /// Where it goes.
-    #[must_use]
-    pub const fn shape(self) -> Shape {
-        self.about().shape
+impl From<StartBlock> for BuiltIn {
+    fn from(block: StartBlock) -> Self {
+        Self::Starts(block)
     }
+}
 
-    /// Its slots, by name, in the order they are worked out.
-    #[must_use]
-    pub const fn slots(self) -> &'static [(&'static str, Takes)] {
-        self.about().slots
+impl From<StepBlock> for BuiltIn {
+    fn from(block: StepBlock) -> Self {
+        Self::Step(block)
     }
+}
 
-    /// What each choice of one of its fields is saved as. Empty if it has no such field.
-    #[must_use]
-    pub fn choices(self, field: &str) -> &'static [&'static str] {
-        self.about()
-            .choices
-            .iter()
-            .find(|(name, _)| *name == field)
-            .map_or(&[], |(_, choices)| choices)
-    }
-
-    /// The block of this type, if it is built in.
-    #[must_use]
-    pub fn from_kind(kind: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|built_in| built_in.kind() == kind)
+impl From<ValueBlock> for BuiltIn {
+    fn from(block: ValueBlock) -> Self {
+        Self::Value(block)
     }
 }
 
@@ -715,12 +820,12 @@ mod tests {
     ) -> String {
         let changes_list = matches!(
             built_in,
-            BuiltIn::ListAdd
-                | BuiltIn::ListReplace
-                | BuiltIn::ListDelete
-                | BuiltIn::ListClear
-                | BuiltIn::ListRemove
-                | BuiltIn::ListInsert
+            BuiltIn::Step(StepBlock::ListAdd)
+                | BuiltIn::Step(StepBlock::ListReplace)
+                | BuiltIn::Step(StepBlock::ListDelete)
+                | BuiltIn::Step(StepBlock::ListClear)
+                | BuiltIn::Step(StepBlock::ListRemove)
+                | BuiltIn::Step(StepBlock::ListInsert)
         );
         let variable = if changes_list { "ListOfNumber" } else { "n" };
         let mut fields = vec![
@@ -768,7 +873,7 @@ mod tests {
             Shape::Event => None,
         };
         let (in_f, in_g) = match (built_in, in_f) {
-            (BuiltIn::Return, Some(it)) => (vec![], vec![it]),
+            (BuiltIn::Step(StepBlock::Return), Some(it)) => (vec![], vec![it]),
             (_, in_f) => (in_f.into_iter().collect(), vec![]),
         };
         let repeat = block(
@@ -780,7 +885,7 @@ mod tests {
         let give = block("zonk_return_value", "give", "", &number("VALUE", 1.0));
         stacks.push(define("f", &[repeat, give]));
         stacks.push(define("g", &in_g));
-        if built_in.shape() == Shape::Event && built_in != BuiltIn::Function {
+        if built_in.shape() == Shape::Event && built_in != BuiltIn::Starts(StartBlock::Function) {
             stacks.push(with_next(
                 it,
                 &[block("zonk_log", "below", "", &number("TEXT", 1.0))],
@@ -833,8 +938,45 @@ mod tests {
             .collect();
         assert_eq!(kinds.len(), BuiltIn::ALL.len());
         assert_eq!(BuiltIn::from_kind("zonk_dance"), None);
-        assert_eq!(BuiltIn::Math.choices("OP").len(), 4);
-        assert!(BuiltIn::Math.choices("WHAT").is_empty());
+        assert_eq!(BuiltIn::Value(ValueBlock::Math).choices("OP").len(), 4);
+        assert!(BuiltIn::Value(ValueBlock::Math).choices("WHAT").is_empty());
+    }
+
+    #[test]
+    fn every_block_is_of_the_shape_its_listing_gives() {
+        let mut counted = (0, 0, 0);
+        for built_in in BuiltIn::ALL {
+            let kind = built_in.kind();
+            match built_in {
+                BuiltIn::Starts(_) => {
+                    assert_eq!(built_in.shape(), Shape::Event, "{kind}");
+                    counted.0 += 1;
+                }
+                BuiltIn::Step(_) => {
+                    assert_eq!(built_in.shape(), Shape::Step, "{kind}");
+                    counted.1 += 1;
+                }
+                BuiltIn::Value(value) => {
+                    match built_in.shape() {
+                        Shape::Gives(gives) => assert_eq!(value.gives(), Some(gives), "{kind}"),
+                        Shape::GivesNamed => assert_eq!(value.gives(), None, "{kind}"),
+                        Shape::Event | Shape::Step => panic!("{kind} doesn't give a value"),
+                    }
+                    counted.2 += 1;
+                }
+            }
+        }
+        assert_eq!(counted, (3, 29, 48));
+        for built_in in BuiltIn::ALL {
+            let (kind, again) = match built_in {
+                BuiltIn::Starts(block) => (block.kind(), BuiltIn::from(block)),
+                BuiltIn::Step(block) => (block.kind(), BuiltIn::from(block)),
+                BuiltIn::Value(block) => (block.kind(), BuiltIn::from(block)),
+            };
+            assert_eq!((kind, again), (built_in.kind(), built_in));
+        }
+        assert_eq!(ValueBlock::Timer.gives(), Some(Type::Number));
+        assert_eq!(ValueBlock::GetVariable.gives(), None);
     }
 
     #[test]
@@ -893,7 +1035,7 @@ mod tests {
                         (BlockError::ForNeedsVariable, Some(IT.into())),
                         "{kind} {name}"
                     ),
-                    Takes::List if built_in == BuiltIn::For => assert_eq!(
+                    Takes::List if built_in == BuiltIn::Step(StepBlock::For) => assert_eq!(
                         problem(built_in, &without(None)),
                         (BlockError::ForNeedsList, Some(IT.into())),
                         "{kind} {name}"
@@ -920,16 +1062,26 @@ mod tests {
 
     #[test]
     fn a_block_in_the_wrong_place_is_unknown_there() {
-        let as_value = example(BuiltIn::Wait, None, |_, takes| fitting(takes));
+        let as_value = example(BuiltIn::Step(StepBlock::Wait), None, |_, takes| {
+            fitting(takes)
+        });
         let in_log = block("zonk_log", "log", "", &slot("TEXT", &as_value));
         let wait = BlockError::UnknownBlock {
             kind: "zonk_wait".into(),
         };
-        assert_eq!(problem(BuiltIn::Wait, &in_log), (wait, Some(IT.into())));
+        assert_eq!(
+            problem(BuiltIn::Step(StepBlock::Wait), &in_log),
+            (wait, Some(IT.into()))
+        );
         let timer = BlockError::UnknownBlock {
             kind: "zonk_timer".into(),
         };
-        let as_step = example(BuiltIn::Timer, None, |_, takes| fitting(takes));
-        assert_eq!(problem(BuiltIn::Wait, &as_step), (timer, Some(IT.into())));
+        let as_step = example(BuiltIn::Value(ValueBlock::Timer), None, |_, takes| {
+            fitting(takes)
+        });
+        assert_eq!(
+            problem(BuiltIn::Step(StepBlock::Wait), &as_step),
+            (timer, Some(IT.into()))
+        );
     }
 }
