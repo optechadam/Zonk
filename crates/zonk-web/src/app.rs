@@ -8,12 +8,13 @@ use std::{
     time::{Duration, Instant},
 };
 
+use axum::body::Bytes;
 use serde::Serialize;
 use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
-use zonk_store::{Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
+use zonk_store::{Checkpoint, Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::{Changes, Watch, lock};
 use zonk_wire::{Lease, Live, RunId, Running};
 
@@ -39,6 +40,42 @@ pub(crate) struct Watching {
 pub(crate) const PAGE_GONE: Duration = Duration::from_secs(10);
 /// A tune that someone tries out runs as a project with a name like this.
 const TUNE_PROJECT: &str = "tune:";
+/// The most lines of a project's log that a page or a saved file gets, the newest ones.
+const MOST_LOG_LINES: usize = 1_000;
+/// The name of a checkpoint that someone asked for without naming it.
+const SAVED_BY_YOU: &str = "Saved by you";
+
+/// What may keep projects from starting with the Pi, in words for a page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Warning {
+    pub(crate) words: Option<String>,
+    /// Whether it is about two projects wanting the same socket.
+    pub(crate) clash: bool,
+}
+
+impl From<Option<ZonkError>> for Warning {
+    fn from(warning: Option<ZonkError>) -> Self {
+        let clash = matches!(
+            warning.as_ref().and_then(ZonkError::downcast_ref),
+            Some(WebError::StartClash { .. } | WebError::StartBlocked { .. })
+        );
+        Self {
+            words: warning.map(|warning| warning.message()),
+            clash,
+        }
+    }
+}
+
+/// Something a page asks a run to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RunAction {
+    Stop,
+    Pause,
+    Step,
+    StepOver,
+    StepOut,
+    KeepGoing,
+}
 
 /// A project that starts with the Pi.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,17 +110,17 @@ pub struct Setup {
 
 /// The web server's parts, shared by every request.
 pub struct App {
-    pub(crate) name: String,
-    pub(crate) class_code: ClassCode,
-    pub(crate) on_network: bool,
-    pub(crate) store: Arc<Store>,
-    pub(crate) runner: Runner,
+    name: String,
+    class_code: ClassCode,
+    on_network: bool,
+    store: Arc<Store>,
+    runner: Runner,
     /// The answer to `/api/blocks`, which never changes while Zonk runs.
-    pub(crate) blocks: String,
+    blocks: String,
     /// The answer to `/api/lessons`, with block samples in this Pi's blocks.
-    pub(crate) lessons: String,
+    lessons: String,
     /// Teachers' pathways, with block samples in this Pi's blocks.
-    pub(crate) pathways: Served,
+    pathways: Served,
     problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
     /// Counts changes to what pages see of `pages`.
@@ -158,6 +195,155 @@ impl App {
             #[cfg(any(test, feature = "test-fixtures"))]
             looks: std::sync::atomic::AtomicU64::new(0),
         })
+    }
+
+    /// This Pi's name on the network.
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether other computers can reach the editor.
+    pub(crate) fn on_network(&self) -> bool {
+        self.on_network
+    }
+
+    /// Whether nobody may use the editor, because its settings couldn't be read.
+    pub(crate) fn is_locked(&self) -> bool {
+        *self.class_code.access() == Access::Locked
+    }
+
+    /// Whether the editor asks for a class code.
+    pub(crate) fn asks_for_code(&self) -> bool {
+        matches!(self.class_code.access(), Access::Code(_))
+    }
+
+    /// Checks a class code typed at this address. Returns the cookie that lets its browser in.
+    pub(crate) fn log_in(&self, from: IpAddr, code: &str) -> Result<String, WebError> {
+        self.class_code.log_in(from, code)
+    }
+
+    /// Whether a request with these cookies may use the editor.
+    pub(crate) fn allows(&self, cookies: &str) -> bool {
+        self.class_code.allows(cookies)
+    }
+
+    /// The blocks the editor offers, as JSON.
+    pub(crate) fn blocks(&self) -> &str {
+        &self.blocks
+    }
+
+    /// The lessons, as JSON.
+    pub(crate) fn lessons(&self) -> &str {
+        &self.lessons
+    }
+
+    /// The list of pathways, as JSON.
+    pub(crate) fn pathways(&self) -> &str {
+        &self.pathways.list
+    }
+
+    /// One pathway, as JSON.
+    pub(crate) fn pathway(&self, id: &str) -> Result<&str, WebError> {
+        let found = self.pathways.get(id);
+        found.ok_or_else(|| WebError::NoPathway { id: id.to_owned() })
+    }
+
+    /// One of a pathway's pictures: what kind of file it is, and the file.
+    pub(crate) fn picture(&self, id: &str, path: &str) -> Result<(&'static str, Bytes), WebError> {
+        let found = self.pathways.picture(id, path);
+        found.ok_or_else(|| WebError::NoPicture {
+            pathway: id.to_owned(),
+            picture: path.to_owned(),
+        })
+    }
+
+    /// Every project, as My projects lists them.
+    pub(crate) fn projects(&self) -> Vec<Summary> {
+        self.store.list()
+    }
+
+    /// Makes a project, empty unless it is given blocks.
+    pub(crate) fn create(&self, name: &str, workspace: Option<&str>) -> Result<Project, ZonkError> {
+        self.store.create(name, workspace.unwrap_or("{}"))
+    }
+
+    /// Gives a project a new name, if this page may change it.
+    pub(crate) fn rename(&self, id: &ProjectId, page: &str, name: &str) -> Result<(), ZonkError> {
+        self.check_editor(id, page)?;
+        self.store.rename(id, name)
+    }
+
+    /// A project's checkpoints.
+    pub(crate) fn checkpoints(&self, id: &ProjectId) -> Result<Vec<Checkpoint>, ZonkError> {
+        self.store.checkpoints(id)
+    }
+
+    /// Makes a checkpoint because someone asked for one. It is kept like a named one, so it gets
+    /// a name even if they gave none. Returns its number.
+    pub(crate) fn checkpoint(&self, id: &ProjectId, name: Option<&str>) -> Result<u64, ZonkError> {
+        let name = name.filter(|name| !name.trim().is_empty());
+        let name = name.unwrap_or(SAVED_BY_YOU);
+        self.store.checkpoint(id, Kind::Asked, Some(name))
+    }
+
+    /// Takes a project back to a checkpoint, if this page may change it.
+    pub(crate) fn go_back(&self, id: &ProjectId, page: &str, number: u64) -> Result<(), ZonkError> {
+        self.check_editor(id, page)?;
+        self.store.go_back(id, number).map(|_project| ())
+    }
+
+    /// The projects in the trash.
+    pub(crate) fn deleted(&self) -> Result<Vec<Summary>, ZonkError> {
+        self.store.deleted()
+    }
+
+    /// Takes a project back out of the trash.
+    pub(crate) fn restore(&self, id: &ProjectId) -> Result<Summary, ZonkError> {
+        self.store.undelete(id)
+    }
+
+    /// The newest lines of a project's log.
+    pub(crate) fn log(&self, id: &ProjectId) -> Result<Vec<Entry>, ZonkError> {
+        self.store.newest_lines(id, MOST_LOG_LINES)
+    }
+
+    /// The newest lines of a project's log as a text file to keep, with the detail for whoever
+    /// is looking for the cause.
+    pub(crate) fn log_text(&self, id: &ProjectId) -> Result<String, ZonkError> {
+        Ok(self.log(id)?.iter().map(as_text).collect())
+    }
+
+    /// Changes where a run pauses.
+    pub(crate) fn set_breakpoints(&self, run: RunId, blocks: BTreeSet<String>) {
+        self.runner.set_breakpoints(run, blocks);
+    }
+
+    /// Changes how slowly a run goes: the wait before each block, or none for full speed.
+    pub(crate) fn set_slow(&self, run: RunId, gap: Option<Duration>) {
+        self.runner.set_slow(run, gap);
+    }
+
+    /// Gives a run the answer typed for the oldest question it asked.
+    pub(crate) fn give_answer(&self, run: RunId, text: String) {
+        self.runner.answer(run, text);
+    }
+
+    /// Asks a run to do something. A run that has ended has nothing to do.
+    pub(crate) fn ask(&self, run: RunId, action: RunAction) {
+        let runner = &self.runner;
+        match action {
+            RunAction::Stop => runner.stop(run, StoppedBy::Stop),
+            RunAction::Pause => runner.pause(run),
+            RunAction::Step => runner.step(run),
+            RunAction::StepOver => runner.step_over(run),
+            RunAction::StepOut => runner.step_out(run),
+            RunAction::KeepGoing => runner.keep_going(run),
+        }
+    }
+
+    /// Stops every project that runs.
+    pub(crate) fn stop_everything(&self) {
+        self.runner.stop_everything(StoppedBy::StopEverything);
     }
 
     /// What went wrong while starting, with the detail, because whoever reads it has to fix it.
@@ -244,13 +430,10 @@ impl App {
 
     /// Switches "Run when the Pi turns on". Returns what may keep it, or another project that
     /// starts with the Pi, from starting.
-    pub(crate) fn set_start_with_pi(
-        &self,
-        id: &ProjectId,
-        on: bool,
-    ) -> Result<Option<ZonkError>, ZonkError> {
+    pub(crate) fn set_start_with_pi(&self, id: &ProjectId, on: bool) -> Result<Warning, ZonkError> {
         self.store.set_start_with_pi(id, on)?;
-        Ok(if on { self.start_warning(id) } else { None })
+        let warning = if on { self.start_warning(id) } else { None };
+        Ok(warning.into())
     }
 
     /// The projects that start with the Pi, in order, and what would keep each from starting. A
@@ -415,7 +598,7 @@ impl App {
         id: &ProjectId,
         by: StartedBy,
         watching: &Watching,
-    ) -> Result<(RunId, Option<ZonkError>), Failure> {
+    ) -> Result<(RunId, Warning), Failure> {
         let project = self.store.get(id)?;
         let workspace = project.workspace.get();
         let run = self.start(id.as_str(), &project.name, workspace, by, watching)?;
@@ -423,7 +606,7 @@ impl App {
         self.changes.changed();
         if by == StartedBy::Step {
             // Someone looking for a mistake doesn't want the Pi to start with this version.
-            return Ok((run, None));
+            return Ok((run, Warning::default()));
         }
         // Its blocks run whether or not the copy can be kept, for example in a newer Zonk's file.
         if let Err(error) = self.store.mark_run(&project) {
@@ -433,7 +616,7 @@ impl App {
             .start_with_pi
             .then(|| self.start_warning(id))
             .flatten();
-        Ok((run, warning))
+        Ok((run, warning.into()))
     }
 
     /// Plays some notes on a buzzer, for the tune grid.
@@ -584,6 +767,18 @@ impl App {
         lock(&self.pages)
     }
 
+    /// The projects, for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(crate) fn store(&self) -> &Arc<Store> {
+        &self.store
+    }
+
+    /// What runs the projects, for tests.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(crate) fn runner(&self) -> &Runner {
+        &self.runner
+    }
+
     /// Pretends that a page went silent a while ago.
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) fn lose_page(&self, id: &ProjectId) {
@@ -591,5 +786,205 @@ impl App {
         if let Some((_, heard)) = self.pages().editing.get_mut(id) {
             *heard = long_ago.unwrap_or(*heard);
         }
+    }
+}
+
+/// One line of a log file, with the detail for whoever is looking for the cause.
+fn as_text(entry: &Entry) -> String {
+    let detail = entry
+        .detail
+        .as_deref()
+        .map(|detail| format!("  [{detail}]"));
+    format!(
+        "{:>10.2} s  {}{}\n",
+        entry.seconds,
+        entry.text,
+        detail.unwrap_or_default()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use zonk_board::MemoryBoard;
+    use zonk_runner::Recorder;
+
+    use super::*;
+    use crate::testing::app_on;
+
+    /// An app with no projects, and what keeps it going until the test ends.
+    fn app() -> (Arc<App>, Recorder, tempfile::TempDir) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        let board = MemoryBoard::new();
+        let (app, recorder) = app_on(&board, &store, folder.path(), Access::Open, &[]).unwrap();
+        (app, recorder, folder)
+    }
+
+    fn elsewhere<T>() -> Result<T, ZonkError> {
+        Err(WebError::OpenElsewhere.into())
+    }
+
+    #[test]
+    fn a_project_made_with_no_blocks_is_empty_and_is_listed() {
+        let (app, _recorder, _folder) = app();
+        let empty = app.create("Empty", None).unwrap();
+        assert_eq!(empty.workspace.get(), "{}");
+        let full = app.create("Full", Some(r#"{"blocks":{}}"#)).unwrap();
+        assert_eq!(full.workspace.get(), r#"{"blocks":{}}"#);
+        let mut names: Vec<String> = app.projects().into_iter().map(|one| one.name).collect();
+        names.sort();
+        assert_eq!(names, ["Empty", "Full"]);
+    }
+
+    #[test]
+    fn a_checkpoint_asked_for_without_a_name_is_called_saved_by_you() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        // The same blocks are kept once, so the blocks change before each checkpoint.
+        let first = app.checkpoint(&id, None).unwrap();
+        let blocks = |text: &str| RawValue::from_string(text.into()).unwrap();
+        let saved = app.save(&id, "mine", 1, &blocks(r#"{"a":1}"#)).unwrap();
+        let second = app.checkpoint(&id, Some("  ")).unwrap();
+        app.save(&id, "mine", saved, &blocks(r#"{"a":2}"#)).unwrap();
+        let third = app.checkpoint(&id, Some("Before the loop")).unwrap();
+        assert!(first < second && second < third);
+        let mut made = app.checkpoints(&id).unwrap();
+        made.sort_by_key(|checkpoint| checkpoint.number);
+        let names: Vec<Option<&str>> = made.iter().map(|one| one.name.as_deref()).collect();
+        let saved = Some("Saved by you");
+        assert_eq!(names, [saved, saved, Some("Before the loop")]);
+        assert!(made.iter().all(|one| one.kind == Kind::Asked));
+    }
+
+    #[test]
+    fn only_the_page_that_edits_a_project_renames_it_or_takes_it_back() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        let (_, editor) = app.open(&id, "mine", false).unwrap();
+        assert_eq!(editor, Editor::You);
+        let number = app.checkpoint(&id, None).unwrap();
+
+        assert_eq!(app.rename(&id, "other", "Taken"), elsewhere());
+        assert_eq!(app.go_back(&id, "other", number), elsewhere());
+        assert_eq!(app.projects()[0].name, "Lights");
+
+        assert_eq!(app.rename(&id, "mine", "Lamps"), Ok(()));
+        assert_eq!(app.projects()[0].name, "Lamps");
+        assert_eq!(app.go_back(&id, "mine", number), Ok(()));
+        // A page that nobody holds the project against may change it too.
+        app.close(&id, "mine");
+        assert_eq!(app.rename(&id, "other", "Theirs"), Ok(()));
+    }
+
+    #[test]
+    fn a_deleted_project_is_in_the_trash_until_it_is_taken_back_out() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        assert_eq!(app.deleted().unwrap(), []);
+        app.delete(&id, "mine").unwrap();
+        assert_eq!(app.projects(), []);
+        assert_eq!(app.deleted().unwrap()[0].id, id);
+        assert_eq!(app.restore(&id).unwrap().name, "Lights");
+        assert_eq!(app.deleted().unwrap(), []);
+    }
+
+    fn entry(seconds: f64, text: &str, detail: Option<&str>) -> Entry {
+        Entry {
+            seconds,
+            when: Stamp::now(),
+            kind: EntryKind::Problem,
+            text: text.into(),
+            detail: detail.map(String::from),
+            block: None,
+        }
+    }
+
+    #[test]
+    fn a_log_kept_as_text_has_a_line_for_each_entry_with_its_detail() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        assert_eq!(app.log_text(&id).unwrap(), "");
+        let log = app.store().log(&id).unwrap();
+        let entries = [
+            entry(0.0, "Started.", None),
+            entry(12.345, "I can't divide by zero.", Some("divide_by_zero")),
+        ];
+        log.add(&entries).unwrap();
+        assert_eq!(app.log(&id).unwrap().len(), 2);
+        assert_eq!(
+            app.log_text(&id).unwrap(),
+            "      0.00 s  Started.\n     12.35 s  I can't divide by zero.  [divide_by_zero]\n"
+        );
+    }
+
+    #[test]
+    fn a_long_log_gives_only_its_newest_lines() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        let entries: Vec<Entry> = (0..MOST_LOG_LINES + 5)
+            .map(|number| entry(0.0, &format!("line {number}"), None))
+            .collect();
+        app.store().log(&id).unwrap().add(&entries).unwrap();
+        let lines = app.log(&id).unwrap();
+        assert_eq!(lines.len(), MOST_LOG_LINES);
+        assert_eq!(lines[0].text, "line 5");
+        assert_eq!(app.log_text(&id).unwrap().lines().count(), MOST_LOG_LINES);
+    }
+
+    #[test]
+    fn a_warning_says_whether_it_is_about_sharing_a_socket() {
+        assert_eq!(Warning::from(None), Warning::default());
+        assert_eq!(Warning::default().words, None);
+        let clash = WebError::StartClash {
+            project: "Lights".into(),
+            module: "buzzer".into(),
+            socket: "D5".into(),
+        };
+        let blocked = WebError::StartBlocked {
+            project: "Lights".into(),
+            module: "buzzer".into(),
+            socket: "D5".into(),
+        };
+        for error in [clash, blocked] {
+            let error = ZonkError::from(error);
+            let warning = Warning::from(Some(error.clone()));
+            assert!(warning.clash, "{warning:?}");
+            assert_eq!(warning.words, Some(error.message()));
+        }
+        let other = ZonkError::from(WebError::OpenElsewhere);
+        let warning = Warning::from(Some(other.clone()));
+        assert!(!warning.clash);
+        assert_eq!(warning.words, Some(other.message()));
+    }
+
+    #[test]
+    fn a_pathway_or_picture_that_is_not_there_is_named_in_the_error() {
+        let (app, _recorder, _folder) = app();
+        assert!(app.pathways().starts_with('['), "{}", app.pathways());
+        assert_eq!(
+            app.pathway("nowhere"),
+            Err(WebError::NoPathway {
+                id: "nowhere".into()
+            })
+        );
+        assert_eq!(
+            app.picture("nowhere", "cat.png"),
+            Err(WebError::NoPicture {
+                pathway: "nowhere".into(),
+                picture: "cat.png".into()
+            })
+        );
+    }
+
+    #[test]
+    fn an_open_editor_on_this_pi_only_says_so() {
+        let (app, _recorder, _folder) = app();
+        assert_eq!(app.name(), crate::testing::NAME);
+        assert!(!app.on_network());
+        assert!(!app.is_locked());
+        assert!(!app.asks_for_code());
+        assert!(app.allows(""), "an open editor lets everyone in");
+        assert!(app.blocks().contains("zonk_when_started"));
+        assert!(app.lessons().starts_with('{') || app.lessons().starts_with('['));
     }
 }

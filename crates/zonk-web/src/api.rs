@@ -12,20 +12,17 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
-use zonk_runner::{Runner, StartedBy, StoppedBy};
-use zonk_store::{Entry, Kind, ProjectId, StoreError};
+use zonk_runner::StartedBy;
+use zonk_store::{ProjectId, StoreError};
 use zonk_wire::RunId;
 
 use crate::{
     WebError,
     answer::{Answer, Body, Failure, answer},
-    app::{App, Start, Watching},
-    class_code::Access,
+    app::{App, RunAction, Start, Watching},
     guard::is_allowed,
     live,
 };
-
-const MOST_LOG_LINES: usize = 1_000;
 
 type Shared = State<Arc<App>>;
 
@@ -83,8 +80,8 @@ async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
 
 async fn hello(State(app): Shared, headers: HeaderMap) -> Answer {
     answer(&Hello {
-        name: &app.name,
-        locked: *app.class_code.access() == Access::Locked,
+        name: app.name(),
+        locked: app.is_locked(),
         logged_in: is_allowed(&app, &headers),
     })
 }
@@ -99,32 +96,28 @@ async fn log_in(
     ConnectInfo(from): ConnectInfo<SocketAddr>,
     Body(login): Body<Login>,
 ) -> Answer {
-    let cookie = app.class_code.log_in(from.ip(), &login.code)?;
+    let cookie = app.log_in(from.ip(), &login.code)?;
     Ok(([(header::SET_COOKIE, cookie)], axum::Json(Done {})).into_response())
 }
 
 async fn blocks(State(app): Shared) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
-    Ok((json, app.blocks.clone()).into_response())
+    Ok((json, app.blocks().to_owned()).into_response())
 }
 
 async fn lessons(State(app): Shared) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
-    Ok((json, app.lessons.clone()).into_response())
+    Ok((json, app.lessons().to_owned()).into_response())
 }
 
 async fn pathways(State(app): Shared) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
-    Ok((json, app.pathways.list.clone()).into_response())
+    Ok((json, app.pathways().to_owned()).into_response())
 }
 
 async fn pathway(State(app): Shared, Path(id): Path<String>) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
-    let found = app
-        .pathways
-        .get(&id)
-        .ok_or(WebError::NoPathway { id: id.clone() })?;
-    Ok((json, found.to_owned()).into_response())
+    Ok((json, app.pathway(&id)?.to_owned()).into_response())
 }
 
 /// A picture is shown only as an image. Opened on its own, an SVG can't run anything or reach
@@ -132,11 +125,7 @@ async fn pathway(State(app): Shared, Path(id): Path<String>) -> Answer {
 const PICTURE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
 async fn picture(State(app): Shared, Path((id, path)): Path<(String, String)>) -> Answer {
-    let found = app.pathways.picture(&id, &path);
-    let (kind, bytes) = found.ok_or(WebError::NoPicture {
-        pathway: id,
-        picture: path,
-    })?;
+    let (kind, bytes) = app.picture(&id, &path)?;
     let headers = [
         (header::CONTENT_TYPE, kind),
         (header::CONTENT_SECURITY_POLICY, PICTURE_POLICY),
@@ -150,18 +139,18 @@ async fn status(State(app): Shared) -> Answer {
         .map(|(message, detail)| Trouble { message, detail })
         .collect();
     answer(&Status {
-        name: &app.name,
+        name: app.name(),
         version: env!("CARGO_PKG_VERSION"),
         source: env!("CARGO_PKG_REPOSITORY"),
         license: env!("CARGO_PKG_LICENSE"),
-        on_network: app.on_network,
-        class_code: matches!(app.class_code.access(), Access::Code(_)),
+        on_network: app.on_network(),
+        class_code: app.asks_for_code(),
         problems,
     })
 }
 
 async fn list(State(app): Shared) -> Answer {
-    answer(&app.store.list())
+    answer(&app.projects())
 }
 
 #[derive(Deserialize)]
@@ -172,8 +161,8 @@ struct NewProject {
 
 async fn create(State(app): Shared, Body(new): Body<NewProject>) -> Answer {
     let made = work(app, move |app| {
-        let workspace = new.workspace.as_ref().map_or("{}", |found| found.get());
-        app.store.create(&new.name, workspace)
+        let workspace = new.workspace.as_ref().map(|found| found.get());
+        app.create(&new.name, workspace)
     });
     answer(&made.await?.summary())
 }
@@ -243,11 +232,7 @@ struct Name {
 
 async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name>) -> Answer {
     let id = project_id(&id)?;
-    work(app, move |app| {
-        app.check_editor(&id, &new.page)?;
-        app.store.rename(&id, &new.name)
-    })
-    .await?;
+    work(app, move |app| app.rename(&id, &new.page, &new.name)).await?;
     done()
 }
 
@@ -263,22 +248,15 @@ async fn start_with_pi(
 ) -> Answer {
     let id = project_id(&id)?;
     let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
-    let (warning, clash) = warning_words(warning);
-    answer(&Warned { warning, clash })
+    answer(&Warned {
+        warning: warning.words,
+        clash: warning.clash,
+    })
 }
 
 /// The project a page's address names. Anything that isn't an ID names no project.
 fn project_id(text: &str) -> Result<ProjectId, ZonkError> {
     Ok(text.parse::<ProjectId>()?)
-}
-
-/// What may keep projects from starting with the Pi, and whether it's about sharing a socket.
-fn warning_words(warning: Option<ZonkError>) -> (Option<String>, bool) {
-    let clash = matches!(
-        warning.as_ref().and_then(ZonkError::downcast_ref),
-        Some(WebError::StartClash { .. } | WebError::StartBlocked { .. })
-    );
-    (warning.map(|warning| warning.message()), clash)
 }
 
 fn starts_json(starts: &[Start]) -> Vec<StartNow<'_>> {
@@ -330,11 +308,10 @@ async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowTo
         slow: gap(start.slow)?,
     };
     let (run, warning) = work(app, move |app| app.run(&id, by, &watching)).await?;
-    let (warning, clash) = warning_words(warning);
     answer(&Started {
         run,
-        warning,
-        clash,
+        warning: warning.words,
+        clash: warning.clash,
     })
 }
 
@@ -349,7 +326,7 @@ async fn set_breakpoints(
     Path(run): Path<RunId>,
     Body(breakpoints): Body<Breakpoints>,
 ) -> Answer {
-    app.runner.set_breakpoints(run, breakpoints.blocks);
+    app.set_breakpoints(run, breakpoints.blocks);
     done()
 }
 
@@ -361,7 +338,7 @@ struct Slow {
 }
 
 async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
-    app.runner.set_slow(run, gap(slow.seconds)?);
+    app.set_slow(run, gap(slow.seconds)?);
     done()
 }
 
@@ -377,7 +354,7 @@ async fn give_answer(
     Path(run): Path<RunId>,
     Body(typed): Body<Typed>,
 ) -> Answer {
-    app.runner.answer(run, typed.text);
+    app.give_answer(run, typed.text);
     done()
 }
 
@@ -394,19 +371,8 @@ fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
         .transpose()
 }
 
-/// Something a page asks a run to do, named by the end of the address.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RunAction {
-    Stop,
-    Pause,
-    Step,
-    StepOver,
-    StepOut,
-    KeepGoing,
-}
-
 impl RunAction {
-    /// Every action, with the word that names it.
+    /// Every action, with the word at the end of an address that names it.
     const ALL: [(&str, Self); 6] = [
         ("stop", Self::Stop),
         ("pause", Self::Pause),
@@ -421,23 +387,11 @@ impl RunAction {
         all.find(|(name, _)| *name == word)
             .map(|(_, action)| action)
     }
-
-    /// Asks the run. A run that has ended has nothing to do.
-    fn ask(self, runner: &Runner, run: RunId) {
-        match self {
-            Self::Stop => runner.stop(run, StoppedBy::Stop),
-            Self::Pause => runner.pause(run),
-            Self::Step => runner.step(run),
-            Self::StepOver => runner.step_over(run),
-            Self::StepOut => runner.step_out(run),
-            Self::KeepGoing => runner.keep_going(run),
-        }
-    }
 }
 
 async fn act(State(app): Shared, Path((run, action)): Path<(RunId, String)>) -> Answer {
     let action = RunAction::named(&action).ok_or_else(no_such_address)?;
-    action.ask(&app.runner, run);
+    app.ask(run, action);
     done()
 }
 
@@ -449,13 +403,13 @@ pub(crate) fn no_such_address() -> Failure {
 }
 
 async fn stop_everything(State(app): Shared) -> Answer {
-    app.runner.stop_everything(StoppedBy::StopEverything);
+    app.stop_everything();
     done()
 }
 
 async fn checkpoints(State(app): Shared, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
-    answer(&work(app, move |app| app.store.checkpoints(&id)).await?)
+    answer(&work(app, move |app| app.checkpoints(&id)).await?)
 }
 
 #[derive(Deserialize)]
@@ -469,12 +423,7 @@ async fn checkpoint(
     Body(new): Body<NewCheckpoint>,
 ) -> Answer {
     let id = project_id(&id)?;
-    let made = work(app, move |app| {
-        let name = new.name.filter(|name| !name.trim().is_empty());
-        // One that was asked for is kept like a named one, so it needs a name.
-        let name = name.unwrap_or_else(|| "Saved by you".into());
-        app.store.checkpoint(&id, Kind::Asked, Some(&name))
-    });
+    let made = work(app, move |app| app.checkpoint(&id, new.name.as_deref()));
     answer(&Made {
         number: made.await?,
     })
@@ -486,21 +435,17 @@ async fn go_back(
     Body(page): Body<Page>,
 ) -> Answer {
     let id = project_id(&id)?;
-    work(app, move |app| {
-        app.check_editor(&id, &page.page)?;
-        app.store.go_back(&id, number).map(|_project| ())
-    })
-    .await?;
+    work(app, move |app| app.go_back(&id, &page.page, number)).await?;
     done()
 }
 
 async fn trash(State(app): Shared) -> Answer {
-    answer(&work(app, |app| app.store.deleted()).await?)
+    answer(&work(app, |app| app.deleted()).await?)
 }
 
 async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
     let id = project_id(&id)?;
-    answer(&work(app, move |app| app.store.undelete(&id)).await?)
+    answer(&work(app, move |app| app.restore(&id)).await?)
 }
 
 #[derive(Deserialize)]
@@ -516,11 +461,10 @@ async fn read_log(
     Query(form): Query<LogForm>,
 ) -> Answer {
     let id = project_id(&id)?;
-    let lines = work(app, move |app| app.store.newest_lines(&id, MOST_LOG_LINES)).await?;
     if !form.file {
-        return answer(&lines);
+        return answer(&work(app, move |app| app.log(&id)).await?);
     }
-    let text: String = lines.iter().map(as_text).collect();
+    let text = work(app, move |app| app.log_text(&id)).await?;
     let headers = [
         (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
         (
@@ -529,20 +473,6 @@ async fn read_log(
         ),
     ];
     Ok((headers, text).into_response())
-}
-
-/// One line of a log file, with the detail for whoever is looking for the cause.
-fn as_text(entry: &Entry) -> String {
-    let detail = entry
-        .detail
-        .as_deref()
-        .map(|detail| format!("  [{detail}]"));
-    format!(
-        "{:>10.2} s  {}{}\n",
-        entry.seconds,
-        entry.text,
-        detail.unwrap_or_default()
-    )
 }
 
 #[derive(Deserialize)]
