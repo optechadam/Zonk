@@ -20,7 +20,11 @@ use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::{Request, Runner, StartedBy, StoppedBy, watch};
 
-use crate::{error::ProgramError, say};
+use crate::{
+    error::ProgramError,
+    logging::{self, Notes},
+    say,
+};
 
 /// The runner knows a project by an ID. A file run from the terminal has none, and runs alone.
 const PROJECT: &str = "terminal";
@@ -38,6 +42,8 @@ enum Heard {
 
 /// Runs a project file on this Pi. Ctrl+C stops it safely, and lines typed answer "ask".
 pub fn run(file: &str) -> Result<(), ZonkError> {
+    // What the board warns about goes to standard error, apart from what the project prints.
+    logging::set_up(Notes::Warnings);
     let text = fs::read_to_string(file).map_err(|error| ProjectError::Unreadable {
         detail: format!("{file}: {error}"),
     })?;
@@ -166,6 +172,46 @@ mod tests {
             lines,
             ["Running. Press Ctrl+C to stop.", "  hello", "Finished."]
         );
+    }
+
+    #[test]
+    fn a_warning_from_the_board_is_noted_apart_from_what_the_project_prints() {
+        let noted = crate::logging::testing::catch(Notes::Warnings);
+        let board = MemoryBoard::new();
+        let (sender, stopped) = channel();
+        // The light's socket breaks once it is on, so it can't be turned off at the end.
+        let broken = board.clone();
+        let mut lines = Vec::new();
+        let result = play(
+            &started(LIGHT),
+            1,
+            Arc::new(board.clone()),
+            &stopped,
+            &mut |line| {
+                if line.starts_with("Running") {
+                    while broken.told().is_empty() {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    broken.break_socket("D16");
+                    sender.send(Heard::Stop).unwrap();
+                }
+                lines.push(line.to_owned());
+                Ok(())
+            },
+        );
+        assert_eq!(result, Err(ProgramError::LeftOn.into()));
+        let notes = noted.text();
+        assert!(notes.contains("WARN"), "{notes}");
+        assert!(notes.contains("a part couldn't be made safe"), "{notes}");
+        assert!(notes.contains("D16"), "{notes}");
+        // What the project's watcher is shown has none of it.
+        assert!(!lines.is_empty());
+        for line in &lines {
+            assert!(
+                !line.contains("WARN") && !line.contains("made safe"),
+                "{line}"
+            );
+        }
     }
 
     #[test]

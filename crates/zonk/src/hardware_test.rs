@@ -12,7 +12,10 @@ use zonk_board::{
 use zonk_errors::{CommandError, Problem, ZonkError};
 use zonk_hat::{Bus, DistanceFilter, Echo, Garbled, Hat, Heard};
 
-use crate::say;
+use crate::{
+    logging::{self, Notes},
+    say,
+};
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
                      analog A0, air D5, servo PWM, strip PWM 20, screen, color screen or bus";
@@ -76,6 +79,8 @@ const SONG: [(f64, f64); 11] = [
 
 /// Runs one check.
 pub fn run(words: &[&str]) -> Result<(), ZonkError> {
+    // What the board warns about is the point of a check, so it is shown, on standard error.
+    logging::set_up(Notes::Warnings);
     match words {
         ["light", socket] => light(socket),
         ["button", socket] => button(socket),
