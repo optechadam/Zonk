@@ -56,6 +56,13 @@ pub struct Name {
     pub name: String,
 }
 
+/// Asks for a copy of a project. Any page can ask, whoever is changing the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Duplicate {
+    /// The copy's name.
+    pub name: String,
+}
+
 /// Turns "Run when the Pi turns on" on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
@@ -337,6 +344,14 @@ mod tests {
             name: "Lamps".into(),
         };
         pin(&name, json!({ "page": "p1", "name": "Lamps" }));
+    }
+
+    #[test]
+    fn a_copy_is_asked_for_by_its_name() {
+        let copy = Duplicate {
+            name: "Lamps copy".into(),
+        };
+        pin(&copy, json!({ "name": "Lamps copy" }));
     }
 
     #[test]

@@ -186,6 +186,22 @@ impl Store {
         Ok(project)
     }
 
+    /// Makes a copy of a project under this name, with an ID of its own and the blocks the
+    /// project has now. The copy starts fresh: no checkpoints, an empty log, and it doesn't
+    /// start with the Pi. The project it copies isn't changed, and a name that is taken gets a
+    /// number after it. `ProjectNewer` if a newer Zonk made the project, because a copy written
+    /// by this one would lose what the newer one added.
+    pub fn duplicate(&self, id: &ProjectId, name: &str) -> Result<Project, ZonkError> {
+        let original = self.get(id)?;
+        if original.format > FORMAT {
+            return Err(StoreError::ProjectNewer {
+                format: original.format,
+            }
+            .into());
+        }
+        self.create(name, original.workspace.get())
+    }
+
     /// Saves blocks that were changed from `base`, the revision the page had. Returns the new
     /// revision. `ProjectChanged` if there is a newer one; the blocks are then a checkpoint.
     pub fn save(&self, id: &ProjectId, base: u64, workspace: &str) -> Result<u64, ZonkError> {
@@ -956,6 +972,86 @@ mod tests {
         assert_eq!(project.workspace.get(), r#"{"blocks": [2]}"#);
         assert_eq!((project.revision, project.start_with_pi), (2, true));
         assert!(again.problems().is_empty());
+    }
+
+    #[test]
+    fn a_copy_has_the_same_blocks_and_nothing_else_of_the_project() {
+        let (_folder, store) = store();
+        let blocks = r#"{"blocks": [1], "variables": [{"id": "n"}], "zonk_tunes": [], "zonk_functions": []}"#;
+        let made = store.create("Alarm", blocks).unwrap();
+        store.mark_run(&made).unwrap();
+        store.set_start_with_pi(&made.id, true).unwrap();
+        store.hold(&made.id, line("ran"));
+        assert!(store.save_held().is_empty());
+        let before = store.get(&made.id).unwrap();
+        let copy = store.duplicate(&made.id, "Alarm copy").unwrap();
+        assert_ne!(copy.id, made.id);
+        assert_eq!(copy.workspace.get(), blocks, "kept exactly");
+        assert_eq!((copy.name.as_str(), copy.revision), ("Alarm copy", 1));
+        assert_eq!((copy.start_with_pi, copy.last_run), (false, None));
+        assert!(store.checkpoints(&copy.id).unwrap().is_empty());
+        assert!(store.newest_lines(&copy.id, 10).unwrap().is_empty());
+        // The project it came from is as it was, with its checkpoint, its log and its switch.
+        let after = store.get(&made.id).unwrap();
+        assert_eq!(after.summary(), before.summary());
+        assert_eq!(after.workspace.get(), before.workspace.get());
+        assert_eq!(store.checkpoints(&made.id).unwrap().len(), 1);
+        assert_eq!(texts(&store.newest_lines(&made.id, 10).unwrap()), ["ran"]);
+        let list = store.list();
+        let mut listed = names(&list);
+        listed.sort_unstable();
+        assert_eq!(listed, ["Alarm", "Alarm copy"]);
+        // The copy is a project like any other after a restart.
+        let again = Store::open(store.projects().parent().unwrap()).unwrap();
+        assert_eq!(again.get(&copy.id).unwrap().workspace.get(), blocks);
+    }
+
+    #[test]
+    fn a_copy_with_a_taken_name_gets_a_number_and_a_bad_copy_is_refused() {
+        let (_folder, store) = store();
+        let made = store.create("Alarm", "{}").unwrap();
+        assert_eq!(store.duplicate(&made.id, "alarm").unwrap().name, "alarm 2");
+        assert_eq!(
+            store.duplicate(&made.id, "  ").map(drop),
+            Err(StoreError::BadName {
+                most: crate::project::LONGEST_NAME
+            }
+            .into())
+        );
+        assert_eq!(
+            store.duplicate(&nobody(), "Copy").map(drop),
+            Err(StoreError::ProjectMissing.into())
+        );
+        assert_eq!(store.list().len(), 2, "nothing was made by the two refused");
+        // A project from a newer Zonk isn't copied: the copy would lose what was added to it.
+        let file = store.folder_of(&made.id).join(PROJECT_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(
+            &file,
+            text.replace("\"format\":1", "\"format\":2,\"new\":true"),
+        )
+        .unwrap();
+        assert_eq!(
+            store.duplicate(&made.id, "Copy").map(drop),
+            Err(StoreError::ProjectNewer { format: 2 }.into())
+        );
+    }
+
+    #[test]
+    fn a_full_pi_takes_no_copy() {
+        let (_folder, store) = store();
+        let first = store.create("Project 0", "{}").unwrap();
+        for number in 1..MOST_PROJECTS {
+            store.create(&format!("Project {number}"), "{}").unwrap();
+        }
+        assert_eq!(
+            store.duplicate(&first.id, "One more").map(drop),
+            Err(StoreError::TooManyProjects {
+                most: MOST_PROJECTS
+            }
+            .into())
+        );
+        assert_eq!(store.list().len(), MOST_PROJECTS);
     }
 
     #[test]

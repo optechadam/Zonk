@@ -658,7 +658,7 @@ A bad project or setting must never need a terminal to fix.
 | `GET /`, `GET /status` and `GET /lessons` | Editor, status page and lessons page |
 | `GET /api/hello`, `POST /api/login` | The Pi's name; class code in, cookie out |
 | `GET /api/blocks` | Block definitions and toolbox, built from Rust and the module files |
-| `/api/projects`, `/api/projects/{id}` | List, create, open, close, rename, autosave, delete |
+| `/api/projects`, `/api/projects/{id}` | List, create, open, close, rename, duplicate, autosave, delete |
 | `/api/trash` | List deleted projects, bring one back |
 | `/api/projects/{id}/checkpoints` | List, make, go back |
 | `GET /api/projects/{id}/log` | Read or download the log |
