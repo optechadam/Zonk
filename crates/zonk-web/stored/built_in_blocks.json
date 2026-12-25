@@ -1,0 +1,2894 @@
+{
+  "definitions": [
+    {
+      "args0": [],
+      "inputsInline": true,
+      "message0": "when started",
+      "nextStatement": null,
+      "style": "hat_blocks",
+      "tooltip": "Runs the blocks below when you press ZONK!, or when the Pi turns on.",
+      "type": "zonk_when_started"
+    },
+    {
+      "args0": [
+        {
+          "name": "MESSAGE",
+          "type": "field_zonk_message"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "when I receive %1",
+      "nextStatement": null,
+      "style": "hat_blocks",
+      "tooltip": "Runs the blocks below when another stack broadcasts this message.",
+      "type": "zonk_when_received"
+    },
+    {
+      "args0": [
+        {
+          "name": "MESSAGE",
+          "type": "field_zonk_message"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "broadcast %1",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "events_blocks",
+      "tooltip": "Starts every \"when I receive\" stack with this message.",
+      "type": "zonk_broadcast"
+    },
+    {
+      "args0": [
+        {
+          "name": "MESSAGE",
+          "type": "field_zonk_message"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "broadcast %1 and wait",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "events_blocks",
+      "tooltip": "Starts every stack with this message, and waits until they are done.",
+      "type": "zonk_broadcast_wait"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "SECONDS",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "wait %1 seconds",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Waits before going on. Other stacks keep going.",
+      "type": "zonk_wait"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "TIMES",
+          "type": "input_value"
+        },
+        {
+          "type": "input_end_row"
+        },
+        {
+          "name": "DO",
+          "type": "input_statement"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "repeat %1 %2 %3",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Runs the blocks inside this many times.",
+      "type": "zonk_repeat"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "Number",
+            "String",
+            "Boolean"
+          ],
+          "name": "VAR",
+          "type": "input_value"
+        },
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        },
+        {
+          "type": "input_end_row"
+        },
+        {
+          "name": "DO",
+          "type": "input_statement"
+        }
+      ],
+      "extensions": [
+        "zonk_for"
+      ],
+      "inputsInline": true,
+      "message0": "for %1 in %2 %3 %4",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Runs the blocks inside once for each item of the list, in order, with the variable set to that item. Drop a variable in the first space and a list in the second. The variable has the type of the list's items.",
+      "type": "zonk_for"
+    },
+    {
+      "args0": [
+        {
+          "type": "input_end_row"
+        },
+        {
+          "name": "DO",
+          "type": "input_statement"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "forever %1 %2",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Runs the blocks inside again and again, until the project stops or a \"stop this loop\" inside it.",
+      "type": "zonk_forever"
+    },
+    {
+      "args0": [
+        {
+          "check": "Boolean",
+          "name": "CONDITION",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "wait until %1",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Waits until this is true.",
+      "type": "zonk_wait_until"
+    },
+    {
+      "args0": [
+        {
+          "name": "MODE",
+          "options": [
+            [
+              "while",
+              "while"
+            ],
+            [
+              "until",
+              "until"
+            ]
+          ],
+          "type": "field_dropdown"
+        },
+        {
+          "check": "Boolean",
+          "name": "CONDITION",
+          "type": "input_value"
+        },
+        {
+          "type": "input_end_row"
+        },
+        {
+          "name": "DO",
+          "type": "input_statement"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "repeat %1 %2 %3 %4",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Runs the blocks inside again and again, while this is true or until it is. It checks before each time.",
+      "type": "zonk_repeat_while_until"
+    },
+    {
+      "args0": [
+        {
+          "name": "WHAT",
+          "options": [
+            [
+              "this stack",
+              "this"
+            ],
+            [
+              "this loop",
+              "loop"
+            ],
+            [
+              "other stacks",
+              "others"
+            ],
+            [
+              "everything",
+              "all"
+            ]
+          ],
+          "type": "field_dropdown"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "stop %1",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "control_blocks",
+      "tooltip": "Stops this stack, the loop it is in, the other stacks, or the whole project. This loop means the closest loop around it.",
+      "type": "zonk_stop"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "name": "OP",
+          "options": [
+            [
+              "+",
+              "plus"
+            ],
+            [
+              "−",
+              "minus"
+            ],
+            [
+              "×",
+              "times"
+            ],
+            [
+              "÷",
+              "divide"
+            ]
+          ],
+          "type": "field_dropdown"
+        },
+        {
+          "check": "Number",
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 %2 %3",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "Does a sum with two numbers. Pick the sign from the list.",
+      "type": "zonk_math"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "check": "Number",
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "remainder of %1 ÷ %2",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "What is left over after dividing. 7 ÷ 3 leaves 1.",
+      "type": "zonk_remainder"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "check": "Number",
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "whole part of %1 ÷ %2",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "How many whole times the second number fits in the first, rounded down. 7 ÷ 2 gives 3, and the remainder block gives the 1 left over.",
+      "type": "zonk_whole_part"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "NUMBER",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "round %1",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "The nearest whole number.",
+      "type": "zonk_round"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "FROM",
+          "type": "input_value"
+        },
+        {
+          "check": "Number",
+          "name": "TO",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "random number from %1 to %2",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "A surprise number. Both ends are included.",
+      "type": "zonk_random"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "NUMBER",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 as a string",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "Writes this number as a string, such as \"2.5\".",
+      "type": "zonk_number_as_string"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "NUMBER",
+          "type": "input_value"
+        },
+        {
+          "check": "Number",
+          "name": "PLACES",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "format %1 with %2 decimal places",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "Writes this number as a string, rounded to this many places after the point.",
+      "type": "zonk_format"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "check": "String",
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 + %2",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "Joins two strings into one: \"ice\" + \"cream\" is \"icecream\".",
+      "type": "zonk_join"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        },
+        {
+          "check": "Number",
+          "name": "TIMES",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 × %2",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "This string, this many times in a row: \"ha\" × 3 is \"hahaha\".",
+      "type": "zonk_string_times"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "length of %1",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "How many letters, digits, spaces and symbols this string has.",
+      "type": "zonk_length"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "INDEX",
+          "type": "input_value"
+        },
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "letter %1 of %2",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "The letter at this position. Positions count from 0, so the first letter is letter 0.",
+      "type": "zonk_letter"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 in lowercase",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "This string with no capitals. Use it to compare without capitals.",
+      "type": "zonk_lowercase"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 as a number",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "The number written in this string. Stops if it isn't a number.",
+      "type": "zonk_as_number"
+    },
+    {
+      "args0": [
+        {
+          "name": "BOOL",
+          "options": [
+            [
+              "true",
+              "true"
+            ],
+            [
+              "false",
+              "false"
+            ]
+          ],
+          "type": "field_dropdown"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "True or false.",
+      "type": "zonk_boolean"
+    },
+    {
+      "args0": [
+        {
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "name": "OP",
+          "options": [
+            [
+              "<",
+              "less"
+            ],
+            [
+              "≤",
+              "less_or_equal"
+            ],
+            [
+              "=",
+              "equal"
+            ],
+            [
+              "≠",
+              "not_equal"
+            ],
+            [
+              "≥",
+              "more_or_equal"
+            ],
+            [
+              ">",
+              "more"
+            ]
+          ],
+          "type": "field_dropdown"
+        },
+        {
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_same_type"
+      ],
+      "inputsInline": true,
+      "message0": "%1 %2 %3",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "Compares two values of the same type. Strings go in dictionary order, and capitals count.",
+      "type": "zonk_compare"
+    },
+    {
+      "args0": [
+        {
+          "check": "Boolean",
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "check": "Boolean",
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 and %2",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "True if both of these are true.",
+      "type": "zonk_and"
+    },
+    {
+      "args0": [
+        {
+          "check": "Boolean",
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "check": "Boolean",
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 or %2",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "True if at least one of these is true.",
+      "type": "zonk_or"
+    },
+    {
+      "args0": [
+        {
+          "check": "Boolean",
+          "name": "A",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "not %1",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "True if this is false.",
+      "type": "zonk_not"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        },
+        {
+          "check": "String",
+          "name": "PART",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 contains %2",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "True if the second string is inside the first. Capitals count.",
+      "type": "zonk_contains"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "is %1 a number?",
+      "output": "Boolean",
+      "style": "logic_blocks",
+      "tooltip": "True if this string is a number that \"as a number\" can read.",
+      "type": "zonk_is_number"
+    },
+    {
+      "args0": [
+        {
+          "check": "Boolean",
+          "name": "VALUE",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1 as a string",
+      "output": "String",
+      "style": "logic_blocks",
+      "tooltip": "Writes this boolean as a string: \"true\" or \"false\".",
+      "type": "zonk_boolean_as_string"
+    },
+    {
+      "args0": [
+        {
+          "defaultType": "Number",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "Number",
+            "String",
+            "Boolean",
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        }
+      ],
+      "extensions": [
+        "zonk_typed_variable"
+      ],
+      "inputsInline": true,
+      "message0": "%1",
+      "output": null,
+      "style": "variables_blocks",
+      "tooltip": "What is in this variable. Its shape shows its type.",
+      "type": "variables_get"
+    },
+    {
+      "args0": [
+        {
+          "defaultType": "Number",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "Number",
+            "String",
+            "Boolean",
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        },
+        {
+          "name": "VALUE",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_typed_variable"
+      ],
+      "inputsInline": true,
+      "message0": "set %1 to %2",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "variables_blocks",
+      "tooltip": "Puts a value of the variable's type in it.",
+      "type": "variables_set"
+    },
+    {
+      "args0": [
+        {
+          "defaultType": "Number",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "Number"
+          ]
+        },
+        {
+          "check": "Number",
+          "name": "DELTA",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "change %1 by %2",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "variables_blocks",
+      "tooltip": "Adds to a number variable. Use a minus number to take away.",
+      "type": "math_change"
+    },
+    {
+      "args0": [
+        {
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "print %1",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "variables_blocks",
+      "tooltip": "Shows this in the console while your project runs. It isn't saved. Any type fits.",
+      "type": "zonk_print"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "QUESTION",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "ask %1",
+      "output": "String",
+      "style": "variables_blocks",
+      "tooltip": "Prints this question in the console and waits for an answer typed there. Gives the answer as a string. The other stacks keep going.",
+      "type": "zonk_ask"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "QUESTION",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "ask for a number %1",
+      "output": "Number",
+      "style": "variables_blocks",
+      "tooltip": "Prints this question in the console and waits for a number typed there. Asks again if the answer isn't a number.",
+      "type": "zonk_ask_number"
+    },
+    {
+      "args0": [
+        {
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "log %1",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "variables_blocks",
+      "tooltip": "Writes this in your project's log on the Pi, with the time, so you can look later. Any type fits.",
+      "type": "zonk_log"
+    },
+    {
+      "args0": [
+        {
+          "name": "ITEM",
+          "type": "input_value"
+        },
+        {
+          "defaultType": "ListOfNumber",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "add %1 to %2",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lists_blocks",
+      "tooltip": "Adds this to the end of the list. A list holds 1,000 items at most.",
+      "type": "zonk_list_add"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "INDEX",
+          "type": "input_value"
+        },
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "item %1 of %2",
+      "output": null,
+      "style": "lists_blocks",
+      "tooltip": "The item at this position. Positions count from 0, so the first item is item 0.",
+      "type": "zonk_list_item"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "INDEX",
+          "type": "input_value"
+        },
+        {
+          "defaultType": "ListOfNumber",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        },
+        {
+          "name": "ITEM",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "replace item %1 of %2 with %3",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lists_blocks",
+      "tooltip": "Puts this in the list in place of the item at this position. Positions count from 0.",
+      "type": "zonk_list_replace"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "INDEX",
+          "type": "input_value"
+        },
+        {
+          "defaultType": "ListOfNumber",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "delete item %1 of %2",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lists_blocks",
+      "tooltip": "Takes the item at this position out of the list. The items after it move up one. Positions count from 0.",
+      "type": "zonk_list_delete"
+    },
+    {
+      "args0": [
+        {
+          "defaultType": "ListOfNumber",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "delete all of %1",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lists_blocks",
+      "tooltip": "Takes every item out of the list, so it is empty.",
+      "type": "zonk_list_clear"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "length of %1",
+      "output": "Number",
+      "style": "lists_blocks",
+      "tooltip": "How many items the list has.",
+      "type": "zonk_list_length"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "%1 is empty?",
+      "output": "Boolean",
+      "style": "lists_blocks",
+      "tooltip": "True if the list has no items.",
+      "type": "zonk_list_is_empty"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        },
+        {
+          "name": "ITEM",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "%1 contains %2?",
+      "output": "Boolean",
+      "style": "lists_blocks",
+      "tooltip": "True if this is one of the list's items.",
+      "type": "zonk_list_contains"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "A",
+          "type": "input_value"
+        },
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "B",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_join"
+      ],
+      "inputsInline": true,
+      "message0": "%1 + %2",
+      "output": null,
+      "style": "lists_blocks",
+      "tooltip": "A new list with the items of the first list, then the items of the second. Both lists must hold the same type.",
+      "type": "zonk_list_join"
+    },
+    {
+      "args0": [
+        {
+          "name": "ITEM",
+          "type": "input_value"
+        },
+        {
+          "defaultType": "ListOfNumber",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "remove %1 from %2",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lists_blocks",
+      "tooltip": "Takes every item equal to this out of the list. If there is none, nothing changes.",
+      "type": "zonk_list_remove"
+    },
+    {
+      "args0": [
+        {
+          "name": "ITEM",
+          "type": "input_value"
+        },
+        {
+          "check": "Number",
+          "name": "INDEX",
+          "type": "input_value"
+        },
+        {
+          "defaultType": "ListOfNumber",
+          "name": "VAR",
+          "type": "field_zonk_variable",
+          "variableTypes": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ]
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "insert %1 at %2 of %3",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lists_blocks",
+      "tooltip": "Puts this in the list at this position, and moves the items from there on up one. Positions count from 0.",
+      "type": "zonk_list_insert"
+    },
+    {
+      "args0": [
+        {
+          "name": "ITEM",
+          "type": "input_value"
+        },
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "position of %1 in %2",
+      "output": "Number",
+      "style": "lists_blocks",
+      "tooltip": "Where this comes first in the list, counting from 0. Check with contains first, because looking for something that isn't there stops the stack.",
+      "type": "zonk_list_position"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "last item of %1",
+      "output": null,
+      "style": "lists_blocks",
+      "tooltip": "The item at the end of the list. The list can't be empty.",
+      "type": "zonk_list_last"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_items"
+      ],
+      "inputsInline": true,
+      "message0": "random item of %1",
+      "output": null,
+      "style": "lists_blocks",
+      "tooltip": "One item of the list, picked by chance. The list can't be empty.",
+      "type": "zonk_list_random"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        },
+        {
+          "check": "String",
+          "name": "BY",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "split %1 by %2",
+      "output": "ListOfString",
+      "style": "lists_blocks",
+      "tooltip": "Cuts the string at each place the second string comes, and gives the pieces as a list of strings.",
+      "type": "zonk_split"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        },
+        {
+          "check": "String",
+          "name": "WITH",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "join %1 with %2",
+      "output": "String",
+      "style": "lists_blocks",
+      "tooltip": "One string with every item of the list, and the second string between each two.",
+      "type": "zonk_list_to_string"
+    },
+    {
+      "args0": [
+        {
+          "check": "String",
+          "name": "TEXT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "letters of %1",
+      "output": "ListOfString",
+      "style": "lists_blocks",
+      "tooltip": "Each letter of the string, as a list of strings.",
+      "type": "zonk_letters"
+    },
+    {
+      "args0": [
+        {
+          "check": "ListOfNumber",
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "sum of %1",
+      "output": "Number",
+      "style": "lists_blocks",
+      "tooltip": "All the numbers in the list added up. An empty list gives 0.",
+      "type": "zonk_list_sum"
+    },
+    {
+      "args0": [
+        {
+          "check": "ListOfNumber",
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "average of %1",
+      "output": "Number",
+      "style": "lists_blocks",
+      "tooltip": "The sum of the list's numbers divided by how many there are. The list can't be empty.",
+      "type": "zonk_list_average"
+    },
+    {
+      "args0": [
+        {
+          "check": "ListOfNumber",
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "smallest of %1",
+      "output": "Number",
+      "style": "lists_blocks",
+      "tooltip": "The smallest number in the list. The list can't be empty.",
+      "type": "zonk_list_smallest"
+    },
+    {
+      "args0": [
+        {
+          "check": "ListOfNumber",
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "largest of %1",
+      "output": "Number",
+      "style": "lists_blocks",
+      "tooltip": "The largest number in the list. The list can't be empty.",
+      "type": "zonk_list_largest"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        },
+        {
+          "name": "ORDER",
+          "options": [
+            [
+              "up",
+              "up"
+            ],
+            [
+              "down",
+              "down"
+            ]
+          ],
+          "type": "field_dropdown"
+        }
+      ],
+      "extensions": [
+        "zonk_list_sort"
+      ],
+      "inputsInline": true,
+      "message0": "sort %1 %2",
+      "output": null,
+      "style": "lists_blocks",
+      "tooltip": "A new list with the items in order. Up puts the smallest first, and down the largest. Strings go in dictionary order, with capitals first. The list you give it stays as it was.",
+      "type": "zonk_list_sort"
+    },
+    {
+      "args0": [
+        {
+          "check": [
+            "ListOfNumber",
+            "ListOfString",
+            "ListOfBoolean"
+          ],
+          "name": "LIST",
+          "type": "input_value"
+        }
+      ],
+      "extensions": [
+        "zonk_list_same"
+      ],
+      "inputsInline": true,
+      "message0": "reverse %1",
+      "output": null,
+      "style": "lists_blocks",
+      "tooltip": "A new list with the items from last to first. The list you give it stays as it was.",
+      "type": "zonk_list_reverse"
+    },
+    {
+      "args0": [],
+      "inputsInline": true,
+      "message0": "timer",
+      "output": "Number",
+      "style": "sensors_blocks",
+      "tooltip": "Seconds since the project started or the timer was reset.",
+      "type": "zonk_timer"
+    },
+    {
+      "args0": [],
+      "inputsInline": true,
+      "message0": "reset timer",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "sensors_blocks",
+      "tooltip": "Sets the timer back to 0.",
+      "type": "zonk_reset_timer"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "TEMPO",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "set tempo to %1 beats per minute",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "sound_blocks",
+      "tooltip": "How fast tunes play. It doesn't change \"play note\".",
+      "type": "zonk_set_tempo"
+    },
+    {
+      "args0": [
+        {
+          "check": "Number",
+          "name": "SECONDS",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "set Morse dot to %1 seconds",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "sound_blocks",
+      "tooltip": "How long a Morse code dot lasts. A dash is three times as long.",
+      "type": "zonk_set_morse_dot"
+    },
+    {
+      "args0": [
+        {
+          "name": "NUM",
+          "type": "field_number",
+          "value": 0
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1",
+      "output": "Number",
+      "style": "math_blocks",
+      "tooltip": "",
+      "type": "zonk_number"
+    },
+    {
+      "args0": [
+        {
+          "name": "TEXT",
+          "text": "",
+          "type": "field_input"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "%1",
+      "output": "String",
+      "style": "math_blocks",
+      "tooltip": "",
+      "type": "zonk_text"
+    }
+  ],
+  "drawers": [
+    {
+      "contents": [
+        {
+          "kind": "block",
+          "type": "zonk_when_started"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_when_received"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_broadcast"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_broadcast_wait"
+        }
+      ],
+      "drawer": "drawer-events"
+    },
+    {
+      "contents": [
+        {
+          "inputs": {
+            "SECONDS": {
+              "shadow": {
+                "fields": {
+                  "NUM": 1.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_wait"
+        },
+        {
+          "inputs": {
+            "TIMES": {
+              "shadow": {
+                "fields": {
+                  "NUM": 10.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_repeat"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_for"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_forever"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_if"
+        },
+        {
+          "extraState": {
+            "cases": 1,
+            "default": false,
+            "type": "Number"
+          },
+          "inputs": {
+            "VALUE": {
+              "shadow": {
+                "fields": {
+                  "NUM": 1.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_switch"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_wait_until"
+        },
+        {
+          "fields": {
+            "MODE": "while"
+          },
+          "kind": "block",
+          "type": "zonk_repeat_while_until"
+        },
+        {
+          "fields": {
+            "MODE": "until"
+          },
+          "kind": "block",
+          "type": "zonk_repeat_while_until"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_stop"
+        }
+      ],
+      "drawer": "drawer-control"
+    },
+    {
+      "contents": [],
+      "drawer": "drawer-lights"
+    },
+    {
+      "contents": [
+        {
+          "inputs": {
+            "TEMPO": {
+              "shadow": {
+                "fields": {
+                  "NUM": 120.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_set_tempo"
+        },
+        {
+          "inputs": {
+            "SECONDS": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.15
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_set_morse_dot"
+        }
+      ],
+      "drawer": "drawer-sound"
+    },
+    {
+      "contents": [
+        {
+          "kind": "block",
+          "type": "zonk_timer"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_reset_timer"
+        }
+      ],
+      "drawer": "drawer-sensors"
+    },
+    {
+      "contents": [],
+      "drawer": "drawer-motion"
+    },
+    {
+      "contents": [],
+      "drawer": "drawer-screen"
+    },
+    {
+      "contents": [
+        {
+          "inputs": {
+            "A": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "B": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_math"
+        },
+        {
+          "inputs": {
+            "A": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "B": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_remainder"
+        },
+        {
+          "inputs": {
+            "A": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "B": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_whole_part"
+        },
+        {
+          "inputs": {
+            "NUMBER": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_round"
+        },
+        {
+          "inputs": {
+            "FROM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 1.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "TO": {
+              "shadow": {
+                "fields": {
+                  "NUM": 10.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_random"
+        },
+        {
+          "inputs": {
+            "NUMBER": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_number_as_string"
+        },
+        {
+          "inputs": {
+            "NUMBER": {
+              "shadow": {
+                "fields": {
+                  "NUM": 2.675
+                },
+                "type": "zonk_number"
+              }
+            },
+            "PLACES": {
+              "shadow": {
+                "fields": {
+                  "NUM": 2.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_format"
+        },
+        {
+          "kind": "label",
+          "text": "Strings"
+        },
+        {
+          "inputs": {
+            "A": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "ice"
+                },
+                "type": "zonk_text"
+              }
+            },
+            "B": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "cream"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_join"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "ha"
+                },
+                "type": "zonk_text"
+              }
+            },
+            "TIMES": {
+              "shadow": {
+                "fields": {
+                  "NUM": 3.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_string_times"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "hello"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_length"
+        },
+        {
+          "inputs": {
+            "INDEX": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "hello"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_letter"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "Hello"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_lowercase"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "42"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_as_number"
+        }
+      ],
+      "drawer": "drawer-math"
+    },
+    {
+      "contents": [
+        {
+          "kind": "block",
+          "type": "zonk_boolean"
+        },
+        {
+          "inputs": {
+            "A": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "B": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_compare"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_and"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_or"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_not"
+        },
+        {
+          "inputs": {
+            "PART": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "fly"
+                },
+                "type": "zonk_text"
+              }
+            },
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "butterfly"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_contains"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "42"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_is_number"
+        },
+        {
+          "inputs": {
+            "VALUE": {
+              "shadow": {
+                "fields": {
+                  "BOOL": "true"
+                },
+                "type": "zonk_boolean"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_boolean_as_string"
+        }
+      ],
+      "drawer": "drawer-logic"
+    },
+    {
+      "contents": [
+        {
+          "callbackkey": "zonk_new_variable",
+          "kind": "button",
+          "text": "New variable"
+        },
+        {
+          "kind": "block",
+          "type": "variables_get"
+        },
+        {
+          "inputs": {
+            "VALUE": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "variables_set"
+        },
+        {
+          "inputs": {
+            "DELTA": {
+              "shadow": {
+                "fields": {
+                  "NUM": 1.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "math_change"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "hello"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_print"
+        },
+        {
+          "inputs": {
+            "QUESTION": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "What's your name?"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_ask"
+        },
+        {
+          "inputs": {
+            "QUESTION": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "How many?"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_ask_number"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "hello"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_log"
+        }
+      ],
+      "drawer": "drawer-variables"
+    },
+    {
+      "contents": [
+        {
+          "extraState": {
+            "items": 1
+          },
+          "fields": {
+            "TYPE": "Number"
+          },
+          "inputs": {
+            "ITEM0": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list"
+        },
+        {
+          "inputs": {
+            "ITEM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_add"
+        },
+        {
+          "inputs": {
+            "INDEX": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_item"
+        },
+        {
+          "inputs": {
+            "INDEX": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "ITEM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_replace"
+        },
+        {
+          "inputs": {
+            "INDEX": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_delete"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_list_clear"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_length"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_is_empty"
+        },
+        {
+          "inputs": {
+            "ITEM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_contains"
+        },
+        {
+          "inputs": {
+            "FROM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "TO": {
+              "shadow": {
+                "fields": {
+                  "NUM": 9.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_numbers"
+        },
+        {
+          "kind": "label",
+          "text": "More with lists"
+        },
+        {
+          "kind": "block",
+          "type": "zonk_list_join"
+        },
+        {
+          "inputs": {
+            "ITEM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_remove"
+        },
+        {
+          "inputs": {
+            "INDEX": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "ITEM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_insert"
+        },
+        {
+          "inputs": {
+            "ITEM": {
+              "shadow": {
+                "fields": {
+                  "NUM": 0.0
+                },
+                "type": "zonk_number"
+              }
+            },
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_position"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_last"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_random"
+        },
+        {
+          "kind": "label",
+          "text": "Strings and lists"
+        },
+        {
+          "inputs": {
+            "BY": {
+              "shadow": {
+                "fields": {
+                  "TEXT": ","
+                },
+                "type": "zonk_text"
+              }
+            },
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "red,green,blue"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_split"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            },
+            "WITH": {
+              "shadow": {
+                "fields": {
+                  "TEXT": ", "
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_to_string"
+        },
+        {
+          "inputs": {
+            "TEXT": {
+              "shadow": {
+                "fields": {
+                  "TEXT": "hello"
+                },
+                "type": "zonk_text"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_letters"
+        },
+        {
+          "kind": "label",
+          "text": "Number lists and order"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_sum"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_average"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_smallest"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_largest"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_sort"
+        },
+        {
+          "inputs": {
+            "LIST": {
+              "block": {
+                "extraState": {
+                  "items": 3
+                },
+                "fields": {
+                  "TYPE": "Number"
+                },
+                "inputs": {
+                  "ITEM0": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 1.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM1": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 2.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  },
+                  "ITEM2": {
+                    "shadow": {
+                      "fields": {
+                        "NUM": 3.0
+                      },
+                      "type": "zonk_number"
+                    }
+                  }
+                },
+                "type": "zonk_list"
+              }
+            }
+          },
+          "kind": "block",
+          "type": "zonk_list_reverse"
+        }
+      ],
+      "drawer": "drawer-lists"
+    },
+    {
+      "contents": [
+        {
+          "callbackkey": "zonk_new_function",
+          "kind": "button",
+          "text": "Make a function"
+        }
+      ],
+      "drawer": "drawer-functions"
+    }
+  ]
+}

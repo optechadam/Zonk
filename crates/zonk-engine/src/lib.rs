@@ -2,6 +2,7 @@
 //!
 //! [`Program::read`] turns a project into steps. [`Run`] runs them on some [`Devices`].
 
+mod block_words;
 mod built_in;
 mod catalog;
 mod compile;
@@ -22,8 +23,9 @@ mod value;
 mod view;
 mod world;
 
+pub use block_words::{BLOCK_WORDS, Holds, Shows, Start, Words};
 pub use built_in::{
-    About, BooleanChoice, BuiltIn, CompareChoice, LoopChoice, MathChoice, Pick, SortChoice,
+    About, BooleanChoice, BuiltIn, CompareChoice, LoopChoice, MathChoice, Menu, Pick, SortChoice,
     StartBlock, StepBlock, StopChoice, Takes, ValueBlock,
 };
 pub use catalog::{
