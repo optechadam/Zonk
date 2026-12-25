@@ -56,7 +56,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-hat` | Base HAT drivers | The web, the engine |
 | `zonk-store` | Projects, checkpoints, the trash and logs on disk | The web, the engine |
 | `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; holding a project's connected parts while it runs | GPIO, the web |
-| `zonk-wire` | What a running project is doing now, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
+| `zonk-wire` | What a running project is doing now, and what the API takes and sends, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
 | `zonk-web` | Web server, class code, editing by one page at a time, editor files, reading and checking pathways | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |

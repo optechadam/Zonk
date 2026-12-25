@@ -16,7 +16,7 @@ use zonk_errors::ZonkError;
 use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
 use zonk_store::{Checkpoint, Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::{Changes, Watch, lock};
-use zonk_wire::{Lease, Live, RunId, Running};
+use zonk_wire::{Lease, Live, RunId, Running, api::Editor};
 
 use crate::{
     WebError,
@@ -136,15 +136,6 @@ struct Pages {
     editing: BTreeMap<ProjectId, (String, Instant)>,
     /// The revision each project had when it was last run.
     ran: BTreeMap<ProjectId, u64>,
-}
-
-/// Who may change a project, as one page sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Editor {
-    You,
-    SomeoneElse,
-    Nobody,
 }
 
 /// What pages see, up to 10 times a second.
