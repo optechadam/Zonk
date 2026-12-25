@@ -2,10 +2,11 @@
 
 import { zonkBlockTextCss, zonkDark, zonkLight, injectZonkBlockText } from "/brand/blockly-theme.js";
 import { defineBlocks, definePlaceholder, shapeOf, useTunes } from "./fields.js";
-import { DEFINE, addFunctions, functionsDrawer, functionsUsedBy, useFunctions } from "./functions.js";
+import { DEFINE, functionList, functionsDrawer, useFunctions } from "./functions.js";
 import { kept } from "./kept.js";
 import { findMissing, longestStack, summarize } from "./opening.js";
 import { askFor, confirmWith, dialog, button, make } from "./page.js";
+import { bringAll, carried, projectList } from "./project-list.js";
 import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./types.js";
 import { upgrade } from "./upgrade.js";
 import "./switch.js";
@@ -161,48 +162,36 @@ function ownWords(block) {
  */
 const canPauseAt = (block) => Boolean(block) && !block.isInFlyout && !block.isShadow();
 
-const tunes = new WeakMap();
-const tunesIn = (workspace) => tunes.get(workspace?.targetWorkspace ?? workspace) ?? [];
+/** A project's tunes, saved with its blocks. */
+const tuneList = projectList("zonk_tunes", {
+  key: "tunes",
+  follow(workspace) {
+    for (const block of workspace.getAllBlocks(false)) block.getField("TUNE")?.refresh?.();
+  },
+  usedBy(workspace, blocks) {
+    const used = new Set(blocks.map((one) => one.getFieldValue("TUNE")));
+    return tunesIn(workspace).filter((tune) => used.has(tune.id));
+  },
+  bring(workspace, copied) {
+    const have = new Set(tunesIn(workspace).map((tune) => tune.id));
+    const extra = copied.filter((tune) => !have.has(tune.id));
+    if (extra.length > 0) changeTunes(workspace, [...tunesIn(workspace), ...extra]);
+  },
+});
+const tunesIn = (workspace) => tuneList.of(workspace);
 // Samples in the lessons name tunes too, without an editor to open them.
 useTunes(tunesIn, () => {});
 
-/** Saves a project's tunes along with its blocks. They load first, because blocks name them. */
-Blockly.serialization.registry.register("zonk_tunes", {
-  priority: Blockly.serialization.priorities.BLOCKS + 1,
-  save: (workspace) => (tunesIn(workspace).length > 0 ? tunesIn(workspace) : null),
-  load: (saved, workspace) => tunes.set(workspace, saved),
-  clear: (workspace) => tunes.delete(workspace),
-});
-
-/** A change to the list of tunes, so it can be undone like any other edit. */
-class TunesChanged extends Blockly.Events.Abstract {
-  constructor(workspace, before, after) {
-    super();
-    this.type = "zonk_tunes_changed";
-    this.isBlank = false;
-    this.workspaceId = workspace.id;
-    this.recordUndo = Blockly.Events.getRecordUndo();
-    this.group = Blockly.Events.getGroup();
-    this.before = before;
-    this.after = after;
-  }
-
-  isNull() {
-    return false;
-  }
-
-  run(forward) {
-    const workspace = Blockly.Workspace.getById(this.workspaceId);
-    showTunes(workspace, forward ? this.after : this.before);
-  }
+/** Changes the list of tunes, together with whatever else `also` changes. */
+function changeTunes(workspace, list, also = () => {}) {
+  Blockly.Events.setGroup(true);
+  tuneList.change(workspace, list);
+  also();
+  Blockly.Events.setGroup(false);
 }
 
-function showTunes(workspace, list) {
-  tunes.set(workspace, list);
-  for (const block of workspace.getAllBlocks(false)) {
-    block.getField("TUNE")?.refresh?.();
-  }
-}
+/** The lists that go along with copied blocks, in the order they are added to a project. */
+const CARRIED = [tuneList, functionList];
 
 /**
  * Makes long stacks quick to open. For every word it measures, Blockly asks the browser for its
@@ -709,12 +698,7 @@ export class Blocks {
 
   /** Changes the list of tunes, together with whatever else `also` changes. */
   changeTunes(list, also = () => {}) {
-    const before = this.tunes;
-    Blockly.Events.setGroup(true);
-    showTunes(this.#workspace, list);
-    Blockly.Events.fire(new TunesChanged(this.#workspace, before, list));
-    also();
-    Blockly.Events.setGroup(false);
+    changeTunes(this.#workspace, list, also);
   }
 
   // Blockly copies one block, and forgets it when another project opens. Here a copy takes
@@ -774,13 +758,7 @@ export class Blocks {
 
   #take(block) {
     const state = Blockly.serialization.blocks.save(block, { addCoordinates: true, saveIds: false });
-    const inside = block.getDescendants(false);
-    const used = new Set(inside.map((one) => one.getFieldValue("TUNE")));
-    return {
-      state,
-      tunes: this.tunes.filter((tune) => used.has(tune.id)),
-      functions: functionsUsedBy(this.#workspace, inside),
-    };
+    return { state, ...carried(CARRIED, this.#workspace, block.getDescendants(false)) };
   }
 
   #copy(block) {
@@ -805,10 +783,7 @@ export class Blocks {
     for (const [type, shape] of findMissing(project, shapeOf)) definePlaceholder(type, shape);
     Blockly.Events.setGroup(true);
     try {
-      const have = new Set(this.tunes.map((tune) => tune.id));
-      const extra = (copied.tunes ?? []).filter((tune) => !have.has(tune.id));
-      if (extra.length > 0) this.changeTunes([...this.tunes, ...extra]);
-      addFunctions(this.#workspace, copied.functions);
+      bringAll(CARRIED, this.#workspace, copied);
       Blockly.Events.setGroup(true);
       const spot = this.#freeSpot(state);
       const block = Blockly.serialization.blocks.append({ ...state, ...spot }, this.#workspace, { recordUndo: true });

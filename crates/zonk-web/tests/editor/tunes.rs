@@ -66,6 +66,14 @@ fn a_tune_is_drawn_played_and_saved() {
     browser.until("the tune is gone", || {
         browser.saved(&id)["zonk_tunes"].is_null()
     });
+    // Redo brings both back.
+    browser.press("Redo");
+    browser.until("the tune is back", || {
+        let saved = browser.saved(&id);
+        saved["zonk_tunes"][0]["notes"] == text
+            && saved["blocks"]["blocks"][0]["next"]["block"]["fields"]["TUNE"]
+                == saved["zonk_tunes"][0]["id"]
+    });
 }
 
 #[test]
