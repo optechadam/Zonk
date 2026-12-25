@@ -52,7 +52,7 @@ async fn a_live_page_sees_the_project_run() {
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >;
     let wait_for = async |page: &mut Page, open: Option<&str>, wanted: &dyn Fn(&Json) -> bool| {
-        let says = json!({ "project": open }).to_string();
+        let says = json!({ "kind": "watching", "project": open }).to_string();
         page.send(Message::Text(says.into())).await.unwrap();
         loop {
             let next = tokio::time::timeout(Duration::from_secs(5), page.next()).await;
@@ -66,9 +66,14 @@ async fn a_live_page_sees_the_project_run() {
     let first = wait_for(&mut page, None, &|_| true).await;
     assert_eq!(
         first,
-        json!({ "running": [], "asked": null, "project": null })
+        json!({ "kind": "seen", "version": 1, "running": [], "asked": null, "project": null })
     );
+    // A kind of message from a newer page is left alone, and the connection stays.
+    let newer = json!({ "kind": "wave", "at": "everyone" }).to_string();
+    page.send(Message::Text(newer.into())).await.unwrap();
     let gone = wait_for(&mut page, Some("gone"), &|seen| seen["asked"] == "gone").await;
+    assert_eq!(gone["kind"], "seen");
+    assert!(gone.get("version").is_none(), "only the first says it");
     assert_eq!(gone["project"], Json::Null);
     let before = wait_for(&mut page, Some(&id), &|seen| !seen["project"].is_null()).await;
     assert_eq!(before["asked"], json!(id));

@@ -11,6 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
+use zonk_wire::messages::{FromPage, FromPi, Seen};
 
 use crate::app::{App, PAGE_GONE};
 
@@ -25,12 +26,6 @@ pub(crate) struct Who {
     page: String,
 }
 
-/// What a page says: the project it has open. Saying it again is the ping.
-#[derive(Deserialize)]
-struct Says {
-    project: Option<String>,
-}
-
 pub(crate) async fn connect(
     State(app): State<Arc<App>>,
     Query(who): Query<Who>,
@@ -42,7 +37,8 @@ pub(crate) async fn connect(
 
 async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
     let mut project: Option<String> = None;
-    let mut sent = String::new();
+    // What the page was last sent. The first message also says the version of these messages.
+    let mut sent: Option<Seen> = None;
     let mut heard = Instant::now();
     let [mut runs, mut projects, mut pages] = app.changes();
     let mut speak = interval(SPEAK_EVERY);
@@ -56,11 +52,17 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
             message = socket.recv() => {
                 let Some(Ok(message)) = message else { return };
                 let Message::Text(text) = message else { continue };
-                let Ok(says) = serde_json::from_str::<Says>(&text) else { return };
+                let Ok(says) = serde_json::from_str::<FromPage>(&text) else { return };
                 heard = Instant::now();
-                if project != says.project {
-                    project = says.project;
-                    due = true;
+                match says {
+                    FromPage::Watching { project: watched } => {
+                        if project != watched {
+                            project = watched;
+                            due = true;
+                        }
+                    }
+                    // A newer page said something this Zonk doesn't know. It is still there.
+                    FromPage::Unknown => {}
                 }
                 if let Some(Ok(id)) = project.as_deref().map(str::parse) {
                     app.heard_from(&id, &page);
@@ -82,24 +84,25 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
                 due = false;
                 look_at = Instant::now() + LOOK_EVERY;
                 let Some(seen) = look(&app, &page, project.clone()).await else { return };
-                if seen == sent && !must_speak {
+                if sent.as_ref() == Some(&seen) && !must_speak {
                     continue;
                 }
                 must_speak = false;
-                if socket.send(Message::Text(seen.as_str().into())).await.is_err() {
+                let version = sent.is_none().then(|| app.live_version());
+                let message = FromPi::Seen(Seen { version, ..seen.clone() });
+                let Ok(text) = serde_json::to_string(&message) else { return };
+                if socket.send(Message::Text(text.into())).await.is_err() {
                     return;
                 }
-                sent = seen;
+                sent = Some(seen);
             }
         }
     }
 }
 
 /// What the page should see now. Looking can wait for the SD card, so it has its own thread.
-async fn look(app: &Arc<App>, page: &str, project: Option<String>) -> Option<String> {
+async fn look(app: &Arc<App>, page: &str, project: Option<String>) -> Option<Seen> {
     let (app, page) = (Arc::clone(app), page.to_owned());
-    let look = tokio::task::spawn_blocking(move || {
-        serde_json::to_string(&app.seen(&page, project.as_deref())).ok()
-    });
-    look.await.ok().flatten()
+    let look = tokio::task::spawn_blocking(move || app.seen(&page, project.as_deref()));
+    look.await.ok()
 }

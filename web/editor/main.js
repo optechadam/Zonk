@@ -354,6 +354,9 @@ async function openStarts() {
 
 const isActive = (now) => ["running", "keeping_on"].includes(now?.phase);
 
+/** The open project as the Pi sees it now, if this message is about it. */
+const mine = (now) => (open && now.project?.id === open.id ? now.project : null);
+
 function show(now) {
   const before = seen;
   seen = now;
@@ -367,12 +370,8 @@ function show(now) {
     doing = null;
     showRunning();
     at("readings").replaceChildren();
-    debuggerPanel?.heard(null);
     return;
   }
-  logHeard(current.log_lines);
-  consolePanel.heard(current.live);
-  debuggerPanel?.heard(current.live);
   const running = isActive(current.live);
   document.body.classList.toggle("is-running", running);
   if (running) {
@@ -522,14 +521,28 @@ async function start() {
     blocks.keepOpen(!blocks.keepsOpen);
     keepOpen.setAttribute("aria-checked", blocks.keepsOpen);
   });
-  live = new Live(show, () => {
-    // Without the Pi, nobody knows what runs, so nothing says it does.
-    doing = null;
-    showRunning();
-    document.body.classList.remove("is-running");
-    at("state").textContent = "";
-    notice("offline", "I can't reach the Pi. I'll keep trying, and your blocks are safe here. Projects on the Pi keep running.");
+  live = new Live({
+    lost: () => {
+      // Without the Pi, nobody knows what runs, so nothing says it does.
+      doing = null;
+      showRunning();
+      document.body.classList.remove("is-running");
+      at("state").textContent = "";
+      notice("offline", "I can't reach the Pi. I'll keep trying, and your blocks are safe here. Projects on the Pi keep running.");
+    },
+    outdated: () => {
+      notice("outdated", "Zonk on the Pi has changed since this page opened. Refresh the page to keep going.", { actions: [button("Refresh", () => location.reload())] });
+    },
   });
+  // Each part of the page hears what the Pi sees, in this order.
+  live.on("seen", show);
+  live.on("seen", (now) => {
+    const current = mine(now);
+    if (!current) return;
+    logHeard(current.log_lines);
+    consolePanel.heard(current.live);
+  });
+  live.on("seen", (now) => debuggerPanel?.heard(mine(now)?.live ?? null));
   at("projects").disabled = false;
   at("projects").addEventListener("click", choose);
   at("undo").addEventListener("click", () => blocks.undo());

@@ -24,7 +24,14 @@ at("problems").replaceChildren(...status.problems.map(({ message, detail }) =>
 if (status.problems.length === 0) at("problems").append(make("li", {}, "Nothing needs fixing."));
 
 let shown = "";
-new Live(({ running }) => {
+new Live({
+  lost: () => {
+    at("lost").textContent = "I can't reach the Pi. I'll keep trying.";
+  },
+  outdated: () => {
+    at("lost").textContent = "Zonk on the Pi has changed since this page opened. Refresh the page to keep going.";
+  },
+}).on("seen", ({ running }) => {
   at("lost").textContent = "";
   const text = JSON.stringify(running);
   if (text === shown) return;
@@ -40,7 +47,5 @@ new Live(({ running }) => {
           : `Uses ${uses.map(({ socket, module }) => `${module} on ${socket}`).join(", ")}`)),
       button("Stop", () => post(`/api/runs/${run}/stop`), "z-stop"))));
   if (running.length === 0) at("running").append(make("li", {}, "Nothing is running."));
-}, () => {
-  at("lost").textContent = "I can't reach the Pi. I'll keep trying.";
 });
 at("stop-all").addEventListener("click", () => post("/api/stop-everything"));

@@ -9,14 +9,17 @@ use std::{
 };
 
 use axum::body::Bytes;
-use serde::Serialize;
 use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
 use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
 use zonk_store::{Checkpoint, Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::{Changes, Watch, lock};
-use zonk_wire::{Lease, Live, RunId, Running, api::Editor};
+use zonk_wire::{
+    Lease, RunId,
+    api::Editor,
+    messages::{LIVE_VERSION, Seen, SeenProject},
+};
 
 use crate::{
     WebError,
@@ -128,6 +131,10 @@ pub struct App {
     /// How many times pages have looked, for tests.
     #[cfg(any(test, feature = "test-fixtures"))]
     pub(crate) looks: std::sync::atomic::AtomicU64,
+    /// The version of the live messages that pages are told, for tests of a page that is older
+    /// than its Pi.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    pub(crate) live_version: std::sync::atomic::AtomicU32,
 }
 
 #[derive(Default)]
@@ -136,28 +143,6 @@ struct Pages {
     editing: BTreeMap<ProjectId, (String, Instant)>,
     /// The revision each project had when it was last run.
     ran: BTreeMap<ProjectId, u64>,
-}
-
-/// What pages see, up to 10 times a second.
-#[derive(Debug, Serialize)]
-pub(crate) struct Seen {
-    running: Vec<Running>,
-    /// The project that the page said it has open. With no `project`, it has been deleted.
-    asked: Option<String>,
-    project: Option<SeenProject>,
-}
-
-#[derive(Debug, Serialize)]
-struct SeenProject {
-    id: ProjectId,
-    revision: u64,
-    name: String,
-    start_with_pi: bool,
-    editor: Editor,
-    ran_revision: Option<u64>,
-    live: Option<Live>,
-    /// How many lines its log has had, so a page showing the log knows to look again.
-    log_lines: u64,
 }
 
 impl App {
@@ -185,6 +170,8 @@ impl App {
             changes: Changes::new(),
             #[cfg(any(test, feature = "test-fixtures"))]
             looks: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(any(test, feature = "test-fixtures"))]
+            live_version: std::sync::atomic::AtomicU32::new(LIVE_VERSION),
         })
     }
 
@@ -698,14 +685,23 @@ impl App {
                 ran_revision: self.pages().ran.get(id).copied(),
                 live: self.runner.live(id.as_str()),
                 log_lines: self.store.lines_added(id),
-                id: summary.id,
+                id: summary.id.as_str().to_owned(),
             })
         });
         Seen {
+            version: None,
             running: self.runner.running(),
             asked,
             project,
         }
+    }
+
+    /// The version of the live messages, which the first message of a connection carries.
+    pub(crate) fn live_version(&self) -> u32 {
+        #[cfg(any(test, feature = "test-fixtures"))]
+        return self.live_version.load(std::sync::atomic::Ordering::Relaxed);
+        #[cfg(not(any(test, feature = "test-fixtures")))]
+        LIVE_VERSION
     }
 
     /// Whether every running project is getting its turns.

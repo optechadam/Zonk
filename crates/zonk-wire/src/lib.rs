@@ -3,6 +3,7 @@
 //! limits on what they keep: no I/O, and no other Zonk crate.
 
 pub mod api;
+pub mod messages;
 
 use std::collections::{BTreeSet, VecDeque};
 

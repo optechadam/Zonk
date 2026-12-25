@@ -6,19 +6,45 @@ const PING_EVERY = 3000;
 /** The Pi says something at least every 3 seconds, so this much silence means it's gone. */
 const SILENT = 8000;
 
-/** Keeps a connection to the Pi, and calls `seen` with each update and `lost` when it breaks. */
+/** The version of the live messages this page knows. */
+export const VERSION = 1;
+
+/**
+ * Keeps a connection to the Pi. Each message says its kind, and goes to whoever asked for that
+ * kind with `on`. `lost` is called when the connection breaks, and `outdated` when the Pi's
+ * messages have a version this page doesn't know; nothing is handed out after that.
+ */
 export class Live {
   #socket = null;
   #project = null;
   #heard = 0;
-  #seen;
+  #handlers = new Map();
   #lost;
+  #outdated;
+  #stale = false;
 
-  constructor(seen, lost) {
-    this.#seen = seen;
+  constructor({ lost = () => {}, outdated = () => {} } = {}) {
     this.#lost = lost;
+    this.#outdated = outdated;
     this.#connect();
     setInterval(() => this.#check(), PING_EVERY);
+  }
+
+  /** Calls `handler` with each message of this kind, after the ones added before it. */
+  on(kind, handler) {
+    this.#handlers.set(kind, [...(this.#handlers.get(kind) ?? []), handler]);
+    return this;
+  }
+
+  #hear(message) {
+    if (this.#stale) return;
+    if (message.version !== undefined && message.version !== VERSION) {
+      this.#stale = true;
+      this.#outdated();
+      return;
+    }
+    // A kind nobody asked for, such as one from a newer Pi, is left alone.
+    for (const handler of this.#handlers.get(message.kind) ?? []) handler(message);
   }
 
   /** Says which project this page has open. */
@@ -36,7 +62,7 @@ export class Live {
     socket.onmessage = ({ data }) => {
       if (this.#socket !== socket) return;
       this.#heard = Date.now();
-      this.#seen(JSON.parse(data));
+      this.#hear(JSON.parse(data));
     };
     socket.onclose = () => {
       if (this.#socket === socket) this.#drop();
@@ -45,7 +71,7 @@ export class Live {
 
   #ping() {
     if (this.#socket?.readyState === WebSocket.OPEN) {
-      this.#socket.send(JSON.stringify({ project: this.#project }));
+      this.#socket.send(JSON.stringify({ kind: "watching", project: this.#project }));
     }
   }
 

@@ -287,3 +287,27 @@ fn a_second_page_can_look_or_take_over() {
         "return Blockly.getMainWorkspace().getBlockById('light').getFieldValue('STATE') === 'off'",
     );
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_page_older_than_its_pi_asks_to_be_refreshed() {
+    let browser = Browser::logged_in();
+    browser.open_project("Lights", &started(&[light("light", "on")]));
+    let asks = "Zonk on the Pi has changed since this page opened. Refresh the page to keep going.";
+    let says = format!("return document.body.innerText.includes({})", json!(asks));
+    assert_eq!(browser.run(&says), false);
+    // A newer Zonk says so in the first message of a connection, so the page connects again.
+    browser.set_live_version(2);
+    browser.go("/");
+    browser.wait_for_words(asks);
+    browser.take_picture("outdated");
+    // It doesn't say that the Pi can't be reached, and its button loads the page again.
+    assert_eq!(
+        browser.run("return document.body.innerText.includes(\"I can't reach the Pi\")"),
+        false
+    );
+    browser.set_live_version(1);
+    browser.press("Refresh");
+    browser.wait_for(&format!("{says} === false"));
+    browser.wait_for_words("Lights");
+}
