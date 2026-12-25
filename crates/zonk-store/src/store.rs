@@ -47,8 +47,11 @@ pub struct Store {
     listed: Mutex<BTreeMap<ProjectId, Summary>>,
     /// Log lines waiting to be written. Second in the lock order, after a log file.
     unsaved: Mutex<Unsaved>,
-    /// Counts changes to what pages see: the list, and how many lines each log has had.
+    /// Counts changes to what every page sees: the list of projects.
     changes: Changes,
+    /// Counts the lines each project's log has had, for each project that has someone waiting.
+    /// Only that project's pages show them. Never held with another lock.
+    log_changes: Mutex<BTreeMap<ProjectId, Changes>>,
 }
 
 /// Log lines that are waiting to be saved, so that pages can see them at once.
@@ -82,6 +85,7 @@ impl Store {
             listed: Mutex::default(),
             unsaved: Mutex::default(),
             changes: Changes::new(),
+            log_changes: Mutex::default(),
         };
         for part in [store.projects(), store.trash()] {
             fs::create_dir_all(&part).map_err(|error| failed(&part, error))?;
@@ -114,10 +118,21 @@ impl Store {
         Ok(store)
     }
 
-    /// A way to wait until the list of projects, or the number of lines a log has had, changes.
+    /// A way to wait until the list of projects changes: one is made, renamed, saved, switched
+    /// or deleted.
     #[must_use]
     pub fn changes(&self) -> Watch {
         self.changes.watch()
+    }
+
+    /// A way to wait until one project's log has had another line. A line in another project's
+    /// log doesn't wake whoever waits here.
+    #[must_use]
+    pub fn log_changes(&self, id: &ProjectId) -> Watch {
+        let mut waiting = lock(&self.log_changes);
+        // Whoever stopped waiting for another project is forgotten here.
+        waiting.retain(|_, changes| changes.is_watched());
+        waiting.entry(id.to_owned()).or_default().watch()
     }
 
     /// What went wrong while opening, for the status page.
@@ -448,7 +463,9 @@ impl Store {
         unsaved.held.entry(id.to_owned()).or_default().push(entry);
         *unsaved.added.entry(id.to_owned()).or_default() += 1;
         drop(unsaved);
-        self.changes.changed();
+        if let Some(changes) = lock(&self.log_changes).get(id) {
+            changes.changed();
+        }
     }
 
     /// Saves every line that is held. Gives back the projects whose log couldn't be written.
@@ -898,8 +915,26 @@ mod tests {
         assert!(heard(), "made");
         store.rename(&id, "Bell").unwrap();
         assert!(heard(), "renamed");
+        // A line in its log is for its own pages, which wait for it apart.
+        let mut lines = store.log_changes(&id);
+        let other = store.create("Other", EMPTY).unwrap().id;
+        assert!(heard(), "another made");
+        let other_lines = store.log_changes(&other);
         store.hold(&id, line("ring"));
-        assert!(heard(), "a log line");
+        assert!(!heard(), "a log line isn't a change to the list");
+        assert!(lines.has_changed().unwrap(), "a log line");
+        assert!(!other_lines.has_changed().unwrap());
+        lines.mark_unchanged();
+        store.hold(&other, line("ring"));
+        assert!(other_lines.has_changed().unwrap());
+        assert!(!lines.has_changed().unwrap());
+        // Whoever stops waiting is forgotten, and a line for a log nobody waits on is still kept.
+        drop((lines, other_lines));
+        let again = store.log_changes(&other);
+        assert_eq!(lock(&store.log_changes).len(), 1);
+        store.hold(&id, line("again"));
+        assert_eq!(store.lines_added(&id), 2);
+        drop(again);
         assert_eq!(store.save_held(), []);
         assert!(!store.get(&id).unwrap().name.is_empty());
         assert!(

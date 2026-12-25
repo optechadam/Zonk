@@ -150,6 +150,34 @@ async fn a_live_page_sees_the_project_run() {
         looked_since <= 3,
         "{looked_since} looks for another project's lines"
     );
+    // A line in another project's log is nothing this page shows either.
+    let line = |text: &str| zonk_store::Entry {
+        seconds: 1.0,
+        when: zonk_store::Stamp::default(),
+        kind: zonk_store::EntryKind::Wrote,
+        text: text.into(),
+        detail: None,
+        block: None,
+    };
+    let store = zonk_web::testing::store(&bench.app);
+    let looked = looks();
+    for _line in 0..20 {
+        store.hold(&other.parse().unwrap(), line("tick"));
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    let looked_since = looks() - looked;
+    assert!(
+        looked_since <= 1,
+        "{looked_since} looks for another project's log"
+    );
+    // A line in its own log does reach it.
+    let lines = seen(&bench.app, "b", Some(&id)).unwrap()["project"]["log_lines"]
+        .as_u64()
+        .unwrap();
+    store.hold(&id.parse().unwrap(), line("mine"));
+    let more = |seen: &Json| seen["project"]["log_lines"].as_u64() > Some(lines);
+    let heard = wait_for(&mut page, Some(&id), &more).await;
+    assert_eq!(heard["project"]["log_lines"], lines + 1);
     bench
         .post(&format!("/api/runs/{run}/stop"), json!({}))
         .await;
