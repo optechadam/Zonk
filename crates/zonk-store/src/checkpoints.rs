@@ -2,12 +2,15 @@
 
 use std::{
     collections::BTreeMap,
-    fs,
-    io::ErrorKind,
+    fmt, fs,
+    io::{BufReader, ErrorKind, Read},
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::{
+    Deserialize, Serialize,
+    de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor},
+};
 use serde_json::value::RawValue;
 use zonk_util::log::log_failure;
 
@@ -49,7 +52,8 @@ pub struct Checkpoint {
     pub made: Stamp,
 }
 
-/// A checkpoint as it is on disk.
+/// A checkpoint as it is on disk. The blocks come last, so everything else about a checkpoint
+/// can be read from the start of its file. See [`Head`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Saved {
     pub(crate) kind: Kind,
@@ -58,6 +62,101 @@ pub(crate) struct Saved {
     pub(crate) project: String,
     pub(crate) made: Stamp,
     pub(crate) workspace: Box<RawValue>,
+}
+
+/// What a checkpoint's file says before its blocks. A file can hold a megabyte of blocks, and
+/// listing checkpoints needs none of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Head {
+    kind: Kind,
+    name: Option<String>,
+    project: String,
+    made: Stamp,
+}
+
+impl Head {
+    /// How many bytes a checkpoint with this head and these blocks takes on the card.
+    fn size_with(&self, workspace: &RawValue) -> Option<u64> {
+        let none = RawValue::from_string("0".into()).ok()?;
+        let without = serde_json::to_string(&Saved {
+            kind: self.kind,
+            name: self.name.clone(),
+            project: self.project.clone(),
+            made: self.made,
+            workspace: none,
+        })
+        .ok()?;
+        let size = without
+            .len()
+            .checked_sub(1)?
+            .checked_add(workspace.get().len())?;
+        u64::try_from(size).ok()
+    }
+}
+
+impl From<Saved> for Head {
+    fn from(saved: Saved) -> Self {
+        Self {
+            kind: saved.kind,
+            name: saved.name,
+            project: saved.project,
+            made: saved.made,
+        }
+    }
+}
+
+/// Reads a checkpoint as far as its blocks and stops there, leaving what it found in the
+/// `Option`. It stays empty if the blocks come before the rest, or something is missing.
+struct UpToBlocks<'a>(&'a mut Option<Head>);
+
+impl<'de> DeserializeSeed<'de> for UpToBlocks<'_> {
+    type Value = ();
+
+    fn deserialize<D: Deserializer<'de>>(self, from: D) -> Result<(), D::Error> {
+        from.deserialize_map(self)
+    }
+}
+
+impl<'de> Visitor<'de> for UpToBlocks<'_> {
+    type Value = ();
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("a checkpoint")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+        let (mut kind, mut name, mut project, mut made) = (None, None, None, None);
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "kind" => kind = Some(map.next_value()?),
+                "name" => name = Some(map.next_value::<Option<String>>()?),
+                "project" => project = Some(map.next_value()?),
+                "made" => made = Some(map.next_value()?),
+                // Stopping here leaves the blocks unread. The reader calls that a mistake,
+                // which `head_from` expects.
+                "workspace" => break,
+                _ => drop(map.next_value::<IgnoredAny>()?),
+            }
+        }
+        if let (Some(kind), Some(project), Some(made)) = (kind, project, made) {
+            *self.0 = Some(Head {
+                kind,
+                name: name.flatten(),
+                project,
+                made,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// What a checkpoint says before its blocks, read no further than it has to be.
+fn head_from(checkpoint: impl Read) -> Option<Head> {
+    let mut head = None;
+    let mut reader = serde_json::Deserializer::from_reader(BufReader::new(checkpoint));
+    // It ends in a mistake whenever it stops before the blocks, so only `head` says how it went.
+    drop(UpToBlocks(&mut head).deserialize(&mut reader));
+    head
 }
 
 /// The end of an automatic checkpoint's file name. A checkpoint's file name says whether it was
@@ -180,20 +279,67 @@ impl Checkpoints {
         }
     }
 
-    /// Every checkpoint that can be read, newest first.
+    /// What one checkpoint says before its blocks, with the same failures as [`Self::get`].
+    fn head(&self, number: u64) -> Result<Head, StoreError> {
+        for file in self.files(number) {
+            match read_head(&file) {
+                Err(StoreError::CheckpointMissing) if !file.exists() => {}
+                got => return got,
+            }
+        }
+        Err(StoreError::CheckpointMissing)
+    }
+
+    /// What one checkpoint says before its blocks, or nothing if it can't be read. A failure
+    /// other than a missing file is noted in the log.
+    fn listable(&self, number: u64) -> Option<Head> {
+        match self.head(number) {
+            Err(StoreError::CheckpointMissing) => None,
+            got => log_failure(got, "a checkpoint was left out"),
+        }
+    }
+
+    /// Every checkpoint whose file can be read as far as its blocks, newest first. The blocks
+    /// themselves aren't read.
     pub(crate) fn list(&self) -> Result<Vec<Checkpoint>, StoreError> {
         let entries = self.entries()?.into_iter().rev();
         Ok(entries
             .filter_map(|Entry { number, .. }| {
-                let saved = self.readable(number)?;
+                let head = self.listable(number)?;
                 Some(Checkpoint {
                     number,
-                    kind: saved.kind,
-                    name: saved.name,
-                    made: saved.made,
+                    kind: head.kind,
+                    name: head.name,
+                    made: head.made,
                 })
             })
             .collect())
+    }
+
+    /// The newest checkpoint that can be listed, if its blocks are these. For most that differ,
+    /// its size on the card says so, and its blocks aren't read.
+    fn newest_if_same(&self, workspace: &RawValue) -> Result<Option<(u64, Saved)>, StoreError> {
+        let mut entries = self.entries()?.into_iter().rev();
+        let newest =
+            entries.find_map(|Entry { number, .. }| Some((number, self.listable(number)?)));
+        let Some((number, head)) = newest else {
+            return Ok(None);
+        };
+        if self.size(number) != head.size_with(workspace) {
+            return Ok(None);
+        }
+        let same = self
+            .readable(number)
+            .filter(|last| last.workspace.get() == workspace.get());
+        Ok(same.map(|last| (number, last)))
+    }
+
+    /// How many bytes the file a checkpoint is read from takes on the card.
+    fn size(&self, number: u64) -> Option<u64> {
+        self.files(number).into_iter().find_map(|file| {
+            let about = fs::metadata(file).ok()?;
+            about.is_file().then_some(about.len())
+        })
     }
 
     /// The newest checkpoint that can be read.
@@ -205,15 +351,12 @@ impl Checkpoints {
     /// Keeps a copy and returns its number. A copy that is the same as the newest one isn't kept
     /// twice. `keep` is never cleared away, because the Pi may start with it.
     pub(crate) fn add(&self, mut saved: Saved, keep: Option<u64>) -> Result<u64, StoreError> {
-        let newest = self.newest()?;
-        if let Some((number, last)) = &newest
-            && last.workspace.get() == saved.workspace.get()
-        {
+        if let Some((number, last)) = self.newest_if_same(&saved.workspace)? {
             if saved.name.is_some() {
                 saved.made = last.made;
-                self.write(*number, &saved)?;
+                self.write(number, &saved)?;
             }
-            return Ok(*number);
+            return Ok(number);
         }
         fs::create_dir_all(&self.0).map_err(|error| failed(&self.0, error))?;
         let number = self
@@ -284,6 +427,19 @@ fn read(file: &Path) -> Result<Saved, StoreError> {
     })
 }
 
+/// What one file says before its blocks, with the same failures as [`read`]. A file whose blocks
+/// come first, or that can't be read that far, is read whole, to find out what is wrong with it.
+fn read_head(file: &Path) -> Result<Head, StoreError> {
+    let opened = fs::File::open(file).map_err(|error| match error.kind() {
+        ErrorKind::NotFound => StoreError::CheckpointMissing,
+        _ => failed(file, error),
+    })?;
+    match head_from(opened) {
+        Some(head) => Ok(head),
+        None => read(file).map(Head::from),
+    }
+}
+
 fn remove_if_there(file: &Path) -> Result<(), StoreError> {
     match fs::remove_file(file) {
         Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(file, error)),
@@ -336,6 +492,104 @@ mod tests {
         let all = checkpoints.list().unwrap();
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].name.as_deref(), Some("works great"));
+    }
+
+    /// A checkpoint's file that counts how much of it was read.
+    struct Counted<'a> {
+        text: &'a [u8],
+        read: usize,
+    }
+
+    impl Read for &mut Counted<'_> {
+        fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+            let length = self.text.read(into)?;
+            self.read += length;
+            Ok(length)
+        }
+    }
+
+    /// A checkpoint with a megabyte of blocks, as its file has it.
+    fn big(name: Option<&str>) -> String {
+        let mut saved = copy(1, name);
+        let blocks = format!("{{\"blocks\":\"{}\"}}", "b".repeat(1_000_000));
+        saved.workspace = RawValue::from_string(blocks).unwrap();
+        serde_json::to_string(&saved).unwrap()
+    }
+
+    #[test]
+    fn what_a_checkpoint_is_comes_from_the_start_of_its_file_not_its_blocks() {
+        let text = big(Some("works \"workspace\": {"));
+        let mut file = Counted {
+            text: text.as_bytes(),
+            read: 0,
+        };
+        let head = head_from(&mut file).unwrap();
+        assert_eq!(head.name.as_deref(), Some("works \"workspace\": {"));
+        assert_eq!((head.kind, head.project.as_str()), (Kind::Time, "Alarm"));
+        assert!(file.read < 20_000, "read {} of {}", file.read, text.len());
+    }
+
+    #[test]
+    fn listing_doesnt_open_a_checkpoint_s_blocks() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        checkpoints.add(copy(1, Some("works")), None).unwrap();
+        // Blocks nothing could read: listing still shows it, so it never looked at them.
+        let text = big(Some("big")).replace("{\"blocks\":\"bbb", "not blocks at all");
+        fs::write(checkpoints.file(2, true), text).unwrap();
+        let (all, notes) = logged(|| checkpoints.list().unwrap());
+        let names: Vec<_> = all.iter().map(|c| (c.number, c.name.as_deref())).collect();
+        assert_eq!(names, [(2, Some("big")), (1, Some("works"))]);
+        assert_eq!(notes, "");
+        let (opened, notes) = logged(|| checkpoints.get(2));
+        assert_eq!(opened.err(), Some(StoreError::CheckpointMissing));
+        assert!(notes.contains("a checkpoint is damaged"), "{notes}");
+    }
+
+    #[test]
+    fn a_checkpoint_with_its_blocks_first_or_something_missing_is_read_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        fs::create_dir_all(&checkpoints.0).unwrap();
+        let blocks_first = r#"{"workspace":{"n":1},"extra":[1,{"a":2}],"kind":"asked",
+            "name":"first","project":"Alarm","made":{"time":5,"sure":true}}"#;
+        assert_eq!(head_from(blocks_first.as_bytes()), None);
+        fs::write(checkpoints.file(1, true), blocks_first).unwrap();
+        let no_kind = r#"{"extra":[1,{"a":2}],"name":null,"project":"Alarm",
+            "made":{"time":5,"sure":true},"workspace":{"n":2}}"#;
+        assert_eq!(head_from(no_kind.as_bytes()), None);
+        fs::write(checkpoints.file(2, false), no_kind).unwrap();
+        let no_name = r#"{"extra":[1,{"a":2}],"kind":"run","project":"Alarm",
+            "made":{"time":6,"sure":false},"workspace":{"n":3}}"#;
+        fs::write(checkpoints.file(3, false), no_name).unwrap();
+        let (all, notes) = logged(|| checkpoints.list().unwrap());
+        let found: Vec<_> = all
+            .iter()
+            .map(|c| (c.number, c.kind, c.name.as_deref(), c.made.time))
+            .collect();
+        assert_eq!(
+            found,
+            [(3, Kind::Run, None, 6), (1, Kind::Asked, Some("first"), 5)]
+        );
+        assert!(notes.contains("00000002-auto.json"), "{notes}");
+    }
+
+    #[test]
+    fn blocks_of_another_size_are_new_without_the_newest_being_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        checkpoints.add(copy(1, None), None).unwrap();
+        // The newest one's blocks can't be read, and its size alone says these aren't the same.
+        let text = serde_json::to_string(&copy(22, None)).unwrap();
+        fs::write(checkpoints.file(2, false), text.replace("22", "no")).unwrap();
+        let (added, notes) = logged(|| checkpoints.add(copy(333, None), None));
+        assert_eq!((added, notes.as_str()), (Ok(3), ""));
+        // Blocks of the same size are read, to see whether they are the same.
+        assert_eq!(checkpoints.add(copy(444, None), None), Ok(4));
+        assert_eq!(checkpoints.add(copy(444, None), None), Ok(4));
+        let (added, notes) = logged(|| checkpoints.add(copy(33, None), None));
+        assert_eq!(added, Ok(5));
+        assert_eq!(notes, "", "checkpoint 4 could be read, and differs");
     }
 
     #[test]
