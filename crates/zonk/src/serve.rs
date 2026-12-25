@@ -18,6 +18,7 @@ use zonk_web::{Access, App, Setup, WebError};
 
 use crate::{
     error::ProgramError,
+    logging::{self, Notes},
     options::{Options, ask_password},
     pathways::pathway_files,
     say,
@@ -32,10 +33,7 @@ const WEB_THREADS: usize = 2;
 
 /// Serves the editor. Ctrl+C or systemd stops it.
 pub fn run(options: Options) -> Result<(), ZonkError> {
-    tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .init();
+    logging::set_up(Notes::All);
     let mut machine = Machine::read(options.config.as_deref())?;
     machine.address = options.address.unwrap_or(machine.address);
     machine.port = options.port.unwrap_or(machine.port);

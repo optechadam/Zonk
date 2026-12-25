@@ -8,14 +8,14 @@ use zonk_board::HardwareError;
 use zonk_errors::ZonkError;
 use zonk_hat::{Helper, PwmDma, STRIP_SOCKET};
 
-use crate::error::ProgramError;
+use crate::{
+    error::ProgramError,
+    logging::{self, Notes},
+};
 
 /// Lights strips until it is stopped.
 pub fn run() -> Result<(), ZonkError> {
-    tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .init();
+    logging::set_up(Notes::All);
     serve(&Helper::new(PwmDma::on_this_pi()), Path::new(STRIP_SOCKET))
 }
 
