@@ -23,6 +23,121 @@ pub enum Takes {
     Stack,
 }
 
+/// One list to pick from on a built-in block. Each choice has the name a saved project keeps, and
+/// it is written once, here: the listing of the block, the compiler and the editor all take it
+/// from the list's type.
+pub trait Pick: Copy + Sized + 'static {
+    /// The field of the block that keeps what was picked.
+    const FIELD: &'static str;
+    /// Every choice, in the order the list shows them.
+    const ALL: &'static [Self];
+    /// The name of each choice, in the same order.
+    const NAMES: &'static [&'static str];
+
+    /// The name a saved project keeps for it.
+    fn name(self) -> &'static str;
+
+    /// The choice a saved project kept under this name.
+    #[must_use]
+    fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|choice| choice.name() == name)
+    }
+}
+
+/// Makes the type of each list, with the name of each choice.
+macro_rules! choices {
+    ($($(#[$about:meta])* $list:ident in $field:literal {
+        $($(#[$about_choice:meta])* $choice:ident = $name:literal,)*
+    })*) => {$(
+        $(#[$about])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $list {
+            $($(#[$about_choice])* $choice,)*
+        }
+
+        impl Pick for $list {
+            const FIELD: &'static str = $field;
+            const ALL: &'static [Self] = &[$(Self::$choice,)*];
+            const NAMES: &'static [&'static str] = &[$($name,)*];
+
+            fn name(self) -> &'static str {
+                match self {
+                    $(Self::$choice => $name,)*
+                }
+            }
+        }
+    )*};
+}
+
+choices! {
+    /// Whether a loop goes on while something is true, or until it is.
+    LoopChoice in "MODE" {
+        /// It goes on while it is true.
+        While = "while",
+        /// It goes on until it is true.
+        Until = "until",
+    }
+
+    /// What a "stop" block stops.
+    StopChoice in "WHAT" {
+        /// The stack it is in.
+        This = "this",
+        /// The closest loop around it.
+        Loop = "loop",
+        /// Every other stack.
+        Others = "others",
+        /// The whole project.
+        All = "all",
+    }
+
+    /// The sign of a sum.
+    MathChoice in "OP" {
+        /// Adds.
+        Plus = "plus",
+        /// Takes away.
+        Minus = "minus",
+        /// Multiplies.
+        Times = "times",
+        /// Divides.
+        Divide = "divide",
+    }
+
+    /// The value of a "true or false" block.
+    BooleanChoice in "BOOL" {
+        /// True.
+        True = "true",
+        /// False.
+        False = "false",
+    }
+
+    /// How two values are compared.
+    CompareChoice in "OP" {
+        /// The first is less.
+        Less = "less",
+        /// The first is less, or they are equal.
+        LessOrEqual = "less_or_equal",
+        /// They are equal.
+        Equal = "equal",
+        /// They aren't equal.
+        NotEqual = "not_equal",
+        /// The first is more, or they are equal.
+        MoreOrEqual = "more_or_equal",
+        /// The first is more.
+        More = "more",
+    }
+
+    /// Which way a list is sorted.
+    SortChoice in "ORDER" {
+        /// The smallest first.
+        Up = "up",
+        /// The largest first.
+        Down = "down",
+    }
+}
+
 /// One built-in block, as [`BuiltIn::about`] describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct About {
@@ -428,7 +543,7 @@ impl StepBlock {
                 "zonk_repeat_while_until",
                 Step,
                 &[("CONDITION", Takes::Condition), ("DO", Takes::Stack)],
-                &[("MODE", &["while", "until"])],
+                &[(LoopChoice::FIELD, LoopChoice::NAMES)],
             ),
             Self::Forever => about("zonk_forever", Step, &[("DO", Takes::Stack)], &[]),
             // Each "else if" adds a slot `CONDITIONn` and `DOn`, counting from 1.
@@ -451,7 +566,7 @@ impl StepBlock {
                 "zonk_stop",
                 Step,
                 &[],
-                &[("WHAT", &["this", "loop", "others", "all"])],
+                &[(StopChoice::FIELD, StopChoice::NAMES)],
             ),
             Self::SetVariable => about("variables_set", Step, &ANY_VALUE, &[]),
             Self::ChangeVariable => about("math_change", Step, &DELTA, &[]),
@@ -526,7 +641,7 @@ impl ValueBlock {
                 "zonk_math",
                 Gives(Number),
                 &NUMBER_PAIR,
-                &[("OP", &["plus", "minus", "times", "divide"])],
+                &[(MathChoice::FIELD, MathChoice::NAMES)],
             ),
             Self::Remainder => about("zonk_remainder", Gives(Number), &NUMBER_PAIR, &[]),
             Self::WholePart => about("zonk_whole_part", Gives(Number), &NUMBER_PAIR, &[]),
@@ -564,23 +679,13 @@ impl ValueBlock {
                 "zonk_boolean",
                 Gives(Boolean),
                 &[],
-                &[("BOOL", &["true", "false"])],
+                &[(BooleanChoice::FIELD, BooleanChoice::NAMES)],
             ),
             Self::Compare => about(
                 "zonk_compare",
                 Gives(Boolean),
                 &[("A", Takes::AnyValue), ("B", Takes::AnyValue)],
-                &[(
-                    "OP",
-                    &[
-                        "less",
-                        "less_or_equal",
-                        "equal",
-                        "not_equal",
-                        "more_or_equal",
-                        "more",
-                    ],
-                )],
+                &[(CompareChoice::FIELD, CompareChoice::NAMES)],
             ),
             Self::And => about(
                 "zonk_and",
@@ -684,7 +789,7 @@ impl ValueBlock {
                 "zonk_list_sort",
                 GivesNamed,
                 &ONE_LIST,
-                &[("ORDER", &["up", "down"])],
+                &[(SortChoice::FIELD, SortChoice::NAMES)],
             ),
             Self::ListReverse => about("zonk_list_reverse", GivesNamed, &ONE_LIST, &[]),
             // The "+ by" button adds a slot `BY`.
@@ -977,6 +1082,40 @@ mod tests {
         }
         assert_eq!(ValueBlock::Timer.gives(), Some(Type::Number));
         assert_eq!(ValueBlock::GetVariable.gives(), None);
+    }
+
+    /// Checks one list: its names are its choices', in order, each can be read back, and a
+    /// name it doesn't have is nothing.
+    fn check_list<C: Pick + PartialEq + std::fmt::Debug>(field: &str, names: &[&str]) {
+        assert_eq!((C::FIELD, C::NAMES), (field, names));
+        assert_eq!(C::ALL.len(), names.len(), "{field}");
+        for (&choice, &name) in C::ALL.iter().zip(names) {
+            assert_eq!((choice.name(), C::named(name)), (name, Some(choice)));
+        }
+        assert_eq!(C::named("odd"), None);
+    }
+
+    #[test]
+    fn each_list_keeps_the_names_saved_projects_have() {
+        check_list::<LoopChoice>("MODE", &["while", "until"]);
+        check_list::<StopChoice>("WHAT", &["this", "loop", "others", "all"]);
+        check_list::<MathChoice>("OP", &["plus", "minus", "times", "divide"]);
+        check_list::<BooleanChoice>("BOOL", &["true", "false"]);
+        let compare = [
+            "less",
+            "less_or_equal",
+            "equal",
+            "not_equal",
+            "more_or_equal",
+            "more",
+        ];
+        check_list::<CompareChoice>("OP", &compare);
+        check_list::<SortChoice>("ORDER", &["up", "down"]);
+        let with_lists = BuiltIn::ALL.into_iter();
+        let lists: usize = with_lists
+            .map(|built_in| built_in.about().choices.len())
+            .sum();
+        assert_eq!(lists, 6, "a new list needs a type and a line here");
     }
 
     #[test]

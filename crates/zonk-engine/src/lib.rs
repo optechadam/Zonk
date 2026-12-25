@@ -22,7 +22,10 @@ mod value;
 mod view;
 mod world;
 
-pub use built_in::{About, BuiltIn, StartBlock, StepBlock, Takes, ValueBlock};
+pub use built_in::{
+    About, BooleanChoice, BuiltIn, CompareChoice, LoopChoice, MathChoice, Pick, SortChoice,
+    StartBlock, StepBlock, StopChoice, Takes, ValueBlock,
+};
 pub use catalog::{
     Catalog, Change, Choice, Command, Compare, Do, Drawer, Field, ForATime, Give, Input, InputKind,
     ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Shape, Shown,

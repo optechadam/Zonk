@@ -7,7 +7,10 @@ use zonk_errors::{Internal, ProjectError, ZonkError};
 
 use crate::{
     BlockError,
-    built_in::{BuiltIn, StartBlock, StepBlock, Takes, ValueBlock},
+    built_in::{
+        BooleanChoice, BuiltIn, CompareChoice, LoopChoice, MathChoice, Pick, SortChoice,
+        StartBlock, StepBlock, StopChoice, Takes, ValueBlock,
+    },
     catalog::{
         Catalog, Change, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot, Watch,
         When,
@@ -53,9 +56,10 @@ fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
     for block in &mut project.blocks {
         if block.kind == OLDER_REPEAT_UNTIL {
             block.kind = BuiltIn::Step(StepBlock::RepeatWhileUntil).kind().into();
-            block
-                .fields
-                .insert("MODE".into(), Field::Text("until".into()));
+            block.fields.insert(
+                LoopChoice::FIELD.into(),
+                Field::Text(LoopChoice::Until.name().into()),
+            );
             continue;
         }
         if block.kind == OLDER_IF_ELSE {
@@ -240,7 +244,7 @@ impl<'a> Compiler<'a> {
                     !self.leaves_loop(block.inputs.get("DO").copied())?
                 }
                 Some(BuiltIn::Step(StepBlock::Stop)) => {
-                    matches!(choice(block, "WHAT"), Ok("this" | "all"))
+                    matches!(picked(block), Ok(StopChoice::This | StopChoice::All))
                 }
                 // Only with an else: without one, it goes past when nothing is true.
                 Some(BuiltIn::Step(StepBlock::If)) => {
@@ -275,7 +279,9 @@ impl<'a> Compiler<'a> {
         while let Some(place) = next {
             let block = self.block(place)?;
             let leaves = match BuiltIn::from_kind(&block.kind) {
-                Some(BuiltIn::Step(StepBlock::Stop)) => matches!(choice(block, "WHAT"), Ok("loop")),
+                Some(BuiltIn::Step(StepBlock::Stop)) => {
+                    matches!(picked(block), Ok(StopChoice::Loop))
+                }
                 Some(BuiltIn::Step(StepBlock::If)) => {
                     let mut any = false;
                     for stack in if_stacks(block) {
@@ -463,10 +469,9 @@ impl<'a> Compiler<'a> {
                 Ok(())
             }
             StepBlock::RepeatWhileUntil => {
-                let until = match choice(block, "MODE")? {
-                    "while" => false,
-                    "until" => true,
-                    other => return Err(unknown_choice(block, other)),
+                let until = match picked(block)? {
+                    LoopChoice::While => false,
+                    LoopChoice::Until => true,
                 };
                 let look = self.here();
                 self.fill(block, built_in)?;
@@ -493,8 +498,8 @@ impl<'a> Compiler<'a> {
             StepBlock::If => self.if_chain(block),
             StepBlock::Switch => self.switch(block),
             StepBlock::Stop => {
-                let what = match choice(block, "WHAT")? {
-                    "loop" => {
+                let what = match picked(block)? {
+                    StopChoice::Loop => {
                         let repeat = match self.loops.last() {
                             Some(&(repeat, _)) => repeat,
                             None => return Err(at(block, BlockError::StopLoopOutside)),
@@ -505,10 +510,9 @@ impl<'a> Compiler<'a> {
                         }
                         return Ok(());
                     }
-                    "this" => Stop::This,
-                    "others" => Stop::Others,
-                    "all" => Stop::All,
-                    other => return Err(unknown_choice(block, other)),
+                    StopChoice::This => Stop::This,
+                    StopChoice::Others => Stop::Others,
+                    StopChoice::All => Stop::All,
                 };
                 self.step(block, Does::Stop(what));
                 Ok(())
@@ -700,10 +704,9 @@ impl<'a> Compiler<'a> {
                 None,
             ),
             ValueBlock::Boolean => {
-                let boolean = match choice(block, "BOOL")? {
-                    "true" => true,
-                    "false" => false,
-                    other => return Err(unknown_choice(block, other)),
+                let boolean = match picked(block)? {
+                    BooleanChoice::True => true,
+                    BooleanChoice::False => false,
                 };
                 (Does::Give(Value::Boolean(boolean)), None)
             }
@@ -726,12 +729,11 @@ impl<'a> Compiler<'a> {
                 (Does::Input(input.place), Some(input.kind))
             }
             ValueBlock::Math => {
-                let math = match choice(block, "OP")? {
-                    "plus" => Math::Plus,
-                    "minus" => Math::Minus,
-                    "times" => Math::Times,
-                    "divide" => Math::Divide,
-                    other => return Err(unknown_choice(block, other)),
+                let math = match picked(block)? {
+                    MathChoice::Plus => Math::Plus,
+                    MathChoice::Minus => Math::Minus,
+                    MathChoice::Times => Math::Times,
+                    MathChoice::Divide => Math::Divide,
                 };
                 (Does::Binary(BinaryOp::Math(math)), None)
             }
@@ -740,14 +742,13 @@ impl<'a> Compiler<'a> {
             ValueBlock::Random => (Does::Binary(BinaryOp::Math(Math::Random)), None),
             ValueBlock::Round => (Does::Unary(UnaryOp::Round), None),
             ValueBlock::Compare => {
-                let comparison = match choice(block, "OP")? {
-                    "less" => Comparison::Less,
-                    "less_or_equal" => Comparison::LessOrEqual,
-                    "equal" => Comparison::Equal,
-                    "not_equal" => Comparison::NotEqual,
-                    "more_or_equal" => Comparison::MoreOrEqual,
-                    "more" => Comparison::More,
-                    other => return Err(unknown_choice(block, other)),
+                let comparison = match picked(block)? {
+                    CompareChoice::Less => Comparison::Less,
+                    CompareChoice::LessOrEqual => Comparison::LessOrEqual,
+                    CompareChoice::Equal => Comparison::Equal,
+                    CompareChoice::NotEqual => Comparison::NotEqual,
+                    CompareChoice::MoreOrEqual => Comparison::MoreOrEqual,
+                    CompareChoice::More => Comparison::More,
                 };
                 let left = self.any_value(block, "A")?;
                 let in_order = !matches!(comparison, Comparison::Equal | Comparison::NotEqual);
@@ -831,10 +832,9 @@ impl<'a> Compiler<'a> {
                     let inside = self.inside_slot(block, "LIST")?;
                     return Err(at(inside, BlockError::CannotSortBooleans));
                 }
-                let sort = match choice(block, "ORDER")? {
-                    "up" => UnaryOp::SortUp,
-                    "down" => UnaryOp::SortDown,
-                    other => return Err(unknown_choice(block, other)),
+                let sort = match picked(block)? {
+                    SortChoice::Up => UnaryOp::SortUp,
+                    SortChoice::Down => UnaryOp::SortDown,
                 };
                 (Does::Unary(sort), Some(Type::List(item)))
             }
@@ -1617,6 +1617,13 @@ fn choice<'b>(block: &'b Block, name: &str) -> Outcome<&'b str> {
         Some(Field::Text(text)) => Ok(text),
         _ => Err(at(block, BlockError::EmptySlot)),
     }
+}
+
+/// What was picked from one of a built-in block's lists. The list's type names the field and
+/// every choice.
+fn picked<C: Pick>(block: &Block) -> Outcome<C> {
+    let name = choice(block, C::FIELD)?;
+    C::named(name).ok_or_else(|| unknown_choice(block, name))
 }
 
 fn number_field(block: &Block, name: &str) -> Outcome<f64> {
