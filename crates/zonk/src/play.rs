@@ -72,8 +72,8 @@ fn play(
 ) -> Result<(), ZonkError> {
     let sockets = board.sockets();
     let modules = Modules::read(&[], &sockets);
-    let (tell, events) = channel();
-    let runner = Runner::new(Ok(board), modules, &sockets, tell);
+    let runner = Runner::new(Ok(board), modules, &sockets);
+    let events = runner.listen();
     let request = Request {
         project: PROJECT,
         name: "This project",

@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, PoisonError,
-        mpsc::{Sender, channel},
+        mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -31,6 +31,9 @@ const MOST_RUNNING: usize = 8;
 const STOP_LIMIT: Duration = Duration::from_secs(5);
 /// A project shows what it does 10 times a second. After this long without it, it is stuck.
 const SILENT_LIMIT: Duration = Duration::from_secs(10);
+/// How many events may wait for one listener. A listener this far behind misses what comes
+/// next, so that it can't hold up a running project or fill the Pi's memory.
+pub const LISTENER_LIMIT: usize = 10_000;
 
 /// Runs projects on one board.
 pub struct Runner {
@@ -77,9 +80,17 @@ struct Shared {
     state: Mutex<State>,
     /// Signals the end of a run.
     ended: Condvar,
-    events: Sender<Event>,
+    /// Everyone who follows what runs do.
+    listeners: Mutex<Vec<Listener>>,
     /// Counts changes to what pages see of `state`.
     changes: Changes,
+}
+
+/// Someone who follows what runs do.
+struct Listener {
+    events: SyncSender<Event>,
+    /// How many events it didn't get since the last one it did, because it was too far behind.
+    missed: u64,
 }
 
 #[derive(Default)]
@@ -120,7 +131,6 @@ impl Runner {
         board: Result<Arc<dyn Board>, ZonkError>,
         modules: Modules,
         sockets: &Sockets,
-        events: Sender<Event>,
     ) -> Self {
         Self {
             board,
@@ -129,12 +139,28 @@ impl Runner {
             shared: Arc::new(Shared {
                 state: Mutex::default(),
                 ended: Condvar::new(),
-                events,
+                listeners: Mutex::default(),
                 changes: Changes::new(),
             }),
             starting: Mutex::new(()),
             threads: Mutex::default(),
         }
+    }
+
+    /// A way to follow what runs do from now on: every event of every run, in order. Any number
+    /// can listen, and each gets every event. One that falls [`LISTENER_LIMIT`] events behind
+    /// misses the ones after, which are counted in Zonk's own log; the projects keep running.
+    #[must_use]
+    pub fn listen(&self) -> Receiver<Event> {
+        self.listen_behind(LISTENER_LIMIT)
+    }
+
+    /// [`Runner::listen`], for a listener that may only fall this far behind.
+    #[must_use]
+    pub fn listen_behind(&self, limit: usize) -> Receiver<Event> {
+        let (events, heard) = sync_channel(limit);
+        lock(&self.shared.listeners).push(Listener { events, missed: 0 });
+        heard
     }
 
     /// Runs a project, in place of its run that is going on. If it can't start, nothing changes.
@@ -511,7 +537,7 @@ impl Shared {
 
     fn tell(&self, event: Event) {
         // Nobody listening means Zonk is ending, and its log with it.
-        self.events.send(event).unwrap_or_default();
+        lock(&self.listeners).retain_mut(|listener| listener.hear(&event));
     }
 
     fn end(&self, run: RunId) {
@@ -548,6 +574,29 @@ impl Audience for ToPages<'_> {
 
     fn tell(&self, event: Event) {
         self.shared.tell(event);
+    }
+}
+
+impl Listener {
+    /// Gives it an event without waiting for it. Returns whether it is still listening.
+    fn hear(&mut self, event: &Event) -> bool {
+        match self.events.try_send(event.clone()) {
+            Ok(()) => {
+                if self.missed > 0 {
+                    tracing::warn!(missed = self.missed, "a listener caught up again");
+                    self.missed = 0;
+                }
+                true
+            }
+            Err(TrySendError::Full(_)) => {
+                if self.missed == 0 {
+                    tracing::warn!("a listener is too far behind, so it misses what runs do");
+                }
+                self.missed = self.missed.saturating_add(1);
+                true
+            }
+            Err(TrySendError::Disconnected(_)) => false,
+        }
     }
 }
 

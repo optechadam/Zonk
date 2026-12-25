@@ -3,7 +3,7 @@
 
 use std::{
     path::Path,
-    sync::{Arc, atomic::Ordering, mpsc::channel},
+    sync::{Arc, atomic::Ordering},
 };
 
 use zonk_board::{Board, MemoryBoard};
@@ -74,13 +74,13 @@ fn build(
     pathways: Vec<PathwayFiles>,
 ) -> Result<(Arc<App>, Recorder), ZonkError> {
     let sockets = board.sockets();
-    let (sender, events) = channel();
-    let recorder = record(events, Arc::clone(store), || {})?;
+    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets);
+    let recorder = record(runner.listen(), Arc::clone(store), || {})?;
     let setup = Setup {
         name: NAME.into(),
         access,
         on_network: false,
-        runner: Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender),
+        runner,
         sockets,
         store: Arc::clone(store),
         problems: Vec::new(),

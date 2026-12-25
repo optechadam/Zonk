@@ -38,9 +38,9 @@ struct Bench {
 fn bench() -> Bench {
     let board = MemoryBoard::new();
     let sockets = board.sockets();
-    let (sender, events) = channel();
     let modules = Modules::read(&[], &sockets);
-    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, sender);
+    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets);
+    let events = runner.listen();
     Bench {
         board,
         runner,
@@ -495,7 +495,6 @@ fn only_so_many_projects_run_at_once() {
 
 #[test]
 fn without_a_board_starting_says_why() {
-    let (sender, _events) = channel();
     let missing = ZonkError::from(HardwareError::GpioUnavailable {
         detail: "no pins".into(),
     });
@@ -506,7 +505,7 @@ fn without_a_board_starting_says_why() {
         pwm: Vec::new(),
     };
     let modules = Modules::read(&[], &sockets);
-    let runner = Runner::new(Err(missing.clone()), modules, &sockets, sender);
+    let runner = Runner::new(Err(missing.clone()), modules, &sockets);
     let refused = runner.start(Request {
         project: "a",
         name: "a",
@@ -872,4 +871,81 @@ fn of_several_starts_racing_for_one_socket_exactly_one_wins() {
         assert_eq!(bench.board.taken(), ["D16"]);
         bench.runner.stop_project(winner, StoppedBy::Stop).unwrap();
     }
+}
+
+fn entries(events: &Receiver<Event>) -> Vec<(EntryKind, String)> {
+    let events = events.try_iter();
+    events
+        .map(|event| (event.entry.kind, event.entry.text))
+        .collect()
+}
+
+#[test]
+fn every_listener_hears_every_event_of_a_run_in_order() {
+    let bench = bench();
+    let second = bench.runner.listen();
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    bench.runner.shut_down().unwrap();
+    let first = entries(&bench.events);
+    let kinds: Vec<EntryKind> = first.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(kinds.first(), Some(&EntryKind::Started), "{first:?}");
+    assert_eq!(kinds.last(), Some(&EntryKind::Finished), "{first:?}");
+    assert!(first.iter().any(|(_, text)| text == "hi"), "{first:?}");
+    assert_eq!(entries(&second), first);
+}
+
+#[test]
+fn a_listener_that_never_reads_does_not_hold_up_a_project() {
+    let bench = bench();
+    let deaf = bench.runner.listen_behind(1);
+    let began = Instant::now();
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    bench.runner.shut_down().unwrap();
+    assert!(began.elapsed() < Duration::from_secs(5));
+    let all = entries(&bench.events);
+    assert!(all.len() >= 3, "{all:?}");
+    // It has the one event it had room for, and missed the rest.
+    assert_eq!(entries(&deaf), all[..1]);
+}
+
+#[test]
+fn a_listener_that_went_away_is_forgotten() {
+    let bench = bench();
+    drop(bench.runner.listen());
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    assert_eq!(lock(&bench.runner.shared.listeners).len(), 1);
+    assert_eq!(bench.kinds().first().unwrap().1, EntryKind::Started);
+}
+
+#[test]
+fn what_a_listener_misses_is_counted_in_the_log() {
+    let event = Event {
+        project: "a".into(),
+        entry: Entry {
+            seconds: 0.0,
+            when: Stamp::now(),
+            kind: EntryKind::Started,
+            text: "Started.".into(),
+            detail: None,
+            block: None,
+        },
+    };
+    let (events, heard) = sync_channel(1);
+    let mut listener = Listener { events, missed: 0 };
+    let ((), notes) = zonk_util::log::logged(|| {
+        assert!(listener.hear(&event));
+        assert!(listener.hear(&event), "full, but still listening");
+        assert!(listener.hear(&event));
+    });
+    assert_eq!(listener.missed, 2);
+    assert_eq!(notes.matches("too far behind").count(), 1, "{notes}");
+    assert_eq!(heard.try_iter().count(), 1);
+    let ((), notes) = zonk_util::log::logged(|| assert!(listener.hear(&event)));
+    assert!(notes.contains("missed=2"), "{notes}");
+    assert_eq!(listener.missed, 0);
+    drop(heard);
+    assert!(!listener.hear(&event), "nobody is there any more");
 }
