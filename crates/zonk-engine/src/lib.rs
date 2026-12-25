@@ -24,9 +24,9 @@ mod world;
 
 pub use built_in::{About, BuiltIn, Takes};
 pub use catalog::{
-    Catalog, Change, ChangedBy, Choice, Command, Compare, Do, Drawer, Field, ForATime, Give, Input,
-    InputKind, ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Shape,
-    Shown, Slot, Span, Tune, Undo, Watch, When,
+    Catalog, Change, Choice, Command, Compare, Do, Drawer, Field, ForATime, Give, Input, InputKind,
+    ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Shape, Shown,
+    Slot, Span, Tune, Undo, Unit, Units, Watch, When,
 };
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::CHOSEN_NAMES;
@@ -34,7 +34,7 @@ pub use error::CHOSEN_NAMES;
 pub use error::every_error;
 pub use error::{BlockError, Wanted};
 pub use list::{Full, Item, Items, List, MOST_ITEMS};
-pub use program::{Device, DeviceId, Problem, Program, Scale, Unit};
+pub use program::{Device, DeviceId, Problem, Program};
 pub use run::{Next, Run};
 pub use value::{Type, Value};
 pub use view::{Call, Doing, Inside, Listed, Question, Stack, Touched};

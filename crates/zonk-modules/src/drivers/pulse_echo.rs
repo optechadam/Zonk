@@ -2,12 +2,37 @@
 
 use zonk_board::{Board, FURTHEST_CM, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
-    Act, Change, ChangedBy, Compare, Field, Give, Pattern, Places, Reading, Shown, Slot, Span,
-    Type, Unit, Watch, When,
+    Act, Change, Compare, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Unit,
+    Units, Watch, When,
 };
 use zonk_errors::ZonkError;
 
 use super::{Driver, Part, one_pin, wrong_part};
+
+/// Centimeters into inches: 2.54 centimeters are in one.
+const INCHES: Change = Change {
+    times: 1.0,
+    over: 2.54,
+    plus: 0.0,
+};
+
+/// The unit a distance is given in. The sensor reads centimeters.
+const UNIT: Slot = Slot::Units(Units {
+    name: "unit",
+    field: "UNIT",
+    units: &[
+        Unit {
+            id: "cm",
+            shown: "cm",
+            change: None,
+        },
+        Unit {
+            id: "in",
+            shown: "inches",
+            change: Some(INCHES),
+        },
+    ],
+});
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "pulse_echo",
@@ -23,7 +48,7 @@ pub(crate) const DRIVER: Driver = Driver {
                 label: None,
             },
             Shown {
-                change: Some(Change::Length(Unit::Inches)),
+                change: Some(INCHES),
                 places: Places::Tenths,
                 unit: "inches",
                 label: None,
@@ -43,10 +68,9 @@ pub(crate) const DRIVER: Driver = Driver {
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
-                changed_by: Some(ChangedBy::Unit),
                 places: Places::Tenths,
             }),
-            &[Slot::Socket, Slot::Unit],
+            &[Slot::Socket, UNIT],
         ),
         (
             "closer_than",
@@ -54,11 +78,10 @@ pub(crate) const DRIVER: Driver = Driver {
                 field: 0,
                 watch: Watch::Passes {
                     compare: Some(Compare::Below),
-                    changed_by: Some(ChangedBy::Unit),
                     start: 20,
                 },
             }),
-            &[Slot::Socket, Slot::Limit, Slot::Unit],
+            &[Slot::Socket, Slot::Limit, UNIT],
         ),
     ],
     standard: &[],

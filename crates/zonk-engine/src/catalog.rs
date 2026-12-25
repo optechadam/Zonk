@@ -3,10 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{
-    program::{Scale, Unit},
-    value::{Type, Value},
-};
+use crate::value::{Type, Value};
 
 /// A block that a module file describes.
 #[derive(Debug, Clone, PartialEq)]
@@ -87,7 +84,7 @@ impl Pattern {
 }
 
 /// One thing a part reads, such as a distance in centimeters, as its driver declares it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Field {
     /// Its name, such as `centimeters`.
     pub name: &'static str,
@@ -113,7 +110,7 @@ pub struct Span {
 }
 
 /// One way a reading is shown live, such as a distance in inches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shown {
     /// What it is changed into first, if anything.
     pub change: Option<Change>,
@@ -125,35 +122,57 @@ pub struct Shown {
     pub label: Option<&'static str>,
 }
 
-/// What a reading is changed into: a distance in centimeters into another unit, or a temperature
-/// in degrees Celsius into another scale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Change {
-    /// A distance in centimeters, in this unit.
-    Length(Unit),
-    /// A temperature in degrees Celsius, in this scale.
-    Heat(Scale),
+/// What a reading is changed into, such as a distance in centimeters into inches: the reading
+/// times `times`, over `over`, plus `plus`. A part's driver declares it, so the engine names no
+/// unit of its own.
+///
+/// It has a number to divide by as well as one to multiply by, so each change is written with
+/// the number people know, such as 2.54 centimeters in an inch, and comes out exactly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Change {
+    /// What the reading is multiplied by.
+    pub times: f64,
+    /// What it is divided by. Never 0.
+    pub over: f64,
+    /// What is added after.
+    pub plus: f64,
 }
 
 impl Change {
     /// The reading, changed.
     #[must_use]
     pub fn of(self, number: f64) -> f64 {
-        match self {
-            Self::Length(unit) => number / unit.centimeters(),
-            Self::Heat(scale) => scale.degrees(number),
-        }
+        (number / self.over).mul_add(self.times, self.plus)
     }
 
     /// A number in the changed unit, changed back into the reading's own, such as a limit in
     /// inches into centimeters.
     #[must_use]
     pub fn back(self, number: f64) -> f64 {
-        match self {
-            Self::Length(unit) => number * unit.centimeters(),
-            Self::Heat(scale) => scale.celsius(number),
-        }
+        (number - self.plus) / self.times * self.over
     }
+}
+
+/// One unit a block can give its reading in, as its part's driver declares it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Unit {
+    /// The name a saved project keeps, such as `in`. It never changes.
+    pub id: &'static str,
+    /// The words shown in the block's list, such as `inches`.
+    pub shown: &'static str,
+    /// What the reading is changed into. `None` for the unit the part reads in.
+    pub change: Option<Change>,
+}
+
+/// A slot that picks the unit a block's reading is given in, or its limit is written in.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Units {
+    /// Its name between braces in a module file, such as `unit`.
+    pub name: &'static str,
+    /// The name the editor gives its list, such as `UNIT`.
+    pub field: &'static str,
+    /// The units to pick from. The first is picked in a new block.
+    pub units: &'static [Unit],
 }
 
 /// How closely a number is given or shown, as closer than that is only noise to a kid.
@@ -188,26 +207,16 @@ impl Places {
     }
 }
 
-/// A block that gives one of its part's readings.
+/// A block that gives one of its part's readings. If the block has a [`Slot::Units`] slot, the
+/// reading is given in the unit picked there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Give {
     /// Which reading, counted from 0 in the order its driver declares them.
     pub field: usize,
     /// Its type.
     pub gives: Type,
-    /// Which of the block's slots changes it, if any.
-    pub changed_by: Option<ChangedBy>,
     /// How closely it is given.
     pub places: Places,
-}
-
-/// A slot that changes a reading before a block gives it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChangedBy {
-    /// The `unit` slot: centimeters or inches.
-    Unit,
-    /// The `scale` slot: degrees Celsius or Fahrenheit.
-    Scale,
 }
 
 /// A block that gives the last value this run sent its part with a command, as for a part that
@@ -349,8 +358,6 @@ pub enum Watch {
     Passes {
         /// Above or below. `None` if the block's `compare` slot chooses.
         compare: Option<Compare>,
-        /// Which of the block's slots the limit is in, if not the reading's own unit.
-        changed_by: Option<ChangedBy>,
         /// The limit a new block starts with.
         start: i32,
     },
@@ -516,30 +523,27 @@ pub enum Slot {
     Seconds,
     /// A tune.
     Tune,
-    /// Centimeters or inches.
-    Unit,
     /// A number for a reading to go past.
     Limit,
     /// Above or below.
     Compare,
-    /// Celsius or Fahrenheit.
-    Scale,
+    /// The unit its reading is given in, or its limit is written in, from those its driver
+    /// declares.
+    Units(Units),
     /// A value the block sends, as its driver declares it.
     Input(Input),
 }
 
 impl Slot {
-    /// Every slot a pattern needs. Inputs are each driver's own.
-    pub const ALL: [Self; 9] = [
+    /// Every slot a pattern needs. Inputs and units are each driver's own.
+    pub const ALL: [Self; 7] = [
         Self::Socket,
         Self::Code,
         Self::Note,
         Self::Seconds,
         Self::Tune,
-        Self::Unit,
         Self::Limit,
         Self::Compare,
-        Self::Scale,
     ];
 
     /// Its name between braces in a module file.
@@ -551,10 +555,9 @@ impl Slot {
             Self::Note => "note",
             Self::Seconds => "seconds",
             Self::Tune => "tune",
-            Self::Unit => "unit",
             Self::Limit => "limit",
             Self::Compare => "compare",
-            Self::Scale => "scale",
+            Self::Units(units) => units.name,
             Self::Input(input) => input.name,
         }
     }
@@ -629,6 +632,22 @@ mod tests {
 
     const SET: Do = Do { command: "set" };
 
+    const INCHES: Change = Change {
+        times: 1.0,
+        over: 2.54,
+        plus: 0.0,
+    };
+    const FAHRENHEIT: Change = Change {
+        times: 1.8,
+        over: 1.0,
+        plus: 32.0,
+    };
+    const SAME: Change = Change {
+        times: 1.0,
+        over: 1.0,
+        plus: 0.0,
+    };
+
     const PRESSED: When = When {
         field: 0,
         watch: Watch::TurnsTrue,
@@ -639,7 +658,6 @@ mod tests {
         let give = Give {
             field: 1,
             gives: Type::Number,
-            changed_by: None,
             places: Places::Whole,
         };
         assert_eq!(Pattern::Give(give).shape(), Shape::Gives(Type::Number));
@@ -665,10 +683,9 @@ mod tests {
 
     #[test]
     fn a_reading_is_changed_and_rounded_as_asked() {
-        assert_eq!(Change::Length(Unit::Inches).of(25.4), 10.0);
-        assert_eq!(Change::Length(Unit::Centimeters).of(25.4), 25.4);
-        assert_eq!(Change::Heat(Scale::Fahrenheit).of(21.5), 70.7);
-        assert_eq!(Change::Heat(Scale::Celsius).of(21.5), 21.5);
+        assert_eq!(INCHES.of(25.4), 10.0);
+        assert_eq!(FAHRENHEIT.of(21.5), 70.7);
+        assert_eq!(SAME.of(21.5), 21.5);
         assert_eq!(Places::Exact.round(2.345), 2.345);
         assert_eq!(Places::Whole.round(62.5), 63.0);
         assert_eq!(Places::Tenths.round(118.11), 118.1);
@@ -691,13 +708,12 @@ mod tests {
 
     #[test]
     fn a_limit_in_a_block_s_unit_is_changed_back_into_the_reading_s() {
-        assert_eq!(Change::Length(Unit::Inches).back(10.0), 25.4);
-        assert_eq!(Change::Length(Unit::Centimeters).back(25.4), 25.4);
-        assert_eq!(Change::Heat(Scale::Fahrenheit).back(212.0), 100.0);
-        assert_eq!(Change::Heat(Scale::Celsius).back(21.5), 21.5);
+        assert_eq!(INCHES.back(10.0), 25.4);
+        assert_eq!(FAHRENHEIT.back(212.0), 100.0);
+        assert_eq!(SAME.back(21.5), 21.5);
         for celsius in [-40.0, 0.0, 21.5, 37.0] {
-            let there = Change::Heat(Scale::Fahrenheit).of(celsius);
-            assert!((Change::Heat(Scale::Fahrenheit).back(there) - celsius).abs() < 1e-9);
+            let there = FAHRENHEIT.of(celsius);
+            assert!((FAHRENHEIT.back(there) - celsius).abs() < 1e-9);
         }
     }
 
@@ -785,7 +801,6 @@ mod tests {
             field: 1,
             watch: Watch::Passes {
                 compare: None,
-                changed_by: None,
                 start: 50,
             },
         };

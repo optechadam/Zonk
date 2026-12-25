@@ -364,55 +364,6 @@ pub(crate) enum Named {
 /// What a message calls a list that has no name.
 pub(crate) const UNNAMED_LIST: &str = "The list";
 
-/// A unit of distance.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unit {
-    /// Centimeters.
-    Centimeters,
-    /// Inches.
-    Inches,
-}
-
-impl Unit {
-    /// How many centimeters are in one.
-    #[must_use]
-    pub const fn centimeters(self) -> f64 {
-        match self {
-            Self::Centimeters => 1.0,
-            Self::Inches => 2.54,
-        }
-    }
-}
-
-/// A temperature scale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Scale {
-    /// Degrees Celsius.
-    Celsius,
-    /// Degrees Fahrenheit.
-    Fahrenheit,
-}
-
-impl Scale {
-    /// The same temperature in this scale.
-    #[must_use]
-    pub fn degrees(self, celsius: f64) -> f64 {
-        match self {
-            Self::Celsius => celsius,
-            Self::Fahrenheit => celsius.mul_add(1.8, 32.0),
-        }
-    }
-
-    /// A temperature in this scale, in degrees Celsius.
-    #[must_use]
-    pub fn celsius(self, degrees: f64) -> f64 {
-        match self {
-            Self::Celsius => degrees,
-            Self::Fahrenheit => (degrees - 32.0) / 1.8,
-        }
-    }
-}
-
 /// An operation that takes one value and leaves one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnaryOp {

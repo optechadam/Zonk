@@ -67,7 +67,6 @@ pub(crate) const DRIVER: Driver = Driver {
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
-                changed_by: None,
                 places: Places::Exact,
             }),
             &[Slot::Socket],
