@@ -763,6 +763,13 @@ impl App {
         self.runner.changes_of(project)
     }
 
+    /// A way to wait until one project's log has had another line, which only its own pages
+    /// show. Nothing to wait for if this isn't a project's ID.
+    pub(crate) fn log_changes(&self, project: &str) -> Option<Watch> {
+        let id: ProjectId = project.parse().ok()?;
+        Some(self.store.log_changes(&id))
+    }
+
     fn pages(&self) -> MutexGuard<'_, Pages> {
         lock(&self.pages)
     }

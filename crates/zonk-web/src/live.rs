@@ -44,6 +44,8 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
     let [mut runs, mut projects, mut pages] = app.changes();
     // What the run of the project it watches does, which no other page needs to hear of.
     let mut run: Option<Watch> = None;
+    // The lines its log gets, likewise.
+    let mut log: Option<Watch> = None;
     let mut speak = interval(SPEAK_EVERY);
     speak.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Something to look at: it may have changed. The first look is at once.
@@ -63,6 +65,7 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
                             project = watched;
                             // Before the look, so nothing the run does in between is missed.
                             run = project.as_deref().map(|id| app.run_changes(id));
+                            log = project.as_deref().and_then(|id| app.log_changes(id));
                             due = true;
                         }
                     }
@@ -77,7 +80,8 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
             changed = runs.changed() => { if changed.is_err() { return } due = true; }
             changed = projects.changed() => { if changed.is_err() { return } due = true; }
             changed = pages.changed() => { if changed.is_err() { return } due = true; }
-            () = run_changed(&mut run) => { due = true; }
+            () = own_changed(&mut run) => { due = true; }
+            () = own_changed(&mut log) => { due = true; }
             // Who has a project open also changes as time passes, when a page goes quiet.
             _ = speak.tick() => {
                 if heard.elapsed() > PAGE_GONE {
@@ -106,9 +110,10 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
     }
 }
 
-/// Waits until the run of the project a page watches does something. A page that watches no
-/// project has nothing to wait for here.
-async fn run_changed(run: &mut Option<Watch>) {
+/// Waits until the project a page watches has something new of this kind: its run does
+/// something, or its log gets a line. A page that watches no project has nothing to wait for
+/// here.
+async fn own_changed(run: &mut Option<Watch>) {
     // The runner keeps what sends these for as long as someone waits.
     if let Some(run) = run
         && run.changed().await.is_ok()
