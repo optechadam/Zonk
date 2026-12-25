@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde_json::{Map, Value as Json, json};
-use zonk_engine::BuiltIn;
+use zonk_engine::{StepBlock, ValueBlock};
 
 /// How much further in a line goes for the blocks inside the one above it.
 const INDENT: usize = 2;
@@ -831,7 +831,7 @@ fn switches() -> Vec<Template> {
                     });
                 }
                 templates.push(Template {
-                    kind: BuiltIn::Switch.kind().to_owned(),
+                    kind: StepBlock::Switch.kind().to_owned(),
                     shape: Shape::Step,
                     rows,
                     typed_variable: false,
@@ -880,7 +880,7 @@ fn if_chains() -> Vec<Template> {
                 });
             }
             templates.push(Template {
-                kind: BuiltIn::If.kind().to_owned(),
+                kind: StepBlock::If.kind().to_owned(),
                 shape: Shape::Step,
                 rows,
                 typed_variable: false,
@@ -914,7 +914,7 @@ fn list_builders() -> Vec<Template> {
                 slot: Slot::Value(Some(item)),
             }));
             templates.push(Template {
-                kind: BuiltIn::List.kind().to_owned(),
+                kind: ValueBlock::List.kind().to_owned(),
                 shape: Shape::Gives(Some(list)),
                 rows: vec![Row {
                     parts,
@@ -949,7 +949,7 @@ fn counts() -> [Template; 2] {
             parts.extend([word("by"), number("BY")]);
         }
         Template {
-            kind: BuiltIn::Numbers.kind().to_owned(),
+            kind: ValueBlock::Numbers.kind().to_owned(),
             shape: Shape::Gives(Some(Type::ListOfNumber)),
             rows: vec![Row {
                 parts,

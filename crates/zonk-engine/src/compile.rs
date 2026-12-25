@@ -7,7 +7,7 @@ use zonk_errors::{Internal, ProjectError, ZonkError};
 
 use crate::{
     BlockError,
-    built_in::{BuiltIn, Takes},
+    built_in::{BuiltIn, StartBlock, StepBlock, Takes, ValueBlock},
     catalog::{
         Catalog, Change, Command, Compare, InputKind, ModuleBlock, Pattern, Shape, Slot, Watch,
         When,
@@ -52,14 +52,14 @@ const OLDER_IF_ELSE: &str = "zonk_if_else";
 fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
     for block in &mut project.blocks {
         if block.kind == OLDER_REPEAT_UNTIL {
-            block.kind = BuiltIn::RepeatWhileUntil.kind().into();
+            block.kind = BuiltIn::Step(StepBlock::RepeatWhileUntil).kind().into();
             block
                 .fields
                 .insert("MODE".into(), Field::Text("until".into()));
             continue;
         }
         if block.kind == OLDER_IF_ELSE {
-            block.kind = BuiltIn::If.kind().into();
+            block.kind = BuiltIn::Step(StepBlock::If).kind().into();
             continue;
         }
         if catalog.contains_key(&block.kind) {
@@ -139,7 +139,7 @@ impl<'a> Compiler<'a> {
     fn compile(mut self) -> Outcome<Program> {
         for &top in &self.project.tops {
             let block = self.block(top)?;
-            if BuiltIn::from_kind(&block.kind) == Some(BuiltIn::Function)
+            if BuiltIn::from_kind(&block.kind) == Some(BuiltIn::Starts(StartBlock::Function))
                 && let Ok(id) = choice(block, "FUNCTION")
             {
                 self.definitions.entry(id).or_default().push(block);
@@ -233,11 +233,17 @@ impl<'a> Compiler<'a> {
         while let Some(place) = next {
             let block = self.block(place)?;
             let ends = match BuiltIn::from_kind(&block.kind) {
-                Some(BuiltIn::Return | BuiltIn::ReturnValue) => true,
-                Some(BuiltIn::Forever) => !self.leaves_loop(block.inputs.get("DO").copied())?,
-                Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("this" | "all")),
+                Some(BuiltIn::Step(StepBlock::Return) | BuiltIn::Step(StepBlock::ReturnValue)) => {
+                    true
+                }
+                Some(BuiltIn::Step(StepBlock::Forever)) => {
+                    !self.leaves_loop(block.inputs.get("DO").copied())?
+                }
+                Some(BuiltIn::Step(StepBlock::Stop)) => {
+                    matches!(choice(block, "WHAT"), Ok("this" | "all"))
+                }
                 // Only with an else: without one, it goes past when nothing is true.
-                Some(BuiltIn::If) => {
+                Some(BuiltIn::Step(StepBlock::If)) => {
                     let mut every = true;
                     for stack in if_stacks(block) {
                         every = every && self.always_returns(stack)?;
@@ -245,7 +251,7 @@ impl<'a> Compiler<'a> {
                     every
                 }
                 // Only with a default: without one, a value no case matches goes past it.
-                Some(BuiltIn::Switch) => {
+                Some(BuiltIn::Step(StepBlock::Switch)) => {
                     let mut every = true;
                     for stack in switch_stacks(block) {
                         every = every && self.always_returns(stack)?;
@@ -269,15 +275,15 @@ impl<'a> Compiler<'a> {
         while let Some(place) = next {
             let block = self.block(place)?;
             let leaves = match BuiltIn::from_kind(&block.kind) {
-                Some(BuiltIn::Stop) => matches!(choice(block, "WHAT"), Ok("loop")),
-                Some(BuiltIn::If) => {
+                Some(BuiltIn::Step(StepBlock::Stop)) => matches!(choice(block, "WHAT"), Ok("loop")),
+                Some(BuiltIn::Step(StepBlock::If)) => {
                     let mut any = false;
                     for stack in if_stacks(block) {
                         any = any || self.leaves_loop(stack)?;
                     }
                     any
                 }
-                Some(BuiltIn::Switch) => {
+                Some(BuiltIn::Step(StepBlock::Switch)) => {
                     let mut any = false;
                     for stack in switch_stacks(block) {
                         any = any || self.leaves_loop(stack)?;
@@ -388,8 +394,8 @@ impl<'a> Compiler<'a> {
     /// The event a block waits for. `None` if it isn't an event block.
     fn event(&mut self, block: &Block) -> Outcome<Option<Event>> {
         Ok(Some(match BuiltIn::from_kind(&block.kind) {
-            Some(BuiltIn::WhenStarted) => Event::Started,
-            Some(BuiltIn::WhenReceived) => Event::Message(self.message(block)?),
+            Some(BuiltIn::Starts(StartBlock::WhenStarted)) => Event::Started,
+            Some(BuiltIn::Starts(StartBlock::WhenReceived)) => Event::Message(self.message(block)?),
             // A function's blocks, or loose blocks, which are left out.
             Some(_) => return Ok(None),
             None => match self
@@ -429,13 +435,13 @@ impl<'a> Compiler<'a> {
         let Some(built_in) = BuiltIn::from_kind(&block.kind) else {
             return self.module_statement(block);
         };
-        if built_in.shape() != Shape::Step {
+        let BuiltIn::Step(step) = built_in else {
             return Err(unknown_block(block));
-        }
+        };
         self.check_choices(block, built_in)?;
-        match built_in {
-            BuiltIn::Wait => self.fill_then(block, built_in, Does::Wait),
-            BuiltIn::WaitUntil => {
+        match step {
+            StepBlock::Wait => self.fill_then(block, built_in, Does::Wait),
+            StepBlock::WaitUntil => {
                 let look = self.here();
                 self.fill(block, built_in)?;
                 let check = self.step(block, Does::JumpIfFalse(0));
@@ -445,7 +451,7 @@ impl<'a> Compiler<'a> {
                 self.fix(done, Does::Jump(self.here()));
                 Ok(())
             }
-            BuiltIn::Repeat => {
+            StepBlock::Repeat => {
                 self.fill(block, built_in)?;
                 let start = self.step(block, Does::Repeat(0));
                 let body = self.here();
@@ -456,7 +462,7 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, true);
                 Ok(())
             }
-            BuiltIn::RepeatWhileUntil => {
+            StepBlock::RepeatWhileUntil => {
                 let until = match choice(block, "MODE")? {
                     "while" => false,
                     "until" => true,
@@ -474,7 +480,7 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            BuiltIn::Forever => {
+            StepBlock::Forever => {
                 // A step of its own, so there is a place to pause before what is inside.
                 let body = self.here().saturating_add(1);
                 self.step(block, Does::Jump(body));
@@ -484,9 +490,9 @@ impl<'a> Compiler<'a> {
                 self.leave_to_here(&leaves, false);
                 Ok(())
             }
-            BuiltIn::If => self.if_chain(block),
-            BuiltIn::Switch => self.switch(block),
-            BuiltIn::Stop => {
+            StepBlock::If => self.if_chain(block),
+            StepBlock::Switch => self.switch(block),
+            StepBlock::Stop => {
                 let what = match choice(block, "WHAT")? {
                     "loop" => {
                         let repeat = match self.loops.last() {
@@ -507,19 +513,19 @@ impl<'a> Compiler<'a> {
                 self.step(block, Does::Stop(what));
                 Ok(())
             }
-            BuiltIn::Broadcast | BuiltIn::BroadcastWait => {
+            StepBlock::Broadcast | StepBlock::BroadcastWait => {
                 let message = self.message(block)?;
-                let wait = built_in == BuiltIn::BroadcastWait;
+                let wait = step == StepBlock::BroadcastWait;
                 self.step(block, Does::Broadcast { message, wait });
                 Ok(())
             }
-            BuiltIn::SetVariable => {
+            StepBlock::SetVariable => {
                 let (variable, kind) = self.variable(block)?;
                 self.value(block, "VALUE", kind)?;
                 self.step(block, Does::SetVariable(variable));
                 Ok(())
             }
-            BuiltIn::ChangeVariable => {
+            StepBlock::ChangeVariable => {
                 let (variable, kind) = self.variable(block)?;
                 if kind != Type::Number {
                     let id = named(block, "VAR")?;
@@ -532,23 +538,23 @@ impl<'a> Compiler<'a> {
                 }
                 self.fill_then(block, built_in, Does::ChangeVariable(variable))
             }
-            BuiltIn::Log => {
+            StepBlock::Log => {
                 self.any_value(block, "TEXT")?;
                 self.step(block, Does::Log);
                 Ok(())
             }
-            BuiltIn::Print => {
+            StepBlock::Print => {
                 self.any_value(block, "TEXT")?;
                 self.step(block, Does::Print);
                 Ok(())
             }
-            BuiltIn::ResetTimer => {
+            StepBlock::ResetTimer => {
                 self.step(block, Does::ResetTimer);
                 Ok(())
             }
-            BuiltIn::SetTempo => self.fill_then(block, built_in, Does::SetTempo),
-            BuiltIn::SetMorseDot => self.fill_then(block, built_in, Does::SetMorseDot),
-            BuiltIn::Call => {
+            StepBlock::SetTempo => self.fill_then(block, built_in, Does::SetTempo),
+            StepBlock::SetMorseDot => self.fill_then(block, built_in, Does::SetMorseDot),
+            StepBlock::Call => {
                 let (place, function) = self.function(block)?;
                 self.arguments(block, function)?;
                 self.step(block, Does::Call(place));
@@ -558,15 +564,15 @@ impl<'a> Compiler<'a> {
                 }
                 Ok(())
             }
-            BuiltIn::Return => self.return_steps(block, false),
-            BuiltIn::ReturnValue => self.return_steps(block, true),
-            BuiltIn::SetInput => {
+            StepBlock::Return => self.return_steps(block, false),
+            StepBlock::ReturnValue => self.return_steps(block, true),
+            StepBlock::SetInput => {
                 let input = self.input(block)?;
                 self.value(block, "VALUE", input.kind)?;
                 self.step(block, Does::SetInput(input.place));
                 Ok(())
             }
-            BuiltIn::ChangeInput => {
+            StepBlock::ChangeInput => {
                 let input = self.input(block)?;
                 if input.kind != Type::Number {
                     let error = BlockError::ChangeNotNumber {
@@ -577,92 +583,40 @@ impl<'a> Compiler<'a> {
                 }
                 self.fill_then(block, built_in, Does::ChangeInput(input.place))
             }
-            BuiltIn::For => self.for_loop(block),
-            BuiltIn::ListAdd => {
+            StepBlock::For => self.for_loop(block),
+            StepBlock::ListAdd => {
                 let (variable, item, name) = self.list_variable(block)?;
                 self.item(block, "ITEM", item, &name)?;
                 self.step(block, Does::ListAdd(variable));
                 Ok(())
             }
-            BuiltIn::ListReplace => {
+            StepBlock::ListReplace => {
                 let (variable, item, name) = self.list_variable(block)?;
                 self.fill(block, built_in)?;
                 self.item(block, "ITEM", item, &name)?;
                 self.step(block, Does::ListReplace(variable));
                 Ok(())
             }
-            BuiltIn::ListDelete => {
+            StepBlock::ListDelete => {
                 let (variable, ..) = self.list_variable(block)?;
                 self.fill_then(block, built_in, Does::ListDelete(variable))
             }
-            BuiltIn::ListClear => {
+            StepBlock::ListClear => {
                 let (variable, ..) = self.list_variable(block)?;
                 self.step(block, Does::ListClear(variable));
                 Ok(())
             }
-            BuiltIn::ListRemove => {
+            StepBlock::ListRemove => {
                 let (variable, item, name) = self.list_variable(block)?;
                 self.item(block, "ITEM", item, &name)?;
                 self.step(block, Does::ListRemove(variable));
                 Ok(())
             }
-            BuiltIn::ListInsert => {
+            StepBlock::ListInsert => {
                 let (variable, item, name) = self.list_variable(block)?;
                 self.item(block, "ITEM", item, &name)?;
                 self.fill_then(block, built_in, Does::ListInsert(variable))
             }
-            // Their shape isn't a step, so they never get here.
-            BuiltIn::WhenStarted
-            | BuiltIn::WhenReceived
-            | BuiltIn::List
-            | BuiltIn::ListJoin
-            | BuiltIn::ListPosition
-            | BuiltIn::ListLast
-            | BuiltIn::ListRandom
-            | BuiltIn::Split
-            | BuiltIn::ListToString
-            | BuiltIn::Letters
-            | BuiltIn::Letter
-            | BuiltIn::ListSum
-            | BuiltIn::ListAverage
-            | BuiltIn::ListSmallest
-            | BuiltIn::ListLargest
-            | BuiltIn::ListSort
-            | BuiltIn::ListReverse
-            | BuiltIn::Numbers
-            | BuiltIn::ListItem
-            | BuiltIn::ListLength
-            | BuiltIn::ListIsEmpty
-            | BuiltIn::ListContains
-            | BuiltIn::Math
-            | BuiltIn::Remainder
-            | BuiltIn::WholePart
-            | BuiltIn::Round
-            | BuiltIn::Random
-            | BuiltIn::NumberAsString
-            | BuiltIn::Format
-            | BuiltIn::Join
-            | BuiltIn::StringTimes
-            | BuiltIn::Length
-            | BuiltIn::Lowercase
-            | BuiltIn::AsNumber
-            | BuiltIn::Boolean
-            | BuiltIn::Compare
-            | BuiltIn::And
-            | BuiltIn::Or
-            | BuiltIn::Not
-            | BuiltIn::Contains
-            | BuiltIn::IsNumber
-            | BuiltIn::BooleanAsString
-            | BuiltIn::GetVariable
-            | BuiltIn::Ask
-            | BuiltIn::AskNumber
-            | BuiltIn::Timer
-            | BuiltIn::Number
-            | BuiltIn::Text
-            | BuiltIn::Function
-            | BuiltIn::CallValue
-            | BuiltIn::Input => Err(unknown_block(block)),
         }
     }
 
@@ -731,22 +685,21 @@ impl<'a> Compiler<'a> {
         reason = "one match, an arm for each built-in block"
     )]
     fn built_in_value(&mut self, block: &'a Block, built_in: BuiltIn) -> Outcome<(Does, Type)> {
-        let listed = match built_in.shape() {
-            Shape::Gives(kind) => Some(kind),
-            Shape::GivesNamed => None,
-            Shape::Event | Shape::Step => return Err(unknown_block(block)),
+        let BuiltIn::Value(value) = built_in else {
+            return Err(unknown_block(block));
         };
+        let listed = value.gives();
         self.check_choices(block, built_in)?;
         self.fill(block, built_in)?;
-        let (does, named) = match built_in {
-            BuiltIn::Number => (Does::Give(Value::number(number_field(block, "NUM")?)), None),
-            BuiltIn::Text => (
+        let (does, named) = match value {
+            ValueBlock::Number => (Does::Give(Value::number(number_field(block, "NUM")?)), None),
+            ValueBlock::Text => (
                 Does::Give(Value::String(
                     choice(block, "TEXT")?.chars().take(LONGEST_TEXT).collect(),
                 )),
                 None,
             ),
-            BuiltIn::Boolean => {
+            ValueBlock::Boolean => {
                 let boolean = match choice(block, "BOOL")? {
                     "true" => true,
                     "false" => false,
@@ -754,12 +707,12 @@ impl<'a> Compiler<'a> {
                 };
                 (Does::Give(Value::Boolean(boolean)), None)
             }
-            BuiltIn::GetVariable => {
+            ValueBlock::GetVariable => {
                 let (variable, kind) = self.variable(block)?;
                 (Does::Variable(variable), Some(kind))
             }
-            BuiltIn::Timer => (Does::Timer, None),
-            BuiltIn::CallValue => {
+            ValueBlock::Timer => (Does::Timer, None),
+            ValueBlock::CallValue => {
                 let (place, function) = self.function(block)?;
                 let Some(gives) = function.gives else {
                     let name = function.name.clone();
@@ -768,11 +721,11 @@ impl<'a> Compiler<'a> {
                 self.arguments(block, function)?;
                 (Does::Call(place), Some(gives))
             }
-            BuiltIn::Input => {
+            ValueBlock::Input => {
                 let input = self.input(block)?;
                 (Does::Input(input.place), Some(input.kind))
             }
-            BuiltIn::Math => {
+            ValueBlock::Math => {
                 let math = match choice(block, "OP")? {
                     "plus" => Math::Plus,
                     "minus" => Math::Minus,
@@ -782,11 +735,11 @@ impl<'a> Compiler<'a> {
                 };
                 (Does::Binary(BinaryOp::Math(math)), None)
             }
-            BuiltIn::Remainder => (Does::Binary(BinaryOp::Math(Math::Remainder)), None),
-            BuiltIn::WholePart => (Does::Binary(BinaryOp::Math(Math::WholePart)), None),
-            BuiltIn::Random => (Does::Binary(BinaryOp::Math(Math::Random)), None),
-            BuiltIn::Round => (Does::Unary(UnaryOp::Round), None),
-            BuiltIn::Compare => {
+            ValueBlock::Remainder => (Does::Binary(BinaryOp::Math(Math::Remainder)), None),
+            ValueBlock::WholePart => (Does::Binary(BinaryOp::Math(Math::WholePart)), None),
+            ValueBlock::Random => (Does::Binary(BinaryOp::Math(Math::Random)), None),
+            ValueBlock::Round => (Does::Unary(UnaryOp::Round), None),
+            ValueBlock::Compare => {
                 let comparison = match choice(block, "OP")? {
                     "less" => Comparison::Less,
                     "less_or_equal" => Comparison::LessOrEqual,
@@ -808,23 +761,23 @@ impl<'a> Compiler<'a> {
                 self.value(block, "B", left)?;
                 (Does::Binary(BinaryOp::Compare(comparison)), None)
             }
-            BuiltIn::And => (Does::Binary(BinaryOp::And), None),
-            BuiltIn::Or => (Does::Binary(BinaryOp::Or), None),
-            BuiltIn::Not => (Does::Unary(UnaryOp::Not), None),
-            BuiltIn::Join => (Does::Binary(BinaryOp::Join), None),
-            BuiltIn::StringTimes => (Does::Binary(BinaryOp::RepeatString), None),
-            BuiltIn::Contains => (Does::Binary(BinaryOp::Contains), None),
-            BuiltIn::Length => (Does::Unary(UnaryOp::Length), None),
-            BuiltIn::Lowercase => (Does::Unary(UnaryOp::Lowercase), None),
-            BuiltIn::AsNumber => (Does::Unary(UnaryOp::ToNumber), None),
-            BuiltIn::IsNumber => (Does::Unary(UnaryOp::IsNumber), None),
-            BuiltIn::NumberAsString | BuiltIn::BooleanAsString => {
+            ValueBlock::And => (Does::Binary(BinaryOp::And), None),
+            ValueBlock::Or => (Does::Binary(BinaryOp::Or), None),
+            ValueBlock::Not => (Does::Unary(UnaryOp::Not), None),
+            ValueBlock::Join => (Does::Binary(BinaryOp::Join), None),
+            ValueBlock::StringTimes => (Does::Binary(BinaryOp::RepeatString), None),
+            ValueBlock::Contains => (Does::Binary(BinaryOp::Contains), None),
+            ValueBlock::Length => (Does::Unary(UnaryOp::Length), None),
+            ValueBlock::Lowercase => (Does::Unary(UnaryOp::Lowercase), None),
+            ValueBlock::AsNumber => (Does::Unary(UnaryOp::ToNumber), None),
+            ValueBlock::IsNumber => (Does::Unary(UnaryOp::IsNumber), None),
+            ValueBlock::NumberAsString | ValueBlock::BooleanAsString => {
                 (Does::Unary(UnaryOp::Written), None)
             }
-            BuiltIn::Format => (Does::Binary(BinaryOp::Format), None),
-            BuiltIn::Ask => (Does::Ask { number: false }, None),
-            BuiltIn::AskNumber => (Does::Ask { number: true }, None),
-            BuiltIn::List => {
+            ValueBlock::Format => (Does::Binary(BinaryOp::Format), None),
+            ValueBlock::Ask => (Does::Ask { number: false }, None),
+            ValueBlock::AskNumber => (Does::Ask { number: true }, None),
+            ValueBlock::List => {
                 let item = list_item_type(block)?;
                 // A project has fewer blocks than a list has room for, so this always fits.
                 let count = item_count(block);
@@ -833,46 +786,46 @@ impl<'a> Compiler<'a> {
                 }
                 (Does::MakeList { item, count }, Some(Type::List(item)))
             }
-            BuiltIn::Numbers => {
+            ValueBlock::Numbers => {
                 let by = self.count(block)?;
                 (Does::Numbers { by }, None)
             }
-            BuiltIn::ListItem => {
+            ValueBlock::ListItem => {
                 let (item, named) = self.list(block, "LIST")?;
                 (Does::ItemOf(named), Some(item.kind()))
             }
-            BuiltIn::ListLength => {
+            ValueBlock::ListLength => {
                 self.list(block, "LIST")?;
                 (Does::Unary(UnaryOp::ListLength), None)
             }
-            BuiltIn::ListIsEmpty => {
+            ValueBlock::ListIsEmpty => {
                 self.list(block, "LIST")?;
                 (Does::Unary(UnaryOp::ListIsEmpty), None)
             }
-            BuiltIn::ListContains => {
+            ValueBlock::ListContains => {
                 let (item, named) = self.list(block, "LIST")?;
                 let name = self.name_of(named);
                 self.item(block, "ITEM", item, &name)?;
                 (Does::Binary(BinaryOp::ListContains), None)
             }
-            BuiltIn::ListJoin => {
+            ValueBlock::ListJoin => {
                 let (item, _) = self.list(block, "A")?;
                 let kind = Type::List(item);
                 self.value(block, "B", kind)?;
                 (Does::Binary(BinaryOp::ListJoin), Some(kind))
             }
-            BuiltIn::Split => (Does::Binary(BinaryOp::Split), None),
-            BuiltIn::ListToString => {
+            ValueBlock::Split => (Does::Binary(BinaryOp::Split), None),
+            ValueBlock::ListToString => {
                 self.list(block, "LIST")?;
                 (Does::Binary(BinaryOp::ListToString), None)
             }
-            BuiltIn::Letters => (Does::Unary(UnaryOp::Letters), None),
-            BuiltIn::Letter => (Does::Binary(BinaryOp::Letter), None),
-            BuiltIn::ListSum => self.summary(block, Summary::Sum)?,
-            BuiltIn::ListAverage => self.summary(block, Summary::Average)?,
-            BuiltIn::ListSmallest => self.summary(block, Summary::Smallest)?,
-            BuiltIn::ListLargest => self.summary(block, Summary::Largest)?,
-            BuiltIn::ListSort => {
+            ValueBlock::Letters => (Does::Unary(UnaryOp::Letters), None),
+            ValueBlock::Letter => (Does::Binary(BinaryOp::Letter), None),
+            ValueBlock::ListSum => self.summary(block, Summary::Sum)?,
+            ValueBlock::ListAverage => self.summary(block, Summary::Average)?,
+            ValueBlock::ListSmallest => self.summary(block, Summary::Smallest)?,
+            ValueBlock::ListLargest => self.summary(block, Summary::Largest)?,
+            ValueBlock::ListSort => {
                 let (item, _) = self.list(block, "LIST")?;
                 if item == Item::Boolean {
                     let inside = self.inside_slot(block, "LIST")?;
@@ -885,57 +838,24 @@ impl<'a> Compiler<'a> {
                 };
                 (Does::Unary(sort), Some(Type::List(item)))
             }
-            BuiltIn::ListReverse => {
+            ValueBlock::ListReverse => {
                 let (item, _) = self.list(block, "LIST")?;
                 (Does::Unary(UnaryOp::Reverse), Some(Type::List(item)))
             }
-            BuiltIn::ListPosition => {
+            ValueBlock::ListPosition => {
                 let (item, named) = self.list(block, "LIST")?;
                 let name = self.name_of(named);
                 self.item(block, "ITEM", item, &name)?;
                 (Does::PositionOf(named), None)
             }
-            BuiltIn::ListLast => {
+            ValueBlock::ListLast => {
                 let (item, named) = self.list(block, "LIST")?;
                 (Does::LastOf(named), Some(item.kind()))
             }
-            BuiltIn::ListRandom => {
+            ValueBlock::ListRandom => {
                 let (item, named) = self.list(block, "LIST")?;
                 (Does::RandomOf(named), Some(item.kind()))
             }
-            // Their shape isn't a value, so they never get here.
-            BuiltIn::WhenStarted
-            | BuiltIn::WhenReceived
-            | BuiltIn::Broadcast
-            | BuiltIn::BroadcastWait
-            | BuiltIn::Wait
-            | BuiltIn::WaitUntil
-            | BuiltIn::Repeat
-            | BuiltIn::RepeatWhileUntil
-            | BuiltIn::Forever
-            | BuiltIn::If
-            | BuiltIn::Switch
-            | BuiltIn::Stop
-            | BuiltIn::SetVariable
-            | BuiltIn::ChangeVariable
-            | BuiltIn::Print
-            | BuiltIn::Log
-            | BuiltIn::ResetTimer
-            | BuiltIn::SetTempo
-            | BuiltIn::SetMorseDot
-            | BuiltIn::Function
-            | BuiltIn::Call
-            | BuiltIn::SetInput
-            | BuiltIn::ChangeInput
-            | BuiltIn::Return
-            | BuiltIn::ReturnValue
-            | BuiltIn::For
-            | BuiltIn::ListAdd
-            | BuiltIn::ListReplace
-            | BuiltIn::ListDelete
-            | BuiltIn::ListClear
-            | BuiltIn::ListRemove
-            | BuiltIn::ListInsert => return Err(unknown_block(block)),
         };
         match listed.or(named) {
             Some(gives) => Ok((does, gives)),
@@ -1081,8 +1001,10 @@ impl<'a> Compiler<'a> {
     /// What names the list a block gives: a variable, an input, or nothing.
     fn names(&mut self, inside: &Block) -> Outcome<Named> {
         Ok(match BuiltIn::from_kind(&inside.kind) {
-            Some(BuiltIn::GetVariable) => Named::Variable(self.variable(inside)?.0),
-            Some(BuiltIn::Input) => Named::Input(self.input(inside)?.place),
+            Some(BuiltIn::Value(ValueBlock::GetVariable)) => {
+                Named::Variable(self.variable(inside)?.0)
+            }
+            Some(BuiltIn::Value(ValueBlock::Input)) => Named::Input(self.input(inside)?.place),
             _ => Named::Nothing,
         })
     }
@@ -1109,9 +1031,10 @@ impl<'a> Compiler<'a> {
             return Err(at(block, BlockError::ForNeedsList));
         }
         let inside = self.inside_slot(block, "LIST")?;
-        let item = if BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Numbers) {
+        let item = if BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Value(ValueBlock::Numbers))
+        {
             let first = self.here();
-            self.fill(inside, BuiltIn::Numbers)?;
+            self.fill(inside, BuiltIn::Value(ValueBlock::Numbers))?;
             let by = self.count(inside)?;
             self.step(inside, Does::ForCount { by });
             self.begins(first, inside);
@@ -1146,7 +1069,7 @@ impl<'a> Compiler<'a> {
         let needs = || at(block, BlockError::ForNeedsVariable);
         let inside = *block.inputs.get("VAR").ok_or_else(needs)?;
         let inside = self.block(inside)?;
-        if BuiltIn::from_kind(&inside.kind) != Some(BuiltIn::GetVariable) {
+        if BuiltIn::from_kind(&inside.kind) != Some(BuiltIn::Value(ValueBlock::GetVariable)) {
             return Err(needs());
         }
         self.variable(inside)
@@ -1164,7 +1087,7 @@ impl<'a> Compiler<'a> {
         self.value(block, COUNT_BY, Type::Number)?;
         let typed = |slot: &str| {
             let inside = self.inside_slot(block, slot).ok()?;
-            (BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Number))
+            (BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Value(ValueBlock::Number)))
                 .then(|| number_field(inside, "NUM").ok())
                 .flatten()
         };
@@ -1479,9 +1402,13 @@ fn item_count(block: &Block) -> usize {
 /// What was typed into a number, string or true-or-false block, as a message shows it.
 fn typed_in(block: &Block) -> Option<String> {
     match BuiltIn::from_kind(&block.kind)? {
-        BuiltIn::Number => Some(Value::number(number_field(block, "NUM").ok()?).to_string()),
-        BuiltIn::Text => Some(format!("\"{}\"", start_of(choice(block, "TEXT").ok()?))),
-        BuiltIn::Boolean => Some(choice(block, "BOOL").ok()?.to_owned()),
+        BuiltIn::Value(ValueBlock::Number) => {
+            Some(Value::number(number_field(block, "NUM").ok()?).to_string())
+        }
+        BuiltIn::Value(ValueBlock::Text) => {
+            Some(format!("\"{}\"", start_of(choice(block, "TEXT").ok()?)))
+        }
+        BuiltIn::Value(ValueBlock::Boolean) => Some(choice(block, "BOOL").ok()?.to_owned()),
         _ => None,
     }
 }
@@ -1808,7 +1735,14 @@ mod tests {
             Does::End,
         ];
         let mode = |mode: &str| format!(r#""MODE":"{mode}""#);
-        let repeat = |mode: &str| block(BuiltIn::RepeatWhileUntil.kind(), "u", mode, &body);
+        let repeat = |mode: &str| {
+            block(
+                BuiltIn::Step(StepBlock::RepeatWhileUntil).kind(),
+                "u",
+                mode,
+                &body,
+            )
+        };
         assert_eq!(steps(&[repeat(&mode("until"))]), until);
         assert_eq!(
             steps(&[repeat(&mode("while"))]),
