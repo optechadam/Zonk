@@ -9,7 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{WebError, answer::Failure, app::App, class_code::Access, files};
+use crate::{WebError, answer::Failure, app::App, files};
 
 /// What a page can ask for without the class code.
 const OPEN_TO_ALL: [&str; 2] = ["/api/hello", "/api/login"];
@@ -80,7 +80,7 @@ fn check_code(app: &App, path: &str, headers: &HeaderMap) -> Result<(), WebError
     }
     if is_allowed(app, headers) {
         Ok(())
-    } else if *app.class_code.access() == Access::Locked {
+    } else if app.is_locked() {
         Err(WebError::ClassCodeUnknown)
     } else {
         Err(WebError::NotLoggedIn)
@@ -94,5 +94,5 @@ pub(crate) fn is_allowed(app: &App, headers: &HeaderMap) -> bool {
         .iter()
         .filter_map(|cookies| cookies.to_str().ok())
         .collect();
-    app.class_code.allows(&cookies.join("; "))
+    app.allows(&cookies.join("; "))
 }

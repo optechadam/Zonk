@@ -113,11 +113,11 @@ pub fn lose_page(app: &App, id: &ProjectId) {
 /// The app's projects.
 #[must_use]
 pub fn store(app: &App) -> &Arc<Store> {
-    &app.store
+    app.store()
 }
 
 /// What runs the app's projects.
 #[must_use]
 pub fn runner(app: &App) -> &Runner {
-    &app.runner
+    app.runner()
 }
