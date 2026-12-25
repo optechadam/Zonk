@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
-use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy};
+use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy, clash};
 use zonk_store::{Checkpoint, Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::{Changes, Watch, lock};
 use zonk_wire::{Lease, Live, RunId, Running, api::Editor};
@@ -430,7 +430,7 @@ impl App {
     /// The projects that start with the Pi, in order, and what would keep each from starting. A
     /// project that starts gets its sockets, and later ones can't have them.
     pub(crate) fn starts(&self) -> Vec<Start> {
-        let mut taken: Vec<(Lease, &Summary)> = Vec::new();
+        let mut taken: Vec<(&Summary, Vec<Lease>)> = Vec::new();
         let starting = self.store.starting_with_pi();
         let mut starts = Vec::new();
         for project in &starting {
@@ -441,9 +441,9 @@ impl App {
             let (problem, blocked_by) = match wanted {
                 Err(error) => (Some(error), None),
                 Ok(wanted) => {
-                    let mut clashes = taken
-                        .iter()
-                        .filter(|(lease, _)| wanted.iter().any(|want| want.socket == lease.socket));
+                    let mut clashes = taken.iter().filter_map(|(first, leases)| {
+                        clash(leases, &wanted).map(|lease| (lease, *first))
+                    });
                     if let Some((lease, first)) = clashes.next() {
                         let clash = ZonkError::from(WebError::StartClash {
                             project: first.name.clone(),
@@ -452,7 +452,7 @@ impl App {
                         });
                         (Some(clash), Some(first.id.clone()))
                     } else {
-                        taken.extend(wanted.into_iter().map(|lease| (lease, project)));
+                        taken.push((project, wanted));
                         (None, None)
                     }
                 }

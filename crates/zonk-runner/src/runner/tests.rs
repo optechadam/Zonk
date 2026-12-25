@@ -949,3 +949,23 @@ fn what_a_listener_misses_is_counted_in_the_log() {
     drop(heard);
     assert!(!listener.hear(&event), "nobody is there any more");
 }
+
+#[test]
+fn two_projects_clash_over_the_first_socket_both_want() {
+    let lease = |socket: &str, module: &str| Lease {
+        socket: socket.into(),
+        module: module.into(),
+    };
+    let taken = [
+        lease("D5", "buzzer"),
+        lease("D16", "light"),
+        lease("A0", "knob"),
+    ];
+    assert_eq!(clash(&taken, &[]), None);
+    assert_eq!(clash(&[], &taken), None);
+    assert_eq!(clash(&taken, &[lease("D22", "light")]), None);
+    // The socket decides, not the module in it, and the answer is what the first one has.
+    let wanted = [lease("A0", "light sensor"), lease("D16", "light")];
+    assert_eq!(clash(&taken, &wanted), Some(&taken[1]));
+    assert_eq!(clash(&taken, &wanted[..1]), Some(&taken[2]));
+}

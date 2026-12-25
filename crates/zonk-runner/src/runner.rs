@@ -474,10 +474,7 @@ impl Runner {
                 continue;
             }
             others = others.saturating_add(1);
-            let mut taken = active.uses.iter();
-            if let Some(lease) =
-                taken.find(|lease| uses.iter().any(|wanted| wanted.socket == lease.socket))
-            {
+            if let Some(lease) = clash(&active.uses, uses) {
                 return Err(Refused {
                     problem: Problem::from(ZonkError::from(RunError::SocketLeased {
                         project: active.name.clone(),
@@ -598,6 +595,14 @@ impl Listener {
             Err(TrySendError::Disconnected(_)) => false,
         }
     }
+}
+
+/// The first thing one project has that another wants too, if they can't both run. Two projects
+/// clash when they use the same socket, whatever module each has in it.
+#[must_use]
+pub fn clash<'a>(taken: &'a [Lease], wanted: &[Lease]) -> Option<&'a Lease> {
+    let mut taken = taken.iter();
+    taken.find(|lease| wanted.iter().any(|want| want.socket == lease.socket))
 }
 
 fn refused(error: ZonkError) -> Refused {
