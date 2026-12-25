@@ -4,7 +4,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::Path,
     process,
-    sync::{Arc, mpsc},
+    sync::Arc,
 };
 
 use tokio::sync::oneshot;
@@ -166,8 +166,8 @@ fn app(
     for problem in &problems {
         tracing::warn!(%problem, "found while starting");
     }
-    let (events, happened) = mpsc::channel();
-    let recorder = record(happened, Arc::clone(&store), || {
+    let runner = Runner::new(board, Modules::read(&files, &sockets), &sockets);
+    let recorder = record(runner.listen(), Arc::clone(&store), || {
         tracing::error!("an output may still be on, so Zonk is ending to turn it off");
         process::exit(1);
     })?;
@@ -175,7 +175,7 @@ fn app(
         name: teacher.name(),
         access,
         on_network,
-        runner: Runner::new(board, Modules::read(&files, &sockets), &sockets, events),
+        runner,
         sockets,
         store,
         problems,
@@ -187,7 +187,7 @@ fn app(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::net::UnixDatagram, thread, time::Duration};
+    use std::{fs, os::unix::net::UnixDatagram, sync::mpsc, thread, time::Duration};
 
     use zonk_board::{HardwareError, MemoryBoard};
     use zonk_store::StoreError;

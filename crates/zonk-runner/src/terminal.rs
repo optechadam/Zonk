@@ -148,10 +148,11 @@ mod tests {
 
     fn runner(board: &MemoryBoard) -> (Runner, Receiver<Event>) {
         let sockets = board.sockets();
-        let (sender, events) = channel();
         let modules = Modules::read(&[], &sockets);
         let board: Arc<dyn Board> = Arc::new(board.clone());
-        (Runner::new(Ok(board), modules, &sockets, sender), events)
+        let runner = Runner::new(Ok(board), modules, &sockets);
+        let events = runner.listen();
+        (runner, events)
     }
 
     fn start(runner: &Runner, project: &str, workspace: &str) {
