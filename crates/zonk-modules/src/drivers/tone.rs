@@ -1,15 +1,13 @@
 //! A buzzer, which plays a pitch until it is told to be quiet.
 
-use serde::Deserialize;
-use zonk_board::{Board, HIGHEST_HZ, HardwareError, LOWEST_HZ, Place, SocketKind, Tone, Wire};
+use zonk_board::{Board, HIGHEST_HZ, HardwareError, LOWEST_HZ, Place, SocketKind, Tone};
 use zonk_engine::{
     Act, Command, Do, ForATime, Morse, Param, Past, Pattern, Places, Range, Slot, Tune, Type, Undo,
     Value,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, number_input, settings, wire, wrong_part};
-use crate::error::Fault;
+use super::{Driver, Part, number_input, one_pin, wrong_part};
 
 /// A pitch in hertz, starting at the A above middle C.
 const HZ: Slot = number_input("hz", "HZ", 440.0);
@@ -70,7 +68,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
     ],
     standard: &[],
-    read,
+    read: |name, table| one_pin("Buzzer", name, table, connect),
 };
 
 /// What makes it quiet again.
@@ -79,40 +77,16 @@ const QUIET: Option<Undo> = Some(Undo {
     values: &[],
 });
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    pin: u8,
-}
-
-#[derive(Debug)]
-struct Buzzer {
-    wire: Wire,
-}
-
-fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    let file: File = settings(name, table)?;
-    Ok(Box::new(Buzzer {
-        wire: wire(name, file.pin)?,
+/// Connects it to the board, at this place, called `socket` in messages.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    Ok(Box::new(Connected {
+        tone: board.tone(place)?,
+        socket,
     }))
-}
-
-impl Signal for Buzzer {
-    fn wire(&self) -> Wire {
-        self.wire
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        Ok(Box::new(Connected {
-            tone: board.tone(place)?,
-            socket,
-        }))
-    }
 }
 
 struct Connected {

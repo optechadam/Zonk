@@ -1,14 +1,12 @@
 //! A level from 0 to 100, in an analog socket, such as a light sensor or a knob.
 
-use serde::Deserialize;
-use zonk_board::{Board, HIGHEST_LEVEL, HardwareError, Place, Sensor, SocketKind, Wire};
+use zonk_board::{Board, HIGHEST_LEVEL, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
     Act, Drawer, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Watch, When,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, StandardBlock, settings, wire, wrong_part};
-use crate::error::Fault;
+use super::{Driver, Part, StandardBlock, one_pin, wrong_part};
 
 pub(crate) const DRIVER: Driver = Driver {
     kind: "analog",
@@ -69,43 +67,19 @@ pub(crate) const DRIVER: Driver = Driver {
             action: "level",
         },
     ],
-    read,
+    read: |name, table| one_pin("Analog", name, table, connect),
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    pin: u8,
-}
-
-#[derive(Debug)]
-struct Analog {
-    wire: Wire,
-}
-
-fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    let file: File = settings(name, table)?;
-    Ok(Box::new(Analog {
-        wire: wire(name, file.pin)?,
+/// Connects it to the board, at this place, called `socket` in messages.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    Ok(Box::new(Connected {
+        sensor: board.analog(place)?,
+        socket,
     }))
-}
-
-impl Signal for Analog {
-    fn wire(&self) -> Wire {
-        self.wire
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        Ok(Box::new(Connected {
-            sensor: board.analog(place)?,
-            socket,
-        }))
-    }
 }
 
 struct Connected {

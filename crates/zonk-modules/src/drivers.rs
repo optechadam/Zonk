@@ -258,6 +258,69 @@ pub(crate) fn wire(name: &str, pin: u8) -> Result<Wire, Fault> {
     }
 }
 
+/// Connects a part to the board, at this place, called by this socket's name in messages.
+pub type Connect = fn(&dyn Board, &Place, String) -> Result<Box<dyn Part>, HardwareError>;
+
+/// Reads the settings of a part with one pin and nothing else: `pin`, which is 1 or 2. Most
+/// kinds of part are like this, so a driver gives this as its [`Driver::read`] with the function
+/// that connects its part, and writes no settings of its own:
+/// `read: |name, table| one_pin("Lamp", name, table, connect)`.
+///
+/// `what` is what the signal is called when it is printed for troubleshooting, such as `Lamp`,
+/// and `name` is the signal's name in its module file, for faults.
+///
+/// # Errors
+///
+/// `NotToml` for a missing pin or a setting that isn't `pin`, and `BadPin` for a pin that isn't
+/// 1 or 2.
+pub fn one_pin(
+    what: &'static str,
+    name: &str,
+    table: toml::Table,
+    connect: Connect,
+) -> Result<Box<dyn Signal>, Fault> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct File {
+        pin: u8,
+    }
+    let file: File = settings(name, table)?;
+    Ok(Box::new(OnePin {
+        what,
+        wire: wire(name, file.pin)?,
+        connect,
+    }))
+}
+
+/// A signal whose only setting is its pin.
+struct OnePin {
+    what: &'static str,
+    wire: Wire,
+    connect: Connect,
+}
+
+/// Printed as its driver would print a signal of its own, such as `Lamp { wire: First }`.
+impl fmt::Debug for OnePin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct(self.what).field("wire", &self.wire).finish()
+    }
+}
+
+impl Signal for OnePin {
+    fn wire(&self) -> Wire {
+        self.wire
+    }
+
+    fn connect(
+        &self,
+        board: &dyn Board,
+        place: &Place,
+        socket: String,
+    ) -> Result<Box<dyn Part>, HardwareError> {
+        (self.connect)(board, place, socket)
+    }
+}
+
 fn not_toml(name: &str, said: &str) -> Fault {
     Fault::NotToml(format!("signal {name}: {said}"))
 }

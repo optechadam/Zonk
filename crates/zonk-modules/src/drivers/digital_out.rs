@@ -1,15 +1,13 @@
 //! Something on or off, such as a light or a relay.
 
-use serde::Deserialize;
-use zonk_board::{Board, HardwareError, Output, Place, SocketKind, Wire};
+use zonk_board::{Board, HardwareError, Output, Place, SocketKind};
 use zonk_engine::{
     Act, Choice, Command, Do, Field, Give, Input, InputKind, Morse, Param, Pattern, Places,
     Reading, Slot, Type, Undo, Value,
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, Signal, settings, wire, wrong_part};
-use crate::error::Fault;
+use super::{Driver, Part, one_pin, wrong_part};
 
 /// On or off.
 pub(crate) const ON_OFF: Slot = Slot::Input(Input {
@@ -76,43 +74,19 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
     ],
     standard: &[],
-    read,
+    read: |name, table| one_pin("DigitalOut", name, table, connect),
 };
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct File {
-    pin: u8,
-}
-
-#[derive(Debug)]
-struct DigitalOut {
-    wire: Wire,
-}
-
-fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
-    let file: File = settings(name, table)?;
-    Ok(Box::new(DigitalOut {
-        wire: wire(name, file.pin)?,
+/// Connects it to the board, at this place, called `socket` in messages.
+fn connect(
+    board: &dyn Board,
+    place: &Place,
+    socket: String,
+) -> Result<Box<dyn Part>, HardwareError> {
+    Ok(Box::new(Connected {
+        output: board.output(place)?,
+        socket,
     }))
-}
-
-impl Signal for DigitalOut {
-    fn wire(&self) -> Wire {
-        self.wire
-    }
-
-    fn connect(
-        &self,
-        board: &dyn Board,
-        place: &Place,
-        socket: String,
-    ) -> Result<Box<dyn Part>, HardwareError> {
-        Ok(Box::new(Connected {
-            output: board.output(place)?,
-            socket,
-        }))
-    }
 }
 
 struct Connected {
