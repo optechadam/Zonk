@@ -683,3 +683,110 @@ fn workspace_menu(browser: &Browser) {
     );
     browser.wait_for("return !!document.querySelector('.blocklyMenu');");
 }
+
+/// Makes a second block area on the page, with a stack of its own, and keeps it as
+/// `window.second`. The first is the project's own.
+const SECOND_AREA: &str = r"
+    const Blocks = document.querySelector('#blocks').zonkBlocks.constructor;
+    const list = await fetch('/api/blocks').then((reply) => reply.json());
+    const box = document.createElement('div');
+    box.id = 'second-area';
+    box.style.cssText = 'position:fixed;right:0;bottom:0;width:520px;height:420px;z-index:50';
+    document.body.append(box);
+    const second = new Blocks(box, list, { changed() {}, openTune() {}, refused() {} });
+    const areas = Blockly.Workspace.getAll().filter((area) => area.rendered && !area.isFlyout);
+    window.first = areas.find((area) => !box.contains(area.getInjectionDiv()));
+    window.secondArea = areas.find((area) => box.contains(area.getInjectionDiv()));
+    Blockly.serialization.workspaces.load({ blocks: { blocks: [{
+        type: 'zonk_when_started', id: 'top2', x: 20, y: 20,
+        next: { block: { type: 'zonk_wait', id: 'wait2', inputs: { SECONDS: { shadow:
+            { type: 'zonk_number', id: 'n2', fields: { NUM: 2 } } } } } },
+    }] } }, window.secondArea);
+    window.second = second;
+    window.signs = () => {
+        const all = [...document.querySelectorAll('.zonk-breakpoint-sign')];
+        const inSecond = all.filter((sign) => box.contains(sign)).length;
+        return [all.length - inSecond, inSecond];
+    };
+    window.kindsIn = (area) => area.getAllBlocks(false).filter((block) => !block.isShadow())
+        .map((block) => block.type).sort();
+    window.shortcut = (name, area) => {
+        const found = Blockly.ShortcutRegistry.registry.getRegistry()[name];
+        return found.callback(area, new KeyboardEvent('keydown'), found);
+    };
+";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn with_two_block_areas_a_breakpoint_a_copy_and_a_paste_each_act_on_the_right_one() {
+    let browser = Browser::logged_in();
+    browser.open_project("Two", &started(&[light("light", "on")]));
+    browser.run(SECOND_AREA);
+    assert_eq!(browser.run("return signs()"), json!([0, 0]));
+
+    // A breakpoint goes on the block it was asked for, in that block's own area.
+    let breakpoint = "const item = Blockly.ContextMenuRegistry.registry.getItem('zonkBreakpoint');";
+    let shown = browser.run(&format!(
+        "{breakpoint} const block = secondArea.getBlockById('wait2');
+         const shown = [item.preconditionFn({{ block }}), item.displayText({{ block }})];
+         item.callback({{ block }});
+         return [...shown, item.displayText({{ block }})];"
+    ));
+    assert_eq!(
+        shown,
+        json!(["enabled", "Add breakpoint", "Remove breakpoint"])
+    );
+    browser.wait_for("return signs().join() === '0,1'");
+    assert_eq!(
+        browser.run("return [...second.breakpoints]"),
+        json!(["wait2"])
+    );
+    browser.run(&format!(
+        "{breakpoint} item.callback({{ block: first.getBlockById('light') }});"
+    ));
+    browser.wait_for("return signs().join() === '1,1'");
+    assert_eq!(
+        browser.run("return [...second.breakpoints]"),
+        json!(["wait2"])
+    );
+
+    // A copy is taken from the area it was made in, and a paste lands in the area it was made in.
+    let copied = browser.run(
+        "Blockly.common.setSelected(secondArea.getBlockById('wait2'));
+         return shortcut('copy', secondArea);",
+    );
+    assert_eq!(copied, true);
+    assert_eq!(browser.run("return shortcut('paste', secondArea)"), true);
+    let light = "mod:led_button:set_light";
+    let both = "return [kindsIn(first), kindsIn(secondArea)]";
+    assert_eq!(
+        browser.run(both),
+        json!([
+            [light, "zonk_when_started"],
+            ["zonk_wait", "zonk_wait", "zonk_when_started"]
+        ])
+    );
+    assert_eq!(browser.run("return shortcut('paste', first)"), true);
+    assert_eq!(
+        browser.run(both),
+        json!([
+            [light, "zonk_wait", "zonk_when_started"],
+            ["zonk_wait", "zonk_wait", "zonk_when_started"]
+        ])
+    );
+    // A copy asked for in one area doesn't take the block that is chosen in the other.
+    let other = browser.run(
+        "Blockly.common.setSelected(first.getBlockById('light'));
+         const taken = shortcut('copy', first);
+         shortcut('paste', secondArea);
+         return taken;",
+    );
+    assert_eq!(other, true);
+    assert_eq!(
+        browser.run(both),
+        json!([
+            [light, "zonk_wait", "zonk_when_started"],
+            [light, "zonk_wait", "zonk_wait", "zonk_when_started"]
+        ])
+    );
+}
