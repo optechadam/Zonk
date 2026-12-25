@@ -41,6 +41,7 @@ const FILES: &[File] = files! {
     "/editor/opening.js", SCRIPT, "web/editor/opening.js";
     "/editor/page.js", SCRIPT, "web/editor/page.js";
     "/editor/panels.js", SCRIPT, "web/editor/panels.js";
+    "/editor/project-list.js", SCRIPT, "web/editor/project-list.js";
     "/editor/saving.js", SCRIPT, "web/editor/saving.js";
     "/editor/status.js", SCRIPT, "web/editor/status.js";
     "/editor/tunes.js", SCRIPT, "web/editor/tunes.js";

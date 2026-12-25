@@ -4,6 +4,7 @@
 // ID, so renaming one changes nothing else in the saved file.
 
 import { button, confirmWith, dialog, make } from "./page.js";
+import { projectList } from "./project-list.js";
 import { NUMBER, SHADOWS, nameOf } from "./type-list.js";
 import { isOpening, retypeSpace, suggestName, typeChoices } from "./types.js";
 
@@ -16,10 +17,8 @@ const CALLS = ["zonk_call", "zonk_call_value"];
 /** Blocks that name one of a function's inputs. */
 const INPUT_BLOCKS = ["zonk_input", "zonk_set_input", "zonk_change_input"];
 
-const lists = new WeakMap();
-
 /** The functions of a workspace, or of the one a drawer belongs to. */
-export const functionsIn = (workspace) => lists.get(workspace?.targetWorkspace ?? workspace) ?? [];
+export const functionsIn = (workspace) => functionList.of(workspace);
 const findFunction = (workspace, id) => functionsIn(workspace).find((found) => found.id === id) ?? null;
 
 /** The function an input belongs to, with the input. */
@@ -31,39 +30,8 @@ function inputOf(workspace, id) {
   return null;
 }
 
-/** Saves a project's functions with its blocks. They load first, because blocks name them. */
-Blockly.serialization.registry.register("zonk_functions", {
-  priority: Blockly.serialization.priorities.BLOCKS + 1,
-  save: (workspace) => (functionsIn(workspace).length > 0 ? functionsIn(workspace) : null),
-  load: (saved, workspace) => lists.set(workspace, Array.isArray(saved) ? saved : []),
-  clear: (workspace) => lists.delete(workspace),
-});
-
-/** A change to the list of functions, so it can be undone like any other edit. */
-class FunctionsChanged extends Blockly.Events.Abstract {
-  constructor(workspace, before, after) {
-    super();
-    this.type = "zonk_functions_changed";
-    this.isBlank = false;
-    this.workspaceId = workspace.id;
-    this.recordUndo = Blockly.Events.getRecordUndo();
-    this.group = Blockly.Events.getGroup();
-    this.before = before;
-    this.after = after;
-  }
-
-  isNull() {
-    return false;
-  }
-
-  run(forward) {
-    showFunctions(Blockly.Workspace.getById(this.workspaceId), forward ? this.after : this.before);
-  }
-}
-
-/** Uses a list of functions, and brings every block that names one up to date. */
-function showFunctions(workspace, list) {
-  lists.set(workspace, list);
+/** Brings every block that names a function up to date with the list. */
+function followFunctions(workspace) {
   // Blocks only follow the list here. The change itself is the event that undoes it.
   Blockly.Events.disable();
   try {
@@ -75,12 +43,16 @@ function showFunctions(workspace, list) {
   if (toolbox?.getSelectedItem()?.getId?.() === "drawer-functions") toolbox.refreshSelection();
 }
 
+/** A project's functions, saved with its blocks. */
+export const functionList = projectList("zonk_functions", {
+  key: "functions",
+  follow: followFunctions,
+  usedBy: (workspace, blocks) => functionsUsedBy(workspace, blocks),
+  bring: (workspace, copied) => addFunctions(workspace, copied),
+});
+
 /** Changes the list of functions, as an edit that can be undone. */
-function changeFunctions(workspace, list) {
-  const before = functionsIn(workspace);
-  showFunctions(workspace, list);
-  Blockly.Events.fire(new FunctionsChanged(workspace, before, list));
-}
+const changeFunctions = (workspace, list) => functionList.change(workspace, list);
 
 /** The space between a piece's words and its ends, in workspace pixels. */
 const PIECE_PADDING = 6;
@@ -590,7 +562,7 @@ function drawer(newFunction) {
 }
 
 /** The functions some saved blocks use or take an input of, to copy along with them. */
-export function functionsUsedBy(workspace, blocks) {
+function functionsUsedBy(workspace, blocks) {
   const ids = new Set();
   for (const block of blocks) {
     if (CALLS.includes(block.type) || block.type === DEFINE) ids.add(block.getFieldValue("FUNCTION"));
@@ -600,7 +572,7 @@ export function functionsUsedBy(workspace, blocks) {
 }
 
 /** Adds copied functions that a project doesn't have yet. A name already taken gets a number. */
-export function addFunctions(workspace, copied) {
+function addFunctions(workspace, copied) {
   const have = functionsIn(workspace);
   const ids = new Set(have.map((found) => found.id));
   const extra = (copied ?? []).filter((found) => found && !ids.has(found.id));
