@@ -254,8 +254,10 @@ fn a_run_that_has_ended_is_not_listed_as_running_while_its_thread_lets_go() {
 fn two_projects_run_at_once_and_each_is_stopped_alone() {
     let bench = bench();
     let first = bench.start("a", &started(&light("D16"))).unwrap();
-    let second = bench.start("b", &started(&light("D5"))).unwrap();
+    // Each run has its own thread, so the first light is on before the second project starts.
+    // Otherwise either could come first in what the board was told.
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
+    let second = bench.start("b", &started(&light("D5"))).unwrap();
     bench.wait_for("b", |live| live.phase == Phase::KeepingOn);
     let running = bench.runner.running();
     assert_eq!(running.len(), 2);
