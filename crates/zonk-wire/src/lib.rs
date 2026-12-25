@@ -1,6 +1,8 @@
-//! What a running project is doing now, as the JSON that the editor's pages read, and that other
-//! Zonk programs can read too. Only the types and the limits on what they keep: no I/O, and no
-//! other Zonk crate.
+//! What a running project is doing now, and what the HTTP API takes and sends, as the JSON that
+//! the editor's pages read and that other Zonk programs can read too. Only the types and the
+//! limits on what they keep: no I/O, and no other Zonk crate.
+
+pub mod api;
 
 use std::collections::{BTreeSet, VecDeque};
 

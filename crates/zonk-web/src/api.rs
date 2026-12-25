@@ -1,6 +1,6 @@
 //! What pages can ask for.
 
-use std::{collections::BTreeSet, io, net::SocketAddr, sync::Arc, time::Duration};
+use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -9,12 +9,18 @@ use axum::{
     response::IntoResponse,
     routing::{delete, get, post},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
 use zonk_runner::StartedBy;
 use zonk_store::{ProjectId, StoreError};
-use zonk_wire::RunId;
+use zonk_wire::{
+    RunId,
+    api::{
+        Breakpoints, Done, Hello, HowToRun, LogForm, Login, Made, Name, NewCheckpoint, NewProject,
+        Opened, Order, Page, Save, Saved, Slow, StartNow, Started, Status, Switch, Trouble,
+        TryTune, Trying, Typed, Warned,
+    },
+};
 
 use crate::{
     WebError,
@@ -80,15 +86,10 @@ async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
 
 async fn hello(State(app): Shared, headers: HeaderMap) -> Answer {
     answer(&Hello {
-        name: app.name(),
+        name: app.name().to_owned(),
         locked: app.is_locked(),
         logged_in: is_allowed(&app, &headers),
     })
-}
-
-#[derive(Deserialize)]
-struct Login {
-    code: String,
 }
 
 async fn log_in(
@@ -139,10 +140,10 @@ async fn status(State(app): Shared) -> Answer {
         .map(|(message, detail)| Trouble { message, detail })
         .collect();
     answer(&Status {
-        name: app.name(),
-        version: env!("CARGO_PKG_VERSION"),
-        source: env!("CARGO_PKG_REPOSITORY"),
-        license: env!("CARGO_PKG_LICENSE"),
+        name: app.name().to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
+        source: env!("CARGO_PKG_REPOSITORY").to_owned(),
+        license: env!("CARGO_PKG_LICENSE").to_owned(),
         on_network: app.on_network(),
         class_code: app.asks_for_code(),
         problems,
@@ -153,26 +154,12 @@ async fn list(State(app): Shared) -> Answer {
     answer(&app.projects())
 }
 
-#[derive(Deserialize)]
-struct NewProject {
-    name: String,
-    workspace: Option<Box<RawValue>>,
-}
-
-async fn create(State(app): Shared, Body(new): Body<NewProject>) -> Answer {
+async fn create(State(app): Shared, Body(new): Body<NewProject<Box<RawValue>>>) -> Answer {
     let made = work(app, move |app| {
         let workspace = new.workspace.as_ref().map(|found| found.get());
         app.create(&new.name, workspace)
     });
     answer(&made.await?.summary())
-}
-
-/// The page that is asking.
-#[derive(Deserialize)]
-struct Page {
-    page: String,
-    #[serde(default)]
-    take_over: bool,
 }
 
 async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
@@ -187,28 +174,17 @@ async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>
     })
 }
 
-/// Blocks can be nested too deeply to copy into another JSON value, so they go out as they are.
-#[derive(serde::Serialize)]
-struct Opened<'a> {
-    project: &'a zonk_store::Summary,
-    editor: crate::app::Editor,
-    workspace: &'a RawValue,
-}
-
 async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
     let id = project_id(&id)?;
     app.close(&id, &page.page);
     done()
 }
 
-#[derive(Deserialize)]
-struct Save {
-    page: String,
-    revision: u64,
-    workspace: Box<RawValue>,
-}
-
-async fn save(State(app): Shared, Path(id): Path<String>, Body(save): Body<Save>) -> Answer {
+async fn save(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Body(save): Body<Save<Box<RawValue>>>,
+) -> Answer {
     let id = project_id(&id)?;
     let saved = work(app, move |app| {
         app.save(&id, &save.page, save.revision, &save.workspace)
@@ -224,21 +200,10 @@ async fn remove(State(app): Shared, Path(id): Path<String>, Body(page): Body<Pag
     done()
 }
 
-#[derive(Deserialize)]
-struct Name {
-    page: String,
-    name: String,
-}
-
 async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name>) -> Answer {
     let id = project_id(&id)?;
     work(app, move |app| app.rename(&id, &new.page, &new.name)).await?;
     done()
-}
-
-#[derive(Deserialize)]
-struct Switch {
-    on: bool,
 }
 
 async fn start_with_pi(
@@ -259,10 +224,10 @@ fn project_id(text: &str) -> Result<ProjectId, ZonkError> {
     Ok(text.parse::<ProjectId>()?)
 }
 
-fn starts_json(starts: &[Start]) -> Vec<StartNow<'_>> {
+fn starts_json(starts: &[Start]) -> Vec<StartNow> {
     let starts = starts.iter().map(|start| StartNow {
-        id: start.id.as_str(),
-        name: &start.name,
+        id: start.id.as_str().to_owned(),
+        name: start.name.clone(),
         problem: start.problem.as_ref().map(ZonkError::message),
     });
     starts.collect()
@@ -273,27 +238,12 @@ async fn starts(State(app): Shared) -> Answer {
     answer(&starts_json(&starts))
 }
 
-#[derive(Deserialize)]
-struct Order {
-    ids: Vec<String>,
-}
-
 async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
     // An ID that isn't one can't be a project that starts with the Pi.
     let ids: Result<Vec<ProjectId>, _> = order.ids.iter().map(|id| id.parse()).collect();
     let ids = ids.map_err(|_not_an_id| ZonkError::from(StoreError::StartsChanged))?;
     let starts = work(app, move |app| app.set_start_order(&ids)).await?;
     answer(&starts_json(&starts))
-}
-
-/// How to start a project: with ZONK!, or paused before its first block, where to pause, and in
-/// slow motion with this many seconds before each block.
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct HowToRun {
-    step: bool,
-    breakpoints: BTreeSet<String>,
-    slow: Option<f64>,
 }
 
 async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
@@ -315,12 +265,6 @@ async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowTo
     })
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Breakpoints {
-    blocks: BTreeSet<String>,
-}
-
 async fn set_breakpoints(
     State(app): Shared,
     Path(run): Path<RunId>,
@@ -330,23 +274,9 @@ async fn set_breakpoints(
     done()
 }
 
-/// Slow motion: the seconds before each block, or nothing for full speed.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Slow {
-    seconds: Option<f64>,
-}
-
 async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
     app.set_slow(run, gap(slow.seconds)?);
     done()
-}
-
-/// An answer typed in the console, for the oldest question a run's "ask" printed.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Typed {
-    text: String,
 }
 
 async fn give_answer(
@@ -412,11 +342,6 @@ async fn checkpoints(State(app): Shared, Path(id): Path<String>) -> Answer {
     answer(&work(app, move |app| app.checkpoints(&id)).await?)
 }
 
-#[derive(Deserialize)]
-struct NewCheckpoint {
-    name: Option<String>,
-}
-
 async fn checkpoint(
     State(app): Shared,
     Path(id): Path<String>,
@@ -448,13 +373,6 @@ async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
     answer(&work(app, move |app| app.restore(&id)).await?)
 }
 
-#[derive(Deserialize)]
-struct LogForm {
-    /// Asks for a file to keep instead of data for a page.
-    #[serde(default)]
-    file: bool,
-}
-
 async fn read_log(
     State(app): Shared,
     Path(id): Path<String>,
@@ -475,16 +393,6 @@ async fn read_log(
     Ok((headers, text).into_response())
 }
 
-#[derive(Deserialize)]
-struct TryTune {
-    page: String,
-    /// The type of block that plays tunes on this kind of buzzer.
-    block: String,
-    socket: String,
-    notes: String,
-    tempo: f64,
-}
-
 async fn play_tune(State(app): Shared, Body(tune): Body<TryTune>) -> Answer {
     let run = work(app, move |app| {
         app.try_tune(
@@ -503,78 +411,6 @@ async fn stop_tune(State(app): Shared, Body(page): Body<Page>) -> Answer {
     done()
 }
 
-/// The reply to a request that worked and has nothing more to say: `{}`.
-#[derive(Serialize)]
-struct Done {}
-
 fn done() -> Answer {
     answer(&Done {})
-}
-
-/// Who the editor is, and whether this page may use it.
-#[derive(Serialize)]
-struct Hello<'a> {
-    name: &'a str,
-    locked: bool,
-    logged_in: bool,
-}
-
-/// What the status page shows.
-#[derive(Serialize)]
-struct Status<'a> {
-    name: &'a str,
-    version: &'static str,
-    source: &'static str,
-    license: &'static str,
-    on_network: bool,
-    class_code: bool,
-    problems: Vec<Trouble>,
-}
-
-/// A problem on the status page, in a kid's words and for whoever fixes it.
-#[derive(Serialize)]
-struct Trouble {
-    message: String,
-    detail: String,
-}
-
-/// A project's revision after it was saved.
-#[derive(Serialize)]
-struct Saved {
-    revision: u64,
-}
-
-/// What may keep projects from starting with the Pi, and whether it is about sharing a socket.
-#[derive(Serialize)]
-struct Warned {
-    warning: Option<String>,
-    clash: bool,
-}
-
-/// A project in the list of those that start with the Pi.
-#[derive(Serialize)]
-struct StartNow<'a> {
-    id: &'a str,
-    name: &'a str,
-    problem: Option<String>,
-}
-
-/// A run that started, and what may keep it from starting with the Pi.
-#[derive(Serialize)]
-struct Started {
-    run: RunId,
-    warning: Option<String>,
-    clash: bool,
-}
-
-/// The number of a checkpoint that was made.
-#[derive(Serialize)]
-struct Made {
-    number: u64,
-}
-
-/// The run that plays a tune being tried out.
-#[derive(Serialize)]
-struct Trying {
-    run: RunId,
 }
