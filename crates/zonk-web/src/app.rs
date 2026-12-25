@@ -740,14 +740,21 @@ impl App {
         })
     }
 
-    /// Ways to wait until what a page sees may have changed: the runs, the projects, and who
-    /// has each one open.
+    /// Ways to wait until what every page sees may have changed: which projects run and their
+    /// phases, the projects, and who has each one open. See [`Self::run_changes`] for the rest
+    /// of what a run does.
     pub(crate) fn changes(&self) -> [Watch; 3] {
         [
             self.runner.changes(),
             self.store.changes(),
             self.changes.watch(),
         ]
+    }
+
+    /// A way to wait until what a page sees of one project's run may have changed. Another
+    /// project's run doesn't wake whoever waits here.
+    pub(crate) fn run_changes(&self, project: &str) -> Watch {
+        self.runner.changes_of(project)
     }
 
     fn pages(&self) -> MutexGuard<'_, Pages> {

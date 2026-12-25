@@ -82,8 +82,12 @@ struct Shared {
     ended: Condvar,
     /// Everyone who follows what runs do.
     listeners: Mutex<Vec<Listener>>,
-    /// Counts changes to what pages see of `state`.
+    /// Counts changes to what every page sees of `state`: which projects run, and the phase each
+    /// is in.
     changes: Changes,
+    /// Counts changes to what the pages of one project see of its run, for each project that
+    /// has someone waiting.
+    shows: Mutex<BTreeMap<String, Changes>>,
 }
 
 /// Someone who follows what runs do.
@@ -141,6 +145,7 @@ impl Runner {
                 ended: Condvar::new(),
                 listeners: Mutex::default(),
                 changes: Changes::new(),
+                shows: Mutex::default(),
             }),
             starting: Mutex::new(()),
             threads: Mutex::default(),
@@ -208,7 +213,7 @@ impl Runner {
             );
             id
         };
-        self.shared.changes.changed();
+        self.shared.changed(request.project, Wakes::Everyone);
         self.shared.tell(Event {
             project: request.project.to_owned(),
             entry: Entry {
@@ -387,11 +392,21 @@ impl Runner {
         runs.all(|active| now.saturating_duration_since(active.heard) < SILENT_LIMIT)
     }
 
-    /// A way to wait until what [`Runner::running`] or [`Runner::live`] says changes, instead of
-    /// asking again and again.
+    /// A way to wait until what [`Runner::running`] says changes, instead of asking again and
+    /// again: a run starts or ends, or goes into another phase.
     #[must_use]
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.shared.changes.watch()
+    }
+
+    /// A way to wait until what [`Runner::live`] says of one project changes. What another
+    /// project prints or shows doesn't wake whoever waits here.
+    #[must_use]
+    pub fn changes_of(&self, project: &str) -> watch::Receiver<u64> {
+        let mut shows = lock(&self.shared.shows);
+        // Whoever stopped waiting for another project is forgotten here.
+        shows.retain(|_, changes| changes.is_watched());
+        shows.entry(project.to_owned()).or_default().watch()
     }
 
     /// Every project that is running, the first one started first.
@@ -539,13 +554,37 @@ impl Shared {
 
     fn end(&self, run: RunId) {
         let mut state = self.state();
-        if let Some(active) = state.runs.remove(&run) {
-            state.last.insert(active.project, active.live);
-        }
+        let ended = state.runs.remove(&run).map(|active| {
+            state.last.insert(active.project.clone(), active.live);
+            active.project
+        });
         drop(state);
-        self.changes.changed();
+        match ended {
+            Some(project) => self.changed(&project, Wakes::Everyone),
+            None => self.changes.changed(),
+        }
         self.ended.notify_all();
     }
+
+    /// Wakes whoever waits for a change to one project's run, and with [`Wakes::Everyone`],
+    /// whoever waits for a change to the list of runs.
+    fn changed(&self, project: &str, wakes: Wakes) {
+        if let Some(changes) = lock(&self.shows).get(project) {
+            changes.changed();
+        }
+        if wakes == Wakes::Everyone {
+            self.changes.changed();
+        }
+    }
+}
+
+/// Who a change to a run is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wakes {
+    /// The pages of its project: it printed a line, or other blocks are busy.
+    ItsPages,
+    /// Every page, because every page lists the runs and their phases.
+    Everyone,
 }
 
 /// Passes what one run says to the pages and the logs.
@@ -555,18 +594,25 @@ struct ToPages<'a> {
 }
 
 impl Audience for ToPages<'_> {
-    fn show(&self, change: &mut dyn FnMut(&mut Live)) {
+    fn show(&self, change: &mut dyn FnMut(&mut Live) -> bool) {
         let mut state = self.shared.state();
-        if let Some(active) = state.runs.get_mut(&self.id) {
-            let before = active.live.clone();
-            change(&mut active.live);
-            active.heard = Instant::now();
-            let changed = active.live != before;
-            drop(state);
-            if changed {
-                self.shared.changes.changed();
-            }
+        let Some(active) = state.runs.get_mut(&self.id) else {
+            return;
+        };
+        let phase = active.live.phase;
+        let changed = change(&mut active.live);
+        active.heard = Instant::now();
+        let wakes = if active.live.phase == phase {
+            Wakes::ItsPages
+        } else {
+            Wakes::Everyone
+        };
+        if !changed && wakes == Wakes::ItsPages {
+            return;
         }
+        let project = active.project.clone();
+        drop(state);
+        self.shared.changed(&project, wakes);
     }
 
     fn tell(&self, event: Event) {

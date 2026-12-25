@@ -670,7 +670,7 @@ A bad project or setting must never need a terminal to fix.
 | `GET /api/pathways/{id}/pictures/{path}` | A pathway's PNG, JPEG or SVG picture. Each is sent with a policy that sandboxes it and lets it load nothing, so an SVG can't run anything even when opened on its own |
 | `GET /api/live` (WebSocket) | Live readings, running blocks, errors, run state, pings |
 
-Live updates are combined and sent at most 10 times a second. The runner, the store and the server each count changes to what pages see, over a `tokio::sync::watch` channel, so a page's connection looks again only after a change. While nothing changes, it only says every 3 seconds that the Pi is still there.
+Live updates are combined and sent at most 10 times a second. The runner, the store and the server each count changes to what every page sees, over a `tokio::sync::watch` channel, and the runner also counts for each project what only that project's pages see of its run: the lines it prints, its busy blocks and its readings. A page's connection waits on the counts for every page and on the one for the project it has open, so it looks again only after a change it would show, and a project that prints doesn't wake another project's pages. While nothing changes, it only says every 3 seconds that the Pi is still there.
 
 Every live message says what it is in `kind`. The Pi sends `seen`, what the page should show now, and a page sends `watching`, the project it has open. The types are in `zonk-wire`. Whoever gets a kind it doesn't know leaves it alone, so a new kind can be added later. The first message of a connection also carries `version`. A page that doesn't know that version stops showing what the Pi sends and asks to be refreshed.
 

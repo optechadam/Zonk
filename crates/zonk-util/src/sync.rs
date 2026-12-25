@@ -36,6 +36,12 @@ impl Changes {
         self.0.send_modify(|count| *count = count.wrapping_add(1));
     }
 
+    /// Whether anyone is waiting for the next change.
+    #[must_use]
+    pub fn is_watched(&self) -> bool {
+        self.0.receiver_count() > 0
+    }
+
     /// A way to wait for the next change. It hears of changes made after this call.
     #[must_use]
     pub fn watch(&self) -> Watch {
@@ -91,6 +97,17 @@ mod tests {
         changes.changed();
         assert!(first.has_changed().unwrap());
         assert!(second.has_changed().unwrap());
+    }
+
+    #[cfg(feature = "changes")]
+    #[test]
+    fn it_knows_whether_anyone_waits() {
+        let changes = Changes::new();
+        assert!(!changes.is_watched());
+        let watching = changes.watch();
+        assert!(changes.is_watched());
+        drop(watching);
+        assert!(!changes.is_watched());
     }
 
     #[cfg(feature = "changes")]

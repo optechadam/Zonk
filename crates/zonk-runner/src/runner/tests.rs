@@ -135,10 +135,73 @@ fn pages_hear_of_each_change_without_asking() {
     assert!(heard(&mut changes, Duration::from_secs(5)), "the stop");
 }
 
+/// Prints a line a hundred times a second, forever.
+const CHATTY: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
+    {"type":"zonk_print","id":"print","inputs":{"TEXT":{"block":
+        {"type":"zonk_text","id":"t","fields":{"TEXT":"hi"}}}},
+     "next":{"block":{"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
+        {"type":"zonk_number","id":"n","fields":{"NUM":0.01}}}}}}}}}}"#;
+
+/// Waits until nothing wakes whoever waits here for a while, as when a start is over.
+fn settle(changes: &mut watch::Receiver<u64>) {
+    let settled = (0..20).any(|_| !heard(changes, Duration::from_millis(300)));
+    assert!(settled, "it kept waking whoever waits");
+}
+
+#[test]
+fn what_one_project_prints_wakes_its_own_pages_only() {
+    let bench = bench();
+    let mut everyone = bench.runner.changes();
+    let mut quiet = bench.runner.changes_of("quiet");
+    let mut chatty = bench.runner.changes_of("chatty");
+    bench.start_stepping("quiet", &started(FOREVER));
+    bench.wait_for("quiet", is_paused);
+    assert!(heard(&mut quiet, Duration::from_secs(5)), "its own start");
+    settle(&mut quiet);
+    let run = bench.start("chatty", &started(CHATTY)).unwrap();
+    assert!(heard(&mut everyone, Duration::from_secs(5)), "a start");
+    let printed = bench.wait_for("chatty", |live| live.printed > 3).printed;
+    settle(&mut everyone);
+    // It prints on and on. Its own pages hear of each line, and nobody else of any.
+    assert!(heard(&mut chatty, Duration::from_secs(5)));
+    assert!(!heard(&mut quiet, Duration::from_millis(500)));
+    assert!(!heard(&mut everyone, Duration::from_millis(500)));
+    let live = bench.runner.live("chatty").unwrap();
+    assert!(live.printed > printed + 20, "it printed {}", live.printed);
+    // Its end changes the list of runs, which every page shows, and nothing of the other run.
+    bench.runner.stop(run, StoppedBy::Stop);
+    bench.wait_for("chatty", |live| live.phase == Phase::Stopped);
+    assert!(heard(&mut everyone, Duration::from_secs(5)), "the end");
+    assert!(heard(&mut chatty, Duration::from_secs(5)), "its own end");
+    assert!(!heard(&mut quiet, Duration::from_millis(300)));
+}
+
+#[test]
+fn whoever_stops_waiting_for_a_project_is_forgotten() {
+    let bench = bench();
+    let waiting = || lock(&bench.runner.shared.shows).len();
+    let first = bench.runner.changes_of("a");
+    let second = bench.runner.changes_of("a");
+    let other = bench.runner.changes_of("b");
+    assert_eq!(waiting(), 2);
+    drop((first, other));
+    let mut third = bench.runner.changes_of("c");
+    assert_eq!(waiting(), 2, "a and c");
+    drop(second);
+    // A project nobody waits for runs without anyone being counted for it.
+    bench.start("a", &started(&log(TEXT))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::Finished);
+    assert!(!heard(&mut third, Duration::from_millis(100)));
+    let again = bench.runner.changes_of("c");
+    assert_eq!(waiting(), 1);
+    drop((third, again));
+}
+
 #[test]
 fn a_paused_project_wakes_nobody_until_something_changes() {
     let bench = bench();
-    let mut changes = bench.runner.changes();
+    // A step shows other blocks, which only the project's own pages show.
+    let mut changes = bench.runner.changes_of("a");
     let run = bench.start_stepping("a", &started(FOREVER));
     bench.wait_for("a", is_paused);
     // It still looks at itself ten times a second, but nothing it shows is new.

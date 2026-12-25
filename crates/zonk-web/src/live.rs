@@ -11,6 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
+use zonk_util::sync::Watch;
 use zonk_wire::messages::{FromPage, FromPi, Seen};
 
 use crate::app::{App, PAGE_GONE};
@@ -41,6 +42,8 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
     let mut sent: Option<Seen> = None;
     let mut heard = Instant::now();
     let [mut runs, mut projects, mut pages] = app.changes();
+    // What the run of the project it watches does, which no other page needs to hear of.
+    let mut run: Option<Watch> = None;
     let mut speak = interval(SPEAK_EVERY);
     speak.set_missed_tick_behavior(MissedTickBehavior::Delay);
     // Something to look at: it may have changed. The first look is at once.
@@ -58,6 +61,8 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
                     FromPage::Watching { project: watched } => {
                         if project != watched {
                             project = watched;
+                            // Before the look, so nothing the run does in between is missed.
+                            run = project.as_deref().map(|id| app.run_changes(id));
                             due = true;
                         }
                     }
@@ -72,6 +77,7 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
             changed = runs.changed() => { if changed.is_err() { return } due = true; }
             changed = projects.changed() => { if changed.is_err() { return } due = true; }
             changed = pages.changed() => { if changed.is_err() { return } due = true; }
+            () = run_changed(&mut run) => { due = true; }
             // Who has a project open also changes as time passes, when a page goes quiet.
             _ = speak.tick() => {
                 if heard.elapsed() > PAGE_GONE {
@@ -98,6 +104,18 @@ async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
             }
         }
     }
+}
+
+/// Waits until the run of the project a page watches does something. A page that watches no
+/// project has nothing to wait for here.
+async fn run_changed(run: &mut Option<Watch>) {
+    // The runner keeps what sends these for as long as someone waits.
+    if let Some(run) = run
+        && run.changed().await.is_ok()
+    {
+        return;
+    }
+    std::future::pending().await
 }
 
 /// What the page should see now. Looking can wait for the SD card, so it has its own thread.

@@ -7,7 +7,10 @@ use std::{
 };
 
 use serde_json::{Value as Json, json};
-use zonk_web::{serve, testing::looks};
+use zonk_web::{
+    serve,
+    testing::{looks, seen},
+};
 
 use crate::bench::{bench, light};
 
@@ -107,6 +110,55 @@ async fn a_live_page_sees_the_project_run() {
     assert_eq!(keeping["project"]["ran_revision"], 1);
     assert_eq!(keeping["running"][0]["name"], "Bell");
     assert_eq!(keeping["running"][0]["uses"][0]["socket"], "D16");
+    // What another project prints is nothing this page shows, so it doesn't look again.
+    let chatty = json!({ "blocks": { "blocks": [{
+        "type": "zonk_when_started", "id": "top", "next": { "block": {
+            "type": "zonk_forever", "id": "loop", "inputs": { "DO": { "block": {
+                "type": "zonk_print", "id": "print", "inputs": { "TEXT": { "block": {
+                    "type": "zonk_text", "id": "t", "fields": { "TEXT": "hi" },
+                } } },
+                "next": { "block": {
+                    "type": "zonk_wait", "id": "wait", "inputs": { "SECONDS": { "shadow": {
+                        "type": "zonk_number", "id": "n", "fields": { "NUM": 0.01 },
+                    } } },
+                } },
+            } } },
+        } },
+    }] } });
+    let other = bench.project("Chatty", &chatty.to_string()).await;
+    let ran = bench
+        .post(&format!("/api/projects/{other}/run"), json!({}))
+        .await;
+    let run = ran.json()["run"].clone();
+    let both = wait_for(&mut page, Some(&id), &|seen| {
+        seen["running"][1]["phase"] == "running"
+    });
+    assert_eq!(both.await["running"][1]["name"], "Chatty");
+    let printed =
+        || seen(&bench.app, "b", Some(&other)).unwrap()["project"]["live"]["printed"].clone();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (looked, printed_before) = (looks(), printed().as_u64().unwrap());
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (looked_since, printed_since) = (
+        looks() - looked,
+        printed().as_u64().unwrap() - printed_before,
+    );
+    assert!(printed_since > 20, "it printed {printed_since} lines");
+    // One look every three seconds says the Pi is still there, and this test's own two looks
+    // at what was printed count too.
+    assert!(
+        looked_since <= 3,
+        "{looked_since} looks for another project's lines"
+    );
+    bench
+        .post(&format!("/api/runs/{run}/stop"), json!({}))
+        .await;
+    let one = wait_for(&mut page, Some(&id), &|seen| {
+        seen["running"]
+            .as_array()
+            .is_some_and(|running| running.len() == 1)
+    });
+    assert_eq!(one.await["running"][0]["name"], "Bell");
     bench.app.shut_down().unwrap();
     let after = wait_for(&mut page, Some(&id), &|seen| seen["running"] == json!([])).await;
     assert_eq!(after["project"]["live"]["phase"], "stopped");
