@@ -12,6 +12,25 @@ export function unsent(id, storage = kept) {
   return found && typeof found.revision === "number" && found.workspace ? found : null;
 }
 
+const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+
+/**
+ * What to send of the changes a closed page left, when the Pi has `workspace` at `revision`.
+ * `null` if the Pi has them already.
+ */
+export function leftToSend(left, revision, workspace) {
+  if (left.revision !== revision) {
+    // The page closed before it heard that its last save arrived.
+    if (same(left.workspace, workspace)) return null;
+    // That save arrived, and a change was made after it. Nothing else has changed the blocks.
+    if (left.sent && left.revision + 1 === revision && same(left.sent, workspace)) {
+      return { revision, workspace: left.workspace };
+    }
+  }
+  // If something else changed the blocks, the Pi refuses these and keeps them as a checkpoint.
+  return { revision: left.revision, workspace: left.workspace };
+}
+
 /** Forgets changes that the Pi has by now. */
 export const forget = (id, storage = kept) => storage.remove(key(id));
 
@@ -26,6 +45,7 @@ export class Saver {
   #latest = null;
   #timer = null;
   #sending = null;
+  #onWay = null;
   #closed = false;
 
   /**
@@ -91,8 +111,10 @@ export class Saver {
   async #sendLatest() {
     const workspace = this.#latest;
     this.#latest = null;
+    this.#onWay = workspace;
     try {
       this.#revision = await this.#send(this.#revision, workspace);
+      this.#onWay = null;
     } catch (error) {
       if (this.#closed) throw error;
       const refused = ["project_changed", "open_elsewhere", "project_missing", "project_newer"];
@@ -118,7 +140,9 @@ export class Saver {
 
   #keep(workspace) {
     try {
-      this.#storage.setJson(key(this.#id), { revision: this.#revision, workspace });
+      // While a save is on its way, the Pi may have its blocks before this page hears so.
+      const sent = this.#onWay ?? undefined;
+      this.#storage.setJson(key(this.#id), { revision: this.#revision, workspace, sent });
     } catch {
       // The browser has no room. The Pi still gets the blocks in two seconds.
     }

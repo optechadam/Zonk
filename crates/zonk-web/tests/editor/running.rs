@@ -375,6 +375,62 @@ fn an_open_project_stays_open_when_zonk_restarts() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_change_made_while_a_save_is_on_its_way_is_there_after_the_page_closes() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Mid save", &started(&[light("light", "on")]));
+    let light = "Blockly.getMainWorkspace().getBlockById('light')";
+    // The Pi gets each save, and the page never hears so.
+    browser.run(
+        "const real = window.fetch;
+         window.fetch = async (path, options) => {
+            const reply = await real(path, options);
+            return options?.method === 'PUT' ? new Promise(() => {}) : reply;
+         };",
+    );
+    browser.run(&format!("{light}.setFieldValue('off', 'STATE')"));
+    browser.until("the light is saved as off", || {
+        browser.saved_text(&id).contains(r#""STATE":"off""#)
+    });
+    let before = browser.store.checkpoints(&id).unwrap().len();
+    browser.run(&format!("{light}.setFieldValue('on', 'STATE')"));
+    browser.reopen(&id);
+    browser.until("the light is saved as on", || {
+        browser.saved_text(&id).contains(r#""STATE":"on""#)
+    });
+    assert_eq!(
+        browser.run(&format!("return {light}.getFieldValue('STATE')")),
+        json!("on")
+    );
+    // Nothing was refused: no notice, and no checkpoint of blocks that couldn't be saved.
+    assert_eq!(
+        browser.run("return document.querySelector('#notices').textContent"),
+        ""
+    );
+    assert_eq!(browser.store.checkpoints(&id).unwrap().len(), before);
+    // A page that closes before it hears its only save arrived has nothing left to send.
+    browser.wait_for("return document.querySelector('#saved').textContent === 'Saved'");
+    browser.run(
+        "const real = window.fetch;
+         window.fetch = async (path, options) => {
+            const reply = await real(path, options);
+            return options?.method === 'PUT' ? new Promise(() => {}) : reply;
+         };",
+    );
+    browser.run(&format!("{light}.setFieldValue('off', 'STATE')"));
+    browser.until("the light is saved as off again", || {
+        browser.saved_text(&id).contains(r#""STATE":"off""#)
+    });
+    let revision = browser.store.get(&id).unwrap().revision;
+    browser.reopen(&id);
+    assert_eq!(
+        browser.run("return document.querySelector('#notices').textContent"),
+        ""
+    );
+    assert_eq!(browser.store.get(&id).unwrap().revision, revision);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn changes_in_a_row_are_kept_once_and_none_is_lost_when_the_page_closes() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Busy", &started(&[light("light", "on")]));

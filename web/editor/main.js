@@ -10,7 +10,7 @@ import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
 import { LESSON_CHANNEL, Pointer } from "./pointer.js";
-import { Saver, forget, unsent } from "./saving.js";
+import { Saver, forget, leftToSend, unsent } from "./saving.js";
 import { Side } from "./side.js";
 import { editTune, useNotes } from "./tunes.js";
 
@@ -140,10 +140,12 @@ async function openProject(id, takeOver = false) {
   let saved = workspace;
   const mine = editor === "you";
   const left = mine && !about.read_only ? unsent(id) : null;
-  if (left) {
+  const send = left && leftToSend(left, revision, workspace);
+  if (left && !send) forget(id);
+  if (send) {
     try {
-      ({ revision } = await ask("PUT", project(id), { page, ...left }));
-      saved = left.workspace;
+      ({ revision } = await ask("PUT", project(id), { page, ...send }));
+      saved = send.workspace;
       forget(id);
     } catch (error) {
       if (error.code !== "project_changed") throw error;
