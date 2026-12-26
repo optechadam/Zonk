@@ -115,14 +115,14 @@ fn morse_code_flashes_and_sounds_in_time() {
 #[test]
 fn a_command_nothing_undoes_is_never_sent_for_a_while() {
     // A driver whose tone isn't undone by anything is a mistake that the drivers' check catches.
-    const TONES: &[Command] = &[Command {
+    let tones = vec![Command {
         undo: None,
-        ..TONE_COMMANDS[0]
+        ..TONE_COMMANDS[0].clone()
     }];
     let mut catalog = catalog();
     for kind in ["mod:buzzer:play_note", "mod:buzzer:play_tune"] {
         if let Some(found) = catalog.get_mut(kind) {
-            found.commands = TONES;
+            found.commands = tones.clone().into();
         }
     }
     let text = project(&[when_started(&[note("A4", 0.5)])]);

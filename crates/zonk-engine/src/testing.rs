@@ -2,7 +2,7 @@
 //! pretend clock. Built for tests, and for other crates' tests and this crate's own `tests/` with
 //! the `test-fixtures` feature.
 
-use std::{collections::BTreeMap, time::Duration};
+use std::{borrow::Cow::Borrowed, collections::BTreeMap, time::Duration};
 
 use zonk_board::{HIGHEST_HZ, HardwareError, LOWEST_HZ, MOST_DEGREES};
 use zonk_errors::ZonkError;
@@ -62,59 +62,59 @@ pub const HUMIDITY: Give = Give {
 };
 /// The unit slot of the distance blocks: centimeters, which the sensor reads, or inches.
 pub const UNIT: Slot = Slot::Units(Units {
-    name: "unit",
-    field: "UNIT",
-    units: &[
+    name: Borrowed("unit"),
+    field: Borrowed("UNIT"),
+    units: Borrowed(&[
         Unit {
-            id: "cm",
-            shown: "cm",
+            id: Borrowed("cm"),
+            shown: Borrowed("cm"),
             change: None,
         },
         Unit {
-            id: "in",
-            shown: "inches",
+            id: Borrowed("in"),
+            shown: Borrowed("inches"),
             change: Some(Change {
                 times: 1.0,
                 over: 2.54,
                 plus: 0.0,
             }),
         },
-    ],
+    ]),
 });
 /// The scale slot of the temperature blocks: degrees Celsius, which the sensor reads, or
 /// Fahrenheit.
 pub const SCALE: Slot = Slot::Units(Units {
-    name: "scale",
-    field: "SCALE",
-    units: &[
+    name: Borrowed("scale"),
+    field: Borrowed("SCALE"),
+    units: Borrowed(&[
         Unit {
-            id: "C",
-            shown: "°C",
+            id: Borrowed("C"),
+            shown: Borrowed("°C"),
             change: None,
         },
         Unit {
-            id: "F",
-            shown: "°F",
+            id: Borrowed("F"),
+            shown: Borrowed("°F"),
             change: Some(Change {
                 times: 1.8,
                 over: 1.0,
                 plus: 32.0,
             }),
         },
-    ],
+    ]),
 });
 /// What a button reads: whether it is pressed.
 pub const BUTTON_READS: &[Field] = &[Field {
-    name: "on",
+    name: Borrowed("on"),
     kind: Type::Boolean,
-    shown: &[],
+    shown: Borrowed(&[]),
     range: None,
 }];
 /// What a distance sensor reads: centimeters, from 0 to 350.
 pub const RANGER_READS: &[Field] = &[Field {
-    name: "centimeters",
+    name: Borrowed("centimeters"),
     kind: Type::Number,
-    shown: &[],
+    shown: Borrowed(&[]),
     range: Some(Span {
         least: 0,
         most: 350,
@@ -123,9 +123,9 @@ pub const RANGER_READS: &[Field] = &[Field {
 }];
 /// What a light sensor reads: a level from 0 to 100.
 pub const LEVEL_READS: &[Field] = &[Field {
-    name: "level",
+    name: Borrowed("level"),
     kind: Type::Number,
-    shown: &[],
+    shown: Borrowed(&[]),
     range: Some(Span {
         least: 0,
         most: 100,
@@ -136,9 +136,9 @@ pub const LEVEL_READS: &[Field] = &[Field {
 /// from 0 to 100.
 pub const AIR_READS: &[Field] = &[
     Field {
-        name: "celsius",
+        name: Borrowed("celsius"),
         kind: Type::Number,
-        shown: &[],
+        shown: Borrowed(&[]),
         range: Some(Span {
             least: -40,
             most: 80,
@@ -146,9 +146,9 @@ pub const AIR_READS: &[Field] = &[
         }),
     },
     Field {
-        name: "humidity",
+        name: Borrowed("humidity"),
         kind: Type::Number,
-        shown: &[],
+        shown: Borrowed(&[]),
         range: Some(Span {
             least: 0,
             most: 100,
@@ -198,7 +198,7 @@ pub const WARMER: When = When {
 
 /// The angle a servo's "turn" block last sent it.
 pub const ANGLE: Remembered = Remembered {
-    sent_by: "turn",
+    sent_by: Borrowed("turn"),
     gives: Type::Number,
     places: Places::Tenths,
     not_yet: NotYet {
@@ -209,27 +209,27 @@ pub const ANGLE: Remembered = Remembered {
 
 /// A light's commands: on or off, and off undoes it.
 pub const LIGHT_COMMANDS: &[Command] = &[Command {
-    name: "set",
-    takes: &[Param {
+    name: Borrowed("set"),
+    takes: Borrowed(&[Param {
         kind: Type::Boolean,
         range: None,
         places: Places::Exact,
-    }],
+    }]),
     undo: Some(Undo {
-        command: "set",
-        values: &[Value::Boolean(false)],
+        command: Borrowed("set"),
+        values: Borrowed(&[Value::Boolean(false)]),
     }),
 }];
 /// Undoes a buzzer.
 const QUIET: Option<Undo> = Some(Undo {
-    command: "quiet",
-    values: &[],
+    command: Borrowed("quiet"),
+    values: Borrowed(&[]),
 });
 /// A buzzer's commands: a tone from 20 to 5,000 hertz, or quiet.
 pub const TONE_COMMANDS: &[Command] = &[
     Command {
-        name: "tone",
-        takes: &[Param {
+        name: Borrowed("tone"),
+        takes: Borrowed(&[Param {
             kind: Type::Number,
             range: Some(Range {
                 least: LOWEST_HZ,
@@ -237,12 +237,12 @@ pub const TONE_COMMANDS: &[Command] = &[
                 past: Past::Quietly,
             }),
             places: Places::Exact,
-        }],
+        }]),
         undo: QUIET,
     },
     Command {
-        name: "quiet",
-        takes: &[],
+        name: Borrowed("quiet"),
+        takes: Borrowed(&[]),
         undo: QUIET,
     },
 ];
@@ -258,14 +258,14 @@ const COLOR_PART: Param = Param {
 };
 /// Undoes a screen.
 const CLEAR: Option<Undo> = Some(Undo {
-    command: "clear",
-    values: &[],
+    command: Borrowed("clear"),
+    values: Borrowed(&[]),
 });
 /// A screen's commands: show text on a line, set the backlight's color, or clear it.
 pub const SCREEN_COMMANDS: &[Command] = &[
     Command {
-        name: "show",
-        takes: &[
+        name: Borrowed("show"),
+        takes: Borrowed(&[
             Param {
                 kind: Type::Number,
                 range: None,
@@ -276,57 +276,57 @@ pub const SCREEN_COMMANDS: &[Command] = &[
                 range: None,
                 places: Places::Exact,
             },
-        ],
+        ]),
         undo: CLEAR,
     },
     Command {
-        name: "color",
-        takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+        name: Borrowed("color"),
+        takes: Borrowed(&[COLOR_PART, COLOR_PART, COLOR_PART]),
         undo: CLEAR,
     },
     Command {
-        name: "clear",
-        takes: &[],
+        name: Borrowed("clear"),
+        takes: Borrowed(&[]),
         undo: CLEAR,
     },
 ];
 /// Undoes a servo.
 const RELAX: Option<Undo> = Some(Undo {
-    command: "relax",
-    values: &[],
+    command: Borrowed("relax"),
+    values: Borrowed(&[]),
 });
 /// A servo's commands: turn from 0 to 180 degrees, saying so past an end, or go limp.
 pub const SERVO_COMMANDS: &[Command] = &[
     Command {
-        name: "turn",
-        takes: &[Param {
+        name: Borrowed("turn"),
+        takes: Borrowed(&[Param {
             kind: Type::Number,
             range: Some(Range {
                 least: 0.0,
                 most: MOST_DEGREES,
-                past: Past::Says(zonk_errors::words::SERVO_PAST_END),
+                past: Past::Says(Borrowed(zonk_errors::words::SERVO_PAST_END)),
             }),
             places: Places::Exact,
-        }],
+        }]),
         undo: RELAX,
     },
     Command {
-        name: "relax",
-        takes: &[],
+        name: Borrowed("relax"),
+        takes: Borrowed(&[]),
         undo: RELAX,
     },
 ];
 /// Undoes a strip.
 const LEDS_OFF: Option<Undo> = Some(Undo {
-    command: "off",
-    values: &[],
+    command: Borrowed("off"),
+    values: Borrowed(&[]),
 });
 /// A strip's commands: set one LED, as the blocks numbered it, or all of them, to a color, or
 /// turn them all off.
 pub const RING_COMMANDS: &[Command] = &[
     Command {
-        name: "set_led",
-        takes: &[
+        name: Borrowed("set_led"),
+        takes: Borrowed(&[
             Param {
                 kind: Type::Number,
                 range: None,
@@ -335,23 +335,23 @@ pub const RING_COMMANDS: &[Command] = &[
             COLOR_PART,
             COLOR_PART,
             COLOR_PART,
-        ],
+        ]),
         undo: LEDS_OFF,
     },
     Command {
-        name: "set_all",
-        takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+        name: Borrowed("set_all"),
+        takes: Borrowed(&[COLOR_PART, COLOR_PART, COLOR_PART]),
         undo: LEDS_OFF,
     },
     Command {
-        name: "off",
-        takes: &[],
+        name: Borrowed("off"),
+        takes: Borrowed(&[]),
         undo: LEDS_OFF,
     },
     // No built-in driver has it, so it shows that any driver can declare its own inputs.
     Command {
-        name: "spin",
-        takes: &[
+        name: Borrowed("spin"),
+        takes: Borrowed(&[
             Param {
                 kind: Type::Number,
                 range: Some(Range {
@@ -366,7 +366,7 @@ pub const RING_COMMANDS: &[Command] = &[
                 range: None,
                 places: Places::Exact,
             },
-        ],
+        ]),
         undo: LEDS_OFF,
     },
 ];
@@ -374,51 +374,53 @@ pub const RING_COMMANDS: &[Command] = &[
 /// A number input, as a driver declares one.
 const fn number_input(name: &'static str, field: &'static str, start: f64) -> Slot {
     Slot::Input(Input {
-        name,
-        field,
+        name: Borrowed(name),
+        field: Borrowed(field),
         kind: InputKind::Number { start },
     })
 }
 
 /// On or off, as the light's driver declares it.
 pub const ON_OFF: Slot = Slot::Input(Input {
-    name: "on_off",
-    field: "STATE",
-    kind: InputKind::Choice(&[
+    name: Borrowed("on_off"),
+    field: Borrowed("STATE"),
+    kind: InputKind::Choice(Borrowed(&[
         Choice {
-            shown: "on",
-            id: "on",
+            shown: Borrowed("on"),
+            id: Borrowed("on"),
             value: Value::Boolean(true),
         },
         Choice {
-            shown: "off",
-            id: "off",
+            shown: Borrowed("off"),
+            id: Borrowed("off"),
             value: Value::Boolean(false),
         },
-    ]),
+    ])),
 });
 /// The screen's line, as its driver declares it.
 pub const LINE: Slot = Slot::Input(Input {
-    name: "line",
-    field: "LINE",
-    kind: InputKind::Choice(&[
+    name: Borrowed("line"),
+    field: Borrowed("LINE"),
+    kind: InputKind::Choice(Borrowed(&[
         Choice {
-            shown: "1",
-            id: "1",
+            shown: Borrowed("1"),
+            id: Borrowed("1"),
             value: Value::Number(1.0),
         },
         Choice {
-            shown: "2",
-            id: "2",
+            shown: Borrowed("2"),
+            id: Borrowed("2"),
             value: Value::Number(2.0),
         },
-    ]),
+    ])),
 });
 /// The screen's text, as its driver declares it.
 pub const TEXT: Slot = Slot::Input(Input {
-    name: "text",
-    field: "TEXT",
-    kind: InputKind::Text { start: "hello" },
+    name: Borrowed("text"),
+    field: Borrowed("TEXT"),
+    kind: InputKind::Text {
+        start: Borrowed("hello"),
+    },
 });
 /// The buzzer's pitch, as its driver declares it.
 pub const HZ: Slot = number_input("hz", "HZ", 440.0);
@@ -437,20 +439,20 @@ pub const BLUE: Slot = number_input("blue", "BLUE", 255.0);
 const TURNS: Slot = number_input("turns", "TURNS", 3.0);
 /// Which way the ring spins, a list no built-in driver has.
 const WAY: Slot = Slot::Input(Input {
-    name: "way",
-    field: "WAY",
-    kind: InputKind::Choice(&[
+    name: Borrowed("way"),
+    field: Borrowed("WAY"),
+    kind: InputKind::Choice(Borrowed(&[
         Choice {
-            shown: "clockwise",
-            id: "clockwise",
+            shown: Borrowed("clockwise"),
+            id: Borrowed("clockwise"),
             value: Value::Boolean(true),
         },
         Choice {
-            shown: "back",
-            id: "back",
+            shown: Borrowed("back"),
+            id: Borrowed("back"),
             value: Value::Boolean(false),
         },
-    ]),
+    ])),
 });
 
 /// The blocks of one part of a module.
@@ -469,7 +471,7 @@ const DIGITAL: &[&str] = &["D5", "D16", "D18", "D22"];
 /// The first three modules, a light sensor in the analog sockets, a temperature and humidity
 /// sensor, a screen on I2C, a servo and a ring of LEDs.
 pub fn catalog() -> Catalog {
-    let parts = [
+    const PARTS: &[Part] = &[
         Part {
             module: "led_button",
             name: "LED button",
@@ -480,14 +482,16 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "set_light",
-                    Pattern::Do(Do { command: "set" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("set"),
+                    }),
                     &[Slot::Socket, ON_OFF],
                 ),
                 (
                     "flash_morse",
                     Pattern::Morse(Morse {
-                        command: "set",
-                        values: &[Value::Boolean(true)],
+                        command: Borrowed("set"),
+                        values: Borrowed(&[Value::Boolean(true)]),
                     }),
                     &[Slot::Socket, Slot::Code],
                 ),
@@ -515,29 +519,37 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "play_note",
-                    Pattern::ForATime(ForATime { command: "tone" }),
+                    Pattern::ForATime(ForATime {
+                        command: Borrowed("tone"),
+                    }),
                     &[Slot::Socket, Slot::Note, Slot::Seconds],
                 ),
                 (
                     "start",
-                    Pattern::Do(Do { command: "tone" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("tone"),
+                    }),
                     &[Slot::Socket, HZ],
                 ),
                 (
                     "stop",
-                    Pattern::Do(Do { command: "quiet" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("quiet"),
+                    }),
                     &[Slot::Socket],
                 ),
                 (
                     "play_tune",
-                    Pattern::Tune(Tune { command: "tone" }),
+                    Pattern::Tune(Tune {
+                        command: Borrowed("tone"),
+                    }),
                     &[Slot::Socket, Slot::Tune],
                 ),
                 (
                     "play_morse",
                     Pattern::Morse(Morse {
-                        command: "tone",
-                        values: &[Value::Number(600.0)],
+                        command: Borrowed("tone"),
+                        values: Borrowed(&[Value::Number(600.0)]),
                     }),
                     &[Slot::Socket, Slot::Code],
                 ),
@@ -611,17 +623,23 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "show",
-                    Pattern::Do(Do { command: "show" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("show"),
+                    }),
                     &[Slot::Socket, LINE, TEXT],
                 ),
                 (
                     "clear",
-                    Pattern::Do(Do { command: "clear" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("clear"),
+                    }),
                     &[Slot::Socket],
                 ),
                 (
                     "color",
-                    Pattern::Do(Do { command: "color" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("color"),
+                    }),
                     &[Slot::Socket, RED, GREEN, BLUE],
                 ),
             ],
@@ -636,7 +654,9 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "turn",
-                    Pattern::Do(Do { command: "turn" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("turn"),
+                    }),
                     &[Slot::Socket, DEGREES],
                 ),
                 ("angle", Pattern::Remembered(ANGLE), &[Slot::Socket]),
@@ -652,35 +672,47 @@ pub fn catalog() -> Catalog {
             blocks: &[
                 (
                     "set_led",
-                    Pattern::Do(Do { command: "set_led" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("set_led"),
+                    }),
                     &[Slot::Socket, LED, RED, GREEN, BLUE],
                 ),
                 (
                     "set_all",
-                    Pattern::Do(Do { command: "set_all" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("set_all"),
+                    }),
                     &[Slot::Socket, RED, GREEN, BLUE],
                 ),
-                ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
+                (
+                    "off",
+                    Pattern::Do(Do {
+                        command: Borrowed("off"),
+                    }),
+                    &[Slot::Socket],
+                ),
                 (
                     "spin",
-                    Pattern::Do(Do { command: "spin" }),
+                    Pattern::Do(Do {
+                        command: Borrowed("spin"),
+                    }),
                     &[Slot::Socket, TURNS, WAY],
                 ),
             ],
         },
     ];
-    parts
+    PARTS
         .iter()
         .flat_map(|part| {
-            part.blocks.iter().map(move |&(id, action, slots)| {
+            part.blocks.iter().map(move |(id, action, slots)| {
                 let block = ModuleBlock {
                     module: part.module.into(),
                     name: part.name.into(),
                     signal: part.signal.into(),
-                    pattern: action,
-                    readings: part.readings,
-                    commands: part.commands,
-                    slots,
+                    pattern: action.clone(),
+                    readings: Borrowed(part.readings),
+                    commands: Borrowed(part.commands),
+                    slots: Borrowed(slots),
                     sockets: part.sockets.iter().map(|&socket| socket.into()).collect(),
                 };
                 (format!("mod:{}:{id}", part.module), block)
@@ -721,7 +753,7 @@ impl Devices for Pretend {
             let detail = "broken".into();
             return Err(HardwareError::PinFailed { socket, detail }.into());
         }
-        let what = match (act.command, act.values.as_slice()) {
+        let what = match (&*act.command, act.values.as_slice()) {
             ("set", [Value::Boolean(true)]) => "on".into(),
             ("set", [Value::Boolean(false)]) => "off".into(),
             ("tone", [Value::Number(hz)]) => format!("{hz:.0}"),

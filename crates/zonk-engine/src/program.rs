@@ -1,6 +1,6 @@
 //! What a project becomes before it runs: a flat list of steps.
 
-use std::cmp::Ordering;
+use std::{borrow::Cow, cmp::Ordering, sync::Arc};
 
 use zonk_errors::ZonkError;
 
@@ -194,14 +194,14 @@ pub(crate) enum Does {
     /// chose it, or taken in order from the values left by the steps before.
     Send {
         device: DeviceId,
-        command: &'static Command,
+        command: Arc<Command>,
         fixed: Vec<Option<Value>>,
     },
     /// Leaves the value a device was last sent by a command, such as the angle a servo was told,
     /// rounded, or stops the stack with `not_yet` if it hasn't been sent one.
     LastSent {
         device: DeviceId,
-        command: &'static str,
+        command: Cow<'static, str>,
         places: Places,
         not_yet: NotYet,
     },
@@ -317,20 +317,20 @@ pub(crate) enum Does {
     /// it after that long.
     ForATime {
         device: DeviceId,
-        command: &'static Command,
+        command: Arc<Command>,
         fixed: Vec<Option<Value>>,
     },
     /// Plays one of the project's tunes with a command that takes a pitch.
     Tune {
         device: DeviceId,
-        command: &'static Command,
+        command: Arc<Command>,
         tune: usize,
     },
     /// Sends one of the project's Morse codes with a command and these values for "on".
     Morse {
         device: DeviceId,
-        command: &'static Command,
-        on: &'static [Value],
+        command: Arc<Command>,
+        on: Arc<[Value]>,
         code: usize,
     },
     /// The stack is finished.

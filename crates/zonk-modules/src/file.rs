@@ -1,6 +1,6 @@
 //! Reads and checks module files.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 use serde::Deserialize;
 use zonk_board::{SocketKind, Sockets, Wire};
@@ -133,7 +133,7 @@ pub struct Module {
 /// A signal of a module, and the driver that read it.
 #[derive(Debug, Clone)]
 struct Wired {
-    driver: &'static Driver,
+    driver: Arc<Driver>,
     signal: Arc<dyn Signal>,
 }
 
@@ -151,11 +151,11 @@ pub struct BlockText {
     /// What it does with that part.
     pub pattern: Pattern,
     /// What that part reads, as its driver declares it.
-    pub readings: &'static [Field],
+    pub readings: Cow<'static, [Field]>,
     /// What that part can be told, as its driver declares it.
-    pub commands: &'static [Command],
+    pub commands: Cow<'static, [Command]>,
     /// Its slots, in the order its driver lists them.
-    pub slots: &'static [Slot],
+    pub slots: Cow<'static, [Slot]>,
 }
 
 /// A piece of a module block's words: words to show, or a slot such as `{socket}`.
@@ -278,12 +278,10 @@ impl Modules {
     /// The modules that come with Zonk, then these extra files, with these drivers. Each driver
     /// is checked first: one that doesn't agree with itself is refused, and so is every module
     /// file that uses it, with what is wrong.
+    ///
+    /// A driver may be made while Zonk runs: the modules keep their own copy of each one.
     #[must_use]
-    pub fn read_with(
-        drivers: &[&'static Driver],
-        extra: &[(String, String)],
-        sockets: &Sockets,
-    ) -> Self {
+    pub fn read_with(drivers: &[&Driver], extra: &[(String, String)], sockets: &Sockets) -> Self {
         let drivers = Drivers::sort(drivers);
         let extra = extra
             .iter()
@@ -319,10 +317,10 @@ impl Modules {
                     module: module.id.clone(),
                     name: module.name.clone(),
                     signal: block.signal.clone(),
-                    pattern: block.pattern,
-                    readings: block.readings,
-                    commands: block.commands,
-                    slots: block.slots,
+                    pattern: block.pattern.clone(),
+                    readings: block.readings.clone(),
+                    commands: block.commands.clone(),
+                    slots: block.slots.clone(),
                     sockets: module.sockets.names(sockets).to_vec(),
                 };
                 (block.kind.clone(), found)
@@ -332,10 +330,10 @@ impl Modules {
 
     /// One part of a module, ready to connect, and its driver.
     #[must_use]
-    pub fn signal(&self, module: &str, signal: &str) -> Option<(&'static Driver, &dyn Signal)> {
+    pub fn signal(&self, module: &str, signal: &str) -> Option<(&Driver, &dyn Signal)> {
         let module = self.modules.iter().find(|found| found.id == module)?;
         let wired = module.signals.get(signal)?;
-        Some((wired.driver, &*wired.signal))
+        Some((&*wired.driver, &*wired.signal))
     }
 }
 
@@ -421,16 +419,16 @@ fn blocks_wanted(
         })?;
         let offered = wired.driver.standard.iter();
         let offered: Vec<_> = offered
-            .filter(|block| wired.signal.can(block.action))
+            .filter(|block| wired.signal.can(&block.action))
             .collect();
         if offered.is_empty() {
             return Err(Fault::NoStandard {
                 signal,
-                kind: wired.driver.kind.to_owned(),
+                kind: wired.driver.kind.to_string(),
             });
         }
         wanted.extend(offered.into_iter().map(|block| BlockFile {
-            id: block.id.to_owned(),
+            id: block.id.to_string(),
             category: block.drawer.id().to_owned(),
             text: block.text.replace(PART, &signal),
             uses: format!("{signal}.{}", block.action),
@@ -478,8 +476,8 @@ fn read_block(
     let found = signals.get(signal).ok_or_else(|| BlockFault::NoSignal {
         signal: signal.to_owned(),
     })?;
-    let (readings, commands) = (found.driver.readings, found.driver.commands);
-    let found = found.driver.action(&*found.signal, action);
+    let driver = &found.driver;
+    let found = driver.action(&*found.signal, action);
     let (action, slots) = found.ok_or_else(|| BlockFault::CantDo {
         signal: signal.to_owned(),
         action: action.to_owned(),
@@ -493,10 +491,10 @@ fn read_block(
         drawer,
         parts: parts_of(&block.text, slots)?,
         signal: signal.to_owned(),
-        pattern: action,
-        readings,
-        commands,
-        slots,
+        pattern: action.clone(),
+        readings: driver.readings.clone(),
+        commands: driver.commands.clone(),
+        slots: slots.clone(),
     })
 }
 
@@ -625,14 +623,16 @@ use = "bulb.set"
 "#;
 
     /// What the driver for signals of this type offers for an action.
-    fn sends(command: &'static str) -> Pattern {
-        Pattern::Do(zonk_engine::Do { command })
+    fn sends(command: &str) -> Pattern {
+        Pattern::Do(zonk_engine::Do {
+            command: Cow::Owned(command.to_owned()),
+        })
     }
 
     fn offered(kind: &str, action: &str) -> Pattern {
         let driver = drivers::driver(kind).unwrap();
         let found = driver.actions.iter().find(|(name, _, _)| *name == action);
-        found.unwrap().1
+        found.unwrap().1.clone()
     }
 
     /// How a module's signal was read, as its driver shows it.
@@ -704,8 +704,8 @@ use = "bulb.set"
             ("mod:led_strip:off", sends("off")),
         ] {
             assert_eq!(
-                (catalog[kind].pattern, catalog[kind].sockets.as_slice()),
-                (action, ["PWM".to_owned()].as_slice())
+                (&catalog[kind].pattern, catalog[kind].sockets.as_slice()),
+                (&action, ["PWM".to_owned()].as_slice())
             );
         }
         assert_eq!(
@@ -714,8 +714,8 @@ use = "bulb.set"
         );
         let digital = &catalog["mod:digital_reader:read"];
         assert_eq!(
-            (digital.pattern, digital.sockets.len()),
-            (offered("digital_in", "is_on"), 6)
+            (&digital.pattern, digital.sockets.len()),
+            (&offered("digital_in", "is_on"), 6)
         );
         // Off when nothing is plugged in, and on when the pin is high.
         assert_eq!(
@@ -728,8 +728,8 @@ use = "bulb.set"
         );
         let analog = &catalog["mod:analog_reader:read"];
         assert_eq!(
-            (analog.pattern, analog.sockets.len()),
-            (offered("analog", "level"), 4)
+            (&analog.pattern, analog.sockets.len()),
+            (&offered("analog", "level"), 4)
         );
         // Every light and relay can say whether it is on.
         for kind in [
@@ -745,13 +745,13 @@ use = "bulb.set"
         }
         let servo = &catalog["mod:servo:turn"];
         assert_eq!(
-            (servo.pattern, servo.sockets.as_slice()),
-            (sends("turn"), ["PWM".to_owned()].as_slice())
+            (&servo.pattern, servo.sockets.as_slice()),
+            (&sends("turn"), ["PWM".to_owned()].as_slice())
         );
         let light = &catalog["mod:led_button:set_light"];
         assert_eq!(
-            (light.signal.as_str(), light.pattern),
-            ("light", sends("set"))
+            (light.signal.as_str(), &light.pattern),
+            ("light", &sends("set"))
         );
         assert_eq!(
             signal_of(&found, "led_button", "button"),
@@ -940,10 +940,10 @@ use = "bulb.set"
             catalog["mod:light_sensor:level"].sockets,
             ["A0", "A2", "A4", "A6"]
         );
-        let level = catalog["mod:knob:when_level"].readings;
-        assert_eq!(level, drivers::driver("analog").unwrap().readings);
+        let level = &catalog["mod:knob:when_level"].readings;
+        assert_eq!(*level, drivers::driver("analog").unwrap().readings);
         assert_eq!(
-            level.iter().map(|field| field.name).collect::<Vec<_>>(),
+            level.iter().map(|field| &*field.name).collect::<Vec<_>>(),
             ["level"]
         );
         assert_eq!(catalog["mod:led:set_led"].sockets.len(), 6);
@@ -1325,15 +1325,15 @@ use = "dial.level"
 
     #[test]
     fn a_driver_with_a_mistake_is_refused_with_every_module_file_that_uses_it() {
-        let broken = Box::leak(Box::new(Driver {
-            commands: &[],
-            ..*drivers::driver("digital_out").unwrap()
-        }));
-        let drivers: Vec<&'static Driver> = DRIVERS
+        let broken = Driver {
+            commands: Cow::Owned(Vec::new()),
+            ..drivers::driver("digital_out").unwrap().clone()
+        };
+        let drivers: Vec<&Driver> = DRIVERS
             .into_iter()
             .map(|driver| {
                 if driver.kind == "digital_out" {
-                    &*broken
+                    &broken
                 } else {
                     driver
                 }
@@ -1363,11 +1363,11 @@ use = "dial.level"
         assert!(ids.contains(&"buzzer") && !ids.contains(&"led"), "{ids:?}");
         // A second tone driver that offers nothing: if it were used, the buzzer's blocks would
         // be refused.
-        let second: &'static Driver = Box::leak(Box::new(Driver {
-            actions: &[],
-            ..*drivers::driver("tone").unwrap()
-        }));
-        let again = [DRIVERS.as_slice(), &[second]].concat();
+        let second = Driver {
+            actions: Cow::Owned(Vec::new()),
+            ..drivers::driver("tone").unwrap().clone()
+        };
+        let again = [DRIVERS.as_slice(), &[&second]].concat();
         let found = Modules::read_with(&again, &[], &Sockets::base_hat());
         assert_eq!(
             found.problems,
@@ -1376,6 +1376,162 @@ use = "dial.level"
         );
         let all = Modules::read(&[], &Sockets::base_hat());
         assert_eq!(found.modules.len(), all.modules.len());
+    }
+
+    /// A kind of part that no constant describes: every name and list is made here, as it would
+    /// be for a part that a file describes after Zonk has started. It is wired like a light.
+    fn glow_driver() -> Driver {
+        use zonk_engine::{Choice, Do, Give, Input, InputKind, Param, Places, Type, Undo, Value};
+
+        let owned = |text: &str| -> Cow<'static, str> { Cow::Owned(String::from(text)) };
+        let choice = |id: &str, value: bool| Choice {
+            shown: owned(id),
+            id: owned(id),
+            value: Value::Boolean(value),
+        };
+        let glow = Slot::Input(Input {
+            name: owned("glow"),
+            field: owned("GLOW"),
+            kind: InputKind::Choice(Cow::Owned(vec![
+                choice("bright", true),
+                choice("dark", false),
+            ])),
+        });
+        Driver {
+            kind: owned("glow"),
+            socket: SocketKind::Digital,
+            readings: Cow::Owned(vec![Field {
+                name: owned("on"),
+                kind: Type::Boolean,
+                shown: Cow::Owned(Vec::new()),
+                range: None,
+            }]),
+            commands: Cow::Owned(vec![Command {
+                name: owned("set"),
+                takes: Cow::Owned(vec![Param {
+                    kind: Type::Boolean,
+                    range: None,
+                    places: Places::Exact,
+                }]),
+                undo: Some(Undo {
+                    command: owned("set"),
+                    values: Cow::Owned(vec![Value::Boolean(false)]),
+                }),
+            }]),
+            actions: Cow::Owned(vec![
+                (
+                    owned("set"),
+                    Pattern::Do(Do {
+                        command: owned("set"),
+                    }),
+                    Cow::Owned(vec![Slot::Socket, glow]),
+                ),
+                (
+                    owned("is_on"),
+                    Pattern::Give(Give {
+                        field: 0,
+                        gives: Type::Boolean,
+                        places: Places::Exact,
+                    }),
+                    Cow::Owned(vec![Slot::Socket]),
+                ),
+            ]),
+            standard: Cow::Owned(vec![drivers::StandardBlock {
+                id: owned("glowing"),
+                drawer: Drawer::Lights,
+                text: owned("{part} is glowing {socket}"),
+                action: owned("is_on"),
+            }]),
+            read: drivers::driver("digital_out").unwrap().read,
+        }
+    }
+
+    const GLOW_STICK: &str = r#"
+schema = 1
+id = "glow_stick"
+name = "Glow stick"
+sockets = "digital"
+standard = ["stick"]
+
+[signals]
+stick = { type = "glow", pin = 1 }
+
+[[blocks]]
+id = "glow"
+category = "lights"
+text = "make {socket} {glow}"
+use = "stick.set"
+"#;
+
+    #[test]
+    fn a_driver_made_while_zonk_runs_reads_module_files_and_runs_its_part() {
+        let found = {
+            let glow = glow_driver();
+            let drivers = [DRIVERS.as_slice(), &[&glow]].concat();
+            let file = ("glow_stick.toml".to_owned(), GLOW_STICK.to_owned());
+            Modules::read_with(&drivers, &[file], &Sockets::base_hat())
+            // The driver ends here. The modules keep their own copy of it.
+        };
+        assert_eq!(found.problems, []);
+        let all = Modules::read(&[], &Sockets::base_hat());
+        assert_eq!(found.modules.len(), all.modules.len() + 1);
+
+        let stick = found
+            .modules
+            .iter()
+            .find(|module| module.id == "glow_stick");
+        let kinds: Vec<&str> = stick
+            .unwrap()
+            .blocks
+            .iter()
+            .map(|block| block.kind.as_str())
+            .collect();
+        assert_eq!(kinds, ["mod:glow_stick:glowing", "mod:glow_stick:glow"]);
+
+        // Its blocks are in the catalog with what the driver declared.
+        let made = glow_driver();
+        let catalog = found.catalog(&Sockets::base_hat());
+        let glow = &catalog["mod:glow_stick:glow"];
+        assert_eq!(glow.pattern, sends("set"));
+        assert_eq!(glow.commands, made.commands);
+        assert_eq!(glow.readings, made.readings);
+        assert_eq!(glow.slots, made.actions[0].2);
+        assert_eq!(glow.slots[1].name(), "glow");
+        let glowing = &catalog["mod:glow_stick:glowing"];
+        assert_eq!(glowing.pattern, made.actions[1].1);
+        assert_eq!(glowing.slots.as_ref(), [Slot::Socket]);
+
+        // Its part connects and does every command the driver declared.
+        let (driver, signal) = found.signal("glow_stick", "stick").unwrap();
+        assert_eq!(driver.kind, "glow");
+        let board = zonk_board::MemoryBoard::new();
+        let place = zonk_board::Place::new("D5".parse().unwrap(), signal.wire());
+        let mut part = signal.connect(&board, &place, "D5".into()).unwrap();
+        assert_eq!(drivers::check_part(driver, &mut *part), Ok(()));
+        let on =
+            zonk_engine::Act::new(String::from("set"), vec![zonk_engine::Value::Boolean(true)]);
+        part.act(on).unwrap();
+        assert_eq!(board.told().last().map(String::as_str), Some("D5 on"));
+    }
+
+    #[test]
+    fn a_driver_made_while_zonk_runs_is_checked_like_any_other() {
+        let mut glow = glow_driver();
+        glow.commands = Cow::Owned(Vec::new());
+        let drivers = [DRIVERS.as_slice(), &[&glow]].concat();
+        let file = ("glow_stick.toml".to_owned(), GLOW_STICK.to_owned());
+        let found = Modules::read_with(&drivers, &[file], &Sockets::base_hat());
+        assert_eq!(
+            found.problems,
+            [ModuleError {
+                file: "glow_stick.toml".into(),
+                fault: Fault::BrokenDriver {
+                    signal: "stick".into(),
+                    kind: "glow".into(),
+                    why: "glow set: there is no set command".into(),
+                },
+            }]
+        );
     }
 
     /// The words of each block of the only module read, by block type.
@@ -1479,28 +1635,24 @@ use = "turn.level"
 
         use crate::drivers::StandardBlock;
 
-        let screen: &'static Driver = Box::leak(Box::new(Driver {
-            standard: &[
-                StandardBlock {
-                    id: "clear",
-                    drawer: Drawer::Screen,
-                    text: "clear {part} {socket}",
-                    action: "clear",
-                },
-                StandardBlock {
-                    id: "color",
-                    drawer: Drawer::Screen,
-                    text: "{part} {socket} color {red} {green} {blue}",
-                    action: "color",
-                },
-            ],
-            ..*drivers::driver("text_screen").unwrap()
-        }));
-        let drivers: Vec<&'static Driver> = DRIVERS
+        let block = |id: &str, text: &str| StandardBlock {
+            id: Cow::Owned(id.to_owned()),
+            drawer: Drawer::Screen,
+            text: Cow::Owned(text.to_owned()),
+            action: Cow::Owned(id.to_owned()),
+        };
+        let screen = Driver {
+            standard: Cow::Owned(vec![
+                block("clear", "clear {part} {socket}"),
+                block("color", "{part} {socket} color {red} {green} {blue}"),
+            ]),
+            ..drivers::driver("text_screen").unwrap().clone()
+        };
+        let drivers: Vec<&Driver> = DRIVERS
             .into_iter()
             .map(|driver| {
                 if driver.kind == "text_screen" {
-                    screen
+                    &screen
                 } else {
                     driver
                 }

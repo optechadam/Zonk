@@ -1,7 +1,7 @@
 //! One driver for each kind of part: the `type` of a signal in a module file. A driver reads its
 //! settings, says what blocks can do with the part, and connects it to the board.
 
-use std::fmt;
+use std::{borrow::Cow, fmt, sync::Arc};
 
 use serde::de::DeserializeOwned;
 use zonk_board::{Board, HardwareError, Place, SocketKind, Wire};
@@ -41,25 +41,30 @@ pub const DRIVERS: [&Driver; 9] = [
 /// name for faults.
 pub type ReadSettings = fn(&str, toml::Table) -> Result<Box<dyn Signal>, Fault>;
 
-/// One kind of part.
-#[derive(Debug)]
+/// One thing a block can `use` a part for: the name after the dot, what it does, and the slots
+/// its words must have.
+pub type Action = (Cow<'static, str>, Pattern, Cow<'static, [Slot]>);
+
+/// One kind of part. Its names and lists are borrowed in a driver that comes with Zonk, which is
+/// written as a constant, and owned in one that is made while Zonk runs.
+#[derive(Debug, Clone)]
 pub struct Driver {
     /// The `type` of its signals in a module file, such as `analog`.
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     /// The kind of socket it goes in.
     pub socket: SocketKind,
     /// What its parts read, in the order [`Part::read`] gives them. A part that reads nothing has
     /// none.
-    pub readings: &'static [Field],
+    pub readings: Cow<'static, [Field]>,
     /// What its parts can be told, by [`Part::act`].
-    pub commands: &'static [Command],
+    pub commands: Cow<'static, [Command]>,
     /// What a block can `use` it for: the name after the dot, what it does, and the slots its
     /// words must have. A block that sends a command fills its values from the slots after the
     /// socket, in this order.
-    pub actions: &'static [(&'static str, Pattern, &'static [Slot])],
+    pub actions: Cow<'static, [Action]>,
     /// The blocks a module file gets when it takes this part's standard blocks, so files for
     /// parts of this kind don't each write them out.
-    pub standard: &'static [StandardBlock],
+    pub standard: Cow<'static, [StandardBlock]>,
     /// Reads a signal's settings, as its module file gives them without `type`, with the
     /// signal's name for faults.
     pub read: ReadSettings,
@@ -67,16 +72,16 @@ pub struct Driver {
 
 /// A block a driver offers every module file that takes its standard blocks, with
 /// `standard = ["signal"]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StandardBlock {
     /// Its ID in the module, so its type is `mod:<module>:<id>`.
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     /// The drawer it is in.
     pub drawer: Drawer,
     /// Its words and slots, with [`PART`] where the signal's name goes.
-    pub text: &'static str,
+    pub text: Cow<'static, str>,
     /// The action it uses.
-    pub action: &'static str,
+    pub action: Cow<'static, str>,
 }
 
 /// Where the signal's name goes in a standard block's words.
@@ -88,11 +93,11 @@ impl Driver {
         &self,
         signal: &dyn Signal,
         name: &str,
-    ) -> Option<(Pattern, &'static [Slot])> {
-        let found = self.actions.iter().find(|(action, _, _)| *action == name);
+    ) -> Option<(&Pattern, &Cow<'static, [Slot]>)> {
+        let found = self.actions.iter().find(|(action, _, _)| action == name);
         found
             .filter(|_| signal.can(name))
-            .map(|&(_, action, slots)| (action, slots))
+            .map(|(_, action, slots)| (action, slots))
     }
 }
 
@@ -110,8 +115,8 @@ pub(crate) const COLOR_PART: Param = Param {
 /// An input for a number, which starts holding `start`.
 pub(crate) const fn number_input(name: &'static str, field: &'static str, start: f64) -> Slot {
     Slot::Input(Input {
-        name,
-        field,
+        name: Cow::Borrowed(name),
+        field: Cow::Borrowed(field),
         kind: InputKind::Number { start },
     })
 }
@@ -196,7 +201,7 @@ pub(crate) fn read_signal(
     drivers: &Drivers,
     name: &str,
     mut settings: toml::Table,
-) -> Result<(&'static Driver, Box<dyn Signal>), Fault> {
+) -> Result<(Arc<Driver>, Box<dyn Signal>), Fault> {
     let kind = match settings.remove("type") {
         Some(toml::Value::String(kind)) => kind,
         Some(other) => {
@@ -229,7 +234,8 @@ pub(crate) fn read_signal(
             ),
         ));
     };
-    Ok((driver, (driver.read)(name, settings)?))
+    let signal = (driver.read)(name, settings)?;
+    Ok((Arc::clone(driver), signal))
 }
 
 /// Reads a driver's own settings with serde, which says what is missing or unknown, and which
@@ -338,16 +344,17 @@ pub(crate) fn wrong_part(socket: &str) -> ZonkError {
 #[derive(Debug, Default)]
 pub(crate) struct Drivers {
     /// The ones that agree with themselves, in order.
-    pub(crate) good: Vec<&'static Driver>,
+    pub(crate) good: Vec<Arc<Driver>>,
     /// The `type` of each one refused, and what is wrong with it.
-    pub(crate) refused: Vec<(&'static str, String)>,
+    pub(crate) refused: Vec<(String, String)>,
 }
 
 impl Drivers {
     /// Checks each driver, as Zonk does before it reads any module file, so a driver that
     /// doesn't agree with itself is refused before a project can use it. A second driver for
-    /// the same `type` is refused too.
-    pub(crate) fn sort(drivers: &[&'static Driver]) -> Self {
+    /// the same `type` is refused too. Each good one is copied, so one made while Zonk runs need
+    /// not outlive the modules read with it.
+    pub(crate) fn sort(drivers: &[&Driver]) -> Self {
         let mut sorted = Self::default();
         for &driver in drivers {
             let taken = sorted.good.iter().any(|good| good.kind == driver.kind);
@@ -357,16 +364,16 @@ impl Drivers {
                 check_driver(driver)
             };
             match checked {
-                Ok(()) => sorted.good.push(driver),
-                Err(why) => sorted.refused.push((driver.kind, why)),
+                Ok(()) => sorted.good.push(Arc::new(driver.clone())),
+                Err(why) => sorted.refused.push((driver.kind.to_string(), why)),
             }
         }
         sorted
     }
 
     /// The driver for signals of this `type`.
-    fn find(&self, kind: &str) -> Option<&'static Driver> {
-        self.good.iter().copied().find(|driver| driver.kind == kind)
+    fn find(&self, kind: &str) -> Option<&Arc<Driver>> {
+        self.good.iter().find(|driver| driver.kind == kind)
     }
 }
 
@@ -378,7 +385,7 @@ pub(crate) fn check(drivers: &[&Driver]) -> Result<(), String> {
 
     let mut kinds = BTreeSet::new();
     for driver in drivers {
-        if !kinds.insert(driver.kind) {
+        if !kinds.insert(driver.kind.as_ref()) {
             return Err(format!("two drivers are for {}", driver.kind));
         }
         check_driver(driver)?;
@@ -393,24 +400,24 @@ pub(crate) fn check_driver(driver: &Driver) -> Result<(), String> {
     use std::collections::BTreeSet;
 
     let mut commands = BTreeSet::new();
-    for command in driver.commands {
-        if !commands.insert(command.name) {
+    for command in driver.commands.iter() {
+        if !commands.insert(command.name.as_ref()) {
             return Err(format!("{} has two {} commands", driver.kind, command.name));
         }
         check_command(driver, command)
             .map_err(|why| format!("{} {}: {why}", driver.kind, command.name))?;
     }
     let mut actions = BTreeSet::new();
-    for &(name, action, slots) in driver.actions {
-        if !actions.insert(name) {
+    for (name, action, slots) in driver.actions.iter() {
+        if !actions.insert(name.as_ref()) {
             return Err(format!("{} offers {name} twice", driver.kind));
         }
         check_action(driver, action, slots)
             .map_err(|why| format!("{} {name}: {why}", driver.kind))?;
     }
     let mut standard = BTreeSet::new();
-    for block in driver.standard {
-        if !standard.insert(block.id) {
+    for block in driver.standard.iter() {
+        if !standard.insert(block.id.as_ref()) {
             return Err(format!(
                 "{} offers standard {} twice",
                 driver.kind, block.id
@@ -426,12 +433,12 @@ pub(crate) fn check_driver(driver: &Driver) -> Result<(), String> {
 /// driver offers, go in a drawer for modules, and have words that name the part and have that
 /// action's slots.
 fn check_standard(driver: &Driver, block: &StandardBlock) -> Result<(), String> {
-    crate::file::check_id(block.id).map_err(|fault| fault.to_string())?;
+    crate::file::check_id(&block.id).map_err(|fault| fault.to_string())?;
     let action = driver
         .actions
         .iter()
         .find(|(name, _, _)| *name == block.action);
-    let Some(&(_, _, slots)) = action else {
+    let Some((_, _, slots)) = action else {
         return Err(format!("there is no {} action", block.action));
     };
     if !block.drawer.holds_modules() {
@@ -452,20 +459,20 @@ fn check_standard(driver: &Driver, block: &StandardBlock) -> Result<(), String> 
 
 /// What is wrong with one of a driver's commands, if anything.
 fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
-    for param in command.takes {
-        let Some(range) = param.range else {
+    for param in command.takes.iter() {
+        let Some(range) = &param.range else {
             continue;
         };
         if param.kind != Type::Number || range.least > range.most {
             return Err(format!("{range:?} isn't a range of numbers"));
         }
-        if let Past::Says(words) = range.past
+        if let Past::Says(words) = &range.past
             && (!words.contains("{went}") || !words.contains("{asked}"))
         {
             return Err(format!("\"{words}\" doesn't say where it went instead"));
         }
     }
-    let Some(undo) = command.undo else {
+    let Some(undo) = &command.undo else {
         return Ok(());
     };
     let undone_by = driver
@@ -479,7 +486,7 @@ fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
         && undo
             .values
             .iter()
-            .zip(undone_by.takes)
+            .zip(undone_by.takes.iter())
             .all(|(value, param)| value.kind() == param.kind);
     if !fits {
         let values: Vec<String> = undo.values.iter().map(Value::to_string).collect();
@@ -493,7 +500,7 @@ fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
 }
 
 /// The type of the value a slot gives a command, if it gives one.
-fn gives(slot: Slot) -> Option<Type> {
+fn gives(slot: &Slot) -> Option<Type> {
     match slot {
         Slot::Input(input) => input.gives(),
         Slot::Note => Some(Type::Number),
@@ -509,11 +516,11 @@ fn gives(slot: Slot) -> Option<Type> {
 
 /// What is wrong with a block's inputs, if anything. Each has a name of its own that no pattern
 /// slot has, a field of its own, and a list has choices of one type with names of their own.
-fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
-    let inputs: Vec<Input> = slots
+fn check_inputs(action: &Pattern, slots: &[Slot]) -> Result<(), String> {
+    let inputs: Vec<&Input> = slots
         .iter()
         .filter_map(|slot| match slot {
-            Slot::Input(input) => Some(*input),
+            Slot::Input(input) => Some(input),
             _ => None,
         })
         .collect();
@@ -525,7 +532,7 @@ fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
     let mut names = Vec::new();
     let mut fields = Vec::new();
     for input in inputs {
-        let name = input.name;
+        let name = input.name.as_ref();
         if !lower(name) {
             return Err(format!(
                 "the input {name:?} isn't named with small letters and _"
@@ -546,12 +553,12 @@ fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
                 "the input {name} is named like a slot the engine has"
             ));
         }
-        if names.contains(&name) || fields.contains(&input.field) {
+        if names.contains(&name) || fields.contains(&input.field.as_ref()) {
             return Err(format!("the input {name} is there twice"));
         }
         names.push(name);
-        fields.push(input.field);
-        if let InputKind::Choice(choices) = input.kind {
+        fields.push(input.field.as_ref());
+        if let InputKind::Choice(choices) = &input.kind {
             let Some(first) = choices.first() else {
                 return Err(format!("the list {name} has no choices"));
             };
@@ -576,17 +583,17 @@ fn check_inputs(action: Pattern, slots: &[Slot]) -> Result<(), String> {
 /// that gives a number reading, or waits for one to pass a limit, has one, and only one. It has
 /// a name and a field of its own, and units with names of their own, each of which can be
 /// changed back.
-fn check_units(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), String> {
+fn check_units(driver: &Driver, action: &Pattern, slots: &[Slot]) -> Result<(), String> {
     use zonk_engine::{Watch, When};
 
     let mut found = slots.iter().filter_map(|slot| match slot {
-        Slot::Units(units) => Some(*units),
+        Slot::Units(units) => Some(units),
         _ => None,
     });
     let Some(units) = found.next() else {
         return Ok(());
     };
-    let name = units.name;
+    let name = units.name.as_ref();
     if found.next().is_some() {
         return Err("it has more than one slot for a unit".into());
     }
@@ -595,7 +602,7 @@ fn check_units(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), S
         Pattern::When(When {
             field,
             watch: Watch::Passes { .. },
-        }) => Some(field),
+        }) => Some(*field),
         _ => None,
     };
     let number = field
@@ -655,7 +662,7 @@ fn check_units(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), S
 }
 
 /// What is wrong with one of a driver's actions, if anything.
-fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), String> {
+fn check_action(driver: &Driver, action: &Pattern, slots: &[Slot]) -> Result<(), String> {
     use zonk_engine::{Watch, When};
 
     let reading = |field: usize| driver.readings.get(field).map(|field| field.kind);
@@ -670,7 +677,7 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
         let command = driver.commands.iter().find(|found| found.name == name);
         command.ok_or_else(|| format!("there is no {name} command"))
     };
-    let undone = |command: &Command| match command.undo {
+    let undone = |command: &Command| match &command.undo {
         Some(_) => Ok(()),
         None => Err(format!("nothing undoes {}", command.name)),
     };
@@ -709,37 +716,37 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
             let Some(sent_by) = sent_by else {
                 return Err(format!("there is no {} command", remembered.sent_by));
             };
-            if !matches!(sent_by.takes, [param] if param.kind == remembered.gives) {
+            if !matches!(&*sent_by.takes, [param] if param.kind == remembered.gives) {
                 return Err(format!(
                     "{} doesn't take one {}",
                     remembered.sent_by, remembered.gives
                 ));
             }
         }
-        Pattern::Do(what) => fills(command(what.command)?)?,
+        Pattern::Do(what) => fills(command(&what.command)?)?,
         Pattern::ForATime(what) => {
-            let command = command(what.command)?;
+            let command = command(&what.command)?;
             undone(command)?;
             needs(Slot::Seconds, "it lasts for")?;
             fills(command)?;
         }
         Pattern::Tune(what) => {
-            let command = command(what.command)?;
+            let command = command(&what.command)?;
             undone(command)?;
             needs(Slot::Tune, "it plays")?;
-            if !matches!(command.takes, [param] if param.kind == Type::Number) {
+            if !matches!(&*command.takes, [param] if param.kind == Type::Number) {
                 return Err(format!("{} doesn't take one pitch", command.name));
             }
         }
         Pattern::Morse(what) => {
-            let command = command(what.command)?;
+            let command = command(&what.command)?;
             undone(command)?;
             needs(Slot::Code, "it sends")?;
             let fits = what.values.len() == command.takes.len()
                 && what
                     .values
                     .iter()
-                    .zip(command.takes)
+                    .zip(command.takes.iter())
                     .all(|(value, param)| value.kind() == param.kind);
             if !fits {
                 return Err(format!("{} doesn't take {:?}", command.name, what.values));
@@ -775,10 +782,9 @@ fn check_action(driver: &Driver, action: Pattern, slots: &[Slot]) -> Result<(), 
 /// What is wrong with how a step block's slots fill its command's values, if anything. Each slot
 /// after the socket, but for how many seconds, gives one value, in order.
 fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
-    let values: Vec<Slot> = slots
+    let values: Vec<&Slot> = slots
         .iter()
-        .copied()
-        .filter(|&slot| slot != Slot::Socket && slot != Slot::Seconds)
+        .filter(|&slot| *slot != Slot::Socket && *slot != Slot::Seconds)
         .collect();
     if values.len() != command.takes.len() {
         return Err(format!(
@@ -788,7 +794,7 @@ fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
             command.takes.len()
         ));
     }
-    for (slot, param) in values.into_iter().zip(command.takes) {
+    for (slot, param) in values.into_iter().zip(command.takes.iter()) {
         if gives(slot) != Some(param.kind) {
             return Err(format!(
                 "its {} slot doesn't give the {} that {} takes",
@@ -802,8 +808,8 @@ fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
             kind: InputKind::Number { start },
             ..
         }) = slot
-            && let Some(range) = param.range
-            && !(range.least..=range.most).contains(&start)
+            && let Some(range) = &param.range
+            && !(range.least..=range.most).contains(start)
         {
             return Err(format!("its {name} input starts outside {range:?}"));
         }
@@ -816,7 +822,7 @@ fn fill(command: &Command, slots: &[Slot]) -> Result<(), String> {
 #[cfg(any(test, feature = "test-fixtures"))]
 #[must_use]
 pub fn every_error() -> Vec<zonk_engine::BlockError> {
-    let actions = DRIVERS.iter().flat_map(|driver| driver.actions);
+    let actions = DRIVERS.iter().flat_map(|driver| driver.actions.iter());
     actions
         .filter_map(|(_, action, _)| match action {
             Pattern::Remembered(remembered) => Some(zonk_engine::BlockError::NotSentYet {
@@ -872,21 +878,21 @@ pub(crate) mod testing {
 /// What to fix, for whoever wrote the driver.
 pub fn check_part(driver: &Driver, part: &mut dyn Part) -> Result<(), String> {
     let cant = wrong_part(part.socket());
-    let mut send = |command: &'static str, values: Vec<Value>, what: &str| {
-        if part.act(Act::new(command, values)) == Err(cant.clone()) {
-            let kind = driver.kind;
+    let mut send = |command: &Cow<'static, str>, values: Vec<Value>, what: &str| {
+        if part.act(Act::new(command.clone(), values)) == Err(cant.clone()) {
+            let kind = &driver.kind;
             return Err(format!(
                 "`{kind}` declares {what} `{command}`, but its part doesn't do it"
             ));
         }
         Ok(())
     };
-    for command in driver.commands {
+    for command in driver.commands.iter() {
         let values = command.takes.iter().map(inside).collect();
-        send(command.name, values, "the command")?;
-        if let Some(undo) = command.undo {
+        send(&command.name, values, "the command")?;
+        if let Some(undo) = &command.undo {
             let what = format!("that `{}` is undone by", command.name);
-            send(undo.command, undo.values.to_vec(), &what)?;
+            send(&undo.command, undo.values.to_vec(), &what)?;
         }
     }
     Ok(())
@@ -896,7 +902,7 @@ pub fn check_part(driver: &Driver, part: &mut dyn Part) -> Result<(), String> {
 fn inside(param: &Param) -> Value {
     match param.kind {
         Type::Number => {
-            let middle = param.range.map_or(1.0, |range| {
+            let middle = param.range.as_ref().map_or(1.0, |range| {
                 let middle = range.least + (range.most - range.least) / 2.0;
                 param.places.round(middle).clamp(range.least, range.most)
             });
@@ -934,18 +940,18 @@ fn missing_from_docs(docs: &str, drivers: &[&Driver]) -> Vec<String> {
         .collect();
     let mut missing = Vec::new();
     for driver in drivers {
-        let Some((_, listed, _)) = rows.iter().find(|(kind, _, _)| kind == driver.kind) else {
-            missing.push(driver.kind.to_owned());
+        let Some((_, listed, _)) = rows.iter().find(|(kind, _, _)| *kind == driver.kind) else {
+            missing.push(driver.kind.to_string());
             continue;
         };
-        for (action, _, _) in driver.actions {
+        for (action, _, _) in driver.actions.iter() {
             if !listed.iter().any(|listed| listed == action) {
                 missing.push(format!("{} {action}", driver.kind));
             }
         }
     }
     for (kind, _, good_for) in &rows {
-        let built = drivers.iter().any(|driver| driver.kind == kind);
+        let built = drivers.iter().any(|driver| driver.kind == *kind);
         if !built && !good_for.starts_with("Not built yet") {
             missing.push(format!(
                 "{kind} has no driver and doesn't say it is not built yet"
@@ -961,24 +967,36 @@ mod tests {
 
     use super::*;
 
-    const SET: Pattern = Pattern::Do(zonk_engine::Do { command: "set" });
+    const SET: Pattern = Pattern::Do(zonk_engine::Do {
+        command: Cow::Borrowed("set"),
+    });
+
+    /// A name that is made while the test runs, as a driver read from a file would have.
+    fn owned(text: &str) -> Cow<'static, str> {
+        Cow::Owned(text.to_owned())
+    }
+
+    /// One action and its slots, made while the test runs.
+    fn offers(name: &str, action: Pattern, slots: &[Slot]) -> Cow<'static, [Action]> {
+        Cow::Owned(vec![(owned(name), action, Cow::Owned(slots.to_vec()))])
+    }
 
     #[test]
     fn a_standard_block_uses_an_action_its_driver_offers_and_names_the_part() {
-        let block = |id, drawer, text, action| StandardBlock {
-            id,
+        let block = |id: &str, drawer, text: &str, action: &str| StandardBlock {
+            id: owned(id),
             drawer,
-            text,
-            action,
+            text: owned(text),
+            action: owned(action),
         };
         let level = block("level", Drawer::Sensors, "{part} level {socket}", "level");
         let analog = |standard: Vec<StandardBlock>| {
             check(&[&Driver {
-                standard: Box::leak(standard.into_boxed_slice()),
+                standard: Cow::Owned(standard),
                 ..analog::DRIVER
             }])
         };
-        assert_eq!(analog(vec![level]), Ok(()));
+        assert_eq!(analog(vec![level.clone()]), Ok(()));
         let said = |error: &str| Err(format!("analog standard level: {error}"));
         for (wrong, error) in [
             (
@@ -1013,7 +1031,7 @@ mod tests {
             assert_eq!(analog(vec![wrong]), error);
         }
         assert_eq!(
-            analog(vec![level, level]),
+            analog(vec![level.clone(), level]),
             Err("analog offers standard level twice".into())
         );
     }
@@ -1050,16 +1068,14 @@ mod tests {
         assert_eq!(
             sorted.refused,
             [(
-                "digital_out",
+                "digital_out".to_owned(),
                 "another driver is for digital_out".to_owned()
             )]
         );
         assert_eq!(Drivers::sort(&DRIVERS).good.len(), DRIVERS.len());
+        let set = offers("set", SET, &[Slot::Socket, digital_out::ON_OFF]);
         let doubled = Driver {
-            actions: &[
-                ("set", SET, &[Slot::Socket, digital_out::ON_OFF]),
-                ("set", SET, &[Slot::Socket, digital_out::ON_OFF]),
-            ],
+            actions: Cow::Owned([set.as_ref(), set.as_ref()].concat()),
             ..digital_out::DRIVER
         };
         assert_eq!(
@@ -1069,11 +1085,9 @@ mod tests {
     }
 
     /// Checks a pretend distance sensor that offers only this action, with these slots.
-    fn with_only(action: Pattern, slots: &'static [Slot]) -> Result<(), String> {
-        let actions: &'static [(&'static str, Pattern, &'static [Slot])] =
-            Box::leak(Box::new([("try", action, slots)]));
+    fn with_only(action: Pattern, slots: &[Slot]) -> Result<(), String> {
         check(&[&Driver {
-            actions,
+            actions: offers("try", action, slots),
             ..pulse_echo::DRIVER
         }])
     }
@@ -1102,16 +1116,16 @@ mod tests {
             Err("pulse_echo try: reading 0 isn't a boolean".into())
         );
         // The reading is a number, so its block may give it in a unit picked in a slot.
-        let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, units(TWO)]));
-        assert_eq!(with_only(Pattern::Give(give), slots), Ok(()));
+        let slots = [Slot::Socket, units(TWO)];
+        assert_eq!(with_only(Pattern::Give(give), &slots), Ok(()));
     }
 
     /// A slot that picks among these units.
-    fn units(units: &'static [Unit]) -> Slot {
+    fn units(units: &[Unit]) -> Slot {
         Slot::Units(Units {
-            name: "speed",
-            field: "SPEED",
-            units,
+            name: owned("speed"),
+            field: owned("SPEED"),
+            units: Cow::Owned(units.to_vec()),
         })
     }
 
@@ -1122,13 +1136,13 @@ mod tests {
     };
     const TWO: &[Unit] = &[
         Unit {
-            id: "whole",
-            shown: "wholes",
+            id: Cow::Borrowed("whole"),
+            shown: Cow::Borrowed("wholes"),
             change: None,
         },
         Unit {
-            id: "half",
-            shown: "halves",
+            id: Cow::Borrowed("half"),
+            shown: Cow::Borrowed("halves"),
             change: Some(HALF),
         },
     ];
@@ -1142,19 +1156,18 @@ mod tests {
             gives: Type::Number,
             places: Places::Exact,
         });
-        let wrong = |slots: &'static [Slot]| with_only(give, slots).unwrap_err();
-        let leak = |slots: Vec<Slot>| -> &'static [Slot] { Box::leak(slots.into_boxed_slice()) };
-        let with = |slot: Slot| wrong(leak(vec![Slot::Socket, slot]));
-        let of = |unit: Unit| -> &'static [Unit] { Box::leak(Box::new([TWO[0], unit])) };
+        let wrong = |slots: &[Slot]| with_only(give.clone(), slots).unwrap_err();
+        let with = |slot: Slot| wrong(&[Slot::Socket, slot]);
+        let of = |unit: Unit| [TWO[0].clone(), unit];
         assert_eq!(
-            wrong(leak(vec![Slot::Socket, units(TWO), units(TWO)])),
+            wrong(&[Slot::Socket, units(TWO), units(TWO)]),
             "pulse_echo try: it has more than one slot for a unit"
         );
-        let named = |name, field| {
+        let named = |name: &str, field: &str| {
             Slot::Units(Units {
-                name,
-                field,
-                units: TWO,
+                name: owned(name),
+                field: owned(field),
+                units: Cow::Owned(TWO.to_vec()),
             })
         };
         assert_eq!(
@@ -1176,19 +1189,22 @@ mod tests {
             "pulse_echo try: the slot speed has no units"
         );
         for unit in [
-            Unit { id: "", ..TWO[1] },
             Unit {
-                shown: "",
-                ..TWO[1]
+                id: owned(""),
+                ..TWO[1].clone()
+            },
+            Unit {
+                shown: owned(""),
+                ..TWO[1].clone()
             },
         ] {
             assert_eq!(
-                with(units(of(unit))),
+                with(units(&of(unit))),
                 "pulse_echo try: a unit of the slot speed has no name"
             );
         }
         assert_eq!(
-            with(units(of(TWO[0]))),
+            with(units(&of(TWO[0].clone()))),
             "pulse_echo try: the slot speed has whole twice"
         );
         for change in [
@@ -1205,10 +1221,10 @@ mod tests {
         ] {
             let unit = Unit {
                 change: Some(change),
-                ..TWO[1]
+                ..TWO[1].clone()
             };
             assert_eq!(
-                with(units(of(unit))),
+                with(units(&of(unit))),
                 "pulse_echo try: the unit half can't be changed back"
             );
         }
@@ -1221,12 +1237,12 @@ mod tests {
                 start: 20,
             },
         });
-        let slots = leak(vec![Slot::Socket, Slot::Limit, units(TWO)]);
-        assert_eq!(with_only(closer, slots), Ok(()));
+        let slots = [Slot::Socket, Slot::Limit, units(TWO)];
+        assert_eq!(with_only(closer, &slots), Ok(()));
         // No other block may: one that waits for a boolean, gives one, or sends a command.
         let only = "only a block that gives a number reading, or waits for one to pass a limit, \
                     has a speed slot";
-        let slots = leak(vec![Slot::Socket, units(TWO)]);
+        let slots = [Slot::Socket, units(TWO)];
         let pressed = Pattern::When(When {
             field: 0,
             watch: Watch::TurnsTrue,
@@ -1238,13 +1254,13 @@ mod tests {
         });
         for action in [pressed, truth] {
             let switch = Driver {
-                actions: Box::leak(Box::new([("try", action, slots)])),
+                actions: offers("try", action, &slots),
                 ..digital_in::DRIVER
             };
             assert_eq!(check(&[&switch]), Err(format!("digital_in try: {only}")));
         }
         let light = Driver {
-            actions: Box::leak(Box::new([("try", SET, slots)])),
+            actions: offers("try", SET, &slots),
             ..digital_out::DRIVER
         };
         assert_eq!(check(&[&light]), Err(format!("digital_out try: {only}")));
@@ -1255,7 +1271,7 @@ mod tests {
         use zonk_engine::{NotYet, Remembered};
 
         let remembered = Remembered {
-            sent_by: "spin",
+            sent_by: owned("spin"),
             gives: Type::Number,
             places: Places::Tenths,
             not_yet: NotYet {
@@ -1264,37 +1280,31 @@ mod tests {
             },
         };
         let servo = |remembered| Driver {
-            actions: Box::leak(Box::new([(
-                "where",
-                Pattern::Remembered(remembered),
-                &[Slot::Socket][..],
-            )])),
+            actions: offers("where", Pattern::Remembered(remembered), &[Slot::Socket]),
             ..servo::DRIVER
         };
         assert_eq!(
-            check(&[&servo(remembered)]),
+            check(&[&servo(remembered.clone())]),
             Err("servo where: there is no spin command".into())
         );
         for sent_by in ["relax", "turn"] {
             let wrong = Remembered {
-                sent_by,
+                sent_by: owned(sent_by),
                 gives: if sent_by == "turn" {
                     Type::String
                 } else {
                     Type::Number
                 },
-                ..remembered
+                ..remembered.clone()
             };
+            let gives = wrong.gives;
             assert_eq!(
                 check(&[&servo(wrong)]),
-                Err(format!(
-                    "servo where: {sent_by} doesn't take one {}",
-                    wrong.gives
-                ))
+                Err(format!("servo where: {sent_by} doesn't take one {gives}"))
             );
         }
         let turned = Remembered {
-            sent_by: "turn",
+            sent_by: owned("turn"),
             ..remembered
         };
         assert_eq!(check(&[&servo(turned)]), Ok(()));
@@ -1303,15 +1313,17 @@ mod tests {
     #[test]
     fn a_step_block_fills_its_command_s_values_with_slots_of_their_types() {
         const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
-        let light = |action, slots: &'static [Slot]| Driver {
-            actions: Box::leak(Box::new([("try", action, slots)])),
+        let light = |action, slots: &[Slot]| Driver {
+            actions: offers("try", action, slots),
             ..digital_out::DRIVER
         };
         assert_eq!(
             check(&[&light(SET, &[Slot::Socket, digital_out::ON_OFF])]),
             Ok(())
         );
-        let blink = Pattern::Do(zonk_engine::Do { command: "blink" });
+        let blink = Pattern::Do(zonk_engine::Do {
+            command: owned("blink"),
+        });
         assert_eq!(
             check(&[&light(blink, &[Slot::Socket])]),
             Err("digital_out try: there is no blink command".into())
@@ -1339,22 +1351,21 @@ mod tests {
         use zonk_engine::{Choice, Value};
 
         let light = |action, slots: Vec<Slot>| {
-            let slots: &'static [Slot] = Box::leak(slots.into_boxed_slice());
             check(&[&Driver {
-                actions: Box::leak(Box::new([("try", action, slots)])),
+                actions: offers("try", action, &slots),
                 ..digital_out::DRIVER
             }])
         };
-        let list = |name: &'static str, field: &'static str, choices: Vec<Choice>| {
+        let list = |name: &str, field: &str, choices: Vec<Choice>| {
             Slot::Input(Input {
-                name,
-                field,
-                kind: InputKind::Choice(Box::leak(choices.into_boxed_slice())),
+                name: owned(name),
+                field: owned(field),
+                kind: InputKind::Choice(Cow::Owned(choices)),
             })
         };
-        let choice = |id: &'static str, value: Value| Choice {
-            shown: id,
-            id,
+        let choice = |id: &str, value: Value| Choice {
+            shown: owned(id),
+            id: owned(id),
             value,
         };
         let lit = |id| choice(id, Value::Boolean(true));
@@ -1403,7 +1414,7 @@ mod tests {
         }
         let glow = list("glow", "GLOW", vec![lit("yes")]);
         assert_eq!(
-            light(SET, vec![Slot::Socket, glow, glow]),
+            light(SET, vec![Slot::Socket, glow.clone(), glow.clone()]),
             said("the input glow is there twice")
         );
         let on = Pattern::Give(zonk_engine::Give {
@@ -1415,14 +1426,13 @@ mod tests {
             light(on, vec![Slot::Socket, glow]),
             said("only a block that sends a command has inputs")
         );
-        let turn = Pattern::Do(zonk_engine::Do { command: "turn" });
+        let turn = Pattern::Do(zonk_engine::Do {
+            command: owned("turn"),
+        });
         let servo = |start| {
-            let slots: &'static [Slot] = Box::leak(Box::new([
-                Slot::Socket,
-                number_input("degrees", "DEGREES", start),
-            ]));
+            let slots = [Slot::Socket, number_input("degrees", "DEGREES", start)];
             check(&[&Driver {
-                actions: Box::leak(Box::new([("try", turn, slots)])),
+                actions: offers("try", turn.clone(), &slots),
                 ..servo::DRIVER
             }])
         };
@@ -1435,44 +1445,56 @@ mod tests {
     fn a_timed_block_sends_a_command_its_driver_can_undo_and_has_the_slots_it_needs() {
         use zonk_engine::{ForATime, Morse, Tune, Value};
 
-        let buzzer = |action, slots: &'static [Slot]| Driver {
-            actions: Box::leak(Box::new([("try", action, slots)])),
+        let buzzer = |action, slots: &[Slot]| Driver {
+            actions: offers("try", action, slots),
             ..tone::DRIVER
         };
-        let note = Pattern::ForATime(ForATime { command: "tone" });
-        let tune = Pattern::Tune(Tune { command: "tone" });
-        let morse = |values: &'static [Value]| {
-            Pattern::Morse(Morse {
-                command: "tone",
-                values,
+        let note = || {
+            Pattern::ForATime(ForATime {
+                command: owned("tone"),
             })
         };
-        let wrong = |action, slots: &'static [Slot]| check(&[&buzzer(action, slots)]);
+        let tune = || {
+            Pattern::Tune(Tune {
+                command: owned("tone"),
+            })
+        };
+        let morse = |values: &[Value]| {
+            Pattern::Morse(Morse {
+                command: owned("tone"),
+                values: Cow::Owned(values.to_vec()),
+            })
+        };
+        let wrong = |action, slots: &[Slot]| check(&[&buzzer(action, slots)]);
         for (action, slots, says) in [
-            (note, &[Slot::Socket, Slot::Note, Slot::Seconds][..], None),
+            (note(), &[Slot::Socket, Slot::Note, Slot::Seconds][..], None),
             (
-                note,
+                note(),
                 &[Slot::Socket, Slot::Note],
                 Some("it lasts for a seconds slot it hasn't"),
             ),
             (
-                note,
+                note(),
                 &[Slot::Socket, Slot::Seconds],
                 Some("its slots give 0 values and tone takes 1"),
             ),
             (
-                Pattern::ForATime(ForATime { command: "buzz" }),
+                Pattern::ForATime(ForATime {
+                    command: owned("buzz"),
+                }),
                 &[Slot::Socket, Slot::Seconds],
                 Some("there is no buzz command"),
             ),
-            (tune, &[Slot::Socket, Slot::Tune], None),
+            (tune(), &[Slot::Socket, Slot::Tune], None),
             (
-                tune,
+                tune(),
                 &[Slot::Socket],
                 Some("it plays a tune slot it hasn't"),
             ),
             (
-                Pattern::Tune(Tune { command: "quiet" }),
+                Pattern::Tune(Tune {
+                    command: owned("quiet"),
+                }),
                 &[Slot::Socket, Slot::Tune],
                 Some("quiet doesn't take one pitch"),
             ),
@@ -1493,14 +1515,15 @@ mod tests {
             ),
         ] {
             let said = says.map(|says| format!("tone try: {says}"));
-            assert_eq!(wrong(action, slots), said.map_or(Ok(()), Err), "{action:?}");
+            let tried = format!("{action:?}");
+            assert_eq!(wrong(action, slots), said.map_or(Ok(()), Err), "{tried}");
         }
         let endless = Driver {
-            commands: Box::leak(Box::new([Command {
+            commands: Cow::Owned(vec![Command {
                 undo: None,
-                ..tone::DRIVER.commands[0]
-            }])),
-            actions: Box::leak(Box::new([("try", tune, &[Slot::Socket, Slot::Tune][..])])),
+                ..tone::DRIVER.commands[0].clone()
+            }]),
+            actions: offers("try", tune(), &[Slot::Socket, Slot::Tune]),
             ..tone::DRIVER
         };
         assert_eq!(
@@ -1514,18 +1537,21 @@ mod tests {
         use zonk_engine::{Undo, Value};
 
         let with = |commands: &[Command]| Driver {
-            commands: Box::leak(commands.to_vec().into_boxed_slice()),
-            actions: &[],
+            commands: Cow::Owned(commands.to_vec()),
+            actions: Cow::Owned(Vec::new()),
             ..digital_out::DRIVER
         };
-        let set = digital_out::DRIVER.commands[0];
+        let set = digital_out::DRIVER.commands[0].clone();
         assert_eq!(
-            check(&[&with(&[set, set])]),
+            check(&[&with(&[set.clone(), set.clone()])]),
             Err("digital_out has two set commands".into())
         );
-        let undone = |command: &'static str, values: &'static [Value]| Command {
-            undo: Some(Undo { command, values }),
-            ..set
+        let undone = |command: &str, values: &[Value]| Command {
+            undo: Some(Undo {
+                command: owned(command),
+                values: Cow::Owned(values.to_vec()),
+            }),
+            ..set.clone()
         };
         assert_eq!(
             check(&[&with(&[undone("off", &[])])]),
@@ -1546,32 +1572,38 @@ mod tests {
                 ))
             );
         }
-        let nothing = Command { undo: None, ..set };
+        let nothing = Command {
+            undo: None,
+            ..set.clone()
+        };
         assert_eq!(check(&[&with(&[nothing])]), Ok(()));
 
-        let degrees = servo::DRIVER.commands[0];
-        let range = degrees.takes[0].range.unwrap();
+        let degrees = servo::DRIVER.commands[0].clone();
+        let range = degrees.takes[0].range.clone().unwrap();
         let turn = |param: Param| Command {
-            takes: Box::leak(Box::new([param])),
-            ..degrees
+            takes: Cow::Owned(vec![param]),
+            ..degrees.clone()
         };
         let backwards = Param {
             range: Some(Range {
                 least: 180.0,
                 most: 0.0,
-                ..range
+                ..range.clone()
             }),
-            ..degrees.takes[0]
+            ..degrees.takes[0].clone()
         };
         let named = Param {
             kind: Type::String,
-            ..degrees.takes[0]
+            ..degrees.takes[0].clone()
         };
-        for (param, wrong) in [(backwards, backwards.range), (named, named.range)] {
+        for (param, wrong) in [
+            (backwards.clone(), backwards.range),
+            (named.clone(), named.range),
+        ] {
             assert_eq!(
                 check(&[&Driver {
-                    commands: Box::leak(Box::new([turn(param), servo::DRIVER.commands[1]])),
-                    actions: &[],
+                    commands: Cow::Owned(vec![turn(param), servo::DRIVER.commands[1].clone()]),
+                    actions: Cow::Owned(Vec::new()),
                     ..servo::DRIVER
                 }]),
                 Err(format!(
@@ -1582,15 +1614,15 @@ mod tests {
         }
         let vague = Param {
             range: Some(Range {
-                past: Past::Says("It went somewhere."),
+                past: Past::Says(owned("It went somewhere.")),
                 ..range
             }),
-            ..degrees.takes[0]
+            ..degrees.takes[0].clone()
         };
         assert_eq!(
             check(&[&Driver {
-                commands: Box::leak(Box::new([turn(vague), servo::DRIVER.commands[1]])),
-                actions: &[],
+                commands: Cow::Owned(vec![turn(vague), servo::DRIVER.commands[1].clone()]),
+                actions: Cow::Owned(Vec::new()),
                 ..servo::DRIVER
             }]),
             Err("servo turn: \"It went somewhere.\" doesn't say where it went instead".into())
@@ -1610,7 +1642,7 @@ mod tests {
             Err("pulse_echo try: reading 0 isn't a boolean".into())
         );
         let switch = |action| Driver {
-            actions: Box::leak(Box::new([("when", action, &[Slot::Socket][..])])),
+            actions: offers("when", action, &[Slot::Socket]),
             ..digital_in::DRIVER
         };
         assert_eq!(check(&[&switch(Pattern::When(pressed))]), Ok(()));
@@ -1661,9 +1693,12 @@ mod tests {
             Ok(())
         );
         for slot in [Slot::Limit, Slot::Compare] {
-            let slots: &'static [Slot] = Box::leak(Box::new([Slot::Socket, slot]));
             let extra = Driver {
-                actions: Box::leak(Box::new([("when", Pattern::When(pressed), slots)])),
+                actions: offers(
+                    "when",
+                    Pattern::When(pressed),
+                    &[Slot::Socket, slot.clone()],
+                ),
                 ..digital_in::DRIVER
             };
             assert_eq!(
@@ -1689,17 +1724,13 @@ mod tests {
             )
         );
 
-        let unranged: &'static [Field] = Box::leak(Box::new([Field {
+        let unranged = vec![Field {
             range: None,
-            ..pulse_echo::DRIVER.readings[0]
-        }]));
+            ..pulse_echo::DRIVER.readings[0].clone()
+        }];
         let ranger = Driver {
-            readings: unranged,
-            actions: Box::leak(Box::new([(
-                "when",
-                Pattern::When(closer),
-                &[Slot::Socket, Slot::Limit][..],
-            )])),
+            readings: Cow::Owned(unranged),
+            actions: offers("when", Pattern::When(closer), &[Slot::Socket, Slot::Limit]),
             ..pulse_echo::DRIVER
         };
         assert_eq!(
@@ -1730,7 +1761,10 @@ mod tests {
             )
         };
         let (driver, signal) = read("type = \"digital_out\"\npin = 2").unwrap();
-        assert_eq!((driver.kind, signal.wire()), ("digital_out", Wire::Second));
+        assert_eq!(
+            (driver.kind.as_ref(), signal.wire()),
+            ("digital_out", Wire::Second)
+        );
         let fault = |text: &str| match read(text) {
             Err(Fault::NotToml(said)) => said,
             other => panic!("{other:?}"),
@@ -1773,7 +1807,7 @@ mod tests {
             "D5"
         }
         fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-            if self.0.contains(&act.command) {
+            if self.0.contains(&act.command.as_ref()) {
                 Ok(())
             } else {
                 Err(wrong_part(self.socket()))

@@ -1,5 +1,7 @@
 //! A servo, which turns to an angle when given a steady pulse, in the PWM socket.
 
+use std::borrow::Cow::Borrowed;
+
 use zonk_board::{Board, HardwareError, MOST_DEGREES, Place, Servo, SocketKind};
 use zonk_engine::{
     Act, Command, Do, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Type, Undo,
@@ -12,39 +14,41 @@ use super::{Driver, Part, number_input, one_pin, wrong_part};
 const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "servo",
+    kind: Borrowed("servo"),
     socket: SocketKind::Pwm,
-    readings: &[],
-    commands: &[
+    readings: Borrowed(&[]),
+    commands: Borrowed(&[
         Command {
-            name: "turn",
-            takes: &[Param {
+            name: Borrowed("turn"),
+            takes: Borrowed(&[Param {
                 kind: Type::Number,
                 range: Some(Range {
                     least: 0.0,
                     most: MOST_DEGREES,
-                    past: Past::Says(zonk_errors::words::SERVO_PAST_END),
+                    past: Past::Says(Borrowed(zonk_errors::words::SERVO_PAST_END)),
                 }),
                 places: Places::Exact,
-            }],
+            }]),
             undo: RELAX,
         },
         Command {
-            name: "relax",
-            takes: &[],
+            name: Borrowed("relax"),
+            takes: Borrowed(&[]),
             undo: RELAX,
         },
-    ],
-    actions: &[
+    ]),
+    actions: Borrowed(&[
         (
-            "turn",
-            Pattern::Do(Do { command: "turn" }),
-            &[Slot::Socket, DEGREES],
+            Borrowed("turn"),
+            Pattern::Do(Do {
+                command: Borrowed("turn"),
+            }),
+            Borrowed(&[Slot::Socket, DEGREES]),
         ),
         (
-            "angle",
+            Borrowed("angle"),
             Pattern::Remembered(Remembered {
-                sent_by: "turn",
+                sent_by: Borrowed("turn"),
                 gives: Type::Number,
                 places: Places::Tenths,
                 not_yet: NotYet {
@@ -53,17 +57,17 @@ pub(crate) const DRIVER: Driver = Driver {
                            then ask.",
                 },
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("Arm", name, table, connect),
 };
 
 /// What lets it go limp.
 const RELAX: Option<Undo> = Some(Undo {
-    command: "relax",
-    values: &[],
+    command: Borrowed("relax"),
+    values: Borrowed(&[]),
 });
 
 /// Connects it to the board, at this place, called `socket` in messages.
@@ -89,7 +93,7 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act.command {
+        match &*act.command {
             "turn" => Ok(self.servo.turn(act.number(0)?)?),
             "relax" => Ok(self.servo.relax()?),
             _ => Err(wrong_part(&self.socket)),

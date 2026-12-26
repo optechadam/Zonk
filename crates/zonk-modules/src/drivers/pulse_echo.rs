@@ -1,5 +1,7 @@
 //! An ultrasonic distance sensor, which times an echo to measure centimeters.
 
+use std::borrow::Cow::Borrowed;
+
 use zonk_board::{Board, FURTHEST_CM, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
     Act, Change, Compare, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Unit,
@@ -18,62 +20,62 @@ const INCHES: Change = Change {
 
 /// The unit a distance is given in. The sensor reads centimeters.
 const UNIT: Slot = Slot::Units(Units {
-    name: "unit",
-    field: "UNIT",
-    units: &[
+    name: Borrowed("unit"),
+    field: Borrowed("UNIT"),
+    units: Borrowed(&[
         Unit {
-            id: "cm",
-            shown: "cm",
+            id: Borrowed("cm"),
+            shown: Borrowed("cm"),
             change: None,
         },
         Unit {
-            id: "in",
-            shown: "inches",
+            id: Borrowed("in"),
+            shown: Borrowed("inches"),
             change: Some(INCHES),
         },
-    ],
+    ]),
 });
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "pulse_echo",
+    kind: Borrowed("pulse_echo"),
     socket: SocketKind::Digital,
-    readings: &[Field {
-        name: "centimeters",
+    readings: Borrowed(&[Field {
+        name: Borrowed("centimeters"),
         kind: Type::Number,
-        shown: &[
+        shown: Borrowed(&[
             Shown {
                 change: None,
                 places: Places::Tenths,
-                unit: "cm",
+                unit: Borrowed("cm"),
                 label: None,
             },
             Shown {
                 change: Some(INCHES),
                 places: Places::Tenths,
-                unit: "inches",
+                unit: Borrowed("inches"),
                 label: None,
             },
-        ],
+        ]),
         // Something must move 2 cm further away before it can come closer again.
         range: Some(Span {
             least: 0,
             most: FURTHEST_CM as i32,
             rearm: 2,
         }),
-    }],
-    commands: &[],
-    actions: &[
+    }]),
+    commands: Borrowed(&[]),
+    actions: Borrowed(&[
         (
-            "distance",
+            Borrowed("distance"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 places: Places::Tenths,
             }),
-            &[Slot::Socket, UNIT],
+            Borrowed(&[Slot::Socket, UNIT]),
         ),
         (
-            "closer_than",
+            Borrowed("closer_than"),
             Pattern::When(When {
                 field: 0,
                 watch: Watch::Passes {
@@ -81,10 +83,10 @@ pub(crate) const DRIVER: Driver = Driver {
                     start: 20,
                 },
             }),
-            &[Slot::Socket, Slot::Limit, UNIT],
+            Borrowed(&[Slot::Socket, Slot::Limit, UNIT]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("Ranger", name, table, connect),
 };
 

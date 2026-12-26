@@ -1,6 +1,6 @@
 //! Turns a project's blocks into steps, and finds mistakes before anything runs.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use zonk_errors::{Internal, ProjectError, ZonkError};
 
@@ -359,12 +359,12 @@ impl<'a> Compiler<'a> {
                 .catalog
                 .get(&block.kind)
                 .filter(|found| found.pattern.shape() == Shape::Event)
-                .map(|found| (found, found.pattern))
+                .map(|found| (found, &found.pattern))
             {
                 Some((found, Pattern::When(when))) => Event::Reading {
                     device: self.device(block, found)?,
                     field: when.field,
-                    trigger: trigger(block, found, when)?,
+                    trigger: trigger(block, found, *when)?,
                 },
                 _ => return Ok(None),
             },
@@ -581,14 +581,14 @@ impl<'a> Compiler<'a> {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
-        let does = match found.pattern {
+        let does = match &found.pattern {
             Pattern::Do(what) => Does::Send {
                 device,
-                command: command(block, found, what.command)?,
+                command: command(block, found, &what.command)?,
                 fixed: self.command_values(block, found)?,
             },
             Pattern::ForATime(what) => {
-                let command = command(block, found, what.command)?;
+                let command = command(block, found, &what.command)?;
                 let fixed = self.command_values(block, found)?;
                 let does = Does::ForATime {
                     device,
@@ -599,17 +599,17 @@ impl<'a> Compiler<'a> {
             }
             Pattern::Tune(what) => Does::Tune {
                 device,
-                command: command(block, found, what.command)?,
+                command: command(block, found, &what.command)?,
                 tune: self.tune(block)?,
             },
             Pattern::Morse(what) => {
-                let command = command(block, found, what.command)?;
+                let command = command(block, found, &what.command)?;
                 let steps = read_morse(choice(block, "CODE")?).map_err(|error| at(block, error))?;
                 self.program.morse.push(steps);
                 Does::Morse {
                     device,
                     command,
-                    on: what.values,
+                    on: what.values.as_ref().into(),
                     code: self.program.morse.len().saturating_sub(1),
                 }
             }
@@ -822,7 +822,7 @@ impl<'a> Compiler<'a> {
             return Err(unknown_block(block));
         };
         let device = self.device(block, found)?;
-        let does = match found.pattern {
+        let does = match &found.pattern {
             Pattern::Give(give) => Does::Read {
                 device,
                 field: give.field,
@@ -832,7 +832,7 @@ impl<'a> Compiler<'a> {
             },
             Pattern::Remembered(remembered) => Does::LastSent {
                 device,
-                command: remembered.sent_by,
+                command: remembered.sent_by.clone(),
                 places: remembered.places,
                 not_yet: remembered.not_yet,
             },
@@ -868,25 +868,25 @@ impl<'a> Compiler<'a> {
         found: &ModuleBlock,
     ) -> Outcome<Vec<Option<Value>>> {
         let mut fixed = Vec::new();
-        let slots = found.slots.iter().copied();
-        for slot in slots.filter(|&slot| slot != Slot::Socket && slot != Slot::Seconds) {
+        let slots = found.slots.iter();
+        for slot in slots.filter(|&slot| *slot != Slot::Socket && *slot != Slot::Seconds) {
             fixed.push(match slot {
                 Slot::Note => {
                     let name = choice(block, "NOTE")?;
                     let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
                     Some(Value::number(hz))
                 }
-                Slot::Input(input) => match input.kind {
+                Slot::Input(input) => match &input.kind {
                     InputKind::Number { .. } => {
-                        self.value(block, input.field, Type::Number)?;
+                        self.value(block, &input.field, Type::Number)?;
                         None
                     }
                     InputKind::Text { .. } => {
-                        self.any_value(block, input.field)?;
+                        self.any_value(block, &input.field)?;
                         None
                     }
                     InputKind::Choice(choices) => {
-                        let picked = choice(block, input.field)?;
+                        let picked = choice(block, &input.field)?;
                         let chosen = choices.iter().find(|choice| choice.id == picked);
                         let chosen = chosen.ok_or_else(|| unknown_choice(block, picked))?;
                         Some(chosen.value.clone())
@@ -1455,9 +1455,9 @@ fn at(block: &Block, error: impl Into<ZonkError>) -> Problem {
 
 /// The command of a block's part that it sends, by its name. Not having it is a mistake in the
 /// part's driver.
-fn command(block: &Block, found: &ModuleBlock, name: &str) -> Outcome<&'static Command> {
+fn command(block: &Block, found: &ModuleBlock, name: &str) -> Outcome<Arc<Command>> {
     let command = found.commands.iter().find(|command| command.name == name);
-    command.ok_or_else(|| {
+    command.cloned().map(Arc::new).ok_or_else(|| {
         let detail = format!("{} has no {name} command", block.kind);
         at(block, Internal { detail })
     })
@@ -1473,7 +1473,7 @@ fn change(block: &Block, found: &ModuleBlock) -> Outcome<Option<Change>> {
     let Some(units) = units else {
         return Ok(None);
     };
-    let picked = choice(block, units.field)?;
+    let picked = choice(block, &units.field)?;
     let unit = units.units.iter().find(|unit| unit.id == picked);
     unit.map(|unit| unit.change)
         .ok_or_else(|| unknown_choice(block, picked))
@@ -1572,10 +1572,10 @@ mod tests {
     };
 
     /// The step that sends the first device this command.
-    fn send(command: &'static Command, fixed: Vec<Option<Value>>) -> Does {
+    fn send(command: &Command, fixed: Vec<Option<Value>>) -> Does {
         Does::Send {
             device: DeviceId::new(0),
-            command,
+            command: Arc::new(command.clone()),
             fixed,
         }
     }
@@ -1958,7 +1958,7 @@ mod tests {
     fn a_when_block_whose_reading_has_no_range_is_a_mistake_in_its_driver() {
         let mut catalog = catalog();
         if let Some(found) = catalog.get_mut("mod:light:when_level") {
-            found.readings = &[];
+            found.readings = Vec::new().into();
         }
         let fields = r#""SOCKET":"A0","COMPARE":"above","LIMIT":5"#;
         let text = project(&[block("mod:light:when_level", "l", fields, "")]);
@@ -2098,7 +2098,7 @@ mod tests {
         let text = project(&[when_started(&[off])]);
         let mut lacking = catalog();
         if let Some(found) = lacking.get_mut("mod:ring:off") {
-            found.commands = &[];
+            found.commands = Vec::new().into();
         }
         let problem = Program::read(&text, &lacking).unwrap_err();
         assert_eq!(problem.block.as_deref(), Some("o"));
@@ -2111,7 +2111,7 @@ mod tests {
         );
         let mut odd = catalog();
         if let Some(found) = odd.get_mut("mod:ring:off") {
-            found.slots = &[Slot::Socket, Slot::Code];
+            found.slots = vec![Slot::Socket, Slot::Code].into();
         }
         let problem = Program::read(&text, &odd).unwrap_err();
         assert_eq!(
@@ -2269,7 +2269,7 @@ mod tests {
             program.steps[1].does,
             Does::Tune {
                 device: DeviceId::new(0),
-                command: &TONE_COMMANDS[0],
+                command: Arc::new(TONE_COMMANDS[0].clone()),
                 tune: 0
             }
         );
@@ -2310,14 +2310,14 @@ mod tests {
             [
                 Does::Morse {
                     device: DeviceId::new(0),
-                    command: &LIGHT_COMMANDS[0],
-                    on: &[Value::Boolean(true)],
+                    command: Arc::new(LIGHT_COMMANDS[0].clone()),
+                    on: Arc::new([Value::Boolean(true)]),
                     code: 0
                 },
                 Does::Morse {
                     device: DeviceId::new(1),
-                    command: &TONE_COMMANDS[0],
-                    on: &[Value::Number(600.0)],
+                    command: Arc::new(TONE_COMMANDS[0].clone()),
+                    on: Arc::new([Value::Number(600.0)]),
                     code: 1
                 },
                 Does::End

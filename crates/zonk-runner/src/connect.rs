@@ -1,13 +1,18 @@
 //! Connects the parts a project uses to a board, so the engine can use them by number.
 
+use std::borrow::Cow;
+
 use zonk_board::{Board, HardwareError, Place, SocketId};
 use zonk_engine::{Act, Device, DeviceId, Devices, Field, Reading};
 use zonk_errors::ZonkError;
 use zonk_modules::{Modules, Part};
 
+/// What a part reads, as its driver declares it.
+type Fields = Cow<'static, [Field]>;
+
 /// A project's devices, ready to use, each connected by its driver. Dropping it turns them off and
 /// frees their sockets.
-pub struct Connected(Vec<(Box<dyn Part>, &'static [Field])>);
+pub struct Connected(Vec<(Box<dyn Part>, Fields)>);
 
 impl Connected {
     /// Takes everything the project uses. If one thing can't be taken, none are kept.
@@ -23,7 +28,7 @@ impl Connected {
             let socket: SocketId = device.socket.parse()?;
             let place = Place::new(socket, signal.wire());
             let part = signal.connect(board, &place, device.socket.clone())?;
-            Ok((part, driver.readings))
+            Ok((part, driver.readings.clone()))
         });
         parts.collect::<Result<_, ZonkError>>().map(Self)
     }
@@ -48,7 +53,7 @@ impl Devices for Connected {
         part.is_some_and(|(part, _)| part.is_sensor())
     }
 
-    fn fields(&self, device: DeviceId) -> &'static [Field] {
+    fn fields(&self, device: DeviceId) -> &[Field] {
         self.0.get(device.index()).map_or(&[], |(_, fields)| fields)
     }
 
@@ -153,7 +158,7 @@ mod tests {
             connected
                 .fields(device)
                 .iter()
-                .map(|field| field.name)
+                .map(|field| field.name.as_ref())
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(AIR), ["celsius", "humidity"]);

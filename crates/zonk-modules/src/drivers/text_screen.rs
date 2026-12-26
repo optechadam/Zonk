@@ -1,5 +1,7 @@
 //! A screen that shows lines of text, on the I2C bus, whose light may change color.
 
+use std::borrow::Cow::Borrowed;
+
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Screen, ScreenSettings, SocketKind, Wire};
 use zonk_engine::{
@@ -12,37 +14,39 @@ use crate::error::Fault;
 
 /// Which line of the screen.
 const LINE: Slot = Slot::Input(Input {
-    name: "line",
-    field: "LINE",
-    kind: InputKind::Choice(&[
+    name: Borrowed("line"),
+    field: Borrowed("LINE"),
+    kind: InputKind::Choice(Borrowed(&[
         Choice {
-            shown: "1",
-            id: "1",
+            shown: Borrowed("1"),
+            id: Borrowed("1"),
             value: Value::Number(1.0),
         },
         Choice {
-            shown: "2",
-            id: "2",
+            shown: Borrowed("2"),
+            id: Borrowed("2"),
             value: Value::Number(2.0),
         },
-    ]),
+    ])),
 });
 /// What to show, which can be a value of any type.
 const TEXT: Slot = Slot::Input(Input {
-    name: "text",
-    field: "TEXT",
-    kind: InputKind::Text { start: "hello" },
+    name: Borrowed("text"),
+    field: Borrowed("TEXT"),
+    kind: InputKind::Text {
+        start: Borrowed("hello"),
+    },
 });
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "text_screen",
+    kind: Borrowed("text_screen"),
     socket: SocketKind::I2c,
-    readings: &[],
-    commands: &[
+    readings: Borrowed(&[]),
+    commands: Borrowed(&[
         Command {
-            name: "show",
+            name: Borrowed("show"),
             // The line, counted from 1, and the text.
-            takes: &[
+            takes: Borrowed(&[
                 Param {
                     kind: Type::Number,
                     range: None,
@@ -53,45 +57,51 @@ pub(crate) const DRIVER: Driver = Driver {
                     range: None,
                     places: Places::Exact,
                 },
-            ],
+            ]),
             undo: CLEAR,
         },
         Command {
-            name: "color",
-            takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+            name: Borrowed("color"),
+            takes: Borrowed(&[COLOR_PART, COLOR_PART, COLOR_PART]),
             undo: CLEAR,
         },
         Command {
-            name: "clear",
-            takes: &[],
+            name: Borrowed("clear"),
+            takes: Borrowed(&[]),
             undo: CLEAR,
         },
-    ],
-    actions: &[
+    ]),
+    actions: Borrowed(&[
         (
-            "show",
-            Pattern::Do(Do { command: "show" }),
-            &[Slot::Socket, LINE, TEXT],
+            Borrowed("show"),
+            Pattern::Do(Do {
+                command: Borrowed("show"),
+            }),
+            Borrowed(&[Slot::Socket, LINE, TEXT]),
         ),
         (
-            "clear",
-            Pattern::Do(Do { command: "clear" }),
-            &[Slot::Socket],
+            Borrowed("clear"),
+            Pattern::Do(Do {
+                command: Borrowed("clear"),
+            }),
+            Borrowed(&[Slot::Socket]),
         ),
         (
-            "color",
-            Pattern::Do(Do { command: "color" }),
-            &[Slot::Socket, RED, GREEN, BLUE],
+            Borrowed("color"),
+            Pattern::Do(Do {
+                command: Borrowed("color"),
+            }),
+            Borrowed(&[Slot::Socket, RED, GREEN, BLUE]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read,
 };
 
 /// What clears it, and turns a color backlight off.
 const CLEAR: Option<Undo> = Some(Undo {
-    command: "clear",
-    values: &[],
+    command: Borrowed("clear"),
+    values: Borrowed(&[]),
 });
 
 #[derive(Deserialize)]
@@ -151,7 +161,7 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act.command {
+        match &*act.command {
             "show" => self.screen.show(act.byte(0)?, act.text(1)?),
             "color" => {
                 let [red, green, blue] = act.color(0)?;
@@ -224,7 +234,9 @@ mod tests {
         assert!(DRIVER.action(&*plain, "color").is_none());
         assert_eq!(
             DRIVER.action(&*colored, "color").map(|(action, _)| action),
-            Some(Pattern::Do(Do { command: "color" }))
+            Some(&Pattern::Do(Do {
+                command: Borrowed("color")
+            }))
         );
         assert_eq!(colored.wire(), Wire::First, "it is found by its address");
     }

@@ -27,8 +27,8 @@ pub(crate) fn shown(reading: &Reading, fields: &[Field]) -> Vec<Shown> {
                     Places::Tenths => format!("{number:.1}"),
                     Places::Exact => Value::Number(number).to_string(),
                 };
-                let shown = Shown::new(text, way.unit);
-                match way.label {
+                let shown = Shown::new(text, &way.unit);
+                match &way.label {
                     Some(label) => shown.labeled(label),
                     None => shown,
                 }
@@ -134,10 +134,10 @@ mod tests {
     use super::*;
 
     /// The readings a driver declares, as the module with this signal uses them.
-    fn fields(module: &str, signal: &str) -> &'static [Field] {
+    fn fields(module: &str, signal: &str) -> Vec<Field> {
         let board = zonk_board::MemoryBoard::new();
         let modules = zonk_modules::Modules::read(&[], &zonk_board::Board::sockets(&board));
-        modules.signal(module, signal).unwrap().0.readings
+        modules.signal(module, signal).unwrap().0.readings.to_vec()
     }
 
     /// The words a page shows: a space before a unit that is a word, none before a symbol.
@@ -163,23 +163,23 @@ mod tests {
     #[test]
     fn each_reading_is_shown_in_words_with_its_units_worked_out() {
         let button = fields("led_button", "button");
-        assert!(words(&Reading::NotReady, button).is_empty());
-        assert_eq!(words(&Reading::truth(true), button), ["on"]);
-        assert_eq!(words(&Reading::truth(false), button), ["off"]);
+        assert!(words(&Reading::NotReady, &button).is_empty());
+        assert_eq!(words(&Reading::truth(true), &button), ["on"]);
+        assert_eq!(words(&Reading::truth(false), &button), ["off"]);
         let light = fields("light_sensor", "light");
-        assert_eq!(words(&Reading::number(62.5), light), ["level 63"]);
+        assert_eq!(words(&Reading::number(62.5), &light), ["level 63"]);
         let echo = fields("distance", "echo");
         assert_eq!(
-            words(&Reading::number(25.4), echo),
+            words(&Reading::number(25.4), &echo),
             ["25.4 cm", "10.0 inches"]
         );
         let air = fields("temp_humidity", "air");
         assert_eq!(
-            words(&Reading::number_list(&[22.5, 41.4]), air),
+            words(&Reading::number_list(&[22.5, 41.4]), &air),
             ["22.5°C", "72.5°F", "humidity 41%"]
         );
         assert_eq!(
-            words(&Reading::number_list(&[-40.0, 0.0]), air),
+            words(&Reading::number_list(&[-40.0, 0.0]), &air),
             ["-40.0°C", "-40.0°F", "humidity 0%"]
         );
     }
@@ -282,15 +282,17 @@ mod tests {
 
     #[test]
     fn a_number_shown_as_it_is_or_a_string_is_shown_plainly() {
+        use std::borrow::Cow::Borrowed;
+
         const EXACT: [Field; 1] = [Field {
-            name: "count",
+            name: Borrowed("count"),
             kind: zonk_engine::Type::Number,
-            shown: &[zonk_engine::Shown {
+            shown: Borrowed(&[zonk_engine::Shown {
                 change: None,
                 places: Places::Exact,
-                unit: "",
-                label: Some("count"),
-            }],
+                unit: Borrowed(""),
+                label: Some(Borrowed("count")),
+            }]),
             range: None,
         }];
         assert_eq!(words(&Reading::number(2.25), &EXACT), ["count 2.25"]);
