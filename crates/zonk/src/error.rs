@@ -109,7 +109,6 @@ mod tests {
             .into_iter()
             .chain(shared(zonk_board::every_error()))
             .chain(shared(zonk_modules::every_error()))
-            .chain(shared(zonk_modules::driver_errors()))
             .chain(shared(zonk_engine::every_error()))
             .chain(shared(zonk_store::every_error()))
             .chain(shared(zonk_runner::every_error()))
@@ -124,9 +123,15 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 6, hardware 15, modules 1, drivers 1, blocks 51, storage 12, running 3, app 5,
-        // web 13, program 5.
-        assert_eq!(errors.len(), 112);
+        // Shared 6, hardware 15, modules 1, blocks 51, storage 12, running 3, app 5, web 13,
+        // program 5.
+        assert_eq!(errors.len(), 111);
+        // What each driver's blocks say before anything is sent shares one of those codes, and
+        // has its own words.
+        for error in shared(zonk_modules::driver_errors()) {
+            assert_eq!(error.code(), "not_sent_yet");
+            zonk_errors::testing::check_plain(&error.message(), &chosen);
+        }
     }
 
     /// The teacher guide's table of list messages says each one as Zonk does.

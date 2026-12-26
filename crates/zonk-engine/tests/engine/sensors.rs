@@ -278,7 +278,7 @@ fn a_servos_angle_is_the_one_it_was_last_told_and_unknown_before_that() {
 
     let mut early = Bench::new(&[when_started(&[log_value(&angle), log("never")])]);
     assert_eq!(early.until(100), Next::Finished);
-    assert_eq!(early.problems(), ["0 where servo_angle_unknown"]);
+    assert_eq!(early.problems(), ["0 where not_sent_yet"]);
     assert_eq!(early.lines(), Vec::<&str>::new());
 }
 

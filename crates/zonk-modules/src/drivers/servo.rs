@@ -4,7 +4,7 @@ use std::borrow::Cow::Borrowed;
 
 use zonk_board::{Board, HardwareError, MOST_DEGREES, Place, Servo, SocketKind};
 use zonk_engine::{
-    Act, Command, Do, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Type, Undo,
+    Act, Command, Do, Param, Past, Pattern, Places, Range, Remembered, Slot, Type, Undo,
 };
 use zonk_errors::ZonkError;
 
@@ -51,11 +51,10 @@ pub(crate) const DRIVER: Driver = Driver {
                 sent_by: Borrowed("turn"),
                 gives: Type::Number,
                 places: Places::Tenths,
-                not_yet: NotYet {
-                    code: "servo_angle_unknown",
-                    says: "I don't know which way the servo points yet. Turn it to an angle first, \
-                           then ask.",
-                },
+                not_yet: Borrowed(
+                    "I don't know which way the servo points yet. Turn it to an angle first, then \
+                     ask.",
+                ),
             }),
             Borrowed(&[Slot::Socket]),
         ),

@@ -233,8 +233,9 @@ pub struct Remembered {
     pub gives: Type,
     /// How closely it is given.
     pub places: Places,
-    /// The mistake before anything was sent: a code for the log and a sentence for the kid.
-    pub not_yet: NotYet,
+    /// What a block says before anything was sent: what happened and what to try, in a kid's
+    /// words.
+    pub not_yet: Cow<'static, str>,
 }
 
 /// Something a part can be told, as its driver declares it, such as a servo's `turn`.
@@ -374,15 +375,6 @@ pub enum Compare {
     Above,
     /// Lower than the limit.
     Below,
-}
-
-/// What a block says when it asks for a value that hasn't been sent yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct NotYet {
-    /// The code in the log, such as `servo_angle_unknown`.
-    pub code: &'static str,
-    /// What happened and what to try, in a kid's words.
-    pub says: &'static str,
 }
 
 /// A drawer of blocks in the editor, in the order they are shown.
@@ -672,10 +664,7 @@ mod tests {
             ..give
         };
         assert_eq!(Pattern::Give(on).gives(), Some(Type::Boolean));
-        let not_yet = NotYet {
-            code: "angle_unknown",
-            says: "Turn it first.",
-        };
+        let not_yet = Cow::Borrowed("Turn it first.");
         let sent = Remembered {
             sent_by: "turn".to_owned().into(),
             gives: Type::Number,

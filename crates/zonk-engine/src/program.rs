@@ -6,7 +6,7 @@ use zonk_errors::ZonkError;
 
 use crate::{
     BlockError,
-    catalog::{Change, Command, NotYet, Places},
+    catalog::{Change, Command, Places},
     list::{Item, List},
     music::{MorseStep, TuneNote},
     random::Random,
@@ -203,7 +203,7 @@ pub(crate) enum Does {
         device: DeviceId,
         command: Cow<'static, str>,
         places: Places,
-        not_yet: NotYet,
+        not_yet: Cow<'static, str>,
     },
     /// Takes a value and leaves the answer.
     Unary(UnaryOp),
