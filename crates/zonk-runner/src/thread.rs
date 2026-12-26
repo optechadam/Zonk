@@ -14,7 +14,7 @@ use zonk_wire::{Live, LiveProblem, Phase, ReadingNow};
 
 use crate::{
     error::{Broke, RunError, panic_words},
-    event::{Ask, Event, StoppedBy},
+    event::{Ask, Caller, Event, StoppedBy},
     live::{inside_now, shown},
 };
 
@@ -79,9 +79,13 @@ impl<D: Devices> Job<D> {
         let began = Instant::now();
         let ended = catch_unwind(AssertUnwindSafe(|| self.drive(began, audience)));
         let safe = catch_unwind(AssertUnwindSafe(|| self.run.stop(&mut self.devices)));
+        let mut stopped_by = None;
         let (phase, kind, words) = match ended {
             Ok(None) => (Phase::Finished, EntryKind::Finished, words::FINISHED),
-            Ok(Some(by)) => (Phase::Stopped, EntryKind::Stopped, by.words()),
+            Ok(Some((by, caller))) => {
+                stopped_by = Some(caller);
+                (Phase::Stopped, EntryKind::Stopped, by.words())
+            }
             Err(panic) => {
                 let why = Broke::Panicked(panic_words(&*panic));
                 self.problem(
@@ -102,7 +106,9 @@ impl<D: Devices> Job<D> {
         if let Err(error) = safe {
             self.problem(began, audience, EntryKind::NotSafe, &error, None);
         }
-        audience.tell(self.event(began, kind, words.into()));
+        let mut ended = self.event(began, kind, words.into());
+        ended.entry.detail = stopped_by.map(|caller| format!("stopped by {caller}"));
+        audience.tell(ended);
         audience.show(&mut |live| {
             live.phase = phase;
             live.ended = Some(words.to_owned());
@@ -115,7 +121,7 @@ impl<D: Devices> Job<D> {
     }
 
     /// Runs until the project finishes, which is `None`, or someone stops it.
-    fn drive(&mut self, began: Instant, audience: &dyn Audience) -> Option<StoppedBy> {
+    fn drive(&mut self, began: Instant, audience: &dyn Audience) -> Option<(StoppedBy, Caller)> {
         let mut shown = Duration::ZERO;
         let mut before = BTreeSet::new();
         let mut clock = Clock::start();
@@ -160,7 +166,7 @@ impl<D: Devices> Job<D> {
                 }
                 let wake = due.map_or(shown, |due| due.min(shown));
                 match self.asked.recv_timeout(wake.saturating_sub(now)) {
-                    Ok(Ask::Stop(by)) => return Some(by),
+                    Ok(Ask::Stop(by, caller)) => return Some((by, caller)),
                     Ok(ask) => {
                         tracing::debug!(project = %self.project, at = ?began.elapsed(), ?ask, "a run was asked");
                         match ask {
@@ -172,13 +178,15 @@ impl<D: Devices> Job<D> {
                             Ask::Breakpoints(blocks) => self.run.set_breakpoints(blocks),
                             Ask::Slow(gap) => self.run.set_slow(gap),
                             Ask::Answer(text) => self.run.answer(&text),
-                            Ask::Stop(_) => {}
+                            Ask::Stop(..) => {}
                         }
                         // Pages see what changed at once.
                         shown = Duration::ZERO;
                         break;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return Some(StoppedBy::Shutdown),
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Some((StoppedBy::Shutdown, Caller::Pi));
+                    }
                     Err(RecvTimeoutError::Timeout) => {}
                 }
                 if due.is_some_and(|due| began.elapsed() >= due) {

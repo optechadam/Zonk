@@ -21,7 +21,11 @@ async fn a_project_with_a_message_runs() {
         .await;
     assert_eq!(ran.code(), "ok", "{}", ran.json());
     runner(&bench.app)
-        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .stop_project(
+            &id,
+            zonk_runner::StoppedBy::Stop,
+            &zonk_runner::Caller::Unnamed,
+        )
         .unwrap();
     assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
 }
@@ -49,7 +53,11 @@ async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
     let path = format!("/api/runs/{run}/stop");
     assert_eq!(bench.post(&path, json!({})).await.code(), "ok");
     runner(&bench.app)
-        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .stop_project(
+            &id,
+            zonk_runner::StoppedBy::Stop,
+            &zonk_runner::Caller::Unnamed,
+        )
         .unwrap();
     assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
     let checkpoints = bench

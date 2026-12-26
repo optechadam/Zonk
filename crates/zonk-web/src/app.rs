@@ -13,12 +13,14 @@ use serde_json::value::RawValue;
 use zonk_blocks::editor_blocks;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
-use zonk_runner::{Broke, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy, clash};
+use zonk_runner::{
+    Broke, Caller, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy, clash,
+};
 use zonk_store::{Checkpoint, Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::{Changes, Watch, lock};
 use zonk_wire::{
     Lease, RunId,
-    api::Editor,
+    api::{Editor, PageId},
     messages::{LIVE_VERSION, Seen, SeenProject},
 };
 
@@ -140,7 +142,7 @@ pub struct App {
 #[derive(Default)]
 struct Pages {
     /// The page that may change each project, and when it was last heard from.
-    editing: BTreeMap<ProjectId, (String, Instant)>,
+    editing: BTreeMap<ProjectId, (PageId, Instant)>,
     /// The revision each project had when it was last run.
     ran: BTreeMap<ProjectId, u64>,
 }
@@ -252,7 +254,12 @@ impl App {
     }
 
     /// Gives a project a new name, if this page may change it.
-    pub(crate) fn rename(&self, id: &ProjectId, page: &str, name: &str) -> Result<(), ZonkError> {
+    pub(crate) fn rename(
+        &self,
+        id: &ProjectId,
+        page: &PageId,
+        name: &str,
+    ) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
         self.store.rename(id, name)
     }
@@ -271,7 +278,12 @@ impl App {
     }
 
     /// Takes a project back to a checkpoint, if this page may change it.
-    pub(crate) fn go_back(&self, id: &ProjectId, page: &str, number: u64) -> Result<(), ZonkError> {
+    pub(crate) fn go_back(
+        &self,
+        id: &ProjectId,
+        page: &PageId,
+        number: u64,
+    ) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
         self.store.go_back(id, number).map(|_project| ())
     }
@@ -313,10 +325,10 @@ impl App {
     }
 
     /// Asks a run to do something. A run that has ended has nothing to do.
-    pub(crate) fn ask(&self, run: RunId, action: RunAction) {
+    pub(crate) fn ask(&self, run: RunId, action: RunAction, caller: &Caller) {
         let runner = &self.runner;
         match action {
-            RunAction::Stop => runner.stop(run, StoppedBy::Stop),
+            RunAction::Stop => runner.stop(run, StoppedBy::Stop, caller),
             RunAction::Pause => runner.pause(run),
             RunAction::Step => runner.step(run),
             RunAction::StepOver => runner.step_over(run),
@@ -326,8 +338,9 @@ impl App {
     }
 
     /// Stops every project that runs.
-    pub(crate) fn stop_everything(&self) {
-        self.runner.stop_everything(StoppedBy::StopEverything);
+    pub(crate) fn stop_everything(&self, caller: &Caller) {
+        self.runner
+            .stop_everything(StoppedBy::StopEverything, caller);
     }
 
     /// What went wrong while starting, with the detail, because whoever reads it has to fix it.
@@ -401,6 +414,7 @@ impl App {
             &ran.name,
             ran.workspace.get(),
             StartedBy::Pi,
+            &Caller::Pi,
             &Watching::default(),
         )
         .map_err(|refused| refused.problem.error)?;
@@ -494,7 +508,7 @@ impl App {
     pub(crate) fn open(
         &self,
         id: &ProjectId,
-        page: &str,
+        page: &PageId,
         take_over: bool,
     ) -> Result<(Project, Editor), ZonkError> {
         let mut editor = self.editor(id, page);
@@ -504,7 +518,7 @@ impl App {
         }
         let project = self.store.get(id)?;
         if editor == Editor::Nobody {
-            let holder = (page.to_owned(), Instant::now());
+            let holder = (page.clone(), Instant::now());
             self.pages().editing.insert(id.clone(), holder);
             self.changes.changed();
             editor = Editor::You;
@@ -513,7 +527,7 @@ impl App {
     }
 
     /// Lets others change the project that this page had open.
-    pub(crate) fn close(&self, id: &ProjectId, page: &str) {
+    pub(crate) fn close(&self, id: &ProjectId, page: &PageId) {
         let mut pages = self.pages();
         if pages
             .editing
@@ -526,7 +540,7 @@ impl App {
         }
     }
 
-    fn editor(&self, id: &ProjectId, page: &str) -> Editor {
+    fn editor(&self, id: &ProjectId, page: &PageId) -> Editor {
         match self.pages().editing.get(id) {
             Some((holder, _)) if holder == page => Editor::You,
             Some((_, heard)) if heard.elapsed() < PAGE_GONE => Editor::SomeoneElse,
@@ -536,7 +550,7 @@ impl App {
     }
 
     /// Notes that a page is still there.
-    pub(crate) fn heard_from(&self, id: &ProjectId, page: &str) {
+    pub(crate) fn heard_from(&self, id: &ProjectId, page: &PageId) {
         if let Some((holder, heard)) = self.pages().editing.get_mut(id)
             && holder == page
         {
@@ -546,7 +560,7 @@ impl App {
 
     /// Checks that a page may change a project. A page that lost its connection for a while may
     /// go on, unless someone else started in the meantime.
-    pub(crate) fn check_editor(&self, id: &ProjectId, page: &str) -> Result<(), ZonkError> {
+    pub(crate) fn check_editor(&self, id: &ProjectId, page: &PageId) -> Result<(), ZonkError> {
         match self.editor(id, page) {
             Editor::SomeoneElse => Err(WebError::OpenElsewhere.into()),
             Editor::You | Editor::Nobody => Ok(()),
@@ -557,7 +571,7 @@ impl App {
     pub(crate) fn save(
         &self,
         id: &ProjectId,
-        page: &str,
+        page: &PageId,
         revision: u64,
         workspace: &RawValue,
     ) -> Result<u64, ZonkError> {
@@ -568,7 +582,12 @@ impl App {
         let saved = self.store.save(id, revision, workspace.get())?;
         // What runs is always what the blocks say: blocks that do something else stop the run.
         // Blocks that were only moved still do what runs, so pages say it is the newest version.
-        if self.runner.stop_if_changed(id.as_str(), workspace.get()) == Edited::Same {
+        let by = Caller::Page(page.clone());
+        if self
+            .runner
+            .stop_if_changed(id.as_str(), workspace.get(), &by)
+            == Edited::Same
+        {
             self.pages().ran.insert(id.clone(), saved);
             self.changes.changed();
         }
@@ -581,11 +600,12 @@ impl App {
         &self,
         id: &ProjectId,
         by: StartedBy,
+        caller: &Caller,
         watching: &Watching,
     ) -> Result<(RunId, Warning), Failure> {
         let project = self.store.get(id)?;
         let workspace = project.workspace.get();
-        let run = self.start(id.as_str(), &project.name, workspace, by, watching)?;
+        let run = self.start(id.as_str(), &project.name, workspace, by, caller, watching)?;
         self.pages().ran.insert(id.clone(), project.revision);
         self.changes.changed();
         if by == StartedBy::Step {
@@ -606,7 +626,7 @@ impl App {
     /// Plays some notes on a buzzer, for the tune grid.
     pub(crate) fn try_tune(
         &self,
-        page: &str,
+        page: &PageId,
         block: &str,
         socket: &str,
         notes: &str,
@@ -629,13 +649,16 @@ impl App {
         let project = format!("{TUNE_PROJECT}{page}");
         let workspace = workspace.to_string();
         let none = Watching::default();
-        Ok(self.start(&project, "A tune", &workspace, StartedBy::Zonk, &none)?)
+        let caller = Caller::Page(page.clone());
+        let by = StartedBy::Zonk;
+        Ok(self.start(&project, "A tune", &workspace, by, &caller, &none)?)
     }
 
     /// Stops the tune that this page is trying out.
-    pub(crate) fn stop_tune(&self, page: &str) -> Result<(), ZonkError> {
+    pub(crate) fn stop_tune(&self, page: &PageId) -> Result<(), ZonkError> {
         let project = format!("{TUNE_PROJECT}{page}");
-        self.runner.stop_project(&project, StoppedBy::Stop)
+        let caller = Caller::Page(page.clone());
+        self.runner.stop_project(&project, StoppedBy::Stop, &caller)
     }
 
     fn start(
@@ -644,6 +667,7 @@ impl App {
         name: &str,
         workspace: &str,
         by: StartedBy,
+        caller: &Caller,
         watching: &Watching,
     ) -> Result<RunId, Refused> {
         let mut seed = [0; 8];
@@ -660,6 +684,7 @@ impl App {
             name,
             workspace,
             by,
+            caller,
             seed: u64::from_be_bytes(seed),
             breakpoints: &watching.breakpoints,
             slow: watching.slow,
@@ -667,14 +692,16 @@ impl App {
     }
 
     /// Stops a project if it is running, then moves it to the trash.
-    pub(crate) fn delete(&self, id: &ProjectId, page: &str) -> Result<(), ZonkError> {
+    pub(crate) fn delete(&self, id: &ProjectId, page: &PageId) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
-        self.runner.stop_project(id.as_str(), StoppedBy::Deleted)?;
+        let caller = Caller::Page(page.clone());
+        self.runner
+            .stop_project(id.as_str(), StoppedBy::Deleted, &caller)?;
         self.store.delete(id)
     }
 
     /// What one page should see now.
-    pub(crate) fn seen(&self, page: &str, project: Option<&str>) -> Seen {
+    pub(crate) fn seen(&self, page: &PageId, project: Option<&str>) -> Seen {
         #[cfg(any(test, feature = "test-fixtures"))]
         self.looks
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -816,6 +843,10 @@ mod tests {
     use zonk_runner::Recorder;
 
     use super::*;
+
+    fn page(name: &str) -> PageId {
+        name.parse().unwrap()
+    }
     use crate::testing::app_on;
 
     /// An app with no projects, and what keeps it going until the test ends.
@@ -850,9 +881,12 @@ mod tests {
         // The same blocks are kept once, so the blocks change before each checkpoint.
         let first = app.checkpoint(&id, None).unwrap();
         let blocks = |text: &str| RawValue::from_string(text.into()).unwrap();
-        let saved = app.save(&id, "mine", 1, &blocks(r#"{"a":1}"#)).unwrap();
+        let saved = app
+            .save(&id, &page("mine"), 1, &blocks(r#"{"a":1}"#))
+            .unwrap();
         let second = app.checkpoint(&id, Some("  ")).unwrap();
-        app.save(&id, "mine", saved, &blocks(r#"{"a":2}"#)).unwrap();
+        app.save(&id, &page("mine"), saved, &blocks(r#"{"a":2}"#))
+            .unwrap();
         let third = app.checkpoint(&id, Some("Before the loop")).unwrap();
         assert!(first < second && second < third);
         let mut made = app.checkpoints(&id).unwrap();
@@ -867,20 +901,20 @@ mod tests {
     fn only_the_page_that_edits_a_project_renames_it_or_takes_it_back() {
         let (app, _recorder, _folder) = app();
         let id = app.create("Lights", None).unwrap().id;
-        let (_, editor) = app.open(&id, "mine", false).unwrap();
+        let (_, editor) = app.open(&id, &page("mine"), false).unwrap();
         assert_eq!(editor, Editor::You);
         let number = app.checkpoint(&id, None).unwrap();
 
-        assert_eq!(app.rename(&id, "other", "Taken"), elsewhere());
-        assert_eq!(app.go_back(&id, "other", number), elsewhere());
+        assert_eq!(app.rename(&id, &page("other"), "Taken"), elsewhere());
+        assert_eq!(app.go_back(&id, &page("other"), number), elsewhere());
         assert_eq!(app.projects()[0].name, "Lights");
 
-        assert_eq!(app.rename(&id, "mine", "Lamps"), Ok(()));
+        assert_eq!(app.rename(&id, &page("mine"), "Lamps"), Ok(()));
         assert_eq!(app.projects()[0].name, "Lamps");
-        assert_eq!(app.go_back(&id, "mine", number), Ok(()));
+        assert_eq!(app.go_back(&id, &page("mine"), number), Ok(()));
         // A page that nobody holds the project against may change it too.
-        app.close(&id, "mine");
-        assert_eq!(app.rename(&id, "other", "Theirs"), Ok(()));
+        app.close(&id, &page("mine"));
+        assert_eq!(app.rename(&id, &page("other"), "Theirs"), Ok(()));
     }
 
     #[test]
@@ -888,7 +922,7 @@ mod tests {
         let (app, _recorder, _folder) = app();
         let id = app.create("Lights", None).unwrap().id;
         assert_eq!(app.deleted().unwrap(), []);
-        app.delete(&id, "mine").unwrap();
+        app.delete(&id, &page("mine")).unwrap();
         assert_eq!(app.projects(), []);
         assert_eq!(app.deleted().unwrap()[0].id, id);
         assert_eq!(app.restore(&id).unwrap().name, "Lights");

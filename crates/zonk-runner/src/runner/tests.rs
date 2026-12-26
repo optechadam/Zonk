@@ -55,6 +55,7 @@ impl Bench {
             name: &format!("Project {project}"),
             workspace,
             by: StartedBy::Zonk,
+            caller: &Caller::Unnamed,
             seed: 1,
             breakpoints: &BTreeSet::new(),
             slow: None,
@@ -69,6 +70,7 @@ impl Bench {
                 name: "Project",
                 workspace,
                 by: StartedBy::Step,
+                caller: &Caller::Unnamed,
                 seed: 1,
                 breakpoints: &BTreeSet::new(),
                 slow: None,
@@ -130,7 +132,9 @@ fn pages_hear_of_each_change_without_asking() {
         heard(&mut changes, Duration::from_secs(5)),
         "the second start"
     );
-    bench.runner.stop_everything(StoppedBy::StopEverything);
+    bench
+        .runner
+        .stop_everything(StoppedBy::StopEverything, &Caller::Unnamed);
     bench.wait_for("b", |live| live.phase == Phase::Stopped);
     assert!(heard(&mut changes, Duration::from_secs(5)), "the stop");
 }
@@ -169,7 +173,7 @@ fn what_one_project_prints_wakes_its_own_pages_only() {
     let live = bench.runner.live("chatty").unwrap();
     assert!(live.printed > printed + 20, "it printed {}", live.printed);
     // Its end changes the list of runs, which every page shows, and nothing of the other run.
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
     bench.wait_for("chatty", |live| live.phase == Phase::Stopped);
     assert!(heard(&mut everyone, Duration::from_secs(5)), "the end");
     assert!(heard(&mut chatty, Duration::from_secs(5)), "its own end");
@@ -263,10 +267,10 @@ fn two_projects_run_at_once_and_each_is_stopped_alone() {
     assert_eq!(running.len(), 2);
     assert_eq!(running[0].uses[0].socket, "D16");
     assert_eq!(running[0].uses[0].module, "LED button");
-    bench.runner.stop(first, StoppedBy::Stop);
+    bench.runner.stop(first, StoppedBy::Stop, &Caller::Unnamed);
     bench.wait_for("a", |live| live.phase == Phase::Stopped);
     // An old page's Stop does nothing.
-    bench.runner.stop(first, StoppedBy::Stop);
+    bench.runner.stop(first, StoppedBy::Stop, &Caller::Unnamed);
     assert_eq!(bench.runner.running()[0].run, second);
     assert_eq!(bench.board.told(), ["D16 on", "D5 on", "D16 off"]);
     bench.runner.shut_down().unwrap();
@@ -280,7 +284,10 @@ fn a_part_that_panics_as_it_is_given_back_still_ends_its_run_and_lease() {
     bench.board.panic_when_freed("D16");
     bench.start("a", &started(&light("D16"))).unwrap();
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
-    bench.runner.stop_project("a", StoppedBy::Stop).unwrap();
+    bench
+        .runner
+        .stop_project("a", StoppedBy::Stop, &Caller::Unnamed)
+        .unwrap();
     assert!(bench.runner.running().is_empty());
     assert!(bench.start("b", &started(&light("D16"))).is_ok());
     bench.runner.shut_down().unwrap();
@@ -297,7 +304,10 @@ fn a_clash_names_the_project_that_has_the_socket() {
         "Project a is using the LED button on D16. Stop it first, or use another socket."
     );
     assert!(bench.runner.live("b").is_none());
-    bench.runner.stop_project("a", StoppedBy::Stop).unwrap();
+    bench
+        .runner
+        .stop_project("a", StoppedBy::Stop, &Caller::Unnamed)
+        .unwrap();
     assert!(bench.start("b", &started(&light("D16"))).is_ok());
 }
 
@@ -338,15 +348,21 @@ fn changing_what_a_running_project_does_stops_it() {
     // Moved, the same blocks do the same thing, so it keeps running.
     let moved = blocks.replacen(r#""id":"top","#, r#""id":"top","x":40,"y":80,"#, 1);
     assert_ne!(moved, blocks);
-    assert_eq!(bench.runner.stop_if_changed("a", &moved), Edited::Same);
     assert_eq!(
-        bench.runner.stop_if_changed("b", &moved),
+        bench.runner.stop_if_changed("a", &moved, &Caller::Unnamed),
+        Edited::Same
+    );
+    assert_eq!(
+        bench.runner.stop_if_changed("b", &moved, &Caller::Unnamed),
         Edited::NotRunning
     );
     assert_eq!(bench.runner.running()[0].run, run);
     // A longer wait does something else.
     let longer = blocks.replace("0.01", "0.02");
-    assert_eq!(bench.runner.stop_if_changed("a", &longer), Edited::Stopped);
+    assert_eq!(
+        bench.runner.stop_if_changed("a", &longer, &Caller::Unnamed),
+        Edited::Stopped
+    );
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.run, run);
     assert_eq!(
@@ -363,7 +379,7 @@ fn changing_what_a_running_project_does_stops_it() {
         ["Started with ZONK!", "Stopped, because the blocks changed."]
     );
     assert_eq!(
-        bench.runner.stop_if_changed("a", &longer),
+        bench.runner.stop_if_changed("a", &longer, &Caller::Unnamed),
         Edited::NotRunning
     );
 }
@@ -374,7 +390,10 @@ fn blocks_that_cant_run_stop_a_running_project_too() {
     bench.start("a", &started(&light("D16"))).unwrap();
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     let broken = started(r#"{"type":"zonk_wait","id":"w"}"#);
-    assert_eq!(bench.runner.stop_if_changed("a", &broken), Edited::Stopped);
+    assert_eq!(
+        bench.runner.stop_if_changed("a", &broken, &Caller::Unnamed),
+        Edited::Stopped
+    );
     bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert!(bench.board.taken().is_empty(), "the light is off and free");
 }
@@ -391,7 +410,7 @@ fn a_run_that_ended_says_how() {
         None,
         "not while it runs"
     );
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
     let live = bench.wait_for("b", |live| live.phase == Phase::Stopped);
     assert_eq!(live.ended.as_deref(), Some("Stopped."));
 }
@@ -529,7 +548,9 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
     bench.start("a", &started(&light("D16"))).unwrap();
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     bench.board.break_socket("D16");
-    bench.runner.stop_everything(StoppedBy::StopEverything);
+    bench
+        .runner
+        .stop_everything(StoppedBy::StopEverything, &Caller::Unnamed);
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.problems.len(), 1);
     // The line that says how it ended comes last, after the output that stayed on.
@@ -576,13 +597,18 @@ fn without_a_board_starting_says_why() {
         name: "a",
         workspace: &started(&light("D16")),
         by: StartedBy::Pi,
+        caller: &Caller::Unnamed,
         seed: 1,
         breakpoints: &BTreeSet::new(),
         slow: None,
     });
     assert_eq!(refused.unwrap_err().problem.error, missing);
     assert_eq!(runner.board_problem(), Some(&missing));
-    assert!(runner.stop_project("a", StoppedBy::Deleted).is_ok());
+    assert!(
+        runner
+            .stop_project("a", StoppedBy::Deleted, &Caller::Unnamed)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -649,6 +675,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
             name: "Project a",
             workspace: &blocks,
             by: StartedBy::Step,
+            caller: &Caller::Unnamed,
             seed: 1,
             breakpoints: &BTreeSet::new(),
             slow: None,
@@ -672,7 +699,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
     // Pause pauses it again, and Stop works while it is paused.
     bench.runner.pause(run);
     bench.wait_for("a", |live| next_block(live).is_some());
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.inside, None, "an ended run has nothing inside to show");
     assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
@@ -708,6 +735,7 @@ fn step_over_and_step_out_run_functions_whole_and_pages_see_the_call_stack() {
             name: "Project a",
             workspace,
             by: StartedBy::Step,
+            caller: &Caller::Unnamed,
             seed: 1,
             breakpoints: &BTreeSet::new(),
             slow: None,
@@ -737,7 +765,7 @@ fn step_over_and_step_out_run_functions_whole_and_pages_see_the_call_stack() {
     bench.runner.step_out(run);
     let live = bench.wait_for("a", next("light"));
     assert!(live.inside.unwrap().stacks[0].calls.is_empty());
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
     bench.wait_for("a", |live| live.phase == Phase::Stopped);
     // Step over runs it whole.
     let run = bench.start_stepping("a", workspace);
@@ -745,7 +773,7 @@ fn step_over_and_step_out_run_functions_whole_and_pages_see_the_call_stack() {
     bench.runner.step_over(run);
     bench.wait_for("a", next("light"));
     assert!(!bench.board.told().contains(&"D16 on".to_owned()));
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
     // An old page can't do anything to a run that has ended.
     bench.wait_for("a", |live| live.phase == Phase::Stopped);
     bench.runner.step_over(run);
@@ -775,6 +803,7 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
             name: "Project a",
             workspace,
             by: StartedBy::Zonk,
+            caller: &Caller::Unnamed,
             seed: 1,
             breakpoints: &BTreeSet::from(["change".to_owned()]),
             slow: None,
@@ -807,7 +836,7 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
     bench.runner.keep_going(run);
     let live = bench.wait_for("a", |live| !is_paused(live) && live.inside.is_some());
     assert_eq!(live.inside.unwrap().stacks[0].doing, DoingNow::Running);
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
 }
 
 #[test]
@@ -826,6 +855,7 @@ fn one_step_from_a_breakpoint_does_one_block_and_stays_paused_before_the_next() 
             name: "Project a",
             workspace: &blocks,
             by: StartedBy::Zonk,
+            caller: &Caller::Unnamed,
             seed: 1,
             breakpoints: &BTreeSet::from(["first".to_owned()]),
             slow: None,
@@ -860,6 +890,7 @@ fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
             name: "Project a",
             workspace: &workspace,
             by: StartedBy::Zonk,
+            caller: &Caller::Unnamed,
             seed: 1,
             breakpoints: &BTreeSet::new(),
             slow: Some(Duration::from_secs(2)),
@@ -873,7 +904,7 @@ fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
     assert!(bench.board.told().is_empty(), "it waits before the light");
     bench.runner.set_slow(run, None);
     bench.wait_for("a", |_| !bench.board.told().is_empty());
-    bench.runner.stop(run, StoppedBy::Stop);
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
 }
 
 /// Starts this many projects at once on threads, each needing D16. Gives each project's result.
@@ -894,6 +925,7 @@ fn race(runner: &Runner, racers: usize, round: usize) -> Vec<(String, Result<Run
                         name: &name,
                         workspace,
                         by: StartedBy::Zonk,
+                        caller: &Caller::Unnamed,
                         seed: 1,
                         breakpoints: &breakpoints,
                         slow: None,
@@ -934,7 +966,10 @@ fn of_several_starts_racing_for_one_socket_exactly_one_wins() {
             );
         }
         assert_eq!(bench.board.taken(), ["D16"]);
-        bench.runner.stop_project(winner, StoppedBy::Stop).unwrap();
+        bench
+            .runner
+            .stop_project(winner, StoppedBy::Stop, &Caller::Unnamed)
+            .unwrap();
     }
 }
 
@@ -1033,4 +1068,62 @@ fn two_projects_clash_over_the_first_socket_both_want() {
     let wanted = [lease("A0", "light sensor"), lease("D16", "light")];
     assert_eq!(clash(&taken, &wanted), Some(&taken[1]));
     assert_eq!(clash(&taken, &wanted[..1]), Some(&taken[2]));
+}
+
+#[test]
+fn the_log_says_who_started_and_who_stopped_a_run() {
+    let bench = bench();
+    let page = Caller::Page("tab-1".parse().unwrap());
+    let (workspace, none) = (started(FOREVER), BTreeSet::new());
+    let request = |caller| Request {
+        project: "a",
+        name: "A",
+        workspace: &workspace,
+        by: StartedBy::Zonk,
+        caller,
+        seed: 1,
+        breakpoints: &none,
+        slow: None,
+    };
+    let run = bench.runner.start(request(&page)).unwrap();
+    bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
+    bench.runner.wait_for_end(Some(run)).unwrap();
+    // Started again by the Pi, and stopped by ZONK! pressed at a terminal.
+    bench.runner.start(request(&Caller::Pi)).unwrap();
+    let again = bench.runner.start(request(&Caller::Terminal)).unwrap();
+    bench.runner.shut_down().unwrap();
+    assert_eq!(bench.runner.run_of("a"), None, "{again:?}");
+    let events: Vec<Event> = bench.events.try_iter().collect();
+    let said = |kind: EntryKind| -> Vec<String> {
+        let of_kind = events.iter().filter(|event| event.entry.kind == kind);
+        of_kind
+            .map(|event| event.entry.detail.clone().unwrap_or_default())
+            .collect()
+    };
+    assert_eq!(
+        said(EntryKind::Started),
+        [
+            "started by page tab-1",
+            "started by Zonk itself",
+            "started by the terminal"
+        ]
+    );
+    assert_eq!(
+        said(EntryKind::Stopped),
+        [
+            "stopped by a request that named no page",
+            "stopped by the terminal",
+            "stopped by Zonk itself"
+        ]
+    );
+    // The words a student reads say how, not who.
+    let words: Vec<&str> = events
+        .iter()
+        .filter(|event| event.entry.kind == EntryKind::Started)
+        .map(|event| event.entry.text.as_str())
+        .collect();
+    assert!(
+        words.iter().all(|words| !words.contains("tab-1")),
+        "{words:?}"
+    );
 }

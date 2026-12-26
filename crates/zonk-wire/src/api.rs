@@ -10,6 +10,86 @@ use serde::{Deserialize, Serialize};
 
 use crate::RunId;
 
+/// The name a page gives itself when it loads, so the Pi can tell one page from another. It is
+/// 1 to 64 letters, digits, `-` and `_`, checked when it is made, so it is safe to write in a
+/// log or use as part of another name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct PageId(String);
+
+impl PageId {
+    /// The longest name a page can have.
+    pub const LONGEST: usize = 64;
+
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Why something isn't the name of a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotAPage {
+    /// It has no letters at all.
+    Empty,
+    /// It is longer than [`PageId::LONGEST`].
+    TooLong,
+    /// It has something other than letters, digits, `-` and `_`.
+    OddLetter,
+}
+
+impl std::fmt::Display for NotAPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "a page's name can't be empty",
+            Self::TooLong => "a page's name is 64 letters at most",
+            Self::OddLetter => "a page's name has only letters, digits, - and _",
+        })
+    }
+}
+
+impl std::error::Error for NotAPage {}
+
+impl TryFrom<String> for PageId {
+    type Error = NotAPage;
+
+    fn try_from(name: String) -> Result<Self, NotAPage> {
+        if name.is_empty() {
+            Err(NotAPage::Empty)
+        } else if name.len() > Self::LONGEST {
+            Err(NotAPage::TooLong)
+        } else if name
+            .bytes()
+            .all(|letter| letter.is_ascii_alphanumeric() || letter == b'-' || letter == b'_')
+        {
+            Ok(Self(name))
+        } else {
+            Err(NotAPage::OddLetter)
+        }
+    }
+}
+
+impl std::str::FromStr for PageId {
+    type Err = NotAPage;
+
+    fn from_str(name: &str) -> Result<Self, NotAPage> {
+        Self::try_from(name.to_owned())
+    }
+}
+
+impl From<PageId> for String {
+    fn from(page: PageId) -> Self {
+        page.0
+    }
+}
+
+impl std::fmt::Display for PageId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// Asks to be let in, at `/api/login`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Login {
@@ -30,7 +110,7 @@ pub struct NewProject<W> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
     /// The name the page gave itself when it loaded.
-    pub page: String,
+    pub page: PageId,
     /// When opening a project: take it from the page that is changing it.
     #[serde(default)]
     pub take_over: bool,
@@ -40,7 +120,7 @@ pub struct Page {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Save<W> {
     /// The page that is saving.
-    pub page: String,
+    pub page: PageId,
     /// The revision the page last saw. A save over a newer one is refused.
     pub revision: u64,
     /// The blocks.
@@ -51,7 +131,7 @@ pub struct Save<W> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Name {
     /// The page that is asking.
-    pub page: String,
+    pub page: PageId,
     /// The new name.
     pub name: String,
 }
@@ -133,7 +213,7 @@ pub struct LogForm {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TryTune {
     /// The page that is asking.
-    pub page: String,
+    pub page: PageId,
     /// The type of block that plays tunes on this kind of buzzer.
     pub block: String,
     /// The socket the buzzer is in.
@@ -288,6 +368,31 @@ mod tests {
     }
 
     #[test]
+    fn a_pages_name_is_short_and_has_only_plain_letters() {
+        let longest = "a".repeat(PageId::LONGEST);
+        for name in ["a", "p1", "4011-22-3-4", "Tab_2", longest.as_str()] {
+            let page: PageId = name.parse().unwrap();
+            assert_eq!((page.as_str(), page.to_string().as_str()), (name, name));
+            pin(&page, json!(name));
+        }
+        let too_long = "a".repeat(PageId::LONGEST + 1);
+        for (name, why) in [
+            ("", NotAPage::Empty),
+            (too_long.as_str(), NotAPage::TooLong),
+            ("two words", NotAPage::OddLetter),
+            ("a/b", NotAPage::OddLetter),
+            ("line\nbreak", NotAPage::OddLetter),
+            ("é", NotAPage::OddLetter),
+        ] {
+            assert_eq!(name.parse::<PageId>(), Err(why), "{name:?}");
+            assert!(!why.to_string().is_empty());
+            refused::<PageId>(json!(name));
+            refused::<Page>(json!({ "page": name }));
+        }
+        refused::<PageId>(json!(7));
+    }
+
+    #[test]
     fn logging_in_sends_the_code() {
         let login = Login {
             code: "1234".into(),
@@ -314,7 +419,7 @@ mod tests {
     #[test]
     fn a_page_names_itself_and_takes_over_only_when_it_says_so() {
         let page = Page {
-            page: "p1".into(),
+            page: "p1".parse().unwrap(),
             take_over: true,
         };
         pin(&page, json!({ "page": "p1", "take_over": true }));
@@ -326,7 +431,7 @@ mod tests {
     #[test]
     fn a_save_has_the_page_the_revision_and_the_blocks() {
         let save = Save {
-            page: "p1".into(),
+            page: "p1".parse().unwrap(),
             revision: 4,
             workspace: json!({ "blocks": {} }),
         };
@@ -340,7 +445,7 @@ mod tests {
     #[test]
     fn a_new_name_comes_with_the_page_that_asks() {
         let name = Name {
-            page: "p1".into(),
+            page: "p1".parse().unwrap(),
             name: "Lamps".into(),
         };
         pin(&name, json!({ "page": "p1", "name": "Lamps" }));
@@ -415,7 +520,7 @@ mod tests {
     #[test]
     fn trying_a_tune_names_the_block_the_socket_the_notes_and_the_tempo() {
         let tune = TryTune {
-            page: "p1".into(),
+            page: "p1".parse().unwrap(),
             block: "mod:buzzer:tune".into(),
             socket: "D5".into(),
             notes: "C4:1".into(),

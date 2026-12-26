@@ -4,6 +4,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use zonk_errors::words;
 use zonk_store::Entry;
+use zonk_wire::api::PageId;
 
 /// Something that happened to a running project: the line for its log.
 #[derive(Debug, Clone, PartialEq)]
@@ -12,6 +13,31 @@ pub struct Event {
     pub project: String,
     /// What happened.
     pub entry: Entry,
+}
+
+/// Who asked for something: to start a project or to stop one. It goes in the detail of the
+/// log line, for whoever is looking for a cause.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// A page of the editor, by the name it gave itself.
+    Page(PageId),
+    /// Someone who asked over the network and gave no page's name.
+    Unnamed,
+    /// Zonk itself: the Pi turned on, Zonk is turning off, or it follows from something else.
+    Pi,
+    /// Someone at a terminal, with `zonk run`.
+    Terminal,
+}
+
+impl std::fmt::Display for Caller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Page(page) => write!(f, "page {page}"),
+            Self::Unnamed => f.write_str("a request that named no page"),
+            Self::Pi => f.write_str("Zonk itself"),
+            Self::Terminal => f.write_str("the terminal"),
+        }
+    }
 }
 
 /// What started a project.
@@ -41,7 +67,7 @@ impl StartedBy {
 /// What someone asks of a project that is running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ask {
-    Stop(StoppedBy),
+    Stop(StoppedBy, Caller),
     /// To pause every stack before its next block.
     Pause,
     /// To do one block and pause, or only to pause if it isn't going step by step yet.

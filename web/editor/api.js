@@ -24,6 +24,8 @@ export async function ask(method, path, body) {
   try {
     reply = await fetch(path, {
       method,
+      // So the Pi's log can say which page started or stopped a run.
+      headers: { "x-zonk-page": page },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(15000),
     });

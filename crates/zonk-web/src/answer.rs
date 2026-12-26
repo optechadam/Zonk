@@ -2,15 +2,15 @@
 
 use axum::{
     body::Bytes,
-    extract::{FromRequest, Request},
-    http::{StatusCode, header},
+    extract::{FromRequest, FromRequestParts, Request},
+    http::{StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use zonk_errors::{Kind, ProjectError, ZonkError};
-use zonk_runner::Refused;
-use zonk_wire::RunId;
+use zonk_runner::{Caller, Refused};
+use zonk_wire::{RunId, api::PageId};
 
 use crate::WebError;
 
@@ -83,6 +83,28 @@ pub(crate) fn answer(body: &impl Serialize) -> Answer {
         detail: error.to_string(),
     })?;
     Ok(([(header::CONTENT_TYPE, "application/json")], text).into_response())
+}
+
+/// The header a page names itself in, for requests whose body doesn't.
+pub(crate) const PAGE_HEADER: &str = "x-zonk-page";
+
+/// Who is asking: the page that names itself in the request's `x-zonk-page` header, or someone
+/// who named none. A name that isn't a page's name is refused.
+pub(crate) struct Asker(pub(crate) Caller);
+
+impl<S: Send + Sync> FromRequestParts<S> for Asker {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Failure> {
+        let Some(named) = parts.headers.get(PAGE_HEADER) else {
+            return Ok(Self(Caller::Unnamed));
+        };
+        let page = named.to_str().ok().and_then(|name| name.parse().ok());
+        let page: PageId = page.ok_or_else(|| WebError::BadRequest {
+            detail: format!("{PAGE_HEADER} is not the name of a page"),
+        })?;
+        Ok(Self(Caller::Page(page)))
+    }
 }
 
 /// A JSON body.

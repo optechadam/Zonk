@@ -109,7 +109,7 @@ mod tests {
     use zonk_store::Stamp;
 
     use super::*;
-    use crate::{Request, Runner, StartedBy, StoppedBy};
+    use crate::{Caller, Request, Runner, StartedBy, StoppedBy};
 
     fn entry(kind: EntryKind, text: &str) -> Entry {
         Entry {
@@ -168,6 +168,7 @@ mod tests {
                 name: "Project",
                 workspace,
                 by: StartedBy::Zonk,
+                caller: &Caller::Terminal,
                 seed: 1,
                 breakpoints: &BTreeSet::new(),
                 slow: None,
@@ -238,7 +239,9 @@ mod tests {
             },
             &mut || {
                 looked += 1;
-                runner.stop_project("mine", StoppedBy::Stop).unwrap();
+                runner
+                    .stop_project("mine", StoppedBy::Stop, &Caller::Terminal)
+                    .unwrap();
             },
         );
         assert_eq!(
@@ -262,7 +265,11 @@ mod tests {
                 lines.push(line.to_owned());
                 Ok(())
             },
-            &mut || runner.stop_project("mine", StoppedBy::Stop).unwrap(),
+            &mut || {
+                runner
+                    .stop_project("mine", StoppedBy::Stop, &Caller::Terminal)
+                    .unwrap()
+            },
         );
         (watched.unwrap(), lines)
     }

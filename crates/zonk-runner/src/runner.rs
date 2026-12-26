@@ -22,7 +22,7 @@ use zonk_wire::{Lease, Live, RunId, Running};
 use crate::{
     connect::Connected,
     error::{Broke, RunError},
-    event::{Ask, Event, StartedBy, StoppedBy},
+    event::{Ask, Caller, Event, StartedBy, StoppedBy},
     thread::{Audience, Job},
 };
 
@@ -58,6 +58,8 @@ pub struct Request<'a> {
     pub workspace: &'a str,
     /// What started it.
     pub by: StartedBy,
+    /// Who asked for it.
+    pub caller: &'a Caller,
     /// Decides its random numbers.
     pub seed: u64,
     /// The blocks to pause before. A project that starts with the Pi has none.
@@ -188,7 +190,7 @@ impl Runner {
         let uses = self.leases(&program);
         let before = self.check_leases(request.project, &uses)?;
         if let Some(before) = before {
-            self.stop(before, StoppedBy::Restart);
+            self.stop(before, StoppedBy::Restart, request.caller);
             self.wait_for_end(Some(before)).map_err(refused)?;
         }
         let parts = program.devices.clone();
@@ -221,7 +223,7 @@ impl Runner {
                 when: Stamp::now(),
                 kind: EntryKind::Started,
                 text: request.by.words().into(),
-                detail: None,
+                detail: Some(format!("started by {}", request.caller)),
                 block: None,
             },
         });
@@ -274,8 +276,8 @@ impl Runner {
     }
 
     /// Asks one run to stop. Does nothing if it has ended.
-    pub fn stop(&self, run: RunId, by: StoppedBy) {
-        self.ask(run, Ask::Stop(by));
+    pub fn stop(&self, run: RunId, by: StoppedBy, caller: &Caller) {
+        self.ask(run, Ask::Stop(by, caller.clone()));
     }
 
     /// Does one block of a run and pauses before the next. Pauses a run that isn't going step by
@@ -333,7 +335,7 @@ impl Runner {
     /// Stops a project's run if its blocks no longer do what it runs. Blocks that can't run at all
     /// stop it too. Moving a stack, or anything else that changes nothing that runs, leaves it.
     #[must_use]
-    pub fn stop_if_changed(&self, project: &str, workspace: &str) -> Edited {
+    pub fn stop_if_changed(&self, project: &str, workspace: &str, caller: &Caller) -> Edited {
         let now = Program::read(workspace, &self.catalog).ok();
         let state = self.shared.state();
         let mut runs = state.runs.values();
@@ -345,31 +347,37 @@ impl Runner {
         }
         active
             .ask
-            .send(Ask::Stop(StoppedBy::Changed))
+            .send(Ask::Stop(StoppedBy::Changed, caller.clone()))
             .unwrap_or_default();
         Edited::Stopped
     }
 
     /// Asks every project to stop.
-    pub fn stop_everything(&self, by: StoppedBy) {
+    pub fn stop_everything(&self, by: StoppedBy, caller: &Caller) {
         for active in self.shared.state().runs.values() {
-            active.ask.send(Ask::Stop(by)).unwrap_or_default();
+            let stop = Ask::Stop(by, caller.clone());
+            active.ask.send(stop).unwrap_or_default();
         }
     }
 
     /// Stops a project if it is running, and waits until it has.
-    pub fn stop_project(&self, project: &str, by: StoppedBy) -> Result<(), ZonkError> {
+    pub fn stop_project(
+        &self,
+        project: &str,
+        by: StoppedBy,
+        caller: &Caller,
+    ) -> Result<(), ZonkError> {
         let Some(run) = self.run_of(project) else {
             return Ok(());
         };
-        self.stop(run, by);
+        self.stop(run, by, caller);
         self.wait_for_end(Some(run))
     }
 
     /// Stops everything and waits until it has. `RunBroke` if something doesn't stop.
     pub fn shut_down(&self) -> Result<(), ZonkError> {
         let _nothing_starts = lock(&self.starting);
-        self.stop_everything(StoppedBy::Shutdown);
+        self.stop_everything(StoppedBy::Shutdown, &Caller::Pi);
         self.wait_for_end(None)?;
         // Every run has ended, so each thread is done or about to be.
         for thread in lock(&self.threads).drain(..) {
