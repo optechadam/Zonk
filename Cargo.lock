@@ -1860,6 +1860,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "zonk-pi-test"
+version = "0.4.0"
+dependencies = [
+ "ctrlc",
+ "rpassword",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "toml",
+ "tungstenite",
+ "ureq",
+ "zonk-board",
+ "zonk-errors",
+ "zonk-runner",
+ "zonk-store",
+ "zonk-web",
+ "zonk-wire",
+]
+
+[[package]]
 name = "zonk-runner"
 version = "0.4.0"
 dependencies = [

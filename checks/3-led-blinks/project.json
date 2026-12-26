@@ -1,0 +1,118 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "zonk_when_started",
+        "id": "start",
+        "x": 40,
+        "y": 40,
+        "next": {
+          "block": {
+            "type": "zonk_repeat",
+            "id": "repeat",
+            "inputs": {
+              "TIMES": {
+                "shadow": {
+                  "type": "zonk_number",
+                  "id": "times",
+                  "fields": {
+                    "NUM": 3
+                  }
+                }
+              },
+              "DO": {
+                "block": {
+                  "type": "mod:led:set_led",
+                  "id": "on",
+                  "fields": {
+                    "SOCKET": "D16",
+                    "STATE": "on"
+                  },
+                  "next": {
+                    "block": {
+                      "type": "zonk_print",
+                      "id": "say-on",
+                      "inputs": {
+                        "TEXT": {
+                          "shadow": {
+                            "type": "zonk_text",
+                            "id": "say-on-text",
+                            "fields": {
+                              "TEXT": "on"
+                            }
+                          }
+                        }
+                      },
+                      "next": {
+                        "block": {
+                          "type": "zonk_wait",
+                          "id": "lit",
+                          "inputs": {
+                            "SECONDS": {
+                              "shadow": {
+                                "type": "zonk_number",
+                                "id": "lit-seconds",
+                                "fields": {
+                                  "NUM": 0.5
+                                }
+                              }
+                            }
+                          },
+                          "next": {
+                            "block": {
+                              "type": "mod:led:set_led",
+                              "id": "off",
+                              "fields": {
+                                "SOCKET": "D16",
+                                "STATE": "off"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "zonk_print",
+                                  "id": "say-off",
+                                  "inputs": {
+                                    "TEXT": {
+                                      "shadow": {
+                                        "type": "zonk_text",
+                                        "id": "say-off-text",
+                                        "fields": {
+                                          "TEXT": "off"
+                                        }
+                                      }
+                                    }
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "zonk_wait",
+                                      "id": "dark",
+                                      "inputs": {
+                                        "SECONDS": {
+                                          "shadow": {
+                                            "type": "zonk_number",
+                                            "id": "dark-seconds",
+                                            "fields": {
+                                              "NUM": 0.5
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

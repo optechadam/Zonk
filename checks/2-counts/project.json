@@ -1,0 +1,98 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "zonk_when_started",
+        "id": "start",
+        "x": 40,
+        "y": 40,
+        "next": {
+          "block": {
+            "type": "variables_set",
+            "id": "set",
+            "fields": {
+              "VAR": {
+                "id": "count"
+              }
+            },
+            "inputs": {
+              "VALUE": {
+                "shadow": {
+                  "type": "zonk_number",
+                  "id": "zero",
+                  "fields": {
+                    "NUM": 0
+                  }
+                }
+              }
+            },
+            "next": {
+              "block": {
+                "type": "zonk_repeat",
+                "id": "repeat",
+                "inputs": {
+                  "TIMES": {
+                    "shadow": {
+                      "type": "zonk_number",
+                      "id": "times",
+                      "fields": {
+                        "NUM": 3
+                      }
+                    }
+                  },
+                  "DO": {
+                    "block": {
+                      "type": "math_change",
+                      "id": "change",
+                      "fields": {
+                        "VAR": {
+                          "id": "count"
+                        }
+                      },
+                      "inputs": {
+                        "DELTA": {
+                          "shadow": {
+                            "type": "zonk_number",
+                            "id": "one",
+                            "fields": {
+                              "NUM": 1
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "next": {
+                  "block": {
+                    "type": "zonk_wait",
+                    "id": "wait",
+                    "inputs": {
+                      "SECONDS": {
+                        "shadow": {
+                          "type": "zonk_number",
+                          "id": "wait-seconds",
+                          "fields": {
+                            "NUM": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "variables": [
+    {
+      "name": "count",
+      "id": "count",
+      "type": "Number"
+    }
+  ]
+}

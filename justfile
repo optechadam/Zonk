@@ -15,7 +15,7 @@ test:
 # Tests the crates that build on any computer, as CI does on Windows and macOS. The Pi's own
 # crates, zonk-hat and zonk, are left out.
 test-anywhere: util-alone
-    cargo nextest run --locked --no-tests=pass --no-fail-fast -p zonk-app -p zonk-blocks -p zonk-board -p zonk-engine -p zonk-errors -p zonk-lessons -p zonk-modules -p zonk-runner -p zonk-store -p zonk-util -p zonk-web -p zonk-wire -p zonk-brand
+    cargo nextest run --locked --no-tests=pass --no-fail-fast -p zonk-app -p zonk-blocks -p zonk-board -p zonk-engine -p zonk-errors -p zonk-lessons -p zonk-modules -p zonk-pi-test -p zonk-runner -p zonk-store -p zonk-util -p zonk-web -p zonk-wire -p zonk-brand
 
 # Checks that zonk-util by itself builds without tokio, for a program that wants only its files
 # and locks.

@@ -1,0 +1,31 @@
+# What the check is called in the report. The project made for it on the Pi gets this name too.
+name = "LED blinks"
+# The project is stopped if it is still running after this many seconds. 10 if left out.
+seconds = 10
+
+# What to plug in before it starts. One [[parts]] for each part.
+[[parts]]
+part = "LED"
+socket = "D16"
+
+# Leave [person] out for a check that needs nobody. With --no-questions, a check that has it
+# doesn't run.
+[person]
+# Shown before the project starts.
+do = "Watch the LED."
+# Asked after it ends. The answer is yes, no or skip.
+question = "Did the LED blink three times?"
+
+# What Zonk itself must show. A problem that isn't named here never passes.
+[expect]
+# The project's stacks come to their end by themselves. This is so when left out. With false,
+# the project is stopped as soon as everything else here was seen.
+ends = true
+# Every line printed in the console, in order.
+printed = ["on", "off", "on", "off", "on", "off"]
+# Also possible:
+#   problem = "I can't divide by zero. Check the number after the ÷."
+#       the whole message Zonk must show for a problem
+#   [expect.variables]
+#   count = 3
+#       what a variable held when it was last seen while the project ran
