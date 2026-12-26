@@ -6,15 +6,16 @@ use zonk_errors::{ProjectError, ZonkError};
 
 use crate::{ProjectId, StoreError, stamp::Stamp};
 
-/// The newest format this Zonk can write.
-pub(crate) const FORMAT: u32 = 1;
+/// The newest format this Zonk can write. In format 1 a project was one file; from format 2 its
+/// settings and its blocks are a file each, so changing a setting never rewrites the blocks.
+pub(crate) const FORMAT: u32 = 2;
 const MOST_BYTES: usize = 1_000_000;
 pub(crate) const LONGEST_NAME: usize = 40;
 
 /// A project and its blocks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
-    /// The format of the file.
+    /// The format of its files.
     pub format: u32,
     /// The ID, which never changes.
     pub id: ProjectId,
@@ -36,6 +37,38 @@ pub struct Project {
     pub changed: Stamp,
     /// Exactly what Blockly saved. It is never taken apart here, so nothing in it can be lost.
     pub workspace: Box<RawValue>,
+}
+
+/// What a project's settings file holds: everything that changes without its blocks changing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Settings {
+    /// The format of the project's files.
+    pub(crate) format: u32,
+    /// The ID, which never changes.
+    pub(crate) id: ProjectId,
+    /// The name the kid chose.
+    pub(crate) name: String,
+    /// Whether it runs when the Pi turns on.
+    #[serde(default)]
+    pub(crate) start_with_pi: bool,
+    /// Its place in the order that projects start in.
+    #[serde(default)]
+    pub(crate) start_place: u64,
+    /// The checkpoint made when it was last run with ZONK!.
+    #[serde(default)]
+    pub(crate) last_run: Option<u64>,
+}
+
+/// What a project's blocks file holds: the blocks, and what changes only when they do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct Blocks {
+    /// Goes up each time the blocks are saved.
+    pub(crate) revision: u64,
+    /// When the blocks last changed.
+    #[serde(default)]
+    pub(crate) changed: Stamp,
+    /// Exactly what Blockly saved.
+    pub(crate) workspace: Box<RawValue>,
 }
 
 /// A project without its blocks, for lists.
@@ -61,6 +94,42 @@ pub struct Summary {
 }
 
 impl Project {
+    /// A project from its two files.
+    pub(crate) fn from_files(settings: Settings, blocks: Blocks) -> Self {
+        Self {
+            format: settings.format,
+            id: settings.id,
+            name: settings.name,
+            revision: blocks.revision,
+            start_with_pi: settings.start_with_pi,
+            start_place: settings.start_place,
+            last_run: settings.last_run,
+            changed: blocks.changed,
+            workspace: blocks.workspace,
+        }
+    }
+
+    /// What goes in its settings file.
+    pub(crate) fn settings(&self) -> Settings {
+        Settings {
+            format: self.format,
+            id: self.id.clone(),
+            name: self.name.clone(),
+            start_with_pi: self.start_with_pi,
+            start_place: self.start_place,
+            last_run: self.last_run,
+        }
+    }
+
+    /// What goes in its blocks file.
+    pub(crate) fn blocks(&self) -> Blocks {
+        Blocks {
+            revision: self.revision,
+            changed: self.changed,
+            workspace: self.workspace.clone(),
+        }
+    }
+
     /// The project without its blocks.
     #[must_use]
     pub fn summary(&self) -> Summary {
@@ -110,6 +179,37 @@ pub(crate) fn read_name(name: &str) -> Result<String, StoreError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_is_its_settings_and_its_blocks_with_nothing_in_both() {
+        let project = Project {
+            format: FORMAT,
+            id: "000000000000000000000000000000a1".parse().unwrap(),
+            name: "Alarm".into(),
+            revision: 7,
+            start_with_pi: true,
+            start_place: 3,
+            last_run: Some(4),
+            changed: Stamp::now(),
+            workspace: read_workspace(r#"{"v": 1}"#).unwrap(),
+        };
+        let settings = serde_json::to_string(&project.settings()).unwrap();
+        assert_eq!(
+            settings,
+            r#"{"format":2,"id":"000000000000000000000000000000a1","name":"Alarm","start_with_pi":true,"start_place":3,"last_run":4}"#
+        );
+        let blocks = serde_json::to_string(&project.blocks()).unwrap();
+        let read: serde_json::Value = serde_json::from_str(&blocks).unwrap();
+        let mut keys: Vec<&String> = read.as_object().unwrap().keys().collect();
+        keys.sort();
+        assert_eq!(keys, ["changed", "revision", "workspace"]);
+        let again = Project::from_files(
+            serde_json::from_str(&settings).unwrap(),
+            serde_json::from_str(&blocks).unwrap(),
+        );
+        assert_eq!(again.summary(), project.summary());
+        assert_eq!(again.workspace.get(), r#"{"v": 1}"#);
+    }
 
     #[test]
     fn names_are_tidied_and_checked() {

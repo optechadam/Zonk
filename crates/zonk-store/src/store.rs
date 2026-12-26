@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use serde::{Serialize, de::DeserializeOwned};
 use zonk_errors::{ProjectError, ZonkError};
 use zonk_util::{
     files::sync_folder,
@@ -19,16 +20,32 @@ use zonk_util::{
 use crate::{
     ProjectId, StoreError,
     checkpoints::{Checkpoint, Checkpoints, Kind, Saved},
-    files::{failed, names_in, read, write_text},
+    files::{failed, names_in, read, read_if_there, write_text},
     log::{Entry, Log},
-    project::{FORMAT, Project, Summary, read_name, read_workspace},
+    project::{Blocks, FORMAT, Project, Settings, Summary, read_name, read_workspace},
     stamp::Stamp,
 };
 
 const MOST_PROJECTS: usize = 200;
 const MOST_IN_TRASH: usize = 20;
 const CHECKPOINT_EVERY: Duration = Duration::from_secs(600);
-const PROJECT_FILE: &str = "project.json";
+/// A project's settings: its name, its switch, its place in the start order and its last run.
+const SETTINGS_FILE: &str = "settings.json";
+/// A project's blocks, with their revision and when they changed.
+const BLOCKS_FILE: &str = "blocks.json";
+/// The one file a project was before format 2. It is read, and never written.
+const OLD_FILE: &str = "project.json";
+
+/// The part of a project that a change writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// Its name, its switch, its place in the start order or its last run.
+    Settings,
+    /// Its blocks.
+    Blocks,
+    /// All of it, as when it is made.
+    Both,
+}
 
 /// The projects on disk. One change happens at a time.
 ///
@@ -157,8 +174,9 @@ impl Store {
 
     /// One project with its blocks.
     pub fn get(&self, id: &ProjectId) -> Result<Project, ZonkError> {
-        // Read without holding up changes while the card is slow. Each change replaces the
-        // whole file, so the read finds the project as it was before a change or after it.
+        // Read without holding up changes while the card is slow. Each change replaces a whole
+        // file, and nothing is in both files, so the read finds each part as it was before a
+        // change or after it.
         self.summary(id).ok_or(StoreError::ProjectMissing)?;
         self.read(id).map_err(|error| match self.summary(id) {
             Some(_) => error,
@@ -177,7 +195,7 @@ impl Store {
             }
             .into());
         }
-        let project = Project {
+        let mut project = Project {
             format: FORMAT,
             id: ProjectId::random()?,
             name: free_name(&known, &name)?,
@@ -190,8 +208,8 @@ impl Store {
         };
         let folder = self.folder_of(&project.id);
         fs::create_dir(&folder).map_err(|error| failed(&folder, error))?;
-        if let Err(error) = self.write(&mut known, &project) {
-            // Without its file, the folder is nothing. Left behind, it only takes up room.
+        if let Err(error) = self.write(&mut known, &mut project, Part::Both) {
+            // Without its files, the folder is nothing. Left behind, it only takes up room.
             log_failure(
                 fs::remove_dir_all(&folder),
                 "a half-made project wasn't cleared away",
@@ -241,7 +259,7 @@ impl Store {
         project.workspace = workspace;
         project.revision = project.revision.saturating_add(1);
         project.changed = Stamp::now();
-        self.write(&mut known, &project)?;
+        self.write(&mut known, &mut project, Part::Blocks)?;
         if last_copy.elapsed() >= CHECKPOINT_EVERY {
             self.copy(&mut known, &project, Kind::Time, None)?;
         }
@@ -272,7 +290,7 @@ impl Store {
             return Err(StoreError::NameTaken { name }.into());
         }
         project.name = name;
-        self.write(&mut known, &project)
+        self.write(&mut known, &mut project, Part::Settings)
     }
 
     /// Switches "Run when the Pi turns on". The last one switched on starts last.
@@ -285,7 +303,7 @@ impl Store {
         let places = known.projects.values().map(|other| other.start_place);
         project.start_place = places.max().unwrap_or_default().saturating_add(1);
         project.start_with_pi = on;
-        self.write(&mut known, &project)
+        self.write(&mut known, &mut project, Part::Settings)
     }
 
     /// Puts the projects that run when the Pi turns on in this order. `ids` must name each of
@@ -306,7 +324,7 @@ impl Store {
             let mut project = self.read_to_change(&known, id)?;
             if project.start_place != place {
                 project.start_place = place;
-                self.write(&mut known, &project)?;
+                self.write(&mut known, &mut project, Part::Settings)?;
             }
         }
         Ok(())
@@ -362,7 +380,7 @@ impl Store {
         let number = self.copy(&mut known, ran, Kind::Run, None)?;
         if project.last_run != Some(number) {
             project.last_run = Some(number);
-            self.write(&mut known, &project)?;
+            self.write(&mut known, &mut project, Part::Settings)?;
         }
         Ok(number)
     }
@@ -376,7 +394,7 @@ impl Store {
         project.workspace = saved.workspace;
         project.revision = project.revision.saturating_add(1);
         project.changed = Stamp::now();
-        self.write(&mut known, &project)?;
+        self.write(&mut known, &mut project, Part::Blocks)?;
         Ok(project)
     }
 
@@ -447,7 +465,7 @@ impl Store {
         // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
         project.start_with_pi = false;
         move_folder(&self.trash().join(name), &self.folder_of(id))?;
-        self.write(&mut known, &project)?;
+        self.write(&mut known, &mut project, Part::Settings)?;
         Ok(project.summary())
     }
 
@@ -568,21 +586,48 @@ impl Store {
         Ok(project)
     }
 
-    /// Writes a project, making room if the card is full.
-    fn write(&self, known: &mut Known, project: &Project) -> Result<(), ZonkError> {
-        let file = self.folder_of(&project.id).join(PROJECT_FILE);
-        let text = serde_json::to_string(project).map_err(|error| failed(&file, error.into()))?;
+    /// Writes the part of a project that changed, making room if the card is full. A project that
+    /// was still one file, from before format 2, is written as two.
+    fn write(&self, known: &mut Known, project: &mut Project, part: Part) -> Result<(), ZonkError> {
+        let folder = self.folder_of(&project.id);
+        let was_one_file = project.format < FORMAT;
+        let part = if was_one_file { Part::Both } else { part };
+        project.format = FORMAT;
+        // The blocks go first. Until its settings are written too, a project that was one file
+        // is still read from that file, so a crash between the two loses nothing.
+        if part != Part::Settings {
+            self.write_file(known, &folder.join(BLOCKS_FILE), &project.blocks())?;
+        }
+        if part != Part::Blocks {
+            self.write_file(known, &folder.join(SETTINGS_FILE), &project.settings())?;
+        }
+        if was_one_file {
+            // The settings file is the one that is read from now on. Left behind, the old file
+            // only takes up room.
+            log_failure(
+                remove_if_there(&folder.join(OLD_FILE)),
+                "a project's file from an older Zonk wasn't cleared away",
+            );
+        }
+        let id = project.id.clone();
+        known.projects.insert(id.clone(), project.summary());
+        self.listed().insert(id, project.summary());
+        self.changes.changed();
+        Ok(())
+    }
+
+    /// Writes one of a project's files whole, making room if the card is full.
+    fn write_file(
+        &self,
+        known: &Known,
+        file: &Path,
+        holds: &impl Serialize,
+    ) -> Result<(), ZonkError> {
+        let text = serde_json::to_string(holds).map_err(|error| failed(file, error.into()))?;
         loop {
-            match write_text(&file, &text) {
+            match write_text(file, &text) {
                 Err(StoreError::StorageFull { .. }) if self.make_room(known)? => {}
-                done => {
-                    done?;
-                    let id = project.id.clone();
-                    known.projects.insert(id.clone(), project.summary());
-                    self.listed().insert(id, project.summary());
-                    self.changes.changed();
-                    return Ok(());
-                }
+                done => return Ok(done?),
             }
         }
     }
@@ -618,52 +663,116 @@ impl Store {
         Ok(number)
     }
 
-    /// Whether a project that can't be read is damaged: its file isn't a project, or is gone.
-    /// Any other failure may pass, and a rescue would cost the project its settings.
+    /// Whether a project that can't be read is damaged: a file of its isn't a project, or is
+    /// gone. Any other failure may pass, and a rescue could cost the project its settings.
     fn is_damaged(&self, id: &ProjectId, error: &ZonkError) -> bool {
-        let file = self.folder_of(id).join(PROJECT_FILE);
         matches!(error.downcast_ref(), Some(ProjectError::Unreadable { .. }))
-            || matches!(file.try_exists(), Ok(false))
+            || files_gone(&self.folder_of(id))
     }
 
-    /// Brings a project with a damaged file back from its newest checkpoint. The checkpoint
-    /// doesn't say whether the project started with the Pi, so it doesn't, until it is switched
-    /// on again.
+    /// Brings a damaged project back. Whichever of its two files can still be read is kept, and
+    /// its newest checkpoint stands in for the other: blocks from the checkpoint keep the
+    /// project's name and its switch, and settings from it keep the newest blocks. The
+    /// checkpoint doesn't say whether the project started with the Pi, so with its settings
+    /// lost it doesn't, until it is switched on again.
     fn rescue(&self, id: &ProjectId, error: ZonkError) -> Result<Project, ZonkError> {
         let Some((number, saved)) = self.checkpoints_of(id).newest()? else {
             return Err(error);
         };
         let folder = self.folder_of(id);
-        let damaged = folder.join(PROJECT_FILE);
-        // Kept for someone to look at, so it is never written over. It may also not be there.
-        if let Err(error) = fs::rename(&damaged, folder.join("project.damaged.json"))
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(failed(&damaged, error).into());
+        let settings = read_part::<Settings>(&folder, SETTINGS_FILE)
+            .filter(|settings| settings.id == *id && settings.format <= FORMAT);
+        let blocks = read_part::<Blocks>(&folder, BLOCKS_FILE);
+        // What can't be used is kept for someone to look at, so it is never written over. It
+        // may also not be there.
+        let unused = [
+            (OLD_FILE, true),
+            (SETTINGS_FILE, settings.is_none()),
+            (BLOCKS_FILE, blocks.is_none()),
+        ];
+        for (name, _) in unused.iter().filter(|(_, unused)| *unused) {
+            put_aside(&folder, name)?;
         }
-        let project = Project {
+        let settings = settings.unwrap_or_else(|| Settings {
             format: FORMAT,
             id: id.to_owned(),
             name: saved.project,
-            revision: number,
             start_with_pi: false,
             start_place: 0,
             last_run: None,
+        });
+        let blocks = blocks.unwrap_or(Blocks {
+            revision: number,
             changed: saved.made,
             workspace: saved.workspace,
-        };
-        self.write(&mut Known::default(), &project)?;
+        });
+        let mut project = Project::from_files(settings, blocks);
+        self.write(&mut Known::default(), &mut project, Part::Both)?;
         Ok(project)
     }
 }
 
+/// Reads a project from its folder: its two files, or the one file it was before format 2.
 fn read_project(folder: &Path) -> Result<Project, ZonkError> {
-    let text = read(&folder.join(PROJECT_FILE))?;
+    // Twice, because a project being written as two files for the first time loses its old
+    // file just after it gets its settings, and a read may come between the two looks here.
+    for _ in 0..2 {
+        if let Some(settings) = read_if_there(&folder.join(SETTINGS_FILE))? {
+            let settings = parse(folder, SETTINGS_FILE, &settings)?;
+            let blocks = read(&folder.join(BLOCKS_FILE))?;
+            let blocks = parse(folder, BLOCKS_FILE, &blocks)?;
+            return Ok(Project::from_files(settings, blocks));
+        }
+        if let Some(whole) = read_if_there(&folder.join(OLD_FILE))? {
+            return parse(folder, OLD_FILE, &whole);
+        }
+    }
+    let settings = folder.join(SETTINGS_FILE);
+    Err(failed(&settings, ErrorKind::NotFound.into()).into())
+}
+
+/// One of a project's files, read from its text.
+fn parse<T: DeserializeOwned>(folder: &Path, name: &str, text: &str) -> Result<T, ZonkError> {
     Ok(
-        serde_json::from_str(&text).map_err(|error| ProjectError::Unreadable {
-            detail: format!("{}: {error}", folder.display()),
+        serde_json::from_str(text).map_err(|error| ProjectError::Unreadable {
+            detail: format!("{}: {error}", folder.join(name).display()),
         })?,
     )
+}
+
+/// One of a project's files, if it is there and can be read.
+fn read_part<T: DeserializeOwned>(folder: &Path, name: &str) -> Option<T> {
+    let text = fs::read_to_string(folder.join(name)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+/// Whether a file that a project needs isn't there: its blocks, or both its settings and the
+/// one file of an older Zonk.
+fn files_gone(folder: &Path) -> bool {
+    let gone = |name: &str| matches!(folder.join(name).try_exists(), Ok(false));
+    if gone(SETTINGS_FILE) {
+        gone(OLD_FILE)
+    } else {
+        gone(BLOCKS_FILE)
+    }
+}
+
+/// Moves a damaged file out of the way, under a name that says so. It may not be there.
+fn put_aside(folder: &Path, name: &str) -> Result<(), StoreError> {
+    let file = folder.join(name);
+    let aside = folder.join(name.replace(".json", ".damaged.json"));
+    match fs::rename(&file, aside) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(&file, error)),
+        _ => Ok(()),
+    }
+}
+
+/// Removes a file. It may not be there.
+fn remove_if_there(file: &Path) -> Result<(), StoreError> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(failed(file, error)),
+        _ => Ok(()),
+    }
 }
 
 fn move_folder(from: &Path, to: &Path) -> Result<(), StoreError> {
@@ -750,11 +859,12 @@ mod tests {
 
     // Named pipes make a read or a write wait, as Linux, which runs the store on the Pi, does
     // with them. Windows has none, and macOS lets a pipe be synced.
-    /// Swaps a project's file for a pipe, so that reading it waits until the test writes to it.
+    /// Swaps a project's settings file for a pipe, so that reading it waits until the test writes
+    /// to it.
     /// Returns the file's text, to write.
     #[cfg(target_os = "linux")]
     fn slow_file(store: &Store, id: &ProjectId) -> (PathBuf, String) {
-        let path = store.folder_of(id).join(PROJECT_FILE);
+        let path = store.folder_of(id).join(SETTINGS_FILE);
         let text = fs::read_to_string(&path).unwrap();
         fs::remove_file(&path).unwrap();
         let made = std::process::Command::new("mkfifo").arg(&path).status();
@@ -778,6 +888,35 @@ mod tests {
         let (done, result) = std::sync::mpsc::channel();
         scope.spawn(move || done.send(change()).unwrap_or_default());
         result.recv_timeout(Duration::from_secs(5)).ok()
+    }
+
+    /// Changes a project's settings file into one that a newer Zonk wrote.
+    fn make_newer(folder: &Path) {
+        let file = folder.join(SETTINGS_FILE);
+        let text = fs::read_to_string(&file).unwrap();
+        let newer = text.replace("\"format\":2", "\"format\":3,\"new\":true");
+        assert_ne!(newer, text);
+        fs::write(&file, newer).unwrap();
+    }
+
+    /// Makes a project as a Zonk before format 2 saved it: one file. Returns its ID.
+    fn one_file_project(store: &Store, number: usize, name: &str, blocks: &str) -> ProjectId {
+        let id = id_of(number);
+        let folder = store.folder_of(&id);
+        fs::create_dir(&folder).unwrap();
+        let text = format!(
+            r#"{{"format":1,"id":"{id}","name":"{name}","revision":7,"start_with_pi":true,"start_place":1,"last_run":null,"changed":{},"workspace":{blocks}}}"#,
+            serde_json::to_string(&Stamp::now()).unwrap()
+        );
+        fs::write(folder.join(OLD_FILE), text).unwrap();
+        id
+    }
+
+    /// The names of the files in a project's folder, in order.
+    fn files_of(store: &Store, id: &ProjectId) -> Vec<String> {
+        let mut names = names_in(&store.folder_of(id)).unwrap();
+        names.retain(|name| name.ends_with(".json"));
+        names
     }
 
     fn names(list: &[Summary]) -> Vec<&str> {
@@ -1059,16 +1198,10 @@ mod tests {
         );
         assert_eq!(store.list().len(), 2, "nothing was made by the two refused");
         // A project from a newer Zonk isn't copied: the copy would lose what was added to it.
-        let file = store.folder_of(&made.id).join(PROJECT_FILE);
-        let text = fs::read_to_string(&file).unwrap();
-        fs::write(
-            &file,
-            text.replace("\"format\":1", "\"format\":2,\"new\":true"),
-        )
-        .unwrap();
+        make_newer(&store.folder_of(&made.id));
         assert_eq!(
             store.duplicate(&made.id, "Copy").map(drop),
-            Err(StoreError::ProjectNewer { format: 2 }.into())
+            Err(StoreError::ProjectNewer { format: 3 }.into())
         );
     }
 
@@ -1386,7 +1519,7 @@ mod tests {
         let file = store
             .trash()
             .join(format!("00000001-{id}"))
-            .join(PROJECT_FILE);
+            .join(SETTINGS_FILE);
         let text = fs::read_to_string(&file).unwrap();
         fs::write(&file, change(&text, id.as_str())).unwrap();
         let undeleted = store.undelete(&id);
@@ -1424,11 +1557,11 @@ mod tests {
 
     #[test]
     fn a_trashed_project_from_a_newer_zonk_stays_in_the_trash_as_it_is() {
-        let newer = |text: &str, _: &str| text.replace("\"format\":1", "\"format\":2,\"new\":true");
+        let newer = |text: &str, _: &str| text.replace("\"format\":2", "\"format\":3,\"new\":true");
         let (_folder, store, undeleted) = undelete_changed(newer);
         assert_eq!(
             undeleted,
-            Err(StoreError::TrashedProjectNewer { format: 2 }.into())
+            Err(StoreError::TrashedProjectNewer { format: 3 }.into())
         );
         assert!(store.list().is_empty());
         let trash = store.trash().join(
@@ -1439,7 +1572,7 @@ mod tests {
                 .unwrap()
                 .file_name(),
         );
-        let kept = fs::read_to_string(trash.join(PROJECT_FILE)).unwrap();
+        let kept = fs::read_to_string(trash.join(SETTINGS_FILE)).unwrap();
         assert!(kept.contains("\"new\":true"));
     }
 
@@ -1463,7 +1596,7 @@ mod tests {
         store.checkpoint(&id, Kind::Asked, None).unwrap();
         let lost = store.create("Lost", EMPTY).unwrap().id;
         for id in [&id, &lost] {
-            fs::write(store.folder_of(id).join(PROJECT_FILE), "{\"form").unwrap();
+            fs::write(store.folder_of(id).join(SETTINGS_FILE), "{\"form").unwrap();
         }
         let store = Store::open(folder.path()).unwrap();
         assert_eq!(names(&store.list()), ["Alarm"]);
@@ -1483,7 +1616,7 @@ mod tests {
         let (folder, store) = store();
         let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
         store.checkpoint(&id, Kind::Asked, None).unwrap();
-        fs::remove_file(store.folder_of(&id).join(PROJECT_FILE)).unwrap();
+        fs::remove_file(store.folder_of(&id).join(SETTINGS_FILE)).unwrap();
         let store = Store::open(folder.path()).unwrap();
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
         assert!(store.problems().is_empty());
@@ -1495,7 +1628,7 @@ mod tests {
         let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
         store.checkpoint(&id, Kind::Asked, None).unwrap();
         store.set_start_with_pi(&id, true).unwrap();
-        let file = store.folder_of(&id).join(PROJECT_FILE);
+        let file = store.folder_of(&id).join(SETTINGS_FILE);
         let text = fs::read_to_string(&file).unwrap();
         // A folder in its place can't be read, like a card that fails for a moment.
         fs::remove_file(&file).unwrap();
@@ -1506,7 +1639,7 @@ mod tests {
             opened.problems()[..],
             [ref error] if matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. }))
         ));
-        assert!(!store.folder_of(&id).join("project.damaged.json").exists());
+        assert!(!store.folder_of(&id).join("settings.damaged.json").exists());
         // When the card reads again, the project is as it was, and still starts with the Pi.
         fs::remove_dir(&file).unwrap();
         fs::write(&file, text).unwrap();
@@ -1519,10 +1652,10 @@ mod tests {
         let (folder, store) = store();
         let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
         store.checkpoint(&id, Kind::Asked, None).unwrap();
-        let file = store.folder_of(&id).join(PROJECT_FILE);
+        let file = store.folder_of(&id).join(SETTINGS_FILE);
         fs::write(&file, "{\"form").unwrap();
         // A folder that isn't empty can't be replaced by the damaged file.
-        let aside = store.folder_of(&id).join("project.damaged.json");
+        let aside = store.folder_of(&id).join("settings.damaged.json");
         fs::create_dir(&aside).unwrap();
         fs::write(aside.join("x"), "").unwrap();
         let opened = Store::open(folder.path()).unwrap();
@@ -1540,11 +1673,9 @@ mod tests {
         let id = store.create("Alarm", EMPTY).unwrap().id;
         let copy = store.folder_of(&nobody());
         fs::create_dir(&copy).unwrap();
-        fs::copy(
-            store.folder_of(&id).join(PROJECT_FILE),
-            copy.join(PROJECT_FILE),
-        )
-        .unwrap();
+        for file in [SETTINGS_FILE, BLOCKS_FILE] {
+            fs::copy(store.folder_of(&id).join(file), copy.join(file)).unwrap();
+        }
         assert_eq!(Store::open(folder.path()).unwrap().list().len(), 1);
     }
 
@@ -1564,22 +1695,19 @@ mod tests {
     fn a_project_from_a_newer_zonk_can_only_be_looked_at() {
         let (folder, store) = store();
         let id = store.create("Alarm", EMPTY).unwrap().id;
-        let file = store.folder_of(&id).join(PROJECT_FILE);
-        let text = fs::read_to_string(&file).unwrap();
-        fs::write(
-            &file,
-            text.replace("\"format\":1", "\"format\":2,\"new\":true"),
-        )
-        .unwrap();
+        make_newer(&store.folder_of(&id));
         let store = Store::open(folder.path()).unwrap();
         assert!(store.list()[0].read_only);
         assert!(store.get(&id).is_ok());
-        let newer = Err(StoreError::ProjectNewer { format: 2 }.into());
+        let newer = Err(StoreError::ProjectNewer { format: 3 }.into());
         assert_eq!(store.save(&id, 1, r#"{"v":2}"#), newer);
         assert_eq!(
             store.rename(&id, "Other"),
-            Err(StoreError::ProjectNewer { format: 2 }.into())
+            Err(StoreError::ProjectNewer { format: 3 }.into())
         );
+        // Neither file was written over.
+        let settings = fs::read_to_string(store.folder_of(&id).join(SETTINGS_FILE)).unwrap();
+        assert!(settings.contains("\"new\":true"), "{settings}");
     }
 
     #[test]
@@ -1651,7 +1779,7 @@ mod tests {
     fn a_project_that_cant_be_read_says_why() {
         let (_folder, store) = store();
         let project = store.create("Broken", EMPTY).unwrap();
-        let path = store.folder_of(&project.id).join(PROJECT_FILE);
+        let path = store.folder_of(&project.id).join(SETTINGS_FILE);
         fs::write(&path, "half a project").unwrap();
         let read = store.get(&project.id);
         assert!(
@@ -1661,6 +1789,213 @@ mod tests {
                 Err(Some(ProjectError::Unreadable { .. }))
             ),
             "{read:?}"
+        );
+    }
+
+    #[test]
+    fn a_setting_is_changed_without_writing_the_blocks() {
+        let (folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let other = store.create("Lamp", EMPTY).unwrap();
+        let id = &project.id;
+        // A folder in the way of the new blocks file: anything that writes the blocks fails.
+        let in_the_way = store.folder_of(id).join(format!("{BLOCKS_FILE}.new"));
+        fs::create_dir(&in_the_way).unwrap();
+        let blocks = || fs::read_to_string(store.folder_of(id).join(BLOCKS_FILE)).unwrap();
+        let before = blocks();
+        store.rename(id, "Doorbell").unwrap();
+        store.set_start_with_pi(&other.id, true).unwrap();
+        store.set_start_with_pi(id, true).unwrap();
+        store
+            .set_start_order(&[id.clone(), other.id.clone()])
+            .unwrap();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        assert_eq!(blocks(), before);
+        let saved = store.save(id, 1, r#"{"v":2}"#).unwrap_err();
+        assert!(matches!(
+            saved.downcast_ref(),
+            Some(StoreError::StorageFailed { .. })
+        ));
+        // Each setting is on the card, and saving the blocks changes none of them.
+        fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(store.save(id, 1, r#"{"v":2}"#), Ok(2));
+        let settings = fs::read_to_string(store.folder_of(id).join(SETTINGS_FILE)).unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        let found = again.get(id).unwrap();
+        assert_eq!(
+            (found.name.as_str(), found.start_with_pi, found.last_run),
+            ("Doorbell", true, Some(1))
+        );
+        assert_eq!((found.revision, found.workspace.get()), (2, r#"{"v":2}"#));
+        assert_eq!(names(&again.starting_with_pi()), ["Doorbell", "Lamp"]);
+        assert_eq!(
+            fs::read_to_string(store.folder_of(id).join(SETTINGS_FILE)).unwrap(),
+            settings
+        );
+    }
+
+    #[test]
+    fn saving_blocks_writes_no_settings() {
+        let (_folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        let in_the_way = store.folder_of(&id).join(format!("{SETTINGS_FILE}.new"));
+        fs::create_dir(&in_the_way).unwrap();
+        assert_eq!(store.save(&id, 1, r#"{"v":2}"#), Ok(2));
+        let number = store.checkpoint(&id, Kind::Asked, None).unwrap();
+        assert_eq!(store.save(&id, 2, r#"{"v":3}"#), Ok(3));
+        assert_eq!(store.go_back(&id, number).unwrap().revision, 4);
+        assert!(store.rename(&id, "Doorbell").is_err());
+        assert_eq!(store.summary(&id).unwrap().name, "Alarm");
+    }
+
+    #[test]
+    fn a_project_saved_as_one_file_opens_and_is_two_files_after_a_change() {
+        let (folder, store) = store();
+        let renamed = one_file_project(&store, 1, "Alarm", r#"{"v":1}"#);
+        let saved = one_file_project(&store, 2, "Lamp", r#"{"v":2}"#);
+        let untouched = one_file_project(&store, 3, "Fan", r#"{"v":3}"#);
+        let store = Store::open(folder.path()).unwrap();
+        assert!(store.problems().is_empty(), "{:?}", store.problems());
+        assert_eq!(store.list().len(), 3);
+        let found = store.get(&renamed).unwrap();
+        assert_eq!((found.revision, found.workspace.get()), (7, r#"{"v":1}"#));
+        assert!(found.start_with_pi && !found.summary().read_only);
+        // Looking at it changes nothing on the card.
+        assert_eq!(files_of(&store, &renamed), [OLD_FILE]);
+        store.rename(&renamed, "Doorbell").unwrap();
+        assert_eq!(store.save(&saved, 7, r#"{"v":9}"#), Ok(8));
+        for id in [&renamed, &saved] {
+            assert_eq!(files_of(&store, id), [BLOCKS_FILE, SETTINGS_FILE]);
+        }
+        assert_eq!(files_of(&store, &untouched), [OLD_FILE]);
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        let found = again.get(&renamed).unwrap();
+        assert_eq!((found.format, found.name.as_str()), (FORMAT, "Doorbell"));
+        assert_eq!((found.revision, found.workspace.get()), (7, r#"{"v":1}"#));
+        assert!(found.start_with_pi);
+        let found = again.get(&saved).unwrap();
+        assert_eq!((found.name.as_str(), found.revision), ("Lamp", 8));
+        assert_eq!(found.workspace.get(), r#"{"v":9}"#);
+        assert_eq!(again.get(&untouched).unwrap().format, 1);
+        // A change after that writes only its own part.
+        again.rename(&renamed, "Bell").unwrap();
+        assert_eq!(files_of(&again, &renamed), [BLOCKS_FILE, SETTINGS_FILE]);
+    }
+
+    #[test]
+    fn a_one_file_project_in_the_trash_comes_back_as_two_files() {
+        let (folder, store) = store();
+        let id = one_file_project(&store, 1, "Alarm", r#"{"v":1}"#);
+        let store = Store::open(folder.path()).unwrap();
+        store.delete(&id).unwrap();
+        assert_eq!(names(&store.deleted().unwrap()), ["Alarm"]);
+        let back = store.undelete(&id).unwrap();
+        assert!(!back.start_with_pi);
+        assert_eq!(files_of(&store, &id), [BLOCKS_FILE, SETTINGS_FILE]);
+        assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+    }
+
+    #[test]
+    fn a_stop_between_the_two_writes_leaves_a_project_that_still_opens() {
+        let (folder, store) = store();
+        let id = one_file_project(&store, 1, "Alarm", r#"{"v":1}"#);
+        let store = Store::open(folder.path()).unwrap();
+        // The blocks file is written and then the settings file can't be, as if the Pi lost
+        // power between the two.
+        let in_the_way = store.folder_of(&id).join(format!("{SETTINGS_FILE}.new"));
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(store.rename(&id, "Doorbell").is_err());
+        assert!(store.save(&id, 7, r#"{"v":2}"#).is_err());
+        fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(files_of(&store, &id), [BLOCKS_FILE, OLD_FILE]);
+        // It is still the project it was, read from its one file.
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        let found = again.get(&id).unwrap();
+        assert_eq!((found.name.as_str(), found.revision), ("Alarm", 7));
+        assert_eq!(found.workspace.get(), r#"{"v":1}"#);
+        // And the next change goes through, and writes over the blocks file left behind.
+        assert_eq!(again.save(&id, 7, r#"{"v":3}"#), Ok(8));
+        assert_eq!(files_of(&again, &id), [BLOCKS_FILE, SETTINGS_FILE]);
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(again.get(&id).unwrap().workspace.get(), r#"{"v":3}"#);
+    }
+
+    #[test]
+    fn a_project_made_only_halfway_is_named_as_a_problem() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", EMPTY).unwrap().id;
+        // Its blocks were written and its settings never were.
+        fs::remove_file(store.folder_of(&id).join(SETTINGS_FILE)).unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.list().is_empty());
+        assert!(matches!(
+            again.problems()[..],
+            [ref error] if matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. }))
+        ));
+        assert_eq!(files_of(&again, &id), [BLOCKS_FILE]);
+    }
+
+    #[test]
+    fn damaged_blocks_come_back_from_a_checkpoint_and_the_settings_are_kept() {
+        for damage in [Some("{\"revi"), None] {
+            let (folder, store) = store();
+            let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+            store.checkpoint(&id, Kind::Asked, None).unwrap();
+            store.save(&id, 1, r#"{"v":2}"#).unwrap();
+            store.rename(&id, "Doorbell").unwrap();
+            store.set_start_with_pi(&id, true).unwrap();
+            let file = store.folder_of(&id).join(BLOCKS_FILE);
+            match damage {
+                Some(text) => fs::write(&file, text).unwrap(),
+                None => fs::remove_file(&file).unwrap(),
+            }
+            let again = Store::open(folder.path()).unwrap();
+            assert!(again.problems().is_empty(), "{:?}", again.problems());
+            let found = again.get(&id).unwrap();
+            assert_eq!(found.workspace.get(), r#"{"v":1}"#);
+            assert_eq!(
+                (found.name.as_str(), found.start_with_pi),
+                ("Doorbell", true)
+            );
+            let aside = store.folder_of(&id).join("blocks.damaged.json");
+            assert_eq!(aside.exists(), damage.is_some());
+            assert!(!store.folder_of(&id).join("settings.damaged.json").exists());
+        }
+    }
+
+    #[test]
+    fn damaged_settings_come_back_from_a_checkpoint_and_the_newest_blocks_are_kept() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        store.set_start_with_pi(&id, true).unwrap();
+        fs::write(store.folder_of(&id).join(SETTINGS_FILE), "{\"form").unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        let found = again.get(&id).unwrap();
+        assert_eq!((found.revision, found.workspace.get()), (2, r#"{"v":2}"#));
+        assert_eq!((found.name.as_str(), found.start_with_pi), ("Alarm", false));
+        let aside = store.folder_of(&id).join("settings.damaged.json");
+        assert_eq!(fs::read_to_string(aside).unwrap(), "{\"form");
+        assert!(!store.folder_of(&id).join("blocks.damaged.json").exists());
+    }
+
+    #[test]
+    fn a_damaged_one_file_project_comes_back_from_its_newest_checkpoint() {
+        let (folder, store) = store();
+        let id = one_file_project(&store, 1, "Alarm", r#"{"v":1}"#);
+        let store = Store::open(folder.path()).unwrap();
+        store.checkpoint(&id, Kind::Asked, None).unwrap();
+        fs::write(store.folder_of(&id).join(OLD_FILE), "{\"form").unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        assert_eq!(again.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert_eq!(
+            files_of(&again, &id),
+            [BLOCKS_FILE, "project.damaged.json", SETTINGS_FILE]
         );
     }
 }

@@ -19,6 +19,15 @@ pub(crate) fn read(path: &Path) -> Result<String, StoreError> {
     fs::read_to_string(path).map_err(|error| failed(path, error))
 }
 
+/// A file's text, or `None` if there is no such file.
+pub(crate) fn read_if_there(path: &Path) -> Result<Option<String>, StoreError> {
+    match fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(failed(path, error)),
+    }
+}
+
 /// The names in a folder, in order. A folder that isn't there has none.
 pub(crate) fn names_in(folder: &Path) -> Result<Vec<String>, StoreError> {
     let found = match fs::read_dir(folder) {

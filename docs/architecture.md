@@ -329,24 +329,38 @@ Autosave must never save a damaged copy. Tested in Blockly 13.5.1: one unknown b
 
 ```text
 /var/lib/zonk/projects/<id>/
-    project.json        latest blocks
+    settings.json       its name and its switches
+    blocks.json         latest blocks
     checkpoints/        earlier copies
     log.jsonl           what happened when it ran
 ```
 
+`settings.json`, which is small and is all that renaming, a switch, the start order or pressing ZONK! writes:
+
 ```json
 {
-  "format": 1,
-  "id": "6f1c0a52-...",
+  "format": 2,
+  "id": "6f1c0a52...",
   "name": "Motion alarm",
-  "revision": 7,
   "start_with_pi": false,
-  "last_run": "checkpoint id",
-  "blockly": "13.5.1",
+  "start_place": 0,
+  "last_run": 3
+}
+```
+
+`blocks.json`, which is all that saving the blocks writes:
+
+```json
+{
+  "revision": 7,
+  "changed": { "time": 1766700000, "sure": true },
   "workspace": { "blocks": {}, "variables": [] }
 }
 ```
 
+- Nothing is in both files, and each is written whole, so a stop between two writes leaves a project that opens.
+- In format 1 a project was one file, `project.json`. It still opens, and is written as two files the first time it changes: the blocks, then the settings, then the old file is removed. Until the settings are written, the old file is the one that is read.
+- If one file is damaged or gone, the other is kept and the newest checkpoint stands in: for the blocks, or for the name. The damaged file is kept beside it as `settings.damaged.json` or `blocks.damaged.json`.
 - `workspace` is exactly what Blockly saved.
 - A file with a newer `format` opens read-only with "This project was made with a newer Zonk."
 - Names are unique, ignoring capitals.
