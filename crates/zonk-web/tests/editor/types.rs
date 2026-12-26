@@ -53,49 +53,6 @@ fn parent_of(browser: &Browser, block: &str) -> Json {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn goes_above_and_goes_below_become_one_block_with_a_choice() {
-    let browser = Browser::open(Access::Open, false);
-    browser.wait_for_words("Pick a project");
-    let found = browser.run(
-        r#"const { upgrade } = await import('/editor/upgrade.js');
-           const { blocks } = await (await fetch('/api/blocks')).json();
-           const event = (id, type, y) => ({ type, id, x: 10, y,
-             fields: { SOCKET: 'A2', LIMIT: 30 },
-             next: { block: { type: 'zonk_log', id: id + 'log', inputs: {} } } });
-           const old = { blocks: { languageVersion: 0, blocks: [
-             event('up', 'mod:light_sensor:when_above', 0),
-             event('down', 'mod:moisture_sensor:when_below', 200),
-             event('loud', 'mod:sound_sensor:when_above', 400),
-             event('gone', 'mod:camera:when_above', 600),
-           ] } };
-           const { project } = upgrade(old, blocks);
-           const again = upgrade(project, blocks).project;
-           return {
-             tops: project.blocks.blocks.map((b) => [b.type, b.fields.COMPARE ?? null, b.fields.LIMIT, b.fields.SOCKET]),
-             kept: project.blocks.blocks[0].next.block.id,
-             same: JSON.stringify(again) === JSON.stringify(project),
-             old: old.blocks.blocks[0].type,
-           };"#,
-    );
-    assert_eq!(
-        found["tops"],
-        json!([
-            ["mod:light_sensor:when_level", "above", 30, "A2"],
-            ["mod:moisture_sensor:when_level", "below", 30, "A2"],
-            ["mod:sound_sensor:when_level", "above", 30, "A2"],
-            ["mod:camera:when_above", null, 30, "A2"],
-        ])
-    );
-    assert_eq!(found["kept"], "uplog", "the blocks under it stay");
-    assert_eq!(
-        found["same"], true,
-        "an upgraded project needs nothing more"
-    );
-    assert_eq!(found["old"], "mod:light_sensor:when_above");
-}
-
-#[test]
-#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn old_projects_are_upgraded_before_blockly_sees_them() {
     let browser = Browser::open(Access::Open, false);
     browser.wait_for_words("Pick a project");

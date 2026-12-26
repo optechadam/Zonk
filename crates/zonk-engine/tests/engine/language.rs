@@ -43,7 +43,7 @@ fn if_else_picks_one_side() {
             slot("DO", &log("yes")),
             slot("ELSE", &log("no")),
         ];
-        block("zonk_if_else", "if", "", &inputs.join(","))
+        block("zonk_if", "if", "", &inputs.join(","))
     };
     assert_eq!(
         written(&[choose("less"), choose("more"), choose("equal")]),

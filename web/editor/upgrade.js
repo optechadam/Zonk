@@ -1,21 +1,9 @@
 // Projects saved before Zonk had types still open. Before Blockly sees one, its variables become
 // numbers, and a block that doesn't fit its space any more is moved out beside it with a note.
-// A "goes above" or "goes below" block, from before they became one block with a choice, becomes
-// that block, and so does "repeat until", from before it could be "repeat while", and "if else",
-// from before "if" could grow an else. Nothing else changes. The engine on the Pi upgrades those blocks the same way.
+// Nothing else changes.
 
 import { everyBlock } from "./opening.js";
 import { BOOLEAN, NUMBER, SHADOWS, STRING, inOrder, nameOf, namesOf } from "./type-list.js";
-
-/** The ends of the types of blocks Zonk once had, and the choice of the block that took their place. */
-const OLDER_LEVEL_EVENTS = [[":when_above", "above"], [":when_below", "below"]];
-const LEVEL_EVENT = ":when_level";
-/** "repeat until" before it had a choice, and the block with "while" or "until" that took its place. */
-const OLDER_REPEAT_UNTIL = "zonk_repeat_until";
-const REPEAT_WHILE_UNTIL = "zonk_repeat_while_until";
-/** "if else" before "if" could grow an else. Its inputs are the ones "if" has. */
-const OLDER_IF_ELSE = "zonk_if_else";
-const IF = "zonk_if";
 
 /** What the note on a moved block says. */
 export function noteFor(needs, found) {
@@ -49,27 +37,6 @@ export function upgrade(saved, definitions) {
     const check = slot?.check ?? null;
     return check === null ? null : [check].flat();
   };
-
-  everyBlock(project, (block) => {
-    if (known.has(block.type)) return;
-    if (block.type === OLDER_IF_ELSE) {
-      block.type = IF;
-      block.extraState = { elseIfs: 0, else: true };
-      return;
-    }
-    if (block.type === OLDER_REPEAT_UNTIL && known.has(REPEAT_WHILE_UNTIL)) {
-      block.type = REPEAT_WHILE_UNTIL;
-      block.fields = { ...block.fields, MODE: "until" };
-      return;
-    }
-    for (const [ending, compare] of OLDER_LEVEL_EVENTS) {
-      if (!block.type?.endsWith(ending)) continue;
-      const newer = block.type.slice(0, -ending.length) + LEVEL_EVENT;
-      if (!known.get(newer)?.args0?.some((arg) => arg.name === "COMPARE")) continue;
-      block.type = newer;
-      block.fields = { ...block.fields, COMPARE: compare };
-    }
-  });
 
   const misfits = [];
   const shadowsToMatch = [];

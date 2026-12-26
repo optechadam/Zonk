@@ -17,10 +17,10 @@ fn yes(id: &str) -> Json {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn an_older_repeat_until_opens_with_until_picked_and_forever_can_be_left() {
+fn repeat_until_opens_with_until_picked_and_forever_can_be_left() {
     let browser = Browser::logged_in();
-    // A project saved before "repeat while": its "repeat until" has no choice yet.
-    let until = json!({ "type": "zonk_repeat_until", "id": "until",
+    let until = json!({ "type": "zonk_repeat_while_until", "id": "until",
+        "fields": { "MODE": "until" },
         "inputs": { "CONDITION": { "block": yes("yes") }, "DO": { "block": print("never", "never") } } });
     let mut stop = json!({ "type": "zonk_stop", "id": "stop", "fields": { "WHAT": "loop" } });
     stop["next"] = json!({ "block": print("skipped", "skipped") });

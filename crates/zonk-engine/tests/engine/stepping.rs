@@ -89,7 +89,13 @@ fn loops_are_next_once_before_each_pass() {
         ["loop", "log", "loop", "log", "loop"]
     );
 
-    let mut bench = stepping(&[when_started(&[again("zonk_repeat_until", "")])]);
+    let until = block(
+        "zonk_repeat_while_until",
+        "loop",
+        r#""MODE":"until""#,
+        &slot("DO", &log("x")),
+    );
+    let mut bench = stepping(&[when_started(&[until])]);
     assert_eq!(
         blocks_in_order(&mut bench, 4),
         ["loop", "log", "loop", "log"]
@@ -103,7 +109,7 @@ fn loops_are_next_once_before_each_pass() {
 #[test]
 fn only_the_blocks_that_run_are_stepped_through() {
     let inputs = format!("{},{}", slot("DO", &log("yes")), slot("ELSE", &light("on")));
-    let choice = named("zonk_if_else", "choice", &inputs);
+    let choice = named("zonk_if", "choice", &inputs);
     let mut bench = stepping(&[when_started(&[choice])]);
     assert_eq!(blocks_in_order(&mut bench, 9), ["choice", "light"]);
 }

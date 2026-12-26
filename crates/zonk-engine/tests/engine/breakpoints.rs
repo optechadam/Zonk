@@ -186,7 +186,12 @@ fn a_breakpoint_on_a_loop_condition_pauses_on_every_pass() {
         slot("CONDITION", &more),
         slot("DO", &change("c", 1.0))
     );
-    let until = named("zonk_repeat_until", "until", &inputs);
+    let until = block(
+        "zonk_repeat_while_until",
+        "until",
+        r#""MODE":"until""#,
+        &inputs,
+    );
     let mut bench = with_count(&[when_started(&[until])]);
     bench.run.set_breakpoints(breakpoints(&["more"]));
     let mut seen = Vec::new();
