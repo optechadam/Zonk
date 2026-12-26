@@ -132,12 +132,12 @@ impl Part for Connected {
         match act.command {
             "set_led" => {
                 let place = led_place(&self.socket, self.colors.len(), act.number(0)?)?;
-                let color = act.color(1)?;
+                let color = Rgb::from(act.color(1)?);
                 if let Some(shown) = self.colors.get_mut(place) {
                     *shown = color;
                 }
             }
-            "set_all" => self.colors.fill(act.color(0)?),
+            "set_all" => self.colors.fill(act.color(0)?.into()),
             "off" => self.colors.fill(Rgb::OFF),
             _ => return Err(wrong_part(&self.socket)),
         }

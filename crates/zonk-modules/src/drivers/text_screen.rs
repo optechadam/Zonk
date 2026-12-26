@@ -154,8 +154,8 @@ impl Part for Connected {
         match act.command {
             "show" => self.screen.show(act.byte(0)?, act.text(1)?),
             "color" => {
-                let color = act.color(0)?;
-                Ok(self.screen.color(color.red, color.green, color.blue)?)
+                let [red, green, blue] = act.color(0)?;
+                Ok(self.screen.color(red, green, blue)?)
             }
             "clear" => Ok(self.screen.clear()?),
             _ => Err(wrong_part(&self.socket)),

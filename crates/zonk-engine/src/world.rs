@@ -6,7 +6,6 @@ use std::{
     time::Duration,
 };
 
-use zonk_board::Rgb;
 use zonk_errors::{Internal, ZonkError};
 
 use crate::{
@@ -93,16 +92,16 @@ impl Act {
         byte.ok_or_else(|| self.missing("whole number from 0 to 255", place))
     }
 
-    /// The color whose red, green and blue are in this place and the two after it.
+    /// The red, green and blue of the color in this place and the two after it, in that order.
     ///
     /// # Errors
     ///
     /// A mistake inside Zonk if they aren't whole numbers from 0 to 255.
-    pub fn color(&self, place: usize) -> Result<Rgb, ZonkError> {
+    pub fn color(&self, place: usize) -> Result<[u8; 3], ZonkError> {
         let red = self.byte(place)?;
         let green = self.byte(place.saturating_add(1))?;
         let blue = self.byte(place.saturating_add(2))?;
-        Ok(Rgb::new(red, green, blue))
+        Ok([red, green, blue])
     }
 
     fn missing(&self, kind: &str, place: usize) -> ZonkError {
@@ -647,7 +646,7 @@ mod tests {
         assert_eq!(act.text(1), Ok("hi"));
         assert_eq!(act.truth(2), Ok(true));
         assert_eq!(act.byte(3), Ok(255));
-        assert_eq!(act.color(3), Ok(Rgb::new(255, 0, 12)));
+        assert_eq!(act.color(3), Ok([255, 0, 12]));
         let missing = |kind: &str, place: usize| -> Result<(), ZonkError> {
             Err(Internal {
                 detail: format!("show has no {kind} in place {place}: {:?}", act.values),

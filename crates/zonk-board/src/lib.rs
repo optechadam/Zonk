@@ -157,6 +157,13 @@ pub struct Rgb {
     pub blue: u8,
 }
 
+impl From<[u8; 3]> for Rgb {
+    /// Red, green and blue, in that order.
+    fn from([red, green, blue]: [u8; 3]) -> Self {
+        Self::new(red, green, blue)
+    }
+}
+
 impl Rgb {
     /// No light at all.
     pub const OFF: Self = Self::new(0, 0, 0);
@@ -245,6 +252,12 @@ mod tests {
         assert_eq!(place.socket.name(), "D16");
         assert_eq!(place.wire, Wire::Second);
         assert_ne!(Place::new(SocketId::D16, Wire::First), place);
+    }
+
+    #[test]
+    fn three_numbers_make_a_color_as_red_green_and_blue() {
+        assert_eq!(Rgb::from([255, 0, 12]), Rgb::new(255, 0, 12));
+        assert_eq!(Rgb::from([0, 0, 0]), Rgb::OFF);
     }
 
     #[test]
