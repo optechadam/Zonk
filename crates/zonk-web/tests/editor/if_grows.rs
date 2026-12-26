@@ -266,31 +266,6 @@ fn the_first_true_part_runs_and_the_if_opens_again_as_it_was_saved() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
-fn an_older_if_else_opens_as_the_if_with_an_else_and_the_same_blocks() {
-    let browser = Browser::logged_in();
-    let older = json!({
-        "type": "zonk_if_else", "id": "if",
-        "inputs": {
-            "CONDITION": { "block": truth("c0", false) },
-            "DO": { "block": print("p0", "yes") },
-            "ELSE": { "block": print("p1", "no") },
-        },
-    });
-    browser.open_project("Older", &started(&[older]));
-    assert_eq!(shape(&browser), json!([IF_ELSE, false, true, false]));
-    let inside = browser.run(
-        "const block = Blockly.getMainWorkspace().getBlockById('if');
-         return [block.type, ...['CONDITION', 'DO', 'ELSE'].map((name) => block.getInputTargetBlock(name)?.id)];",
-    );
-    assert_eq!(inside, json!(["zonk_if", "c0", "p0", "p1"]));
-    browser.click("#run");
-    browser.wait_for(
-        "return [...document.querySelectorAll('#console-panel .console li')].some((line) => line.textContent === 'no')",
-    );
-}
-
-#[test]
-#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_control_drawer_offers_one_if() {
     let browser = Browser::logged_in();
     browser.open_project("Drawer", &json!({}));

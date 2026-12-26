@@ -277,36 +277,3 @@ fn a_function_returns_from_a_chain_only_if_every_part_and_an_else_do() {
         assert_eq!(block_error(&problem.error), missing);
     }
 }
-
-#[test]
-fn an_older_if_else_block_runs_as_the_if_with_an_else() {
-    let older = |condition| {
-        block(
-            "zonk_if_else",
-            "old",
-            "",
-            &[
-                slot("CONDITION", &truth(condition)),
-                slot("DO", &log("yes")),
-                slot("ELSE", &log("no")),
-            ]
-            .join(","),
-        )
-    };
-    assert_eq!(written(&[older(true), log("after")]), ["yes", "after"]);
-    assert_eq!(written(&[older(false), log("after")]), ["no", "after"]);
-    // It counts as an end for a function the same way.
-    let give = |value: f64| block("zonk_return_value", "give", "", &slot("VALUE", &num(value)));
-    let returns = block(
-        "zonk_if_else",
-        "old",
-        "",
-        &[
-            slot("CONDITION", &truth(true)),
-            slot("DO", &give(1.0)),
-            slot("ELSE", &give(2.0)),
-        ]
-        .join(","),
-    );
-    assert!(Program::read(&function_with(&[returns]), &catalog()).is_ok());
-}

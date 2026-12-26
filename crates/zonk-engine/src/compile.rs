@@ -34,57 +34,8 @@ const LONGEST_TEXT: usize = 200;
 impl Program {
     /// Reads a saved project and gets it ready to run.
     pub fn read(text: &str, catalog: &Catalog) -> Result<Self, Problem> {
-        let mut project = Project::read(text)?;
-        upgrade_older_blocks(&mut project, catalog);
+        let project = Project::read(text)?;
         with_room(|| Compiler::new(&project, catalog).compile())?
-    }
-}
-
-/// The ends of the types of blocks that Zonk once had, and the choice their newer block makes.
-const OLDER_LEVEL_EVENTS: [(&str, &str); 2] = [(":when_above", "above"), (":when_below", "below")];
-/// The end of the type of the block that took their place.
-const LEVEL_EVENT: &str = ":when_level";
-/// The block "repeat until" was before it had a choice.
-const OLDER_REPEAT_UNTIL: &str = "zonk_repeat_until";
-/// The block "if else" was before "if" could grow an else. Its slots are the ones "if" has.
-const OLDER_IF_ELSE: &str = "zonk_if_else";
-
-/// Projects saved when "goes above" and "goes below" were two blocks still run: each becomes the
-/// one block with its choice. So does "repeat until", from before it could be "repeat while", and
-/// "if else", from before "if" could grow an else. The editor does the same when it opens them.
-fn upgrade_older_blocks(project: &mut Project, catalog: &Catalog) {
-    for block in &mut project.blocks {
-        if block.kind == OLDER_REPEAT_UNTIL {
-            block.kind = BuiltIn::Step(StepBlock::RepeatWhileUntil).kind().into();
-            block.fields.insert(
-                LoopChoice::FIELD.into(),
-                Field::Text(LoopChoice::Until.name().into()),
-            );
-            continue;
-        }
-        if block.kind == OLDER_IF_ELSE {
-            block.kind = BuiltIn::Step(StepBlock::If).kind().into();
-            continue;
-        }
-        if catalog.contains_key(&block.kind) {
-            continue;
-        }
-        for (ending, compare) in OLDER_LEVEL_EVENTS {
-            let Some(module) = block.kind.strip_suffix(ending) else {
-                continue;
-            };
-            let newer = format!("{module}{LEVEL_EVENT}");
-            if catalog
-                .get(&newer)
-                .is_some_and(|found| chooses_above_or_below(found.pattern))
-            {
-                block.kind = newer;
-                block
-                    .fields
-                    .insert("COMPARE".into(), Field::Text(compare.into()));
-                break;
-            }
-        }
     }
 }
 
@@ -1523,18 +1474,6 @@ fn command(block: &Block, found: &ModuleBlock, name: &str) -> Outcome<&'static C
     })
 }
 
-/// Whether a block waits for a number to go past a limit, above or below as its own choice says,
-/// as the older "goes above" and "goes below" blocks became.
-fn chooses_above_or_below(action: Pattern) -> bool {
-    matches!(
-        action,
-        Pattern::When(When {
-            watch: Watch::Passes { compare: None, .. },
-            ..
-        })
-    )
-}
-
 /// What a block's units slot changes a reading into, if it has one and the unit picked there
 /// isn't the reading's own.
 fn change(block: &Block, found: &ModuleBlock) -> Outcome<Option<Change>> {
@@ -1720,7 +1659,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            steps(&[block("zonk_if_else", "e", "", &both)]),
+            steps(&[block("zonk_if", "e", "", &both)]),
             [
                 no.clone(),
                 Does::JumpIfFalse(5),
@@ -1761,13 +1700,6 @@ mod tests {
                 Does::NextPass(0),
                 Does::End
             ]
-        );
-        // Saved before "repeat while", "repeat until" had no choice. It still runs.
-        assert_eq!(steps(&[block(OLDER_REPEAT_UNTIL, "u", "", &body)]), until);
-        assert_eq!(
-            steps(&[block(OLDER_REPEAT_UNTIL, "u", &mode("while"), &body)]),
-            until,
-            "an older block is always until"
         );
         assert_eq!(
             steps(&[block("zonk_wait_until", "w", "", "")]),
@@ -2262,25 +2194,6 @@ mod tests {
     }
 
     #[test]
-    fn older_goes_above_and_goes_below_blocks_still_run() {
-        for (kind, expected) in [
-            ("mod:light:when_above", first(0, above(40.0, 38.0))),
-            ("mod:light:when_below", first(0, below(40.0, 42.0))),
-        ] {
-            let older = block(kind, "l", r#""SOCKET":"A0","LIMIT":40"#, "");
-            let program = read(&[older]).unwrap();
-            assert_eq!(program.scripts[0].event, expected, "{kind}");
-        }
-        // Only where the newer block is a level event with a choice. Otherwise it stays unknown,
-        // so it isn't an event and nothing starts.
-        let unknown = block("mod:air:when_above", "a", r#""SOCKET":"D5","LIMIT":4"#, "");
-        assert_eq!(
-            block_error(&read(&[unknown]).unwrap_err().error),
-            BlockError::NothingToStart
-        );
-    }
-
-    #[test]
     fn a_servo_takes_a_number_of_degrees() {
         let text = block("zonk_text", "t", r#""TEXT":"far""#, "");
         let turn = |inside: &str| {
@@ -2640,7 +2553,12 @@ mod tests {
                 "n",
             ),
             (
-                with("zonk_repeat_until", "u", "", &[("CONDITION", &string)]),
+                with(
+                    "zonk_repeat_while_until",
+                    "u",
+                    r#""MODE":"until""#,
+                    &[("CONDITION", &string)],
+                ),
                 Type::Boolean,
                 Type::String,
                 "s",

@@ -144,7 +144,7 @@ fn if_else(condition: &str, then: &[String], otherwise: &[String]) -> String {
     if let Some((first, rest)) = otherwise.split_first() {
         slots.push(slot("ELSE", &with_next(first, rest)));
     }
-    block("zonk_if_else", "if_else", "", &slots.join(","))
+    block("zonk_if", "if_else", "", &slots.join(","))
 }
 
 fn around(kind: &str, id: &str, inputs: &str, blocks: &[String]) -> String {

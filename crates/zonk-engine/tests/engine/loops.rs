@@ -30,7 +30,7 @@ fn repeat_until_stops_when_it_is_true() {
         slot("CONDITION", &enough),
         slot("DO", &change("n", 1.0))
     );
-    let until = block("zonk_repeat_until", "u", "", &inputs);
+    let until = block("zonk_repeat_while_until", "u", r#""MODE":"until""#, &inputs);
     assert_eq!(written(&[until, log_value(&variable("n"))]), ["3"]);
 }
 
