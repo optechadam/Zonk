@@ -60,7 +60,7 @@ impl Servos {
         let name = socket.to_string();
         // Only the PWM socket's first wire has a PWM channel.
         if socket != Socket::Pwm || place.wire != Wire::First {
-            return Err(HardwareError::WrongSocket {
+            return Err(HardwareError::NoTimingHere {
                 module: "servo".into(),
                 socket: name,
             });
@@ -193,7 +193,7 @@ mod tests {
             let error = servos.add(&Place::new(socket, wire)).unwrap_err();
             assert_eq!(
                 error,
-                HardwareError::WrongSocket {
+                HardwareError::NoTimingHere {
                     module: "servo".into(),
                     socket: socket.to_string()
                 }

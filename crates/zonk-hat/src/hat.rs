@@ -146,7 +146,7 @@ impl Board for Hat {
     fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
         let socket = Socket::try_from(place.socket)?;
         if socket != Socket::Pwm || place.wire != Wire::First {
-            return Err(HardwareError::WrongSocket {
+            return Err(HardwareError::NoTimingHere {
                 module: "LED strip".into(),
                 socket: socket.to_string(),
             });
@@ -227,7 +227,7 @@ mod tests {
         ] {
             assert!(matches!(
                 hat.strip(&place, 20).err(),
-                Some(HardwareError::WrongSocket { module, .. }) if module == "LED strip"
+                Some(HardwareError::NoTimingHere { module, .. }) if module == "LED strip"
             ));
         }
     }

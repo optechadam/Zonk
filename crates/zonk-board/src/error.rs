@@ -18,9 +18,9 @@ pub enum HardwareError {
         /// The name that was asked for.
         name: String,
     },
-    /// A module doesn't fit this socket.
-    #[error("wrong_socket module={module:?} socket={socket}")]
-    WrongSocket {
+    /// A part that needs the Pi's own timing is on a socket, or a wire, that has none.
+    #[error("no_timing_here module={module:?} socket={socket}")]
+    NoTimingHere {
         /// The module's name.
         module: String,
         /// The socket that was picked.
@@ -120,7 +120,7 @@ impl Problem for HardwareError {
         match self {
             Self::GpioUnavailable { .. } => "gpio_unavailable",
             Self::UnknownSocket { .. } => "unknown_socket",
-            Self::WrongSocket { .. } => "wrong_socket",
+            Self::NoTimingHere { .. } => "no_timing_here",
             Self::SocketBusy { .. } => "socket_busy",
             Self::PinFailed { .. } => "pin_failed",
             Self::OutputNotSafe { .. } => "output_not_safe",
@@ -145,7 +145,7 @@ impl Problem for HardwareError {
             Self::UnknownSocket { name } => {
                 format!("I don't have a socket called {name}. Check the name printed on the board.")
             }
-            Self::WrongSocket { module, socket } => {
+            Self::NoTimingHere { module, socket } => {
                 format!("The {module} can't use {socket}. Pick another socket on this block.")
             }
             Self::SocketBusy { socket } => {
@@ -211,7 +211,7 @@ impl Problem for HardwareError {
             | Self::StripUnavailable { .. } => Kind::PiFailed,
             // The blocks name a socket or ask for something the part can't do.
             Self::UnknownSocket { .. }
-            | Self::WrongSocket { .. }
+            | Self::NoTimingHere { .. }
             | Self::NoBacklight { .. }
             | Self::NoSuchLed { .. } => Kind::Mistake,
         }
@@ -226,8 +226,8 @@ pub fn every_error() -> Vec<HardwareError> {
     zonk_errors::every![HardwareError:
         GpioUnavailable { detail: detail() },
         UnknownSocket { name: "D7".into() },
-        WrongSocket {
-            module: "distance sensor".into(),
+        NoTimingHere {
+            module: "servo".into(),
             socket: socket(),
         },
         SocketBusy { socket: socket() },
@@ -291,7 +291,7 @@ mod tests {
             [
                 ("gpio_unavailable", Kind::PiFailed),
                 ("unknown_socket", Kind::Mistake),
-                ("wrong_socket", Kind::Mistake),
+                ("no_timing_here", Kind::Mistake),
                 ("socket_busy", Kind::Clash),
                 ("pin_failed", Kind::PiFailed),
                 ("output_not_safe", Kind::PiFailed),

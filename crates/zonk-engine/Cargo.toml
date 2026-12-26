@@ -12,14 +12,15 @@ workspace = true
 
 [features]
 # `fixtures` and `testing`, for writing and running projects in tests outside this crate's own
-# code, and `every_error`.
-test-fixtures = ["zonk-errors/test-fixtures"]
+# code, and `every_error`. Only the pretend parts in `testing` know the board; the engine itself
+# doesn't.
+test-fixtures = ["dep:zonk-board", "zonk-errors/test-fixtures"]
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-zonk-board.workspace = true
+zonk-board = { workspace = true, optional = true }
 zonk-errors.workspace = true
 
 [dev-dependencies]

@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use zonk_board::HardwareError;
 use zonk_errors::{Internal, ProjectError, ZonkError};
 
 use crate::{
@@ -1208,7 +1207,7 @@ impl<'a> Compiler<'a> {
         if !found.sockets.iter().any(|allowed| allowed == socket) {
             return Err(at(
                 block,
-                HardwareError::WrongSocket {
+                BlockError::WrongSocket {
                     module: found.name.clone(),
                     socket: socket.to_owned(),
                 },
@@ -1848,7 +1847,7 @@ mod tests {
         let wrong = read(&[when_started(&[light("A0")])]).unwrap_err();
         assert!(matches!(
             wrong.error.downcast_ref(),
-            Some(HardwareError::WrongSocket { .. })
+            Some(BlockError::WrongSocket { .. })
         ));
         // An analog socket on a button is refused when the project is read, before anything
         // runs, at the block that picked it.
@@ -2001,11 +2000,21 @@ mod tests {
         let found = read(&[when_started(&[log])]).unwrap_err();
         assert_eq!(
             found.error,
-            HardwareError::WrongSocket {
+            BlockError::WrongSocket {
                 module: "light sensor".into(),
                 socket: "D16".into()
             }
             .into()
+        );
+        // The words and the code in the log are the ones this mistake has always had.
+        assert_eq!(found.error.code(), "wrong_socket");
+        assert_eq!(
+            found.error.to_string(),
+            "wrong_socket module=\"light sensor\" socket=D16"
+        );
+        assert_eq!(
+            found.error.message(),
+            "The light sensor can't use D16. Pick another socket on this block."
         );
     }
 
@@ -2217,7 +2226,7 @@ mod tests {
                 .unwrap_err()
                 .error
                 .downcast_ref(),
-            Some(HardwareError::WrongSocket { .. })
+            Some(BlockError::WrongSocket { .. })
         ));
     }
 

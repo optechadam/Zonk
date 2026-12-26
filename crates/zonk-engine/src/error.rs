@@ -70,6 +70,14 @@ pub enum BlockError {
         /// What was chosen.
         choice: String,
     },
+    /// A module doesn't fit the socket picked on its block.
+    #[error("wrong_socket module={module:?} socket={socket}")]
+    WrongSocket {
+        /// The module's name.
+        module: String,
+        /// The socket that was picked.
+        socket: String,
+    },
     /// Two modules are set to the same socket.
     #[error("socket_shared socket={socket} first={first:?} second={second:?}")]
     SocketShared {
@@ -360,6 +368,7 @@ impl zonk_errors::Problem for BlockError {
             Self::EmptySlot => "empty_slot",
             Self::UnknownBlock { .. } => "unknown_block",
             Self::UnknownChoice { .. } => "unknown_choice",
+            Self::WrongSocket { .. } => "wrong_socket",
             Self::SocketShared { .. } => "socket_shared",
             Self::MissingTune => "missing_tune",
             Self::BadTune { .. } => "bad_tune",
@@ -420,6 +429,9 @@ impl zonk_errors::Problem for BlockError {
             }
             Self::UnknownChoice { choice } => {
                 format!("I don't know what {choice} means on this block. Pick again from the list.")
+            }
+            Self::WrongSocket { module, socket } => {
+                format!("The {module} can't use {socket}. Pick another socket on this block.")
             }
             Self::SocketShared {
                 socket,
@@ -641,6 +653,10 @@ pub fn every_error() -> Vec<BlockError> {
         },
         UnknownChoice {
             choice: "H9".into(),
+        },
+        WrongSocket {
+            module: "distance sensor".into(),
+            socket: "A0".into(),
         },
         SocketShared {
             socket: "D5".into(),

@@ -4,6 +4,7 @@
     reason = "these are test helpers, and a test that can't go on should stop"
 )]
 
+mod apart;
 mod asking;
 mod blocks;
 mod breakpoints;
