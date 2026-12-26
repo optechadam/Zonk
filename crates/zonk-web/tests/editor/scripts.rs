@@ -109,6 +109,72 @@ fn what_the_page_keeps_is_named_zonk_colon_and_old_names_move_over() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_change_made_while_a_save_is_on_its_way_is_kept_with_what_was_sent() {
+    let browser = page();
+    let found = browser.run(
+        "const { Saver, unsent, leftToSend } = await import('/editor/saving.js');
+         const { Kept } = await import('/editor/kept.js');
+         const held = new Map();
+         const storage = new Kept({
+            getItem: (key) => held.get(key) ?? null,
+            setItem: (key, value) => held.set(key, value),
+            removeItem: (key) => held.delete(key),
+         });
+         let arrive;
+         const saver = new Saver({
+            id: 'a', revision: 4, storage, show: () => {}, lost: () => {},
+            send: (revision) => new Promise((done) => { arrive = () => done(revision + 1); }),
+         });
+         const out = {};
+         saver.changed({ n: 1 });
+         const sending = saver.flush();
+         out.sending = unsent('a', storage);
+         saver.changed({ n: 2 });
+         out.changed = unsent('a', storage);
+         arrive();
+         await new Promise((done) => setTimeout(done, 0));
+         out.heard = unsent('a', storage);
+         arrive();
+         await sending;
+         out.done = unsent('a', storage);
+         const left = { revision: 4, workspace: { n: 2 }, sent: { n: 1 } };
+         out.send = {
+            same: leftToSend(left, 4, { n: 0 }),
+            arrived: leftToSend(left, 5, { n: 1 }),
+            unheard: leftToSend({ revision: 4, workspace: { n: 1 } }, 5, { n: 1 }),
+            other: leftToSend(left, 5, { n: 9 }),
+            later: leftToSend(left, 6, { n: 1 }),
+            plain: leftToSend({ revision: 4, workspace: { n: 2 } }, 5, { n: 1 }),
+         };
+         return out;",
+    );
+    assert_eq!(
+        found["sending"],
+        json!({ "revision": 4, "workspace": { "n": 1 } })
+    );
+    assert_eq!(
+        found["changed"],
+        json!({ "revision": 4, "workspace": { "n": 2 }, "sent": { "n": 1 } })
+    );
+    assert_eq!(
+        found["heard"],
+        json!({ "revision": 5, "workspace": { "n": 2 } })
+    );
+    assert_eq!(found["done"], json!(null));
+    let old = json!({ "revision": 4, "workspace": { "n": 2 } });
+    let new = json!({ "revision": 5, "workspace": { "n": 2 } });
+    assert_eq!(
+        found["send"],
+        json!({
+            "same": old, "arrived": new, "unheard": null,
+            // Refused by the Pi, which keeps them as a checkpoint.
+            "other": old, "later": old, "plain": old,
+        })
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn saving_keeps_changes_until_the_pi_has_them() {
     let browser = page();
     let found = browser.run(
