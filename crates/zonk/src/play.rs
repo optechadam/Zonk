@@ -18,7 +18,7 @@ use zonk_engine::Problem;
 use zonk_errors::{ProjectError, ZonkError, words};
 use zonk_hat::Hat;
 use zonk_modules::Modules;
-use zonk_runner::{Request, Runner, StartedBy, StoppedBy, watch};
+use zonk_runner::{Caller, Request, Runner, StartedBy, StoppedBy, watch};
 
 use crate::{
     error::ProgramError,
@@ -85,6 +85,7 @@ fn play(
         name: "This project",
         workspace: text,
         by: StartedBy::Terminal,
+        caller: &Caller::Terminal,
         seed,
         breakpoints: &BTreeSet::new(),
         slow: None,
@@ -98,7 +99,7 @@ fn play(
     let mut look = || {
         loop {
             match heard.try_recv() {
-                Ok(Heard::Stop) => runner.stop(run, StoppedBy::Stop),
+                Ok(Heard::Stop) => runner.stop(run, StoppedBy::Stop, &Caller::Terminal),
                 Ok(Heard::Line(line)) => runner.answer(run, line),
                 Ok(Heard::Closed) | Err(TryRecvError::Disconnected) => {
                     closed = true;
@@ -113,7 +114,7 @@ fn play(
             .and_then(|live| live.inside)
             .and_then(|inside| inside.asking);
         if closed && asking.is_some() {
-            runner.stop(run, StoppedBy::NothingToAnswer);
+            runner.stop(run, StoppedBy::NothingToAnswer, &Caller::Terminal);
         }
     };
     let watched = show(words::RUNNING_IN_THE_TERMINAL)

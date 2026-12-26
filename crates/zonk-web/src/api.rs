@@ -24,7 +24,7 @@ use zonk_wire::{
 
 use crate::{
     WebError,
-    answer::{Answer, Body, Failure, answer},
+    answer::{Answer, Asker, Body, Failure, answer},
     app::{App, RunAction, Start, Watching},
     guard::is_allowed,
     live,
@@ -257,7 +257,12 @@ async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
     answer(&starts_json(&starts))
 }
 
-async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowToRun>) -> Answer {
+async fn run(
+    State(app): Shared,
+    Path(id): Path<String>,
+    Asker(caller): Asker,
+    Body(start): Body<HowToRun>,
+) -> Answer {
     let id = project_id(&id)?;
     let by = if start.step {
         StartedBy::Step
@@ -268,7 +273,7 @@ async fn run(State(app): Shared, Path(id): Path<String>, Body(start): Body<HowTo
         breakpoints: start.breakpoints,
         slow: gap(start.slow)?,
     };
-    let (run, warning) = work(app, move |app| app.run(&id, by, &watching)).await?;
+    let (run, warning) = work(app, move |app| app.run(&id, by, &caller, &watching)).await?;
     answer(&Started {
         run,
         warning: warning.words,
@@ -330,9 +335,13 @@ impl RunAction {
     }
 }
 
-async fn act(State(app): Shared, Path((run, action)): Path<(RunId, String)>) -> Answer {
+async fn act(
+    State(app): Shared,
+    Path((run, action)): Path<(RunId, String)>,
+    Asker(caller): Asker,
+) -> Answer {
     let action = RunAction::named(&action).ok_or_else(no_such_address)?;
-    app.ask(run, action);
+    app.ask(run, action, &caller);
     done()
 }
 
@@ -343,8 +352,8 @@ pub(crate) fn no_such_address() -> Failure {
     })
 }
 
-async fn stop_everything(State(app): Shared) -> Answer {
-    app.stop_everything();
+async fn stop_everything(State(app): Shared, Asker(caller): Asker) -> Answer {
+    app.stop_everything(&caller);
     done()
 }
 

@@ -12,7 +12,10 @@ use axum::{
 use serde::Deserialize;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
 use zonk_util::sync::Watch;
-use zonk_wire::messages::{FromPage, FromPi, Seen};
+use zonk_wire::{
+    api::PageId,
+    messages::{FromPage, FromPi, Seen},
+};
 
 use crate::app::{App, PAGE_GONE};
 
@@ -24,7 +27,7 @@ const LONGEST_MESSAGE: usize = 1_000;
 
 #[derive(Deserialize)]
 pub(crate) struct Who {
-    page: String,
+    page: PageId,
 }
 
 pub(crate) async fn connect(
@@ -36,7 +39,7 @@ pub(crate) async fn connect(
     upgrade.on_upgrade(move |socket| talk(app, who.page, socket))
 }
 
-async fn talk(app: Arc<App>, page: String, mut socket: WebSocket) {
+async fn talk(app: Arc<App>, page: PageId, mut socket: WebSocket) {
     let mut project: Option<String> = None;
     // What the page was last sent. The first message also says the version of these messages.
     let mut sent: Option<Seen> = None;
@@ -124,8 +127,8 @@ async fn own_changed(run: &mut Option<Watch>) {
 }
 
 /// What the page should see now. Looking can wait for the SD card, so it has its own thread.
-async fn look(app: &Arc<App>, page: &str, project: Option<String>) -> Option<Seen> {
-    let (app, page) = (Arc::clone(app), page.to_owned());
+async fn look(app: &Arc<App>, page: &PageId, project: Option<String>) -> Option<Seen> {
+    let (app, page) = (Arc::clone(app), page.clone());
     let look = tokio::task::spawn_blocking(move || app.seen(&page, project.as_deref()));
     look.await.ok()
 }

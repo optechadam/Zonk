@@ -403,6 +403,7 @@ It sits behind its own trait, like the network, so tests use made-up answers.
 Each project has its own log, readable and downloadable from the editor after the fact. In the editor it opens in a window, and new lines appear in it while it is open.
 
 - It records: started, and whether by ZONK! or by the Pi turning on; stopped, and why; every error with its code, detail, block and socket; sensors lost and found; and text from the "log" block.
+- A started or stopped line also keeps who asked, in its detail, which the downloaded log shows: a page, by the name it gave itself, a request that named no page, Zonk itself, or the terminal. The editor's pages name themselves in an `x-zonk-page` header. A page's name is a `PageId`: 1 to 64 letters, digits, `-` and `_`, and anything else is refused.
 - Each line has the time since the project started, plus the date and time, marked if the clock hasn't been set. The Pi 4 has no clock battery.
 - Errors are written at once, everything else within 5 seconds, to spare the SD card. Until then the lines are kept in memory, and the editor's log shows them already.
 - Live updates carry how many lines each project's log has had, so an open log window asks for the log again when that changes, at most four times a second.

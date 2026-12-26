@@ -11,6 +11,7 @@ use zonk_errors::ZonkError;
 use zonk_modules::Modules;
 use zonk_runner::{Recorder, Runner, record};
 use zonk_store::{ProjectId, Store};
+use zonk_wire::api::PageId;
 
 use crate::{Access, App, PathwayFiles, Setup};
 
@@ -95,8 +96,14 @@ fn build(
 /// # Errors
 ///
 /// What [`serde_json::to_value`] gives, which it never does for what a page sees.
+///
+/// # Panics
+///
+/// If `page` can't be the name of a page.
 pub fn seen(app: &App, page: &str, project: Option<&str>) -> serde_json::Result<serde_json::Value> {
-    serde_json::to_value(app.seen(page, project))
+    #[expect(clippy::expect_used, reason = "a test names its own pages")]
+    let page: PageId = page.parse().expect("the name of a page");
+    serde_json::to_value(app.seen(&page, project))
 }
 
 /// How many times pages have looked at what they see.

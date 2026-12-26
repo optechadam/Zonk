@@ -341,7 +341,11 @@ async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
         .wait_for_seen(&id, |seen| printed(seen) == ["30", "lit up", "true"])
         .await;
     runner(&bench.app)
-        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .stop_project(
+            &id,
+            zonk_runner::StoppedBy::Stop,
+            &zonk_runner::Caller::Unnamed,
+        )
         .unwrap();
     wait_until("the dimmer made safe", async || {
         bench.board.told().last().map(String::as_str) == Some("D5 off")
@@ -547,7 +551,11 @@ async fn a_new_part_can_bring_a_unit_no_built_in_part_has() {
         })
         .await;
     runner(&bench.app)
-        .stop_project(&id, zonk_runner::StoppedBy::Stop)
+        .stop_project(
+            &id,
+            zonk_runner::StoppedBy::Stop,
+            &zonk_runner::Caller::Unnamed,
+        )
         .unwrap();
     bench.app.shut_down().unwrap();
 }
