@@ -82,7 +82,85 @@ fn a_project_is_made_renamed_deleted_and_brought_back() {
     browser.until("it is back", || browser.store.list().len() == 1);
     browser.wait_for("return !!document.querySelector('button.item')");
     browser.click("button.item");
+    browser.press("Open");
     browser.wait_for("return document.querySelector('#run').disabled === false");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_list_shows_a_project_s_buttons_only_when_it_is_chosen() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        let blocks = started(&[light("light", "on")]);
+        let other = browser.store.create("Alarm", "{}").unwrap().id;
+        browser.open_project("Doorbell", &blocks);
+        browser.click("#projects");
+        browser
+            .wait_for("return document.querySelectorAll('dialog[open] li[data-id]').length === 2");
+        // Each row's name, whether it is chosen, and the buttons that show under it.
+        let rows =
+            "return [...document.querySelectorAll('dialog[open] li[data-id]')].map((row) => [
+                row.querySelector('strong').textContent,
+                row.querySelector('.item').getAttribute('aria-expanded'),
+                [...row.querySelectorAll('.actions > *')]
+                    .filter((button) => button.checkVisibility())
+                    .map((button) => button.textContent),
+            ]).sort()";
+        let all = json!(["Open", "Rename", "Duplicate", "Save to a file", "Delete"]);
+        // The open project is chosen at first.
+        assert_eq!(
+            browser.run(rows),
+            json!([["Alarm", "false", []], ["Doorbell", "true", all]])
+        );
+        let name = |name: &str| {
+            format!(
+                "[...document.querySelectorAll('dialog[open] .item')]
+                    .find((item) => item.querySelector('strong').textContent === {})",
+                json!(name)
+            )
+        };
+        browser.run(&format!("{}.click()", name("Alarm")));
+        assert_eq!(
+            browser.run(rows),
+            json!([["Alarm", "true", all], ["Doorbell", "false", []]])
+        );
+        // Each button that shows is big enough to tap.
+        assert_eq!(
+            browser.run(
+                "return [...document.querySelectorAll('dialog[open] .actions > *')]
+                    .filter((button) => button.checkVisibility())
+                    .every((button) => button.getBoundingClientRect().height >= 44)"
+            ),
+            json!(true)
+        );
+        browser.take_picture(&format!(
+            "project-list-{}",
+            if dark { "dark" } else { "light" }
+        ));
+        // Choosing it again puts its buttons away.
+        browser.run(&format!("{}.click()", name("Alarm")));
+        assert_eq!(
+            browser.run(rows),
+            json!([["Alarm", "false", []], ["Doorbell", "false", []]])
+        );
+        // Open opens the chosen one.
+        browser.run(&format!("{}.click()", name("Alarm")));
+        browser.press("Open");
+        browser.wait_for("return document.querySelector('#name').textContent === 'Alarm'");
+        assert_eq!(
+            browser.run("return location.hash.slice(1)"),
+            json!(other.to_string())
+        );
+        // So does pressing a name twice quickly.
+        browser.click("#projects");
+        browser
+            .wait_for("return document.querySelectorAll('dialog[open] li[data-id]').length === 2");
+        browser.run(&format!(
+            "{}.dispatchEvent(new MouseEvent('dblclick', {{ bubbles: true }}))",
+            name("Doorbell")
+        ));
+        browser.wait_for("return document.querySelector('#name').textContent === 'Doorbell'");
+    }
 }
 
 #[test]
@@ -352,10 +430,11 @@ fn a_project_is_duplicated_from_my_projects() {
             "my-projects-{}",
             if dark { "dark" } else { "light" }
         ));
-        // Every button in the list is big enough for a finger.
+        // Every button that shows in the list is big enough for a finger.
         assert_eq!(
             browser.run(
                 "return [...document.querySelectorAll('dialog[open] .list button')]
+                    .filter((button) => button.checkVisibility())
                     .every((button) => button.getBoundingClientRect().height >= 44
                         && button.getBoundingClientRect().width >= 44)"
             ),
@@ -372,6 +451,7 @@ fn a_project_is_duplicated_from_my_projects() {
         assert_ne!(copy.id, id);
         // The copy opens with the same blocks and everything that came with them.
         browser.run(&format!("{}.click()", named("Lamps")));
+        browser.press("Open");
         browser.wait_for("return document.querySelector('#name').textContent === 'Lamps'");
         let saved: Json = serde_json::from_str(&browser.saved_text(&copy.id)).unwrap();
         assert_eq!(saved["blocks"], blocks["blocks"]);

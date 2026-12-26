@@ -285,7 +285,8 @@ impl Browser {
                  (button.querySelector('.blocklyShortcutContainer > span:first-child') ?? button)
                      .textContent.trim();
              return [...document.querySelectorAll('button, .blocklyMenuItem')]
-                .filter((button) => words(button) === {} && !button.disabled).at(-1) ?? null;",
+                .filter((button) => words(button) === {} && !button.disabled && button.checkVisibility())
+                .at(-1) ?? null;",
             json!(words)
         );
         let what = format!("the {words} button");
