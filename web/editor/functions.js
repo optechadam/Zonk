@@ -500,6 +500,33 @@ async function deleteFunction(define) {
   }
 }
 
+const FUNCTION_BLOCKS = [DEFINE, ...CALLS];
+
+/** Whether saved blocks, as Blockly's JSON, hold a function block or a block that uses one. */
+function holdsFunctionBlock(saved) {
+  if (saved === null || typeof saved !== "object") return false;
+  if (FUNCTION_BLOCKS.includes(saved.type)) return true;
+  return Object.values(saved).some(holdsFunctionBlock);
+}
+
+/** Whether a change can alter which blocks use a function. Most changes can't. */
+function touchesFunctions(workspace, event) {
+  const among = (block) =>
+    Boolean(block) && block.getDescendants(false).some((inside) => FUNCTION_BLOCKS.includes(inside.type));
+  switch (event.type) {
+    case Blockly.Events.BLOCK_CREATE:
+      return (event.ids ?? []).some((id) => FUNCTION_BLOCKS.includes(workspace.getBlockById(id)?.type));
+    case Blockly.Events.BLOCK_DELETE:
+      return holdsFunctionBlock(event.oldJson);
+    case Blockly.Events.BLOCK_MOVE:
+      return among(workspace.getBlockById(event.blockId));
+    case Blockly.Events.BLOCK_CHANGE:
+      return FUNCTION_BLOCKS.includes(workspace.getBlockById(event.blockId)?.type);
+    default:
+      return false;
+  }
+}
+
 /** A function block can't go to the trash while something uses it. */
 function followUses(workspace) {
   for (const define of workspace.getTopBlocks(false)) {
@@ -641,6 +668,7 @@ export function useFunctions(workspace, drawn, { place }) {
   workspace.addChangeListener((event) => {
     if (event.isUiEvent) return;
     forgetDeleted(workspace, event);
-    followUses(workspace);
+    // Looking through every block for each function is only worth it when the answer can change.
+    if (touchesFunctions(workspace, event)) followUses(workspace);
   });
 }

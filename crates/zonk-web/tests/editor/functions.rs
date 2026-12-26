@@ -625,6 +625,22 @@ fn a_used_function_is_deleted_with_its_uses_only_after_asking() {
         2
     );
     // Once nothing uses it, its block goes like any block, and the function goes with it.
+    // Moving the last use into the function's own blocks counts too: it goes with the function.
+    browser.run(
+        "const area = Blockly.getMainWorkspace();
+         const call = area.getBlockById('call');
+         call.unplug(true);
+         area.getBlockById('def-say').nextConnection.connect(call.previousConnection);",
+    );
+    browser.wait_for(deletable);
+    // Moved back out, it is a use again.
+    browser.run(
+        "const area = Blockly.getMainWorkspace();
+         const call = area.getBlockById('call');
+         call.unplug(true);
+         area.getBlockById('top').nextConnection.connect(call.previousConnection);",
+    );
+    browser.wait_for(&deletable.replace("isDeletable()", "isDeletable() === false"));
     browser.run("Blockly.getMainWorkspace().getBlockById('call').dispose(true, true)");
     browser.wait_for(deletable);
     browser.choose("def-say");

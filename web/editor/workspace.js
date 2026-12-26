@@ -23,6 +23,8 @@ const [SMALLEST, LARGEST] = [0.5, 2.5];
 /** Fields are 36 pixels high. With a finger they have to be bigger to hit. */
 const START_SCALE = matchMedia("(pointer: coarse)").matches ? 1.25 : 1;
 const SUGGEST_SPLIT_AT = 200;
+// How long the blocks must be left alone before a change is reported, in milliseconds.
+const NOTICE_AFTER = 300;
 const dark = matchMedia("(prefers-color-scheme: dark)");
 
 /** Blockly writes its menus In Title Case. Zonk uses sentence case everywhere. */
@@ -221,6 +223,7 @@ export class Blocks {
   #element;
   #definitions;
   #changed;
+  #noticing = null;
   #last = "";
   #loading = false;
   #busy = new Set();
@@ -315,15 +318,11 @@ export class Blocks {
     });
     useFunctions(this.#workspace, drawFunctions, { place: (found) => this.#placeFunction(found) });
     explainRefusals(this.#workspace, (words) => refused?.(words));
-    let asked = false;
     this.#workspace.addChangeListener((event) => {
-      if (event.isUiEvent || asked || this.#loading) return;
-      asked = true;
-      // Several events belong to one change, such as a drag that also deletes.
-      setTimeout(() => {
-        asked = false;
-        this.noticeChange();
-      });
+      if (event.isUiEvent || this.#loading) return;
+      // Reporting a change saves every block, so it waits until the changes stop for a moment.
+      clearTimeout(this.#noticing);
+      this.#noticing = setTimeout(() => this.noticeChange(), NOTICE_AFTER);
     });
     this.#forgetBreakpoints();
   }
@@ -518,8 +517,9 @@ export class Blocks {
     });
   }
 
-  /** Reports a change at once. Blockly only reports it a moment later. */
+  /** Reports a change at once. Otherwise it is reported a moment after the changes stop. */
   noticeChange() {
+    clearTimeout(this.#noticing);
     if (this.#loading || this.#workspace.isReadOnly()) return;
     const saved = this.save();
     const text = JSON.stringify(saved);

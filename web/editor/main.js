@@ -129,6 +129,8 @@ const once = (action) => async () => {
 // Opening projects
 
 async function openProject(id, takeOver = false) {
+  // A change made a moment ago is kept in the browser before this project is left.
+  blocks?.noticeChange();
   saver?.close();
   saver = null;
   const { project: about, editor, workspace } = await post(project(id, "/open"), { page, take_over: takeOver });
@@ -589,6 +591,8 @@ async function start() {
   }));
   new ResizeObserver(() => blocks.resize()).observe(at("blocks"));
   addEventListener("pagehide", () => {
+    // A change made a moment ago is kept in the browser, and sent when the project opens again.
+    blocks.noticeChange();
     if (open) navigator.sendBeacon(project(open.id, "/close"), JSON.stringify({ page }));
   });
   const last = location.hash.slice(1) || kept.get(LAST);
