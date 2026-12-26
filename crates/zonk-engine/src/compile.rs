@@ -16,6 +16,7 @@ use crate::{
         When,
     },
     count::Count,
+    grows::{CASE_STACK, CASE_VALUE, DEFAULT, ELSE, IF_CONDITION, IF_STACK, SWITCH_VALUE},
     list::Item,
     music::{note_hz, read_morse, read_tune},
     program::{
@@ -1124,7 +1125,7 @@ impl<'a> Compiler<'a> {
     /// A switch: one step goes to the blocks of the matching case, each case's blocks end by
     /// going past the default's, and the default's are last.
     fn switch(&mut self, block: &'a Block) -> Outcome {
-        let checked = self.inside_slot(block, "VALUE")?;
+        let checked = self.inside_slot(block, SWITCH_VALUE)?;
         let kind = self.expression(checked)?;
         match kind {
             Type::Boolean => return Err(at(checked, BlockError::SwitchOnBoolean)),
@@ -1143,7 +1144,7 @@ impl<'a> Compiler<'a> {
             ends.push(self.step(block, Does::Jump(0)));
         }
         let otherwise = self.here();
-        self.inside(block, "DEFAULT")?;
+        self.inside(block, DEFAULT)?;
         let end = self.here();
         for jump in ends {
             self.fix(jump, Does::Jump(end));
@@ -1364,17 +1365,6 @@ fn typed_in(block: &Block) -> Option<String> {
     }
 }
 
-/// The slots of an "if" part: its condition and its blocks. An "else if" adds a number to each.
-const IF_CONDITION: &str = "CONDITION";
-const IF_STACK: &str = "DO";
-/// The slot of the blocks an "if" runs when nothing is true.
-const ELSE: &str = "ELSE";
-
-/// The start of the name of a switch's field for each case's value, and of its slot for each
-/// case's blocks. The first case's are `CASE0` and `DO0`.
-const CASE_VALUE: &str = "CASE";
-const CASE_STACK: &str = "DO";
-
 /// A switch's case values, in order. Each has to be of the type the switch checks, and no two
 /// can be the same.
 fn cases(block: &Block, kind: Type) -> Outcome<Vec<Value>> {
@@ -1446,7 +1436,7 @@ fn if_stacks(block: &Block) -> Vec<Option<usize>> {
 fn switch_stacks(block: &Block) -> Vec<Option<usize>> {
     (0..case_count(block))
         .map(|number| format!("{CASE_STACK}{number}"))
-        .chain(["DEFAULT".to_owned()])
+        .chain([DEFAULT.to_owned()])
         .map(|slot| block.inputs.get(&slot).copied())
         .collect()
 }

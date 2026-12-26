@@ -169,8 +169,8 @@ pub struct About {
     pub slots: &'static [(&'static str, Takes)],
     /// Its fields with a list to pick from, and what each choice is saved as.
     pub choices: &'static [(&'static str, &'static [&'static str])],
-    /// Drawn by the page's own script, because it changes to fit a function or grows. The rest
-    /// are drawn from this list.
+    /// Built by the page's own script, because it changes to fit a function or grows. The rest
+    /// are drawn from this list. The ones that grow by parts are described in `GROWS`.
     pub drawn_by_page: bool,
 }
 

@@ -1,6 +1,9 @@
 // Blocks that grow: a "+" button adds a part and a "−" button takes the last one off, so a
 // student never has to open a little workspace inside the block to change its shape. The part at
 // the end, such as an "if" block's else, has buttons of its own, so it is never needed.
+//
+// The "if" and the switch are built here from what the Pi says of each: its rows, what one more
+// part adds and what its end adds. No name of theirs is written in the page's scripts.
 
 import { zonkBlockTextCss } from "/brand/blockly-theme.js";
 
@@ -187,4 +190,86 @@ export function growing(spec) {
       }
     },
   };
+}
+
+/** A name of a part's row, space or box: the part's number goes after it. */
+const numbered = (name, number) => `${name}${number}`;
+
+/**
+ * Adds one row as the Pi describes it: words and a space for a value, words alone, or a space for
+ * a stack. `number` is the part's number in a part's row. A row that has a box to type in gets it
+ * from `field(block)`.
+ */
+function addRow(block, row, number, field) {
+  const name = numbered(row.name, number);
+  if (row.kind === "value") {
+    block.appendValueInput(name).setCheck(row.check).appendField(row.says);
+  } else if (row.kind === "stack") {
+    block.appendStatementInput(name);
+  } else {
+    const words = block.appendDummyInput(name).appendField(row.says);
+    if (row.field) words.appendField(field(block), numbered(row.field, number));
+  }
+}
+
+/** Which kind of slot each row with a space is, by its name. */
+const slotsOf = (rows) =>
+  rows.filter((row) => row.kind !== "says").map((row) => [row.name, row.kind === "stack" ? "statement" : "value"]);
+
+/**
+ * A block that grows, from the Pi's description of it: `first`, `part` and `end` are its rows,
+ * and the rest is as `growing` takes it. `field(block)` makes the box of a part that has one.
+ * The block goes in a stack.
+ */
+export function grownFrom(about, { field } = {}) {
+  const partNumber = (number) => number + about.countsFrom;
+  const names = (rows, number = "") => rows.map((row) => numbered(row.name, number));
+  const grows = growing({
+    least: about.least,
+    saved: about.saved,
+    middle: {
+      add(block, number) {
+        for (const row of about.part) addRow(block, row, partNumber(number), field);
+      },
+      inputs: (number) => names(about.part, partNumber(number)),
+    },
+    end: {
+      add(block) {
+        for (const row of about.end) addRow(block, row, "", field);
+      },
+      inputs: names(about.end),
+      label: about.endSays,
+    },
+    words: about.words,
+  });
+  const always = new Map([...slotsOf(about.first), ...slotsOf(about.end)]);
+  const inPart = slotsOf(about.part);
+  return {
+    ...grows,
+    zonkShape: "statement",
+    // For a project with blocks this Pi lacks: which kind of slot each input is.
+    zonkSlots: {
+      get(name) {
+        if (always.has(name)) return always.get(name);
+        const start = name.replace(/\d+$/, "");
+        return start === name ? undefined : inPart.find(([part]) => part === start)?.[1];
+      },
+    },
+    init() {
+      for (const row of about.first) addRow(this, row, "", field);
+      this.setPreviousStatement(true);
+      this.setNextStatement(true);
+      this.setStyle(about.style);
+      this.setInputsInline(about.inputsInline);
+      this.setTooltip(about.tooltip);
+      this.zonkStartGrowing();
+    },
+  };
+}
+
+/** What a kind of block adds to how it grows, by its type: `own[type](about)` gives the block. */
+export function defineGrowing(described, own = {}) {
+  for (const about of described) {
+    Blockly.Blocks[about.type] = own[about.type]?.(about) ?? grownFrom(about);
+  }
 }

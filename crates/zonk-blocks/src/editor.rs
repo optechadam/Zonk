@@ -3,8 +3,9 @@
 use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
 use zonk_engine::{
-    self as engine, BLOCK_WORDS, BooleanChoice, BuiltIn, Drawer, Holds, InputKind, Item, Menu,
-    Pattern, Pick, Shows, Slot, Start, StepBlock, Takes, Type, ValueBlock, Watch, When, Words,
+    self as engine, BLOCK_WORDS, BooleanChoice, BuiltIn, Drawer, GROWS, Grows, Holds, InputKind,
+    Item, Menu, Pattern, Pick, Row, Shows, Slot, Start, StepBlock, Takes, Type, ValueBlock, Watch,
+    When, Words,
 };
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
@@ -133,6 +134,7 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
     definitions.dedup();
     json!({
         "blocks": definitions,
+        "grows": GROWS.iter().map(grows).collect::<Vec<_>>(),
         "toolbox": { "kind": "categoryToolbox", "contents": drawers },
         "notes": note_names(),
         "modules": modules.modules().iter().map(|module| json!({
@@ -140,6 +142,46 @@ pub fn editor_blocks(modules: &Modules, sockets: &Sockets) -> Json {
             "name": module.name(),
             "tested": module.tested(),
         })).collect::<Vec<_>>(),
+    })
+}
+
+/// A block that grows, as the page's `grow.js` builds it: its rows, what one more part adds and
+/// what its end adds. A row of a part gets the part's number after each of its names.
+fn grows(grows: &Grows) -> Json {
+    let row = |row: &Row| match *row {
+        Row::Value { name, says, takes } => {
+            let checks: Vec<Json> = takes.iter().map(|&kind| Kind::from(kind).check()).collect();
+            json!({ "kind": "value", "name": name, "says": says, "check": checks })
+        }
+        Row::Says { name, says } => json!({ "kind": "says", "name": name, "says": says }),
+        Row::Typed { name, says, field } => {
+            json!({ "kind": "says", "name": name, "says": says, "field": field })
+        }
+        Row::Stack { name } => json!({ "kind": "stack", "name": name }),
+    };
+    let rows = |rows: &[Row]| rows.iter().map(row).collect::<Vec<_>>();
+    let drawer = BLOCK_WORDS
+        .iter()
+        .find(|words| words.block == grows.block)
+        .and_then(|words| words.drawer);
+    json!({
+        "type": grows.block.kind(),
+        "style": format!("{}_blocks", drawer.map_or("", Drawer::id)),
+        "tooltip": grows.tip,
+        "inputsInline": grows.one_line,
+        "first": rows(grows.first),
+        "part": rows(grows.part),
+        "least": grows.least,
+        "countsFrom": grows.counts_from,
+        "end": rows(grows.end),
+        "endSays": grows.end_says,
+        "saved": { "middles": grows.parts_saved_as, "end": grows.end_saved_as },
+        "words": {
+            "add": grows.buttons.add,
+            "takeOff": grows.buttons.take_off,
+            "addEnd": grows.buttons.add_end,
+            "takeOffEnd": grows.buttons.take_off_end,
+        },
     })
 }
 
@@ -975,7 +1017,7 @@ mod tests {
     }
 
     /// The page's scripts that draw blocks.
-    const PAGE_SCRIPTS: [&str; 4] = ["functions.js", "switch.js", "if.js", "lists.js"];
+    const PAGE_SCRIPTS: [&str; 2] = ["functions.js", "lists.js"];
 
     /// Each block a script draws, with the part of the script from where it starts drawing it
     /// to where the next one starts. A block is drawn as `Blockly.Blocks.kind = ` or as
@@ -1077,9 +1119,11 @@ mod tests {
         let scripts: Vec<String> = PAGE_SCRIPTS.iter().map(|name| script(name)).collect();
         let drawn: BTreeMap<String, &str> =
             scripts.iter().flat_map(|script| drawn_in(script)).collect();
+        // The blocks that grow by parts are built from a description, not drawn by a script.
+        let described = |built_in: &BuiltIn| GROWS.iter().any(|grows| grows.block == *built_in);
         let listed: BTreeSet<&str> = BuiltIn::ALL
             .into_iter()
-            .filter(|built_in| built_in.about().drawn_by_page)
+            .filter(|built_in| built_in.about().drawn_by_page && !described(built_in))
             .map(BuiltIn::kind)
             .collect();
         assert_eq!(
@@ -1088,7 +1132,7 @@ mod tests {
         );
         for built_in in BuiltIn::ALL {
             let about = built_in.about();
-            if !about.drawn_by_page {
+            if !about.drawn_by_page || described(&built_in) {
                 continue;
             }
             let own = drawn[about.kind];
@@ -1110,6 +1154,98 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Every name the description of a block that grows sends: of a row, a space or a box.
+    fn names_sent(grows: &Json) -> BTreeSet<String> {
+        let rows = ["first", "part", "end"]
+            .into_iter()
+            .flat_map(|rows| array(grows, rows));
+        rows.flat_map(|row| [&row["name"], &row["field"]])
+            .filter_map(|name| name.as_str().map(str::to_owned))
+            .collect()
+    }
+
+    #[test]
+    fn a_block_that_grows_is_sent_as_its_description_says() {
+        let (_, blocks) = everything();
+        let sent = array(&blocks, "grows");
+        assert_eq!(sent.len(), GROWS.len());
+        let found = |kind: &str| sent.iter().find(|grows| grows["type"] == kind).unwrap();
+        let when = found("zonk_if");
+        assert_eq!(when["style"], "control_blocks");
+        assert_eq!(when["inputsInline"], true);
+        assert_eq!(
+            when["first"],
+            json!([
+                { "kind": "value", "name": "CONDITION", "says": "if", "check": ["Boolean"] },
+                { "kind": "says", "name": "THEN", "says": "then" },
+                { "kind": "stack", "name": "DO" },
+            ])
+        );
+        assert_eq!(when["part"][0]["says"], "else if");
+        assert_eq!(
+            (&when["least"], &when["countsFrom"]),
+            (&json!(0), &json!(1))
+        );
+        assert_eq!(
+            when["saved"],
+            json!({ "middles": "elseIfs", "end": "else" })
+        );
+        assert_eq!(when["endSays"], "else");
+        let switch = found("zonk_switch");
+        assert_eq!(switch["first"][0]["check"], json!(["Number", "String"]));
+        assert_eq!(
+            switch["part"],
+            json!([
+                { "kind": "says", "name": "CASE_ROW", "says": "case", "field": "CASE" },
+                { "kind": "stack", "name": "DO" },
+            ])
+        );
+        assert_eq!(
+            (&switch["least"], &switch["countsFrom"]),
+            (&json!(1), &json!(0))
+        );
+        assert_eq!(
+            switch["saved"],
+            json!({ "middles": "cases", "end": "default" })
+        );
+        assert_eq!(switch["words"]["addEnd"], "Add the default");
+        for grows in sent {
+            assert!(!grows["tooltip"].as_str().unwrap().is_empty());
+            // It has no definition of the other kind, so nothing draws it twice.
+            let kind = &grows["type"];
+            assert!(
+                array(&blocks, "blocks")
+                    .iter()
+                    .all(|block| block["type"] != *kind)
+            );
+        }
+    }
+
+    #[test]
+    fn the_scripts_that_build_a_block_that_grows_name_none_of_its_rows() {
+        let (_, blocks) = everything();
+        let names: BTreeSet<String> = array(&blocks, "grows")
+            .iter()
+            .flat_map(names_sent)
+            .collect();
+        assert!(
+            names.contains("CONDITION") && names.contains("CASE_ROW"),
+            "{names:?}"
+        );
+        for name in ["grow.js", "switch.js"] {
+            let text = script(name);
+            for sent in &names {
+                for quote in ['"', '\'', '`'] {
+                    let written = format!("{quote}{sent}");
+                    assert!(!text.contains(&written), "{name} names {sent}");
+                }
+            }
+        }
+        // The "if" has no script of its own any more.
+        let folder = format!("{}/../../web/editor", env!("CARGO_MANIFEST_DIR"));
+        assert!(!std::path::Path::new(&folder).join("if.js").exists());
     }
 
     #[test]
