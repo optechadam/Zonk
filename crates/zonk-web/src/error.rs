@@ -78,6 +78,14 @@ pub enum WebError {
         /// The picture's path.
         picture: String,
     },
+    /// A page asked for a starter project that a pathway hasn't got.
+    #[error("no_starter pathway={pathway:?} project={project:?}")]
+    NoStarter {
+        /// The pathway's ID.
+        pathway: String,
+        /// The project's path.
+        project: String,
+    },
     /// A page asked for a pathway that this Pi hasn't got.
     #[error("no_pathway id={id:?}")]
     NoPathway {
@@ -108,6 +116,7 @@ impl Problem for WebError {
             Self::PathwaySameName { .. } => "pathway_same_name",
             Self::NoPathway { .. } => "no_pathway",
             Self::NoPicture { .. } => "no_picture",
+            Self::NoStarter { .. } => "no_starter",
         }
     }
 
@@ -144,6 +153,9 @@ impl Problem for WebError {
             Self::NoPicture { pathway, picture } => {
                 format!("The pathway {pathway} has no picture called {picture}. Refresh the page.")
             }
+            Self::NoStarter { pathway, project } => format!(
+                "The pathway {pathway} has no starter project called {project}. Refresh the page."
+            ),
             Self::NoPathway { id } => {
                 format!(
                     "This Pi has no pathway called {id}. Refresh the page to see the ones it has."
@@ -162,7 +174,9 @@ impl Problem for WebError {
                 Kind::Mistake
             }
             Self::PathwaySameName { .. } => Kind::Clash,
-            Self::NoPathway { .. } | Self::NoPicture { .. } => Kind::Missing,
+            Self::NoPathway { .. } | Self::NoPicture { .. } | Self::NoStarter { .. } => {
+                Kind::Missing
+            }
         }
     }
 }
@@ -209,6 +223,10 @@ pub fn every_error() -> Vec<WebError> {
         NoPicture {
             pathway: "Club week".into(),
             picture: "doorbell.png".into(),
+        },
+        NoStarter {
+            pathway: "Club week".into(),
+            project: "Doorbell.json".into(),
         },
     ]
 }
@@ -282,6 +300,13 @@ mod tests {
                 WebError::NoPicture {
                     pathway: "Week".into(),
                     picture: "a.png".into(),
+                },
+                Kind::Missing,
+            ),
+            (
+                WebError::NoStarter {
+                    pathway: "Week".into(),
+                    project: "a.json".into(),
                 },
                 Kind::Missing,
             ),

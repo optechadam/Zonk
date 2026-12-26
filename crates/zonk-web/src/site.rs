@@ -151,6 +151,15 @@ impl Site {
         })
     }
 
+    /// The blocks of one of a pathway's starter projects.
+    pub(crate) fn starter(&self, id: &str, path: &str) -> Result<&str, WebError> {
+        let found = self.pathways.starter(id, path);
+        found.ok_or_else(|| WebError::NoStarter {
+            pathway: id.to_owned(),
+            project: path.to_owned(),
+        })
+    }
+
     /// The version of the live messages, which the first message of a connection carries.
     pub(crate) fn live_version(&self) -> u32 {
         #[cfg(any(test, feature = "test-fixtures"))]
@@ -210,6 +219,13 @@ mod tests {
             app.pathway("nowhere"),
             Err(WebError::NoPathway {
                 id: "nowhere".into()
+            })
+        );
+        assert_eq!(
+            app.starter("nowhere", "Blink.json"),
+            Err(WebError::NoStarter {
+                pathway: "nowhere".into(),
+                project: "Blink.json".into()
             })
         );
         assert_eq!(

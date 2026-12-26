@@ -191,6 +191,7 @@ Zonk's source has an example to copy in [`pathways/example`](../pathways/example
   ```
   ````
 
+- A lesson can bring blocks to start from. Build the project in Zonk, copy its file from the Pi, from the project's folder in `/var/lib/zonk/projects/`, into the pathway's folder under a name such as `Doorbell.json`, and write `starter: Doorbell.json` in the properties at the start of the lesson's note. The lesson gets a **Start from this project** button, which makes each student a new project of their own from those blocks.
 - `[[Doorbell project]]` links to another lesson, and `![[doorbell.png]]` shows a PNG, JPEG or SVG picture from anywhere in the folder. A callout that starts `> [!hint]- Stuck?` stays closed until a student presses it.
 
 **Check it.** `zonk-lessons` checks a pathway on your own computer, with the same rules as the Pi. Download the one for your computer from [Releases](https://github.com/optechadam/Zonk/releases), such as `zonk-lessons-<version>-windows-x86_64.zip`, and unpack it. Most Windows computers and older Macs are x86_64; Macs from 2020 on, and some newer Windows laptops, are Arm. Open a terminal in that folder (on Windows, right-click the folder and choose **Open in Terminal**; on a Mac, use **Terminal** in Utilities) and run:
