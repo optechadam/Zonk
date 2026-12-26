@@ -182,6 +182,19 @@ impl App {
         self.store.duplicate(id, name)
     }
 
+    /// A project as a file to keep or to hand to someone: its name and its blocks as they were
+    /// last saved. Any page may, because nothing of the project changes. A pathway reads such a
+    /// file as a starter project.
+    pub fn as_file(&self, id: &ProjectId) -> Result<(String, String), ZonkError> {
+        let project = self.store.get(id)?;
+        let name = serde_json::Value::String(project.name.clone());
+        let text = format!(
+            "{{\"name\":{name},\"workspace\":{}}}\n",
+            project.workspace.get()
+        );
+        Ok((project.name, text))
+    }
+
     /// Gives a project a new name, if this page may change it.
     pub fn rename(&self, id: &ProjectId, page: &PageId, name: &str) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
@@ -813,6 +826,28 @@ mod tests {
         // A page that nobody holds the project against may change it too.
         app.close(&id, &page("mine"));
         assert_eq!(app.rename(&id, &page("other"), "Theirs"), Ok(()));
+    }
+
+    #[test]
+    fn a_project_as_a_file_has_its_name_and_its_blocks_as_last_saved() {
+        let (app, _recorder, _folder) = app();
+        let made = app.create("Say \"hi\"", Some(r#"{"blocks": {"blocks": []}}"#));
+        let id = made.unwrap().id;
+        let (name, text) = app.as_file(&id).unwrap();
+        assert_eq!(name, "Say \"hi\"");
+        assert_eq!(
+            text,
+            "{\"name\":\"Say \\\"hi\\\"\",\"workspace\":{\"blocks\": {\"blocks\": []}}}\n"
+        );
+        // Whoever is changing it, and nothing of it changes.
+        app.open(&id, &page("mine"), false).unwrap();
+        assert_eq!(app.as_file(&id).unwrap().1, text);
+        assert_eq!(app.projects()[0].revision, 1);
+        let missing = "00000000000000000000000000000000".parse().unwrap();
+        assert_eq!(
+            app.as_file(&missing),
+            Err(zonk_store::StoreError::ProjectMissing.into())
+        );
     }
 
     #[test]
