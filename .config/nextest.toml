@@ -1,3 +1,8 @@
+# A test that never ends is stopped and counted as failed, so it can't hold a whole run. The
+# slowest tests start a browser and take under a minute on a busy machine.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 5 }
+
 [profile.ci]
 fail-fast = false
 

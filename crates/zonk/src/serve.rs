@@ -223,6 +223,7 @@ mod tests {
                 },
             )
         });
+        let stop = StopsWhenDropped(Some(stop));
         let address = address.recv().unwrap();
         let hello = ureq::get(format!("http://{address}/api/hello"))
             .call()
@@ -236,7 +237,7 @@ mod tests {
                 .is_ok()
         };
         assert!(!log_in(wrong) && log_in(right));
-        stop.send(()).unwrap();
+        drop(stop);
         assert_eq!(server.join().unwrap(), Ok(()));
         assert!(folder.path().join("data/projects").is_dir());
     }
@@ -251,12 +252,25 @@ mod tests {
         try_codes(Some("comet"), "comet", "rocket");
     }
 
-    /// Starts Zonk with one project that starts with the Pi, gives what it ran, and ends it.
-    fn serve_once(machine: &Machine) -> Vec<String> {
+    /// Tells Zonk to stop when it goes away, so a check that fails while Zonk is serving ends
+    /// the test. Without it the test would wait for a server that nobody told to stop.
+    struct StopsWhenDropped(Option<oneshot::Sender<()>>);
+
+    impl Drop for StopsWhenDropped {
+        fn drop(&mut self) {
+            if let Some(stop) = self.0.take() {
+                // Nobody waiting means it has stopped already.
+                stop.send(()).unwrap_or_default();
+            }
+        }
+    }
+
+    /// Starts Zonk with one project that starts with the Pi, runs `check` with what systemd
+    /// hears while it serves, ends it, and gives what the board was told.
+    fn while_serving(machine: &Machine, check: impl FnOnce(&UnixDatagram)) -> Vec<String> {
         let board = MemoryBoard::new();
         let (sockets, told) = (board.sockets(), board.clone());
         let (stop, stopped) = oneshot::channel();
-        let mut stop = Some(stop);
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("notify");
         let systemd = UnixDatagram::bind(&path).unwrap();
@@ -269,6 +283,17 @@ mod tests {
                 let to = Systemd::at(Some(path.into()), Some("1000000".into()));
                 serve(machine, None, board, sockets, &to, stopped, |_| {})
             });
+            let stop = StopsWhenDropped(Some(stop));
+            check(&systemd);
+            drop(stop);
+            assert_eq!(server.join().unwrap(), Ok(()));
+        });
+        told.told()
+    }
+
+    /// Starts Zonk with one project that starts with the Pi, gives what it ran, and ends it.
+    fn serve_once(machine: &Machine) -> Vec<String> {
+        while_serving(machine, |systemd| {
             // By the time systemd hears that Zonk is ready, every project has started.
             let mut words = [0; 64];
             let heard = [(); 2].map(|()| {
@@ -277,10 +302,20 @@ mod tests {
             });
             assert!(heard.contains(&"READY=1".to_owned()), "{heard:?}");
             assert!(heard.contains(&"WATCHDOG=1".to_owned()), "{heard:?}");
-            stop.take().unwrap().send(()).unwrap();
-            assert_eq!(server.join().unwrap(), Ok(()));
-        });
-        told.told()
+        })
+    }
+
+    #[test]
+    #[should_panic(expected = "this check fails")]
+    fn a_check_that_fails_while_zonk_serves_ends_the_test() {
+        let folder = tempfile::tempdir().unwrap();
+        let machine = Machine {
+            port: 0,
+            data_folder: folder.path().join("data"),
+            teacher_folder: folder.path().join("card"),
+            ..Machine::default()
+        };
+        while_serving(&machine, |_| panic!("this check fails"));
     }
 
     #[test]
