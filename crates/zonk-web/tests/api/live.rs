@@ -96,10 +96,19 @@ async fn a_live_page_sees_the_project_run() {
             json!({ "page": "a", "name": "Bell" }),
         )
         .await;
-    let next = tokio::time::timeout(Duration::from_secs(1), page.next()).await;
-    let text = next.unwrap().unwrap().unwrap().into_text().unwrap();
-    let renamed: Json = serde_json::from_str(&text).unwrap();
-    assert_eq!(renamed["project"]["name"], "Bell");
+    // On a busy machine the message that says the Pi is there may be on its way already, with
+    // the old name, so the page reads until the new name comes. It never asks.
+    let renamed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let text = page.next().await.unwrap().unwrap().into_text().unwrap();
+            let seen: Json = serde_json::from_str(&text).unwrap();
+            if seen["project"]["name"] == "Bell" {
+                return seen;
+            }
+            assert_eq!(seen["project"]["name"], "Alarm");
+        }
+    });
+    assert_eq!(renamed.await.unwrap()["asked"], json!(id));
     bench
         .post(&format!("/api/projects/{id}/run"), json!({}))
         .await;
