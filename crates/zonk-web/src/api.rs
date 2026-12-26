@@ -42,6 +42,7 @@ pub(crate) fn routes() -> Router<Arc<Site>> {
         .route("/api/pathways", get(pathways))
         .route("/api/pathways/{id}", get(pathway))
         .route("/api/pathways/{id}/pictures/{*path}", get(picture))
+        .route("/api/pathways/{id}/projects/{*path}", get(starter))
         .route("/api/status", get(status))
         .route("/api/live", get(live::connect))
         .route("/api/projects", get(list).post(create))
@@ -134,6 +135,12 @@ async fn picture(State(app): Shared, Path((id, path)): Path<(String, String)>) -
         (header::CONTENT_SECURITY_POLICY, PICTURE_POLICY),
     ];
     Ok((headers, bytes).into_response())
+}
+
+/// The blocks a lesson's project starts from, for the page to make a new project with.
+async fn starter(State(app): Shared, Path((id, path)): Path<(String, String)>) -> Answer {
+    let json = [(header::CONTENT_TYPE, "application/json")];
+    Ok((json, app.starter(&id, &path)?.to_owned()).into_response())
 }
 
 async fn status(State(app): Shared) -> Answer {

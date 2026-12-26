@@ -33,6 +33,9 @@ pub struct Lesson {
     pub title: String,
     /// What it says, as HTML.
     pub html: String,
+    /// The address of the project it starts from, if a pathway's lesson names one. The guide's
+    /// lessons have none.
+    pub starter: Option<String>,
 }
 
 /// The lessons, as `/api/lessons` gives them, with samples shown as the blocks in `blocks`, the
@@ -50,7 +53,11 @@ pub(crate) fn samples_of(blocks: &Json) -> Samples {
 impl Lesson {
     /// The lesson as `/api/lessons` gives it.
     pub(crate) fn to_json(&self) -> Json {
-        json!({"slug": self.slug, "title": self.title, "html": self.html})
+        let mut lesson = json!({"slug": self.slug, "title": self.title, "html": self.html});
+        if let (Some(starter), Some(lesson)) = (&self.starter, lesson.as_object_mut()) {
+            lesson.insert("starter".into(), json!(starter));
+        }
+        lesson
     }
 }
 
@@ -104,6 +111,7 @@ fn read(markdown: &str, samples: &Samples) -> Lessons {
                 slug: slug(&title),
                 html: to_html(&body, samples),
                 title,
+                starter: None,
             })
             .collect(),
         footer: to_html(&footer, samples),

@@ -4,7 +4,7 @@
 
 import { get } from "./api.js";
 import { make } from "./page.js";
-import { LessonView } from "./lessons.js";
+import { LessonView, startFrom } from "./lessons.js";
 import { LESSON_CHANNEL } from "./pointer.js";
 
 const place = document.querySelector("#lessons");
@@ -47,7 +47,13 @@ const pointer = {
 
 const hello = await get("/api/hello");
 if (hello.logged_in) {
-  const view = new LessonView(place, { moved, draw: await blocksForSamples(), pointer });
+  // The editor's tab, if it is open, opens the new project.
+  const start = async (lesson) => {
+    const made = await startFrom(lesson);
+    channel.postMessage({ open: made.id });
+    return `I made a new project called ${made.name}. Look for it in Zonk's tab, or in My projects.`;
+  };
+  const view = new LessonView(place, { moved, draw: await blocksForSamples(), pointer, start });
   addEventListener("popstate", () => view.show(slugHere()));
   await view.show(slugHere());
 } else {

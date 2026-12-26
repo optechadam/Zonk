@@ -125,8 +125,8 @@ mod tests {
         .concat();
         check_every(&errors, &chosen);
         // Shared 6, hardware 15, modules 1, drivers 1, blocks 51, storage 12, running 3, app 5,
-        // web 12, program 5.
-        assert_eq!(errors.len(), 111);
+        // web 13, program 5.
+        assert_eq!(errors.len(), 112);
     }
 
     /// The teacher guide's table of list messages says each one as Zonk does.

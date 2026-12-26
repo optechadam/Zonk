@@ -19,6 +19,7 @@ fn pathway(id: &str, notes: &[(&str, &str)]) -> PathwayFiles {
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect(),
         pictures: Vec::new(),
+        projects: Vec::new(),
     }
 }
 
@@ -258,5 +259,63 @@ async fn a_picture_is_served_from_its_pathway_and_an_svg_only_as_an_image() {
         let reply = bench.get(missing).await;
         assert_eq!(reply.status, StatusCode::NOT_FOUND, "{missing}");
         assert_eq!(reply.code(), "no_picture", "{missing}");
+    }
+}
+
+#[tokio::test]
+async fn a_lesson_s_starter_project_is_given_as_blocks_to_make_a_project_from() {
+    let mut week = taster();
+    week.notes.push((
+        "Try it/Door.md".into(),
+        "---\nstarter: Doorbell.json\n---\nMake a doorbell.\n".into(),
+    ));
+    week.notes.push((
+        "Try it/Lost.md".into(),
+        "---\nstarter: Lost.json\n---\nWords.\n".into(),
+    ));
+    week.projects = vec![
+        (
+            "starters/Doorbell.json".into(),
+            r#"{"format":2,"workspace":{"variables":[{"name":"rings","id":"v1"}]}}"#.into(),
+        ),
+        ("starters/Broken.json".into(), "{".into()),
+    ];
+    let bench = bench(vec![week]);
+    let lessons = bench.get("/api/pathways/1%20Taster").await.json()["tabs"][0]["lessons"].clone();
+    let address = "/api/pathways/1%20Taster/projects/starters/Doorbell.json";
+    assert_eq!(lessons[1]["starter"], address);
+    for plain in [&lessons[0], &lessons[2]] {
+        assert!(plain.get("starter").is_none(), "{plain}");
+    }
+    let blocks = bench.get(address).await;
+    assert_eq!(blocks.status, StatusCode::OK);
+    assert_eq!(blocks.headers["content-type"], "application/json");
+    assert_eq!(
+        blocks.json(),
+        json!({ "variables": [{ "name": "rings", "id": "v1" }] })
+    );
+    // The page makes the project with them, as it makes any new project.
+    let made = bench
+        .post(
+            "/api/projects",
+            json!({ "name": "Door", "workspace": blocks.json() }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::OK);
+    assert_eq!(made.json()["name"], "Door");
+    // The one that isn't there is on the status page, and neither it nor a broken one is given.
+    let status = bench.get("/api/status").await.text;
+    assert!(
+        status.contains("the starter project Lost.json isn't in the pathway"),
+        "{status}"
+    );
+    for missing in [
+        "/api/pathways/1%20Taster/projects/starters/Broken.json",
+        "/api/pathways/1%20Taster/projects/Doorbell.json",
+        "/api/pathways/Nowhere/projects/starters/Doorbell.json",
+    ] {
+        let reply = bench.get(missing).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{missing}");
+        assert_eq!(reply.code(), "no_starter", "{missing}");
     }
 }

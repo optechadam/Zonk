@@ -8,7 +8,7 @@
 // "club-week/day-one" for the tab's list, or "club-week/" for its first tab's. Links in a
 // pathway's lessons are written the same way.
 
-import { get } from "./api.js";
+import { get, post } from "./api.js";
 import { kept } from "./kept.js";
 import { bringIntoSight, button, make } from "./page.js";
 import { namesPart } from "./pointer.js";
@@ -56,13 +56,15 @@ function loadPathway(id) {
  * `draw(element, project)` draws a sample as blocks and gives back what puts them away; without
  * it, samples stay text. `pointer` rings the parts of the editor a lesson names: its
  * `show(words)` says whether the part could be seen, and `hide()` takes the ring away. Without
- * it, the names are only words.
+ * it, the names are only words. `start(lesson)` makes a new project from the blocks a pathway's
+ * lesson brings, and gives back what to say about it; without it, such a lesson has no button.
  */
 export class LessonView {
   #place;
   #moved;
   #draw;
   #pointer;
+  #start;
   #slug = null;
   /** What puts away the blocks of each sample shown. */
   #putAway = [];
@@ -71,11 +73,12 @@ export class LessonView {
   /** Says where the ring went, or that the part isn't on the page. */
   #said = make("p", { class: "lesson-said z-unseen", role: "status" });
 
-  constructor(place, { moved = () => {}, draw = null, pointer = null } = {}) {
+  constructor(place, { moved = () => {}, draw = null, pointer = null, start = null } = {}) {
     this.#place = place;
     this.#moved = moved;
     this.#draw = draw;
     this.#pointer = pointer;
+    this.#start = start;
   }
 
   /** Takes the ring away and stops stepping, as when the lessons close. */
@@ -212,9 +215,28 @@ export class LessonView {
     this.#place.replaceChildren(...[book.top,
       make("div", { class: "lesson-top" }, button("All lessons", () => this.show(book.listPlace)),
         make("span", { class: "lesson-count" }, `Lesson ${at + 1} of ${book.lessons.length}`)),
-      make("article", { class: "lesson" }, title, this.#text(lesson.html), this.#said),
+      make("article", { class: "lesson" }, title, this.#text(lesson.html), this.#starter(lesson), this.#said),
       make("nav", { class: "lesson-turn", "aria-label": "Other lessons" }, go(before, "Back"), go(after, "Next"))].filter(Boolean));
     title.focus({ preventScroll: true });
+  }
+
+  /**
+   * The button that makes a new project from the blocks a lesson brings, or nothing. It is always
+   * a new project, so the one that is open stays as it is.
+   */
+  #starter(lesson) {
+    if (!lesson.starter || !this.#start) return null;
+    const starter = button("Start from this project", async () => {
+      starter.disabled = true;
+      try {
+        this.#say(await this.#start(lesson), starter, true);
+      } catch (error) {
+        this.#say(`I couldn't make the project. ${error.message}`, starter, true);
+      } finally {
+        starter.disabled = false;
+      }
+    });
+    return make("p", { class: "lesson-start" }, starter);
   }
 
   /** Zonk's own HTML. Links to a lesson open it here, and links to the web open a new tab. */
@@ -341,18 +363,30 @@ export class LessonView {
   }
 }
 
+/** The longest name a project can have. */
+const LONGEST_NAME = 40;
+
+/**
+ * Makes a new project named after a lesson, from the blocks the lesson brings. A name that is
+ * taken gets a number. Gives back the project's ID and name.
+ */
+export async function startFrom({ title, starter }) {
+  const name = [...title].slice(0, LONGEST_NAME).join("").trim();
+  return post("/api/projects", { name, workspace: await get(starter) });
+}
+
 /**
  * The lessons in a panel beside the blocks. `popOut(slug)` opens them in a tab of their own, and
- * `draw` and `pointer` are as in LessonView.
+ * `draw`, `pointer` and `start` are as in LessonView.
  */
 export class LessonsPanel {
   #frame;
   #view;
   #started = false;
 
-  constructor({ popOut, draw, pointer }) {
+  constructor({ popOut, draw, pointer, start }) {
     const body = make("div", { class: "lesson-body" });
-    this.#view = new LessonView(body, { moved: (slug) => kept.set(PLACE, slug ?? ""), draw, pointer });
+    this.#view = new LessonView(body, { moved: (slug) => kept.set(PLACE, slug ?? ""), draw, pointer, start });
     const out = make("button", {
       type: "button",
       class: "z-btn z-plain z-icon",

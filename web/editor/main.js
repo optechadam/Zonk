@@ -5,7 +5,7 @@ import { Live } from "./live.js";
 import { ConsolePanel } from "./console.js";
 import { DebuggerPanel } from "./debugger.js";
 import { kept } from "./kept.js";
-import { LessonsPanel, lessonsAddress } from "./lessons.js";
+import { LessonsPanel, lessonsAddress, startFrom } from "./lessons.js";
 import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
@@ -318,6 +318,12 @@ async function startRun() {
 }
 
 /** Sends every change to the Pi, even one made a moment ago. */
+/** Opens a project a lesson just made, once the one that is open is saved. */
+async function openMade(id) {
+  await saveAll();
+  await openProject(id);
+}
+
 async function saveAll() {
   blocks.noticeChange();
   await saver?.flush();
@@ -574,11 +580,17 @@ async function start() {
   // The lessons in a tab of their own ring parts here.
   new BroadcastChannel(LESSON_CHANNEL).addEventListener("message", ({ data }) => {
     if (typeof data?.show === "string") pointer.show(data.show);
+    else if (typeof data?.open === "string") openMade(data.open);
     else pointer.hide();
   });
   const lessons = new LessonsPanel({
     draw: drawSample,
     pointer,
+    start: async (lesson) => {
+      const made = await startFrom(lesson);
+      await openMade(made.id);
+      return `I made a new project called ${made.name}. It's open now.`;
+    },
     popOut: (slug) => {
       window.open(lessonsAddress(slug), "zonk-lessons");
       side.show(null);

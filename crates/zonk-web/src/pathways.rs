@@ -26,8 +26,11 @@ const ABOUT: &str = "Pathway.md";
 /// The Zonk that reads the pathway.
 const ZONK: &str = env!("CARGO_PKG_VERSION");
 
-/// A pathway as the SD card or a zip gives it: its ID, the file or folder name, and its notes and
-/// pictures, by path inside the vault, with `/` between folders.
+/// The most a starter project can hold, the same as a project a kid saves.
+const MOST_PROJECT_BYTES: usize = 1_000_000;
+
+/// A pathway as the SD card or a zip gives it: its ID, the file or folder name, and its notes,
+/// pictures and starter projects, by path inside the vault, with `/` between folders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PathwayFiles {
     /// The file or folder name, without `.zip`.
@@ -36,6 +39,31 @@ pub struct PathwayFiles {
     pub notes: Vec<(String, String)>,
     /// Each picture, by path and contents. Only the kinds [`picture_type`] knows are used.
     pub pictures: Vec<(String, Vec<u8>)>,
+    /// Each `.json` starter project, by path and text.
+    pub projects: Vec<(String, String)>,
+}
+
+/// Whether a file is a starter project, by the end of its name: `.json`.
+#[must_use]
+pub fn is_project(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, end)| end.eq_ignore_ascii_case("json"))
+}
+
+/// The blocks a starter project brings, as text, or why it can't be used. The file is a saved
+/// project, with its blocks under `workspace`, or only the blocks.
+fn starter_blocks(text: &str) -> Result<String, String> {
+    if text.len() > MOST_PROJECT_BYTES {
+        return Err("it is bigger than 1 MB".into());
+    }
+    let read: Json = serde_json::from_str(text)
+        .map_err(|error| format!("it isn't a saved project ({error})"))?;
+    let blocks = read.get("workspace").unwrap_or(&read);
+    if blocks.is_object() {
+        Ok(blocks.to_string())
+    } else {
+        Err("it isn't a saved project".into())
+    }
 }
 
 /// The kind of picture a file is, by the end of its name, as a web address's content type:
@@ -220,6 +248,9 @@ pub(crate) struct Served {
     each: BTreeMap<String, String>,
     /// Each pathway's pictures, by ID, then by path.
     pictures: BTreeMap<String, BTreeMap<String, Bytes>>,
+    /// The blocks of each pathway's starter projects, by ID, then by path. One that can't be
+    /// used isn't here.
+    starters: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 impl Served {
@@ -242,6 +273,7 @@ impl Served {
         let mut each = BTreeMap::new();
         let mut slugs: BTreeMap<String, String> = BTreeMap::new();
         let mut pictures = BTreeMap::new();
+        let mut starters = BTreeMap::new();
         for files in all {
             let (pathway, notes) = match read(&files, &samples, ZONK) {
                 Ok(read) => read,
@@ -297,6 +329,11 @@ impl Served {
                 .filter(|(path, _)| picture_type(path).is_some());
             let shown = shown.map(|(path, bytes)| (path, Bytes::from(bytes)));
             pictures.insert(pathway.id.clone(), shown.collect());
+            let usable = files.projects.iter().filter_map(|(path, text)| {
+                let blocks = starter_blocks(text).ok()?;
+                Some((path.clone(), blocks))
+            });
+            starters.insert(pathway.id.clone(), usable.collect());
             each.insert(pathway.id, whole.to_string());
         }
         let list = Json::Array(list).to_string();
@@ -305,6 +342,7 @@ impl Served {
                 list,
                 each,
                 pictures,
+                starters,
             },
             problems,
         )
@@ -314,6 +352,11 @@ impl Served {
     pub(crate) fn picture(&self, id: &str, path: &str) -> Option<(&'static str, Bytes)> {
         let bytes = self.pictures.get(id)?.get(path)?;
         Some((picture_type(path)?, bytes.clone()))
+    }
+
+    /// The blocks of one of a pathway's starter projects.
+    pub(crate) fn starter(&self, id: &str, path: &str) -> Option<&str> {
+        Some(self.starters.get(id)?.get(path)?.as_str())
     }
 
     /// One pathway, as `/api/pathways/{id}` gives it.
@@ -524,14 +567,28 @@ impl Links {
 }
 
 /// The pictures of a pathway, to find the one a lesson shows, and the address they are served at.
+/// Its starter projects are found the same way.
 struct Pictures {
     /// Their paths in the vault, in order.
     paths: Vec<String>,
-    /// The start of each picture's address: the pathway's own.
+    /// The start of each one's address: the pathway's own.
     address: String,
 }
 
 impl Pictures {
+    /// The starter projects of a pathway, found by name as its pictures are.
+    fn starters(files: &PathwayFiles) -> Self {
+        let mut paths: Vec<String> = files
+            .projects
+            .iter()
+            .map(|(path, _)| path.clone())
+            .filter(|path| is_project(path))
+            .collect();
+        paths.sort();
+        let address = format!("/api/pathways/{}/projects/", encoded(&files.id));
+        Self { paths, address }
+    }
+
     fn new(files: &PathwayFiles) -> Self {
         let mut paths: Vec<String> = files
             .pictures
@@ -740,6 +797,34 @@ pub(crate) fn read(
         slugs.push((tab, lessons));
     }
     let mut problems = Vec::new();
+    let starters = Pictures::starters(files);
+    // The address of the project each lesson starts from. One that is named and can't be used
+    // is a problem with its note and line, and the lesson has no button.
+    let mut starter_of = |lesson: &Pending<'_>| -> Option<String> {
+        let (name, line) = lesson.parsed.properties.text("starter")?;
+        let mut folder: Vec<&str> = lesson.file.split('/').collect();
+        folder.pop();
+        let found = starters
+            .named(&name, &folder)
+            .or_else(|| starters.named(&format!("{name}.json"), &folder));
+        let text = found.and_then(|path| files.projects.iter().find(|(other, _)| other == path));
+        let what = match text.map(|(path, text)| (path, starter_blocks(text))) {
+            Some((path, Ok(_))) => return Some(format!("{}{}", starters.address, encoded(path))),
+            Some((path, Err(why))) => format!("the starter project {path} can't be used: {why}"),
+            None => format!("the starter project {name} isn't in the pathway"),
+        };
+        problems.push(Note {
+            file: lesson.file.to_owned(),
+            line,
+            what,
+        });
+        None
+    };
+    let mut starts: Vec<Option<String>> = Vec::new();
+    for folder in folders.values() {
+        starts.extend(folder.lessons.iter().map(&mut starter_of));
+    }
+    let mut starts = starts.into_iter();
     let pictures = Pictures::new(files);
     let mut render = |file: &str, parsed: &Parsed<'_>| {
         Render {
@@ -769,6 +854,7 @@ pub(crate) fn read(
                 slug: lesson_slug,
                 title: lesson.title.clone(),
                 html: render(lesson.file, &lesson.parsed),
+                starter: starts.next().flatten(),
             })
             .collect();
         tabs.push(Tab {
@@ -1188,6 +1274,7 @@ mod tests {
                 .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
                 .collect(),
             pictures: Vec::new(),
+            projects: Vec::new(),
         }
     }
 
@@ -1214,6 +1301,150 @@ mod tests {
             ("attachments/readme.txt", "Not a note.\n"),
             ("Ideas.md", "A note at the top that isn't Pathway.md.\n"),
         ])
+    }
+
+    /// A pathway whose lessons name projects to start from: two that are there, by name and by
+    /// path, none, one that isn't there, and two that aren't saved projects.
+    fn with_starters() -> PathwayFiles {
+        let mut files = files(&[
+            ("Pathway.md", ABOUT_NOTE),
+            (
+                "1 Day/1 Blink.md",
+                "---\nstarter: Blink.json\n---\nWords.\n",
+            ),
+            (
+                "1 Day/2 Bell.md",
+                "---\ntitle: Bell\nstarter: starters/Door bell\n---\nWords.\n",
+            ),
+            ("1 Day/3 Plain.md", "Words.\n"),
+            ("1 Day/4 Gone.md", "---\nstarter: Nowhere.json\n---\n"),
+            (
+                "1 Day/5 Broken.md",
+                "---\ntitle: Broken\nstarter: Broken.json\n---\n",
+            ),
+            ("1 Day/6 List.md", "---\nstarter: \"[[List.json]]\"\n---\n"),
+        ]);
+        files.projects = [
+            ("attachments/Blink.json", r#"{"blocks":{"blocks":[]}}"#),
+            (
+                "starters/Door bell.JSON",
+                r#"{"format":2,"name":"Bell","workspace":{"variables":[]}}"#,
+            ),
+            ("attachments/Broken.json", "{\"blo"),
+            ("attachments/List.json", "[1]"),
+        ]
+        .map(|(path, text)| (path.to_owned(), text.to_owned()))
+        .to_vec();
+        files
+    }
+
+    #[test]
+    fn a_lesson_names_the_project_it_starts_from_by_name_or_by_path() {
+        let (pathway, notes) = read_now(&with_starters()).unwrap();
+        let starters: Vec<Option<&str>> = pathway.tabs[0]
+            .lessons
+            .iter()
+            .map(|lesson| lesson.starter.as_deref())
+            .collect();
+        assert_eq!(
+            starters,
+            [
+                Some("/api/pathways/Club%20week/projects/attachments/Blink.json"),
+                Some("/api/pathways/Club%20week/projects/starters/Door%20bell.JSON"),
+                None,
+                None,
+                None,
+                None,
+            ]
+        );
+        // Each one that can't be used is a problem with its note and the line that names it.
+        let notes: Vec<String> = notes.iter().map(ToString::to_string).collect();
+        let [gone, broken, list] = &notes[..] else {
+            panic!("{notes:?}");
+        };
+        assert_eq!(
+            gone,
+            "1 Day/4 Gone.md, line 2: the starter project Nowhere.json isn't in the pathway"
+        );
+        let start = "1 Day/5 Broken.md, line 3: the starter project attachments/Broken.json \
+                     can't be used: it isn't a saved project (";
+        assert!(broken.starts_with(start), "{broken}");
+        assert_eq!(
+            list,
+            "1 Day/6 List.md, line 2: the starter project [[List.json]] isn't in the pathway"
+        );
+        // A lesson says where its project is only when it has one.
+        let lessons: Vec<Json> = pathway.tabs[0]
+            .lessons
+            .iter()
+            .map(Lesson::to_json)
+            .collect();
+        assert_eq!(
+            lessons[0]["starter"],
+            "/api/pathways/Club%20week/projects/attachments/Blink.json"
+        );
+        assert!(lessons[2].get("starter").is_none(), "{}", lessons[2]);
+    }
+
+    #[test]
+    fn a_starter_project_is_a_saved_project_or_only_its_blocks() {
+        assert_eq!(
+            starter_blocks(r#" {"blocks": {"blocks": []}} "#),
+            Ok(r#"{"blocks":{"blocks":[]}}"#.into())
+        );
+        assert_eq!(
+            starter_blocks(r#"{"format":2,"revision":7,"workspace":{"variables":[]}}"#),
+            Ok(r#"{"variables":[]}"#.into())
+        );
+        assert_eq!(starter_blocks("{}"), Ok("{}".into()));
+        for bad in ["[1]", "7", r#"{"workspace":[1]}"#, r#""words""#] {
+            assert_eq!(
+                starter_blocks(bad),
+                Err("it isn't a saved project".into()),
+                "{bad}"
+            );
+        }
+        let cut_short = starter_blocks("{\"blo").unwrap_err();
+        assert!(
+            cut_short.starts_with("it isn't a saved project ("),
+            "{cut_short}"
+        );
+        let big = format!("{{\"a\":\"{}\"}}", "x".repeat(MOST_PROJECT_BYTES));
+        assert_eq!(starter_blocks(&big), Err("it is bigger than 1 MB".into()));
+        for (name, project) in [
+            ("Blink.json", true),
+            ("starters/Door bell.JSON", true),
+            ("Blink.md", false),
+            ("json", false),
+            ("Blink.json.txt", false),
+        ] {
+            assert_eq!(is_project(name), project, "{name}");
+        }
+    }
+
+    #[test]
+    fn only_the_starter_projects_that_can_be_used_are_served() {
+        let sockets = MemoryBoard::new().sockets();
+        let modules = Modules::read(&[], &sockets);
+        let blocks: Json = editor_blocks(&modules, &sockets);
+        let (served, problems) = Served::read(vec![with_starters()], &blocks, &modules);
+        assert_eq!(problems.len(), 3, "{problems:?}");
+        assert_eq!(
+            served.starter("Club week", "attachments/Blink.json"),
+            Some(r#"{"blocks":{"blocks":[]}}"#)
+        );
+        assert_eq!(
+            served.starter("Club week", "starters/Door bell.JSON"),
+            Some(r#"{"variables":[]}"#)
+        );
+        for (id, path) in [
+            ("Club week", "attachments/Broken.json"),
+            ("Club week", "attachments/List.json"),
+            ("Club week", "Blink.json"),
+            ("Nowhere", "attachments/Blink.json"),
+        ] {
+            assert_eq!(served.starter(id, path), None, "{id} {path}");
+        }
     }
 
     fn read_now(files: &PathwayFiles) -> Result<(Pathway, Vec<Note>), PathwayFault> {
@@ -1734,6 +1965,7 @@ mod tests {
             id: "example".into(),
             notes: Vec::new(),
             pictures: Vec::new(),
+            projects: Vec::new(),
         };
         let mut folders = vec![top.clone()];
         while let Some(folder) = folders.pop() {

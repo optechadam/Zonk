@@ -15,6 +15,7 @@ fn pathway(id: &str, notes: &[(&str, &str)]) -> PathwayFiles {
             .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
             .collect(),
         pictures: Vec::new(),
+        projects: Vec::new(),
     }
 }
 
@@ -329,4 +330,97 @@ fn a_pathway_picture_shows_in_its_lesson_no_wider_than_the_lesson() {
             if panel { "panel" } else { "page" }
         ));
     }
+}
+
+/// A pathway whose first lesson brings a project to start from, and whose second doesn't.
+fn with_starter() -> PathwayFiles {
+    let mut files = pathway(
+        "Taster",
+        &[
+            ("Pathway.md", "---\ntitle: A taster\n---\n"),
+            (
+                "Try it/1 Blink.md",
+                "---\nstarter: Blink.json\n---\nBlink a light.\n",
+            ),
+            ("Try it/2 Plain.md", "Only words.\n"),
+        ],
+    );
+    let blocks = started(&[light("light", "on")]);
+    files.projects = vec![("starters/Blink.json".into(), blocks.to_string())];
+    files
+}
+
+/// The names of the projects on the Pi, in order.
+fn project_names(browser: &Browser) -> Vec<String> {
+    let mut names: Vec<String> = browser
+        .store
+        .list()
+        .into_iter()
+        .map(|found| found.name)
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_lesson_s_button_makes_a_new_project_from_its_blocks_and_opens_it() {
+    let browser = Browser::logged_in_with_pathways(vec![with_starter()], false);
+    let mine = browser.open_project("Mine", &started(&[]));
+    let before = browser.saved_text(&mine);
+    browser.click("#lessons");
+    lesson_says(&browser, "Hello Zonk");
+    pick(&browser, "A taster");
+    // A lesson with no project to start from has no button.
+    browser.press("Plain");
+    lesson_says(&browser, "Only words.");
+    assert_eq!(
+        browser.run("return document.querySelectorAll('.lesson-start').length;"),
+        json!(0)
+    );
+    browser.press("Back: Blink");
+    lesson_says(&browser, "Blink a light.");
+    let tall = browser.run(
+        "return document.querySelector('.lesson-start button').getBoundingClientRect().height;",
+    );
+    assert!(tall.as_f64().unwrap() >= 44.0, "{tall}");
+    browser.take_picture("lesson-starter");
+    browser.press("Start from this project");
+    // The new project is named after the lesson, is open, and has the lesson's blocks.
+    browser.wait_for("return document.querySelector('#name').textContent === 'Blink';");
+    lesson_says(
+        &browser,
+        "I made a new project called Blink. It's open now.",
+    );
+    assert_eq!(project_names(&browser), ["Blink", "Mine"]);
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getAllBlocks().some((block) => block.type.startsWith('mod:'));",
+    );
+    let made = browser
+        .store
+        .list()
+        .into_iter()
+        .find(|found| found.name == "Blink")
+        .unwrap();
+    let saved = browser.saved_text(&made.id);
+    assert!(saved.contains("mod:led_button:set_light"), "{saved}");
+    // The project that was open is as it was.
+    assert_eq!(browser.saved_text(&mine), before);
+    // Pressing again makes another, and never writes over the first.
+    browser.press("Start from this project");
+    browser.wait_for("return document.querySelector('#name').textContent === 'Blink 2';");
+    assert_eq!(project_names(&browser), ["Blink", "Blink 2", "Mine"]);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn on_the_lessons_page_the_button_makes_the_project_and_says_where_it_is() {
+    let browser = Browser::logged_in_with_pathways(vec![with_starter()], false);
+    browser.go("/lessons#taster/try-it/blink");
+    browser.wait_for("return document.querySelector('.lesson-start button') !== null;");
+    browser.press("Start from this project");
+    browser.wait_for(
+        "return document.body.textContent.includes('I made a new project called Blink. Look for it in');",
+    );
+    assert_eq!(project_names(&browser), ["Blink"]);
 }

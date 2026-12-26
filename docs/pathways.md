@@ -33,6 +33,21 @@ My club week.zip
 
 A lesson can show PNG, JPEG and SVG pictures. `![[doorbell.png]]` finds the picture by its name anywhere in the vault, as Obsidian does, so Obsidian's setting for where attachments go doesn't matter; if two pictures have that name, the one nearest the note wins, as in Obsidian. `![...](path)` takes a path from the note's folder. A picture is shown as wide as the lesson at most. An SVG is only ever shown as an image, never put in the page, so it can't run anything. A picture that isn't in the vault is a problem, with its file and line.
 
+### Starter projects
+
+A lesson can bring blocks to start from. Put a saved project in the vault as a `.json` file, and name it in the lesson's properties:
+
+```markdown
+---
+starter: Doorbell.json
+---
+```
+
+- The lesson gets a **Start from this project** button. Pressing it makes a new project from those blocks, named after the lesson, and opens it. It is always a new project, so it never changes one a student already has, and pressing it again makes another, with a number after its name.
+- The file is found by its name anywhere in the vault, as pictures are, or by its path. The `.json` can be left off.
+- The file is a project as Zonk saves it, with its blocks under `workspace`, or only the blocks, as the editor sends them.
+- A starter project that isn't in the vault, or isn't a saved project, doesn't stop the pathway: the lesson has no button, and the status page and `zonk lessons check` say which note and line named it.
+
 ### What a lesson can use
 
 | Written | In Zonk |
@@ -59,7 +74,7 @@ A **Start from this project** button comes later, in #315. Anything else Obsidia
 ## Limits
 
 - A zip is at most 20 MB, and what it holds at most 50 MB, in at most 500 files. A folder has the same limits.
-- Only `.md` notes and `.png`, `.jpg`, `.jpeg` and `.svg` pictures are read, and `.json` starter projects later. Everything else is left out, including `.obsidian/`, `.trash/`, `.canvas` files, other hidden files and the `__MACOSX` folder that a Mac puts in zips it makes.
+- Only `.md` notes, `.png`, `.jpg`, `.jpeg` and `.svg` pictures and `.json` starter projects are read. A starter project is at most 1 MB, like any project. Everything else is left out, including `.obsidian/`, `.trash/`, `.canvas` files, other hidden files and the `__MACOSX` folder that a Mac puts in zips it makes.
 - A zip is read in memory and never unpacked onto the card. A name that climbs out of the vault, such as `../settings.toml`, or starts at the root, and links in a folder, are refused.
 
 ## Problems
@@ -86,13 +101,12 @@ A sample that this Pi's blocks can't read, such as one for a module the Pi hasn'
 
 ## How it's built
 
-- `zonk` finds the pathways folder on the SD card. `zonk-web` opens each zip or folder in it and applies the limits, giving each pathway as its notes, by path and text, and its pictures, by path and bytes. None of that needs a Pi, so `zonk lessons check` uses the same code. The zip reader is a Rust crate that reads deflated zips only, checked with `just deny`.
-- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`, and each picture at `GET /api/pathways/{id}/pictures/{path}`, sandboxed so an SVG can never run anything. Properties are read by a small reader of what Obsidian writes: `name: value`, quoted values, `[a, b]` and lists of `- item`, so no YAML library is needed.
+- `zonk` finds the pathways folder on the SD card. `zonk-web` opens each zip or folder in it and applies the limits, giving each pathway as its notes, by path and text, its pictures, by path and bytes, and its starter projects, by path and text. None of that needs a Pi, so `zonk lessons check` uses the same code. The zip reader is a Rust crate that reads deflated zips only, checked with `just deny`.
+- `zonk-web` turns a pathway's notes into tabs of lessons with the same code that reads the guide, so a pathway gets every lesson feature the guide has, and serves them at `GET /api/pathways` and `GET /api/pathways/{id}`, each picture at `GET /api/pathways/{id}/pictures/{path}`, sandboxed so an SVG can never run anything, and the blocks of each starter project at `GET /api/pathways/{id}/projects/{path}`. A lesson with a starter project has its address as `starter`, and the page makes the project with `POST /api/projects`, as it makes any new project. Properties are read by a small reader of what Obsidian writes: `name: value`, quoted values, `[a, b]` and lists of `- item`, so no YAML library is needed.
 - The pages show the list and tabs. They need no change for a new kind of lesson content, because the server sends each lesson as HTML, as it does for the guide.
 
 ## Later
 
-- Starter projects, #315.
 - Marking a lesson as a concept or a project, with `kind: project`, and checking a project against the teacher's solution with **Check my work**.
 - Loading a pathway from the status page as well as the SD card.
 - Sending a pathway to every Pi in a class from the class server.
