@@ -101,10 +101,35 @@ async fn zonk_with_breakpoints_pauses_before_them_and_shows_the_variables() {
     bench.app.app().shut_down().unwrap();
 }
 
+/// A project that switches the light this many times, on then off, one block after another. Its
+/// blocks are called `light0`, `light1` and so on.
+fn lights(count: usize) -> String {
+    let mut next = Json::Null;
+    for at in (0..count).rev() {
+        let mut block = json!({
+            "type": "mod:led_button:set_light", "id": format!("light{at}"),
+            "fields": { "SOCKET": "D16", "STATE": if at % 2 == 0 { "on" } else { "off" } },
+        });
+        if !next.is_null() {
+            block["next"] = json!({ "block": next });
+        }
+        next = block;
+    }
+    json!({ "blocks": { "blocks": [{
+        "type": "zonk_when_started", "id": "top", "next": { "block": next },
+    }] } })
+    .to_string()
+}
+
 #[tokio::test]
 async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_runs() {
+    /// The most seconds slow motion waits before a block.
+    const SLOWEST: f64 = 2.0;
+    /// Enough blocks that a busy computer, which may take seconds to look, still finds the
+    /// stack partway down them.
+    const BLOCKS: usize = 30;
     let bench = bench().await;
-    let id = bench.project("Alarm", &light()).await;
+    let id = bench.project("Alarm", &lights(BLOCKS)).await;
     let path = format!("/api/projects/{id}/run");
     for wrong in [
         json!({ "slow": -1 }),
@@ -114,21 +139,29 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
         let reply = bench.post(&path, wrong.clone()).await;
         assert_eq!(reply.code(), "bad_request", "{wrong}");
     }
-    let ran = bench.post(&path, json!({ "slow": 1.5 })).await;
+    let ran = bench.post(&path, json!({ "slow": SLOWEST })).await;
     assert_eq!(ran.code(), "ok");
     let run = ran.json()["run"].clone();
     let live = || seen(&bench.app, "a", Some(&id)).unwrap()["project"].take();
-    // The board is read first: if the stack still waits before the light after that, the board
-    // was read before the light could come on, however busy the computer is.
-    let (told, inside) = wait_for(async || {
+    // The board is read first: if the stack still waits before a block after that, the board
+    // was read before that block could switch the light, however busy the computer is.
+    let (told, inside, waits_before) = wait_for(async || {
         let told = bench.board.told();
         let inside = live()["live"]["inside"].take();
-        (inside["slow"] == 1.5).then_some((told, inside))
+        // Slow motion is shown a moment before the stack that waits in it is.
+        let block = inside["stacks"][0]["block"].as_str()?;
+        let waits_before: usize = block.strip_prefix("light")?.parse().ok()?;
+        Some((told, inside, waits_before))
     })
     .await
-    .unwrap_or_else(|| panic!("never in slow motion: {}", live()));
-    assert_eq!(inside["stacks"][0]["block"], "light");
-    assert!(told.is_empty(), "it waits before the light");
+    .unwrap_or_else(|| panic!("never waiting before a block: {}", live()));
+    assert_eq!(inside["slow"], SLOWEST);
+    assert!(
+        told.len() <= waits_before,
+        "the light was switched {} times before block {waits_before} ran",
+        told.len()
+    );
+    assert!(waits_before < BLOCKS);
     let slow = format!("/api/runs/{run}/slow");
     assert_eq!(
         bench.post(&slow, json!({ "seconds": -2 })).await.code(),
@@ -138,11 +171,19 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
         bench.post(&slow, json!({ "speed": 1 })).await.code(),
         "bad_request"
     );
+    // Slow motion would take a minute for all the blocks. At full speed the rest are done long
+    // before that.
     assert_eq!(
         bench.post(&slow, json!({ "seconds": null })).await.code(),
         "ok"
     );
-    wait_until("the light", async || !bench.board.told().is_empty()).await;
-    assert_eq!(bench.board.told(), ["D16 on"]);
+    wait_until("every block", async || bench.board.told().len() >= BLOCKS).await;
+    // Each block switched the light in turn. When the project ends, Zonk turns the light off once
+    // more, which may be there by now.
+    let told = bench.board.told();
+    for (at, said) in told.iter().take(BLOCKS).enumerate() {
+        let wanted = if at % 2 == 0 { "D16 on" } else { "D16 off" };
+        assert_eq!(said, wanted, "block {at}");
+    }
     bench.app.app().shut_down().unwrap();
 }
