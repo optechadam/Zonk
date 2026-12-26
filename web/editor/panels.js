@@ -27,43 +27,61 @@ const problemLine = () => make("p", { class: "problem", role: "alert" });
 export function chooseProject(current) {
   return dialog("My projects", (close) => {
     const problem = problemLine();
-    // Each project's name has a line of its own, with what can be done to it underneath.
+    // Each project's name has a line of its own. What can be done to it shows underneath once it
+    // is chosen, so the list stays short.
     const list = make("ul", { class: "list is-stacked" });
+    /** The project whose buttons show: the open one at first. */
+    let chosen = current;
+    const choose = (id) => {
+      chosen = id;
+      for (const row of list.children) {
+        const mine = row.dataset.id === id;
+        row.querySelector(".item")?.setAttribute("aria-expanded", String(mine));
+        const actions = row.querySelector(".actions");
+        if (actions) actions.hidden = !mine;
+      }
+    };
     const fill = async () => {
       const [projects, deleted] = await Promise.all([get("/api/projects"), get("/api/trash")]);
       list.replaceChildren(...projects.map(({ id, name, changed, start_with_pi: starts }) =>
-        make("li", {},
+        make("li", { "data-id": id },
           make("button", {
             type: "button",
             class: "item",
             "aria-current": id === current ? "true" : null,
-            onclick: () => close(id),
+            "aria-expanded": "false",
+            // Choosing it again puts its buttons away.
+            onclick: () => choose(chosen === id ? null : id),
+            ondblclick: () => close(id),
           }, make("strong", {}, name), make("small", {}, id === current ? "Open now" : `Changed ${when(changed)}`),
             starts ? make("small", {}, "Runs when the Pi turns on") : null),
-          button("Rename", trying(problem, async () => {
-            const words = await askFor(`Rename ${name}`, { value: name, done: "Rename it" });
-            if (!words) return;
-            await post(project(id, "/name"), { page, name: words });
-            await fill();
-          })),
-          button("Duplicate", trying(problem, async () => {
-            // A name has room for 40 letters, so a long one is cut to leave room for " copy".
-            const start = Array.from(name).slice(0, 35).join("").trimEnd();
-            const words = await askFor(`Duplicate ${name}`, { value: `${start} copy`, done: "Make a copy" });
-            if (!words) return;
-            await post(project(id, "/duplicate"), { name: words });
-            await fill();
-          })),
-          // The browser keeps the file under the project's name, with the letters it allows.
-          make("a", { class: "z-btn z-plain", href: project(id, "/file"), download: `${name}.json` }, "Save to a file"),
-          button("Delete", trying(problem, async () => {
-            const sure = await confirmWith(`Delete ${name}?`,
-              "It stops if it's running. You can get it back from Deleted projects.", "Delete it");
-            if (!sure) return;
-            await ask("DELETE", project(id), { page });
-            if (id === current) close("");
-            else await fill();
-          })))));
+          make("div", { class: "actions", hidden: true },
+            button("Open", () => close(id), "z-stop"),
+            button("Rename", trying(problem, async () => {
+              const words = await askFor(`Rename ${name}`, { value: name, done: "Rename it" });
+              if (!words) return;
+              await post(project(id, "/name"), { page, name: words });
+              await fill();
+            })),
+            button("Duplicate", trying(problem, async () => {
+              // A name has room for 40 letters, so a long one is cut to leave room for " copy".
+              const start = Array.from(name).slice(0, 35).join("").trimEnd();
+              const words = await askFor(`Duplicate ${name}`, { value: `${start} copy`, done: "Make a copy" });
+              if (!words) return;
+              await post(project(id, "/duplicate"), { name: words });
+              await fill();
+            })),
+            // The browser keeps the file under the project's name, with the letters it allows.
+            make("a", { class: "z-btn z-plain", href: project(id, "/file"), download: `${name}.json` }, "Save to a file"),
+            button("Delete", trying(problem, async () => {
+              const sure = await confirmWith(`Delete ${name}?`,
+                "It stops if it's running. You can get it back from Deleted projects.", "Delete it");
+              if (!sure) return;
+              await ask("DELETE", project(id), { page });
+              if (id === current) close("");
+              else await fill();
+            }))))));
+      choose(chosen);
       if (projects.length === 0) list.append(make("li", {}, "No projects yet."));
       trash.hidden = deleted.length === 0;
       gone.replaceChildren(...deleted.map(({ id, name }) =>
