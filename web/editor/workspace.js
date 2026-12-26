@@ -9,8 +9,8 @@ import { askFor, confirmWith, dialog, button, make } from "./page.js";
 import { bringAll, carried, projectList } from "./project-list.js";
 import { explainRefusals, makeVariable, variablesDrawer, whileOpening } from "./types.js";
 import { upgrade } from "./upgrade.js";
-import "./switch.js";
-import "./if.js";
+import { defineGrowing } from "./grow.js";
+import { SWITCH, switchFrom } from "./switch.js";
 import { listsDrawer } from "./lists.js";
 
 const Blockly = globalThis.Blockly;
@@ -248,11 +248,11 @@ export class Blocks {
    * `changed(workspace)` is called after each real change. `openTune` opens the tune grid, and
    * `refused(words)` says why a block didn't fit where it was dropped.
    */
-  constructor(element, { blocks, toolbox }, { changed, openTune, refused }) {
+  constructor(element, { blocks, grows, toolbox }, { changed, openTune, refused }) {
     this.#element = element;
     this.#definitions = blocks;
     this.#changed = changed;
-    defineBlocks(blocks);
+    defineAll({ blocks, grows });
     // The Variables drawer shows the variables there are, so it is made each time it opens.
     const variables = toolbox.contents.find((drawer) => drawer.toolboxitemid === "drawer-variables");
     const drawVariables = variablesDrawer(variables?.contents ?? []);
@@ -837,9 +837,15 @@ const SAMPLE_SCALE = 0.75;
 /** Room around a sample's blocks, in pixels. */
 const SAMPLE_EDGE = 8;
 
-/** Gets this Pi's blocks ready on a page without the editor, such as the lessons page. */
-export function defineAlone({ blocks }) {
+/** Makes every block the Pi lists: the ones it defines whole, and the ones that grow. */
+function defineAll({ blocks, grows }) {
   defineBlocks(blocks);
+  defineGrowing(grows, { [SWITCH]: switchFrom });
+}
+
+/** Gets this Pi's blocks ready on a page without the editor, such as the lessons page. */
+export function defineAlone(list) {
+  defineAll(list);
   injectZonkBlockText();
 }
 
