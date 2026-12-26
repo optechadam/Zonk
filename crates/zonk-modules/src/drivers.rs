@@ -826,7 +826,8 @@ pub fn every_error() -> Vec<zonk_engine::BlockError> {
     actions
         .filter_map(|(_, action, _)| match action {
             Pattern::Remembered(remembered) => Some(zonk_engine::BlockError::NotSentYet {
-                not_yet: remembered.not_yet,
+                sent_by: remembered.sent_by.clone(),
+                says: remembered.not_yet.clone(),
             }),
             _ => None,
         })
@@ -1268,16 +1269,13 @@ mod tests {
 
     #[test]
     fn a_remembered_value_must_be_sent_by_a_command_that_takes_one_of_its_type() {
-        use zonk_engine::{NotYet, Remembered};
+        use zonk_engine::Remembered;
 
         let remembered = Remembered {
             sent_by: owned("spin"),
             gives: Type::Number,
             places: Places::Tenths,
-            not_yet: NotYet {
-                code: "spin_unknown",
-                says: "Spin it first.",
-            },
+            not_yet: "Spin it first.".into(),
         };
         let servo = |remembered| Driver {
             actions: offers("where", Pattern::Remembered(remembered), &[Slot::Socket]),
@@ -1740,10 +1738,40 @@ mod tests {
     }
 
     #[test]
+    fn a_driver_made_while_zonk_runs_says_its_own_words_before_anything_is_sent() {
+        use zonk_engine::{BlockError, Remembered};
+
+        let part = String::from("pump");
+        let says = format!("I don't know how far the {part} is open yet. Turn it first, then ask.");
+        let remembered = Remembered {
+            sent_by: owned("turn"),
+            gives: Type::Number,
+            places: Places::Tenths,
+            not_yet: Cow::Owned(says.clone()),
+        };
+        let pump = Driver {
+            actions: offers(
+                "open",
+                Pattern::Remembered(remembered.clone()),
+                &[Slot::Socket],
+            ),
+            ..servo::DRIVER
+        };
+        assert_eq!(check(&[&pump]), Ok(()));
+        let error = ZonkError::from(BlockError::NotSentYet {
+            sent_by: remembered.sent_by,
+            says: remembered.not_yet,
+        });
+        // Every part shares the code, and each has its own words.
+        assert_eq!(error.code(), "not_sent_yet");
+        assert_eq!(error.message(), says);
+    }
+
+    #[test]
     fn what_a_driver_s_blocks_say_before_anything_is_sent_is_short_and_plain() {
         let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
         assert_eq!(errors.len(), 1, "the servo's angle");
-        assert_eq!(errors[0].code(), "servo_angle_unknown");
+        assert_eq!(errors[0].code(), "not_sent_yet");
         assert_eq!(
             errors[0].message(),
             "I don't know which way the servo points yet. Turn it to an angle first, then ask."

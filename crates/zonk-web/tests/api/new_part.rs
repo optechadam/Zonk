@@ -7,9 +7,9 @@ use std::{borrow::Cow::Borrowed, sync::Arc};
 use serde_json::{Value as Json, json};
 use zonk_board::{Board, HardwareError, MemoryBoard, Output, Place, Sensor};
 use zonk_engine::{
-    Act, Change, Command, Compare, Do, Field, ForATime, Give, Input, InputKind, Morse, NotYet,
-    Param, Past, Pattern, Places, Range, Reading, Remembered, Shown, Slot, Span, Tune, Type, Undo,
-    Unit, Units, Value, Watch, When,
+    Act, Change, Command, Compare, Do, Field, ForATime, Give, Input, InputKind, Morse, Param, Past,
+    Pattern, Places, Range, Reading, Remembered, Shown, Slot, Span, Tune, Type, Undo, Unit, Units,
+    Value, Watch, When,
 };
 use zonk_errors::ZonkError;
 use zonk_modules::{DRIVERS, Driver, Modules, Part, SocketKind, one_pin};
@@ -75,10 +75,7 @@ static DIMMER: Driver = Driver {
                 sent_by: Borrowed("glow"),
                 gives: Type::Number,
                 places: Places::Whole,
-                not_yet: NotYet {
-                    code: "dimmer_level_unknown",
-                    says: "I don't know how bright the dimmer is yet. Turn it up first.",
-                },
+                not_yet: Borrowed("I don't know how bright the dimmer is yet. Turn it up first."),
             }),
             Borrowed(&[Slot::Socket]),
         ),

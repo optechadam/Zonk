@@ -1,9 +1,11 @@
 //! What can be wrong with the blocks, found when a project is read or while it runs.
 
+use std::borrow::Cow;
+
 use thiserror::Error;
 use zonk_errors::Kind;
 
-use crate::{Item, NotYet, Type};
+use crate::{Item, Type};
 
 /// What a block asked a list for, that an empty list doesn't have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,11 +111,13 @@ pub enum BlockError {
     #[error("divided_by_zero")]
     DividedByZero,
     /// A block asked for the last value sent to a part, such as a servo's angle, before the
-    /// project sent one. Its driver gives the code and the words.
-    #[error("{}", not_yet.code)]
+    /// project sent one. Its driver gives the words.
+    #[error("not_sent_yet sent_by={sent_by}")]
     NotSentYet {
-        /// The code and the words, from the part's driver.
-        not_yet: NotYet,
+        /// The command that sends the value, by its name.
+        sent_by: Cow<'static, str>,
+        /// What happened and what to try, from the part's driver.
+        says: Cow<'static, str>,
     },
     /// A block in a space for another type.
     #[error("wrong_type needs={needs} found={found}")]
@@ -374,7 +378,7 @@ impl zonk_errors::Problem for BlockError {
             Self::BadTune { .. } => "bad_tune",
             Self::BadMorse { .. } => "bad_morse",
             Self::DividedByZero => "divided_by_zero",
-            Self::NotSentYet { not_yet } => not_yet.code,
+            Self::NotSentYet { .. } => "not_sent_yet",
             Self::WrongType { .. } => "wrong_type",
             Self::CannotOrder => "cannot_order",
             Self::CannotOrderLists => "cannot_order_lists",
@@ -448,7 +452,7 @@ impl zonk_errors::Problem for BlockError {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
-            Self::NotSentYet { not_yet } => not_yet.says.into(),
+            Self::NotSentYet { says, .. } => says.to_string(),
             Self::WrongType { needs, found } => format!(
                 "This space needs a {needs}, but that block gives a {found}. Swap in a block that gives a {needs}."
             ),
@@ -671,10 +675,8 @@ pub fn every_error() -> Vec<BlockError> {
         BadMorse { found: "S".into() },
         DividedByZero,
         NotSentYet {
-            not_yet: NotYet {
-                code: "not_sent_yet",
-                says: "I don't know that yet. Send the part a value first, then ask.",
-            },
+            sent_by: "turn".into(),
+            says: "I don't know that yet. Send the part a value first, then ask.".into(),
         },
         WrongType {
             needs: Type::Boolean,

@@ -12,8 +12,8 @@ use crate::{
     BlockError,
     catalog::{
         Catalog, Change, Choice, Command, Compare, Do, Field, ForATime, Give, Input, InputKind,
-        ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Slot, Span,
-        Tune, Undo, Unit, Units, Watch, When,
+        ModuleBlock, Morse, Param, Past, Pattern, Places, Range, Remembered, Slot, Span, Tune,
+        Undo, Unit, Units, Watch, When,
     },
     program::{DeviceId, Program},
     run::{Next, Run},
@@ -201,10 +201,9 @@ pub const ANGLE: Remembered = Remembered {
     sent_by: Borrowed("turn"),
     gives: Type::Number,
     places: Places::Tenths,
-    not_yet: NotYet {
-        code: "servo_angle_unknown",
-        says: "I don't know which way the servo points yet. Turn it to an angle first, then ask.",
-    },
+    not_yet: Borrowed(
+        "I don't know which way the servo points yet. Turn it to an angle first, then ask.",
+    ),
 };
 
 /// A light's commands: on or off, and off undoes it.

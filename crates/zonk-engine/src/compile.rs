@@ -834,7 +834,7 @@ impl<'a> Compiler<'a> {
                 device,
                 command: remembered.sent_by.clone(),
                 places: remembered.places,
-                not_yet: remembered.not_yet,
+                not_yet: remembered.not_yet.clone(),
             },
             // Their shape isn't a value, so they never get here.
             Pattern::Do(_)

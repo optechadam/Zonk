@@ -892,10 +892,13 @@ impl ScriptRun {
                 device,
                 ref command,
                 places,
-                not_yet,
+                ref not_yet,
             } => {
                 let sent = world.last_sent(device, command).cloned();
-                let sent = sent.ok_or(BlockError::NotSentYet { not_yet })?;
+                let sent = sent.ok_or_else(|| BlockError::NotSentYet {
+                    sent_by: command.clone(),
+                    says: not_yet.clone(),
+                })?;
                 self.values.push(places.value(sent));
             }
             Does::ForATime {

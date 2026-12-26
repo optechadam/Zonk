@@ -31,8 +31,8 @@ pub use built_in::{
 };
 pub use catalog::{
     Catalog, Change, Choice, Command, Compare, Do, Drawer, Field, ForATime, Give, Input, InputKind,
-    ModuleBlock, Morse, NotYet, Param, Past, Pattern, Places, Range, Remembered, Shape, Shown,
-    Slot, Span, Tune, Undo, Unit, Units, Watch, When,
+    ModuleBlock, Morse, Param, Past, Pattern, Places, Range, Remembered, Shape, Shown, Slot, Span,
+    Tune, Undo, Unit, Units, Watch, When,
 };
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::CHOSEN_NAMES;
