@@ -62,6 +62,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
+| `zonk-pi-test` | A program for another computer that checks a build on a real Pi: it runs each check in `checks/` through the same requests as the editor, compares what Zonk printed and showed, asks a person what the part did, and removes its own projects. Not in the Pi's package | Every Zonk crate but `zonk-errors` and `zonk-wire`, outside its tests |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
 
 A crate is created at the milestone that needs it. Editor files live in `web/`, Blockly in `web/vendor/blockly/` and built-in modules in `modules/`. All are embedded in the program.
@@ -115,6 +116,7 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 | Running | `RunError` | `zonk-runner` | 3: leased sockets, too many running, a run that broke, with why as its cause |
 | Web | `WebError` | `zonk-web` | 17: logging in, the class code, requests the editor would never send, the editor's port, one page at a time, starting with the Pi, and pathways that can't be read |
 | Program | `ProgramError` | `zonk` | 5: settings, the Pi's name, Ctrl+C, asking for a password, an output left on after `zonk run` |
+| Pi test | `PiTestError` | `zonk-pi-test` | 11: checks that can't be read, a Pi that can't be reached, isn't Zonk, is locked or says no, a class code that can't be asked for, Ctrl+C, and checks that didn't pass |
 | Shared | `ProjectError`, `Internal` and `CommandError` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, a mistake in Zonk itself, and what `zonk` and `zonk-lessons` share: a command typed wrong, a terminal that can't be written to, and a pathway with problems |
 
 **Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, checkpoints and the log `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server, the command line, the store's calls that also read projects, and `Screen::show`, which can also find a mistake inside Zonk in the line it is given.
@@ -139,6 +141,7 @@ Errors aren't the only sentences that come from Rust. A run says when it starts,
 - **Errors** stay in each area's `error.rs`, behind `Problem::message()`, beside their codes.
 - **Block words and tooltips** stay with their blocks: the catalog and `block_words.rs` in `zonk-engine`, and each module file. `zonk-blocks` only draws them, so the blocks can be listed in words without the web server. Each belongs to one block, and the block tests check them.
 - **Every other sentence** comes from the `words` module in `zonk-errors`. That covers what a run says when it starts, stops, finishes or gets a sensor back, notes in the console, what `zonk run`, `zonk serve` and `zonk test` print, and the command-line hints and `zonk help`.
+- **What `zonk-pi-test` says** is in its own `words` module, written and checked the same way. The program on the Pi never says those sentences, so it doesn't carry them.
 - The pages' own text, in `web/editor/`, isn't covered here.
 
 **How a sentence is written.** Each one is a `const` if it takes no values, or a function that takes its values as named arguments and gives back the whole sentence: `words::answers_again(part)`. A call site never builds a sentence with `format!`. It may put whole sentences one after another, as `zonk help` does with its lines.
@@ -810,6 +813,7 @@ Who can open the editor is two separate choices:
 | Editor | `just test-editor` drives a real Firefox against a real server with the in-memory board. It covers building, saving, losing the connection, missing modules, long stacks, two pages, running, tunes, and whether words can be read and buttons can be tapped in both themes |
 | Package and services | `just test-package` looks inside the package and has systemd check every service, and that installing turns each on and removing turns each off. Installing, updating, crashing, hanging and removing were tried by hand in a Debian 13 container |
 | Drivers | On the Pi, with `zonk test` and a person pressing, looking and listening |
+| A build on a Pi | `zonk-pi-test` on another computer runs each check in `checks/` on the Pi and asks a person what the part did. Its own tests run it against a real server with the in-memory board |
 
 Only two files can't be tested without a Pi: `hardware.rs`, which makes the pin and I2C calls and decides nothing, and the `zonk test` commands. Coverage leaves them out.
 

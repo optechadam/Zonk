@@ -63,6 +63,21 @@ just coverage
 just deny
 ```
 
+## Check a build on a real Pi
+
+`zonk-pi-test` runs on your own computer and does what you would do by hand in the editor: for each check in a folder it makes a project on the Pi, runs it, compares what Zonk printed and showed, and then asks you what the part did. It stops what it started and removes its own projects, also after Ctrl+C, and never touches another project.
+
+```sh
+cargo run -p zonk-pi-test -- zonk.local checks
+```
+
+- The first word is the Pi's address, such as `zonk.local` or `192.0.2.1:8080`. The Pi must be reachable from your computer, so it needs `address = "0.0.0.0"` in its `zonk.toml`.
+- If the Pi asks for a class code, put it in the `ZONK_CLASS_CODE` environment variable, or type it when asked. It isn't shown, and it is never written down.
+- Answer each question with `yes`, `no` or `skip`. With `--no-questions`, only the checks that need nobody run.
+- The report at the end lists each check, what Zonk said and your answer. The program ends with an error if any check did not pass.
+
+A check is a folder in `checks/` with two files: `project.json`, which is the file that **Save to a file** gives in the editor's list of projects, or only the blocks in it, and `check.toml`, which says its name, its time limit, which part goes in which socket, what to ask, and what Zonk must print or show. `checks/3-led-blinks/check.toml` explains every key. The checks run in the order of their folders' names.
+
 ## Tests
 
 - Every feature, block, error message and bug fix comes with tests in the same pull request.

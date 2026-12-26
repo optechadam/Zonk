@@ -1,0 +1,6 @@
+# The project counts to 3, then waits a second so the live view shows the variable.
+name = "Counts to three"
+seconds = 5
+
+[expect.variables]
+count = 3

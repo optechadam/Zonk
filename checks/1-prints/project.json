@@ -1,0 +1,47 @@
+{
+  "blocks": {
+    "languageVersion": 0,
+    "blocks": [
+      {
+        "type": "zonk_when_started",
+        "id": "start",
+        "x": 40,
+        "y": 40,
+        "next": {
+          "block": {
+            "type": "zonk_print",
+            "id": "first",
+            "inputs": {
+              "TEXT": {
+                "shadow": {
+                  "type": "zonk_text",
+                  "id": "first-text",
+                  "fields": {
+                    "TEXT": "Hello from Zonk"
+                  }
+                }
+              }
+            },
+            "next": {
+              "block": {
+                "type": "zonk_print",
+                "id": "second",
+                "inputs": {
+                  "TEXT": {
+                    "shadow": {
+                      "type": "zonk_text",
+                      "id": "second-text",
+                      "fields": {
+                        "TEXT": "Goodbye"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  }
+}

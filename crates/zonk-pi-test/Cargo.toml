@@ -1,0 +1,32 @@
+[package]
+name = "zonk-pi-test"
+description = "Starts each check of a build on a real Pi from another computer, and asks a person what happened"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ctrlc.workspace = true
+rpassword.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tungstenite.workspace = true
+ureq.workspace = true
+zonk-errors.workspace = true
+zonk-wire.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+zonk-board = { workspace = true, features = ["memory"] }
+zonk-errors = { workspace = true, features = ["test-fixtures"] }
+zonk-runner.workspace = true
+zonk-store.workspace = true
+zonk-web = { workspace = true, features = ["test-fixtures"] }

@@ -1,0 +1,6 @@
+# Needs no part and no person: the project prints two lines and comes to its end.
+name = "Prints two lines"
+seconds = 5
+
+[expect]
+printed = ["Hello from Zonk", "Goodbye"]
