@@ -1,4 +1,4 @@
-// Autosave. Every change is kept in the browser at once, and sent to the Pi a little later.
+// Autosave. A change is kept in the browser a moment after it, and sent to the Pi a little later.
 
 import { kept } from "./kept.js";
 

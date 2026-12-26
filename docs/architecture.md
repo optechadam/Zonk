@@ -295,7 +295,7 @@ There is no unsaved state for a kid to lose. Autosave keeps the latest blocks; c
 
 **Autosave**
 
-- Every change is kept in the browser at once and sent to the Pi two seconds after the last change. The editor shows "Saved" or "Saving".
+- A change is kept in the browser a third of a second after the last change, and at once when ZONK! is pressed or the page closes. It is sent to the Pi two seconds after the last change. The editor shows "Saved" or "Saving".
 - If the Pi or Wi-Fi drops out, the browser's copy is sent when the connection returns.
 
 **Checkpoints** are full copies of a project that a kid can go back to. One is made:

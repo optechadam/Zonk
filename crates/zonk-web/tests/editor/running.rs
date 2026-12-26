@@ -375,6 +375,40 @@ fn an_open_project_stays_open_when_zonk_restarts() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn changes_in_a_row_are_kept_once_and_none_is_lost_when_the_page_closes() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Busy", &started(&[light("light", "on")]));
+    // Each time the blocks are reported as changed, they are kept in the browser.
+    browser.run(
+        "window.keeps = 0;
+         const set = Storage.prototype.setItem;
+         Storage.prototype.setItem = function (key, value) {
+            if (key.includes('unsent')) window.keeps += 1;
+            return set.call(this, key, value);
+         };
+         const light = Blockly.getMainWorkspace().getBlockById('light');
+         for (let change = 0; change < 12; change += 1) {
+            light.setFieldValue(change % 2 === 0 ? 'off' : 'on', 'STATE');
+            await new Promise((done) => setTimeout(done, 40));
+         }
+         light.setFieldValue('off', 'STATE');",
+    );
+    browser.until("the light is saved as off", || {
+        browser.saved_text(&id).contains(r#""STATE":"off""#)
+    });
+    assert_eq!(browser.run("return window.keeps"), json!(1));
+    // A change made just before the page closes is sent when the project opens again.
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('on', 'STATE')");
+    browser.reopen(&id);
+    browser.until("the light is saved as on", || {
+        browser.saved_text(&id).contains(r#""STATE":"on""#)
+    });
+    let shown = "return Blockly.getMainWorkspace().getBlockById('light').getFieldValue('STATE')";
+    assert_eq!(browser.run(shown), json!("on"));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_change_made_just_before_zonk_runs_too() {
     let browser = Browser::logged_in();
     browser.open_project("Quick", &started(&[light("light", "on")]));
