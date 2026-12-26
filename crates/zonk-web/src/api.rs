@@ -63,7 +63,8 @@ pub(crate) fn routes() -> Router<Arc<Site>> {
             "/api/projects/{id}/checkpoints/{number}/go-back",
             post(go_back),
         )
-        .route("/api/trash", get(trash))
+        .route("/api/trash", get(trash).delete(empty_trash))
+        .route("/api/trash/{id}", delete(remove_deleted))
         .route("/api/trash/{id}/restore", post(restore))
         .route("/api/runs/{run}/breakpoints", post(set_breakpoints))
         .route("/api/runs/{run}/slow", post(set_slow))
@@ -393,6 +394,17 @@ async fn go_back(
 
 async fn trash(State(app): Shared) -> Answer {
     answer(&work(app, |app| app.deleted()).await?)
+}
+
+async fn empty_trash(State(app): Shared) -> Answer {
+    work(app, |app| app.empty_trash()).await?;
+    done()
+}
+
+async fn remove_deleted(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let id = project_id(&id)?;
+    work(app, move |app| app.remove_deleted(&id)).await?;
+    done()
 }
 
 async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
