@@ -58,7 +58,8 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-runner` | Runs projects at once, each on its own thread; leases; what is running now; the recorder, which writes what happens into each project's log; holding a project's connected parts while it runs | GPIO, the web |
 | `zonk-wire` | What a running project is doing now, and what the API takes and sends, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
 | `zonk-blocks` | Every block and drawer in the form the editor reads, and the reader of blocks written as text, as the guides and lessons write them | GPIO, the web, the runner |
-| `zonk-web` | Web server, class code, editing by one page at a time, editor files, reading and checking pathways | GPIO |
+| `zonk-app` | What Zonk does with projects for whoever is using it: open, save, run, stop, checkpoints, the trash, editing by one page at a time, and what starts with the Pi | GPIO, the web: no axum and no server of its own |
+| `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO |
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |

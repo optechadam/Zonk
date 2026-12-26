@@ -10,6 +10,7 @@ repository = "https://github.com/optechadam/Zonk"
 publish = false
 
 [workspace.dependencies]
+zonk-app = { path = "crates/zonk-app" }
 zonk-blocks = { path = "crates/zonk-blocks" }
 zonk-board = { path = "crates/zonk-board" }
 zonk-engine = { path = "crates/zonk-engine" }

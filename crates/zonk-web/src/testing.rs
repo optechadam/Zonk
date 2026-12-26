@@ -13,7 +13,7 @@ use zonk_runner::{Recorder, Runner, record};
 use zonk_store::{ProjectId, Store};
 use zonk_wire::api::PageId;
 
-use crate::{Access, App, PathwayFiles, Setup};
+use crate::{Access, PathwayFiles, Setup, Site};
 
 /// The Pi's name in tests.
 pub const NAME: &str = "zonk-07";
@@ -23,14 +23,14 @@ pub const NAME: &str = "zonk-07";
 ///
 /// # Errors
 ///
-/// What [`record`] or [`App::new`] gives.
+/// What [`record`] or [`Site::new`] gives.
 pub fn app_on(
     board: &MemoryBoard,
     store: &Arc<Store>,
     folder: &Path,
     access: Access,
     module_files: &[(String, String)],
-) -> Result<(Arc<App>, Recorder), ZonkError> {
+) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let modules = Modules::read(module_files, &board.sockets());
     app_with(board, store, folder, access, modules)
 }
@@ -39,14 +39,14 @@ pub fn app_on(
 ///
 /// # Errors
 ///
-/// What [`record`] or [`App::new`] gives.
+/// What [`record`] or [`Site::new`] gives.
 pub fn app_with(
     board: &MemoryBoard,
     store: &Arc<Store>,
     folder: &Path,
     access: Access,
     modules: Modules,
-) -> Result<(Arc<App>, Recorder), ZonkError> {
+) -> Result<(Arc<Site>, Recorder), ZonkError> {
     build(board, store, folder, access, modules, Vec::new())
 }
 
@@ -54,14 +54,14 @@ pub fn app_with(
 ///
 /// # Errors
 ///
-/// What [`record`] or [`App::new`] gives.
+/// What [`record`] or [`Site::new`] gives.
 pub fn app_with_pathways(
     board: &MemoryBoard,
     store: &Arc<Store>,
     folder: &Path,
     access: Access,
     pathways: Vec<PathwayFiles>,
-) -> Result<(Arc<App>, Recorder), ZonkError> {
+) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let modules = Modules::read(&[], &board.sockets());
     build(board, store, folder, access, modules, pathways)
 }
@@ -73,7 +73,7 @@ fn build(
     access: Access,
     modules: Modules,
     pathways: Vec<PathwayFiles>,
-) -> Result<(Arc<App>, Recorder), ZonkError> {
+) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let sockets = board.sockets();
     let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets);
     let recorder = record(runner.listen(), Arc::clone(store), || {})?;
@@ -87,7 +87,7 @@ fn build(
         problems: Vec::new(),
         pathways,
     };
-    let app = App::new(setup, folder)?;
+    let app = Site::new(setup, folder)?;
     Ok((Arc::new(app), recorder))
 }
 
@@ -100,36 +100,40 @@ fn build(
 /// # Panics
 ///
 /// If `page` can't be the name of a page.
-pub fn seen(app: &App, page: &str, project: Option<&str>) -> serde_json::Result<serde_json::Value> {
+pub fn seen(
+    app: &Site,
+    page: &str,
+    project: Option<&str>,
+) -> serde_json::Result<serde_json::Value> {
     #[expect(clippy::expect_used, reason = "a test names its own pages")]
     let page: PageId = page.parse().expect("the name of a page");
-    serde_json::to_value(app.seen(&page, project))
+    serde_json::to_value(app.app().seen(&page, project))
 }
 
 /// How many times pages have looked at what they see.
 #[must_use]
-pub fn looks(app: &App) -> u64 {
-    app.looks.load(Ordering::Relaxed)
+pub fn looks(app: &Site) -> u64 {
+    app.app().looks()
 }
 
 /// Makes Zonk tell pages that its live messages have this version, as a newer Zonk would.
-pub fn set_live_version(app: &App, version: u32) {
+pub fn set_live_version(app: &Site, version: u32) {
     app.live_version.store(version, Ordering::Relaxed);
 }
 
 /// Pretends that the page editing `id` went silent a while ago.
-pub fn lose_page(app: &App, id: &ProjectId) {
-    app.lose_page(id);
+pub fn lose_page(app: &Site, id: &ProjectId) {
+    app.app().lose_page(id);
 }
 
 /// The app's projects.
 #[must_use]
-pub fn store(app: &App) -> &Arc<Store> {
-    app.store()
+pub fn store(app: &Site) -> &Arc<Store> {
+    app.app().store()
 }
 
 /// What runs the app's projects.
 #[must_use]
-pub fn runner(app: &App) -> &Runner {
-    app.runner()
+pub fn runner(app: &Site) -> &Runner {
+    app.app().runner()
 }

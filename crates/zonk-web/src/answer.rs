@@ -149,7 +149,10 @@ mod tests {
                 WebError::TooManyGuesses { seconds: 30 }.into(),
                 StatusCode::TOO_MANY_REQUESTS,
             ),
-            (WebError::OpenElsewhere.into(), StatusCode::CONFLICT),
+            (
+                zonk_app::AppError::OpenElsewhere.into(),
+                StatusCode::CONFLICT,
+            ),
             (
                 WebError::WebUnavailable {
                     port: 80,

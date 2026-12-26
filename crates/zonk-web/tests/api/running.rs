@@ -77,7 +77,7 @@ async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
         bench.post("/api/stop-everything", json!({})).await.code(),
         "ok"
     );
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 #[tokio::test]
@@ -116,7 +116,7 @@ async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
     // Saving again with nothing running changes nothing that runs.
     assert_eq!(bench.save(&id, "a", 3, &light()).await.code(), "ok");
     assert_eq!(seen()["ran_revision"], 2);
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn an_answer_typed_in_the_console_goes_to_the_question() {
     bench
         .wait_for_seen(&id, |project| project["live"]["console"] == answered)
         .await;
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 #[tokio::test]

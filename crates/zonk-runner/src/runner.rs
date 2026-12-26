@@ -69,6 +69,16 @@ pub struct Request<'a> {
     pub slow: Option<Duration>,
 }
 
+impl From<ZonkError> for Refused {
+    /// A reason that is about no block, and that no other project is behind.
+    fn from(error: ZonkError) -> Self {
+        Self {
+            problem: error.into(),
+            holder: None,
+        }
+    }
+}
+
 /// Why a project didn't start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused {

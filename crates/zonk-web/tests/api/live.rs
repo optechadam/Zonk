@@ -196,7 +196,7 @@ async fn a_live_page_sees_the_project_run() {
             .is_some_and(|running| running.len() == 1)
     });
     assert_eq!(one.await["running"][0]["name"], "Bell");
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     let after = wait_for(&mut page, Some(&id), &|seen| seen["running"] == json!([])).await;
     assert_eq!(after["project"]["live"]["phase"], "stopped");
     // Nonsense ends the connection.

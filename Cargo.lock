@@ -1740,6 +1740,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "zonk-app",
  "zonk-board",
  "zonk-engine",
  "zonk-errors",
@@ -1749,6 +1750,24 @@ dependencies = [
  "zonk-store",
  "zonk-util",
  "zonk-web",
+]
+
+[[package]]
+name = "zonk-app"
+version = "0.4.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "zonk-board",
+ "zonk-errors",
+ "zonk-modules",
+ "zonk-runner",
+ "zonk-store",
+ "zonk-util",
+ "zonk-wire",
 ]
 
 [[package]]
@@ -1902,6 +1921,7 @@ dependencies = [
  "tracing-subscriber",
  "ureq",
  "zip",
+ "zonk-app",
  "zonk-blocks",
  "zonk-board",
  "zonk-engine",

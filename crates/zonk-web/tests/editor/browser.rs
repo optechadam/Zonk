@@ -15,7 +15,7 @@ use tokio::sync::oneshot;
 use tracing_subscriber::{filter::Targets, prelude::*};
 use zonk_board::MemoryBoard;
 use zonk_store::{ProjectId, Store};
-use zonk_web::{Access, App, PathwayFiles, serve, testing::app_with_pathways};
+use zonk_web::{Access, PathwayFiles, Site, serve, testing::app_with_pathways};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -564,7 +564,7 @@ fn free_port() -> u16 {
 /// A running Zonk, without its pins.
 struct Server {
     address: SocketAddr,
-    app: Arc<App>,
+    app: Arc<Site>,
     stop: Option<oneshot::Sender<()>>,
     ended: Option<JoinHandle<()>>,
 }
@@ -591,7 +591,7 @@ impl Server {
                 IpAddr::V4(Ipv4Addr::LOCALHOST),
                 port,
                 |address| {
-                    app_to_start.start_projects();
+                    app_to_start.app().start_projects();
                     ready.send(address).unwrap();
                 },
                 async { stopped.await.unwrap_or_default() },
@@ -610,7 +610,7 @@ impl Server {
         if let (Some(stop), Some(ended)) = (self.stop.take(), self.ended.take()) {
             stop.send(()).unwrap_or_default();
             ended.join().unwrap();
-            self.app.shut_down().unwrap();
+            self.app.app().shut_down().unwrap();
         }
     }
 }

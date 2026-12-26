@@ -14,7 +14,7 @@ use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::{Recorder, Runner, record};
 use zonk_store::Store;
-use zonk_web::{Access, App, Setup, WebError};
+use zonk_web::{Access, Setup, Site, WebError};
 
 use crate::{
     error::ProgramError,
@@ -118,20 +118,20 @@ fn serve(
             ready(address);
             // Not sooner, because without the editor nobody could stop them.
             if start.may_start_projects() {
-                app.start_projects();
+                app.app().start_projects();
             } else {
-                app.skip_projects();
+                app.app().skip_projects();
             }
             systemd.ready();
         },
         async {
             tokio::select! {
                 told = stopped => told.unwrap_or_default(),
-                () = systemd.keep_telling(|| app.is_well() && recorder.is_well()) => {}
+                () = systemd.keep_telling(|| app.app().is_well() && recorder.is_well()) => {}
             }
         },
     ));
-    let safe = app.shut_down();
+    let safe = app.app().shut_down();
     if safe.is_ok() {
         start.ended_well();
     }
@@ -148,7 +148,7 @@ fn app(
     board: Result<Arc<dyn Board>, ZonkError>,
     sockets: Sockets,
     store: Arc<Store>,
-) -> Result<(Arc<App>, Recorder), ZonkError> {
+) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let (teacher, access, settings_problem) = Teacher::read(machine);
     let access = password.map_or(access, Access::Code);
     let (files, unreadable) = module_files(machine);
@@ -179,7 +179,7 @@ fn app(
         pathways,
     };
     let folder: &Path = &machine.data_folder;
-    Ok((Arc::new(App::new(setup, folder)?), recorder))
+    Ok((Arc::new(Site::new(setup, folder)?), recorder))
 }
 
 #[cfg(test)]

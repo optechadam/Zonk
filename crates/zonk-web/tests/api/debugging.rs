@@ -75,7 +75,7 @@ async fn a_project_can_be_stepped_through() {
     assert_eq!(set.code(), "ok");
     let wrong = bench.post(&breakpoints, json!({ "block": "light" })).await;
     assert_eq!(wrong.code(), "bad_request");
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 #[tokio::test]
@@ -98,7 +98,7 @@ async fn zonk_with_breakpoints_pauses_before_them_and_shows_the_variables() {
     // ZONK! with breakpoints is still ZONK!, so the Pi starts with this version.
     let checkpoints = format!("/api/projects/{id}/checkpoints");
     assert_ne!(bench.get(&checkpoints).await.json(), json!([]));
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 #[tokio::test]
@@ -144,5 +144,5 @@ async fn zonk_in_slow_motion_waits_before_each_block_and_can_change_while_it_run
     );
     wait_until("the light", async || !bench.board.told().is_empty()).await;
     assert_eq!(bench.board.told(), ["D16 on"]);
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }

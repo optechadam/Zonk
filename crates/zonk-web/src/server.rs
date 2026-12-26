@@ -9,13 +9,13 @@ use axum::{Router, extract::DefaultBodyLimit, middleware};
 use tokio::net::TcpListener;
 use zonk_errors::ZonkError;
 
-use crate::{WebError, api, app::App, files, guard};
+use crate::{WebError, api, files, guard, site::Site};
 
 /// A project can be 1 MB. The rest is for what is sent along with it.
 const LARGEST_REQUEST: usize = 1_100_000;
 
 /// Every page and API call.
-pub fn router(app: Arc<App>) -> Router {
+pub fn router(app: Arc<Site>) -> Router {
     api::routes()
         .merge(files::routes())
         .fallback(|| async { api::no_such_address() })
@@ -29,7 +29,7 @@ pub fn router(app: Arc<App>) -> Router {
 
 /// Serves the editor until `stopped` is done. `ready` gets the address once pages can be opened.
 pub async fn serve(
-    app: Arc<App>,
+    app: Arc<Site>,
     address: IpAddr,
     port: u16,
     ready: impl FnOnce(SocketAddr),
