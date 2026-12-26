@@ -45,6 +45,7 @@ starter: Doorbell.json
 
 - The lesson gets a **Start from this project** button. Pressing it makes a new project from those blocks, named after the lesson, and opens it. It is always a new project, so it never changes one a student already has, and pressing it again makes another, with a number after its name.
 - The file is found by its name anywhere in the vault, as pictures are, or by its path. The `.json` can be left off.
+- To make the file, build the project in Zonk and press **Save to a file** beside it in the list of projects.
 - The file is a project as Zonk saves it, with its blocks under `workspace`, or only the blocks, as the editor sends them.
 - A starter project that isn't in the vault, or isn't a saved project, doesn't stop the pathway: the lesson has no button, and the status page and `zonk lessons check` say which note and line named it.
 

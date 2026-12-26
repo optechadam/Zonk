@@ -679,6 +679,7 @@ A bad project or setting must never need a terminal to fix.
 | `/api/trash`, `/api/trash/{id}` | List deleted projects, bring one back, and remove one or all of them for good with `DELETE` |
 | `/api/projects/{id}/checkpoints` | List, make, go back |
 | `GET /api/projects/{id}/log` | Read or download the log |
+| `GET /api/projects/{id}/file` | The project's name and blocks as a file to keep, which a pathway reads as a starter project |
 | `POST /api/projects/{id}/run`, `POST /api/runs/{run}/stop`, `POST /api/stop-everything` | Run and stop |
 | `POST /api/tune/play`, `POST /api/tune/stop` | Try a tune while drawing it |
 | `GET /api/status` | What a teacher should fix, the version and the source address |

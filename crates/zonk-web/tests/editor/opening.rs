@@ -460,3 +460,34 @@ fn deleted_projects_are_deleted_for_good_one_or_all_only_after_asking() {
         );
     }
 }
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_is_saved_to_a_file_from_the_list() {
+    let browser = Browser::logged_in();
+    let workspace = started(&[light("light", "on")]);
+    let id = browser.open_project("Door: bell", &workspace);
+    browser.click("#projects");
+    let link = "[...document.querySelectorAll('dialog[open] a.z-btn')]
+                    .find((link) => link.textContent === 'Save to a file')";
+    browser.wait_for(&format!("return !!{link};"));
+    // It is a link the browser downloads, named after the project, and big enough to tap.
+    let about = browser.run(&format!(
+        "const link = {link};
+         return [link.getAttribute('href'), link.download, link.getBoundingClientRect().height >= 44];"
+    ));
+    assert_eq!(
+        about,
+        json!([format!("/api/projects/{id}/file"), "Door: bell.json", true])
+    );
+    browser.take_picture("save-to-a-file");
+    // What it gives is the project's name and its blocks.
+    browser.run(&format!(
+        "fetch({link}.href).then((reply) => reply.json()).then((file) => {{ window.zonkFile = file; }});"
+    ));
+    let file = browser.wait_for("return window.zonkFile ?? null;");
+    assert_eq!(file["name"], "Door: bell");
+    assert_eq!(file["workspace"], browser.saved(&id));
+    // Saving it changes nothing: the project is still open and still listed once.
+    assert_eq!(browser.store.list().len(), 1);
+}

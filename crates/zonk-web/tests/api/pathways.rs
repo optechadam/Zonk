@@ -319,3 +319,31 @@ async fn a_lesson_s_starter_project_is_given_as_blocks_to_make_a_project_from() 
         assert_eq!(reply.code(), "no_starter", "{missing}");
     }
 }
+
+#[tokio::test]
+async fn a_project_saved_to_a_file_is_read_as_a_starter_project() {
+    // A teacher builds the project on one Pi and saves it to a file.
+    let first = bench(Vec::new());
+    let blocks = json!({ "blocks": { "blocks": [{ "type": "zonk_when_started", "id": "top" }] } });
+    let made = first
+        .post(
+            "/api/projects",
+            json!({ "name": "Doorbell", "workspace": blocks }),
+        )
+        .await
+        .json();
+    let id = made["id"].as_str().unwrap();
+    let file = first.get(&format!("/api/projects/{id}/file")).await.text;
+    // The file goes in a pathway, and a lesson starts from it.
+    let mut week = taster();
+    week.notes.push((
+        "Try it/Door.md".into(),
+        "---\nstarter: Doorbell\n---\nMake a doorbell.\n".into(),
+    ));
+    week.projects = vec![("starters/Doorbell.json".into(), file)];
+    let second = bench(vec![week]);
+    let lessons = second.get("/api/pathways/1%20Taster").await.json()["tabs"][0]["lessons"].clone();
+    let address = lessons[1]["starter"].as_str().unwrap().to_owned();
+    assert_eq!(second.get(&address).await.json(), blocks);
+    assert!(!second.get("/api/status").await.text.contains("starter"));
+}

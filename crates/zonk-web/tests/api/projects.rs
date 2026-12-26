@@ -313,3 +313,32 @@ async fn deleted_projects_are_removed_for_good_one_or_all() {
     }
     assert_eq!(names(bench.get("/api/projects").await.json()), ["Kept"]);
 }
+
+#[tokio::test]
+async fn a_project_is_given_as_a_file_named_after_it() {
+    let mut bench = bench().await;
+    let blocks = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top"}]}}"#;
+    let id = bench.project("Door: bell", blocks).await;
+    let file = bench.get(&format!("/api/projects/{id}/file")).await;
+    assert_eq!(file.status, StatusCode::OK);
+    assert_eq!(file.headers["content-type"], "application/json");
+    assert_eq!(
+        file.headers["content-disposition"],
+        "attachment; filename=\"Door_ bell.json\""
+    );
+    // The blocks are exactly as they were saved.
+    assert_eq!(
+        file.text,
+        format!("{{\"name\":\"Door: bell\",\"workspace\":{blocks}}}\n")
+    );
+    // A project that isn't there, an ID that isn't one, and no class code.
+    let nowhere = format!("/api/projects/{}/file", "0".repeat(32));
+    for missing in [nowhere.as_str(), "/api/projects/x/file"] {
+        let reply = bench.get(missing).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{missing}");
+        assert_eq!(reply.code(), "project_missing", "{missing}");
+    }
+    bench.cookie = "zonk=12".into();
+    let refused = bench.get(&format!("/api/projects/{id}/file")).await;
+    assert_eq!(refused.code(), "not_logged_in");
+}

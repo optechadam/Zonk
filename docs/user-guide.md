@@ -1051,6 +1051,7 @@ If the page can't reach the Pi, keep building. Your blocks are safe in your web 
 - **Delete blocks:** right-click a block, or hold your finger on it, and pick **Delete**. You can also click it and press Delete. The block goes, with any blocks in its spaces, and the blocks under it move up to close the gap. An event block such as **when started** takes its whole stack with it. The menu says how many blocks will go. You can also drag a block onto the trash can: everything below it goes too. Undo brings blocks back.
 - **Your projects:** press the button with your project's name at the top. You can open, rename, duplicate or delete projects there.
 - **Try something without losing what works:** press **Duplicate** beside a project in that list and give the copy a name. The copy has the same blocks, variables, tunes and functions, and you can change it as much as you like: the first project stays as it is. The copy starts with no checkpoints and an empty log, and it doesn't run when the Pi turns on until you switch that on.
+- **Keep a copy outside the Pi:** press **Save to a file** beside a project in that list. The file has the project's name and its blocks as they were last saved.
 - **Deleted the wrong one?** Look under **Deleted projects** in the same list to get it back. The Pi keeps the last 20.
 - **Clear out deleted projects:** under **Deleted projects**, press **Delete for good** beside one, or **Empty deleted projects** for all of them. Zonk asks first, because this can't be undone: a project deleted for good is gone from the Pi.
 

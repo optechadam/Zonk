@@ -5,7 +5,7 @@ use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 use axum::{
     Router,
     extract::{ConnectInfo, Path, Query, State},
-    http::{HeaderMap, header},
+    http::{HeaderMap, HeaderValue, header},
     response::IntoResponse,
     routing::{delete, get, post},
 };
@@ -55,6 +55,7 @@ pub(crate) fn routes() -> Router<Arc<Site>> {
         .route("/api/starts", get(starts).post(order_starts))
         .route("/api/projects/{id}/run", post(run))
         .route("/api/projects/{id}/log", get(read_log))
+        .route("/api/projects/{id}/file", get(project_file))
         .route(
             "/api/projects/{id}/checkpoints",
             get(checkpoints).post(checkpoint),
@@ -432,6 +433,41 @@ async fn read_log(
     Ok((headers, text).into_response())
 }
 
+/// A project's blocks as a file to download, named after the project.
+async fn project_file(State(app): Shared, Path(id): Path<String>) -> Answer {
+    let id = project_id(&id)?;
+    let (name, text) = work(app, move |app| app.as_file(&id)).await?;
+    let attached = format!("attachment; filename=\"{}\"", file_name(&name));
+    // The name is plain letters by now, so it always makes a header.
+    let attached = HeaderValue::from_str(&attached).unwrap_or(HeaderValue::from_static(
+        "attachment; filename=\"project.json\"",
+    ));
+    let headers = [
+        (
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        ),
+        (header::CONTENT_DISPOSITION, attached),
+    ];
+    Ok((headers, text).into_response())
+}
+
+/// A name for a project's file that any computer can keep: its letters, digits, spaces, `-` and
+/// `_`, with `_` for anything else, then `.json`. A name with nothing of those is `project`.
+fn file_name(project: &str) -> String {
+    let kept = |letter: char| letter.is_ascii_alphanumeric() || matches!(letter, ' ' | '-' | '_');
+    let name: String = project
+        .chars()
+        .map(|letter| if kept(letter) { letter } else { '_' })
+        .collect();
+    let name = name.trim();
+    if name.chars().all(|letter| matches!(letter, '_' | ' ')) {
+        "project.json".into()
+    } else {
+        format!("{name}.json")
+    }
+}
+
 async fn play_tune(State(app): Shared, Body(tune): Body<TryTune>) -> Answer {
     let run = work(app, move |app| {
         app.try_tune(
@@ -452,4 +488,29 @@ async fn stop_tune(State(app): Shared, Body(page): Body<Page>) -> Answer {
 
 fn done() -> Answer {
     answer(&Done {})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_project_s_file_is_named_after_it_in_letters_any_computer_keeps() {
+        for (project, file) in [
+            ("Motion alarm", "Motion alarm.json"),
+            ("Day 2_door-bell", "Day 2_door-bell.json"),
+            ("a/b\\c:d", "a_b_c_d.json"),
+            ("../../etc", "______etc.json"),
+            ("say \"hi\"\r\nX: y", "say _hi___X_ y.json"),
+            ("Café", "Caf_.json"),
+            ("日本", "project.json"),
+            ("?", "project.json"),
+            ("", "project.json"),
+        ] {
+            let name = file_name(project);
+            assert_eq!(name, file, "{project}");
+            let header = format!("attachment; filename=\"{name}\"");
+            assert!(HeaderValue::from_str(&header).is_ok(), "{header}");
+        }
+    }
 }

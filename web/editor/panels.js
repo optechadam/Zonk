@@ -27,7 +27,8 @@ const problemLine = () => make("p", { class: "problem", role: "alert" });
 export function chooseProject(current) {
   return dialog("My projects", (close) => {
     const problem = problemLine();
-    const list = make("ul", { class: "list" });
+    // Each project's name has a line of its own, with what can be done to it underneath.
+    const list = make("ul", { class: "list is-stacked" });
     const fill = async () => {
       const [projects, deleted] = await Promise.all([get("/api/projects"), get("/api/trash")]);
       list.replaceChildren(...projects.map(({ id, name, changed, start_with_pi: starts }) =>
@@ -53,6 +54,8 @@ export function chooseProject(current) {
             await post(project(id, "/duplicate"), { name: words });
             await fill();
           })),
+          // The browser keeps the file under the project's name, with the letters it allows.
+          make("a", { class: "z-btn z-plain", href: project(id, "/file"), download: `${name}.json` }, "Save to a file"),
           button("Delete", trying(problem, async () => {
             const sure = await confirmWith(`Delete ${name}?`,
               "It stops if it's running. You can get it back from Deleted projects.", "Delete it");
