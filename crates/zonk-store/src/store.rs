@@ -445,14 +445,7 @@ impl Store {
             }
             .into());
         }
-        let names = names_in(&self.trash())?;
-        let name = names
-            .iter()
-            .find(|name| {
-                name.split_once('-')
-                    .is_some_and(|(_, found)| found == id.as_str())
-            })
-            .ok_or(StoreError::ProjectMissing)?;
+        let name = &self.name_in_trash(id)?;
         let mut project = with_id(read_project(&self.trash().join(name))?, id)?;
         // Writing it back in this format would lose what the newer Zonk added.
         if project.format > FORMAT {
@@ -467,6 +460,40 @@ impl Store {
         move_folder(&self.trash().join(name), &self.folder_of(id))?;
         self.write(&mut known, &mut project, Part::Settings)?;
         Ok(project.summary())
+    }
+
+    /// Removes a deleted project for good. `ProjectMissing` if it isn't in the trash; a project
+    /// that was never deleted is never touched.
+    pub fn remove_deleted(&self, id: &ProjectId) -> Result<(), ZonkError> {
+        let _one_at_a_time = self.known();
+        let folder = self.trash().join(self.name_in_trash(id)?);
+        fs::remove_dir_all(&folder).map_err(|error| failed(&folder, error))?;
+        self.changes.changed();
+        Ok(())
+    }
+
+    /// Removes every deleted project for good. Returns how many there were.
+    pub fn empty_trash(&self) -> Result<usize, ZonkError> {
+        let _one_at_a_time = self.known();
+        let names = names_in(&self.trash())?;
+        for name in &names {
+            let folder = self.trash().join(name);
+            fs::remove_dir_all(&folder).map_err(|error| failed(&folder, error))?;
+        }
+        if !names.is_empty() {
+            self.changes.changed();
+        }
+        Ok(names.len())
+    }
+
+    /// The name of a deleted project's folder in the trash. `ProjectMissing` if it isn't there.
+    fn name_in_trash(&self, id: &ProjectId) -> Result<String, ZonkError> {
+        let names = names_in(&self.trash())?;
+        let found = names.into_iter().find(|name| {
+            name.split_once('-')
+                .is_some_and(|(_, found)| found == id.as_str())
+        });
+        Ok(found.ok_or(StoreError::ProjectMissing)?)
     }
 
     /// The project's log. `ProjectMissing` if there is no such project.
@@ -1997,5 +2024,59 @@ mod tests {
             files_of(&again, &id),
             [BLOCKS_FILE, "project.damaged.json", SETTINGS_FILE]
         );
+    }
+
+    #[test]
+    fn a_deleted_project_removed_for_good_leaves_the_others() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C", "Kept"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids[..3] {
+            store.delete(id).unwrap();
+        }
+        let mut changes = store.changes();
+        changes.mark_unchanged();
+        store.remove_deleted(&ids[1]).unwrap();
+        assert!(changes.has_changed().unwrap(), "pages weren't told");
+        assert_eq!(names(&store.deleted().unwrap()), ["C", "A"]);
+        assert_eq!(names(&store.list()), ["Kept"]);
+        // It is gone for good: it can't come back, or be removed again.
+        let missing: ZonkError = StoreError::ProjectMissing.into();
+        assert_eq!(store.undelete(&ids[1]).map(drop), Err(missing.clone()));
+        assert_eq!(store.remove_deleted(&ids[1]), Err(missing.clone()));
+        // A project that isn't in the trash is never touched, and neither is one never made.
+        assert_eq!(store.remove_deleted(&ids[3]), Err(missing.clone()));
+        assert_eq!(store.remove_deleted(&nobody()), Err(missing));
+        assert_eq!(store.get(&ids[3]).unwrap().name, "Kept");
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&again.deleted().unwrap()), ["C", "A"]);
+        assert_eq!(names(&again.list()), ["Kept"]);
+    }
+
+    #[test]
+    fn emptying_the_trash_leaves_no_deleted_project_and_every_other_one() {
+        let (folder, store) = store();
+        let mut changes = store.changes();
+        // An empty trash is emptied without a word.
+        changes.mark_unchanged();
+        assert_eq!(store.empty_trash(), Ok(0));
+        assert!(!changes.has_changed().unwrap(), "nothing changed");
+        let ids = ["A", "B", "Kept"].map(|name| store.create(name, r#"{"v":1}"#).unwrap().id);
+        store.delete(&ids[0]).unwrap();
+        store.delete(&ids[1]).unwrap();
+        changes.mark_unchanged();
+        assert_eq!(store.empty_trash(), Ok(2));
+        assert!(changes.has_changed().unwrap(), "pages weren't told");
+        assert!(store.deleted().unwrap().is_empty());
+        assert_eq!(
+            store.undelete(&ids[0]).map(drop),
+            Err(StoreError::ProjectMissing.into())
+        );
+        assert_eq!(store.get(&ids[2]).unwrap().workspace.get(), r#"{"v":1}"#);
+        // The trash is still there to take the next one.
+        store.delete(&ids[2]).unwrap();
+        assert_eq!(names(&store.deleted().unwrap()), ["Kept"]);
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&again.deleted().unwrap()), ["Kept"]);
+        assert!(again.list().is_empty());
     }
 }

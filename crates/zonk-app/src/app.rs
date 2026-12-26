@@ -212,6 +212,16 @@ impl App {
         self.store.deleted()
     }
 
+    /// Removes a deleted project for good. It can't be taken back out after this.
+    pub fn remove_deleted(&self, id: &ProjectId) -> Result<(), ZonkError> {
+        self.store.remove_deleted(id)
+    }
+
+    /// Removes every deleted project for good.
+    pub fn empty_trash(&self) -> Result<(), ZonkError> {
+        self.store.empty_trash().map(drop)
+    }
+
     /// Takes a project back out of the trash.
     pub fn restore(&self, id: &ProjectId) -> Result<Summary, ZonkError> {
         self.store.undelete(id)
@@ -815,6 +825,22 @@ mod tests {
         assert_eq!(app.deleted().unwrap()[0].id, id);
         assert_eq!(app.restore(&id).unwrap().name, "Lights");
         assert_eq!(app.deleted().unwrap(), []);
+    }
+
+    #[test]
+    fn deleted_projects_are_removed_for_good_one_or_all() {
+        let (app, _recorder, _folder) = app();
+        let ids = ["Lights", "Bell", "Fan"].map(|name| app.create(name, None).unwrap().id);
+        for id in &ids {
+            app.delete(id, &page("mine")).unwrap();
+        }
+        app.remove_deleted(&ids[0]).unwrap();
+        assert_eq!(app.deleted().unwrap().len(), 2);
+        assert!(app.restore(&ids[0]).is_err());
+        assert!(app.remove_deleted(&ids[0]).is_err());
+        app.empty_trash().unwrap();
+        assert_eq!(app.deleted().unwrap(), []);
+        assert_eq!(app.empty_trash(), Ok(()));
     }
 
     fn entry(seconds: f64, text: &str, detail: Option<&str>) -> Entry {

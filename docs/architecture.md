@@ -676,7 +676,7 @@ A bad project or setting must never need a terminal to fix.
 | `GET /api/hello`, `POST /api/login` | The Pi's name; class code in, cookie out |
 | `GET /api/blocks` | Block definitions and toolbox, built from Rust and the module files |
 | `/api/projects`, `/api/projects/{id}` | List, create, open, close, rename, duplicate, autosave, delete |
-| `/api/trash` | List deleted projects, bring one back |
+| `/api/trash`, `/api/trash/{id}` | List deleted projects, bring one back, and remove one or all of them for good with `DELETE` |
 | `/api/projects/{id}/checkpoints` | List, make, go back |
 | `GET /api/projects/{id}/log` | Read or download the log |
 | `POST /api/projects/{id}/run`, `POST /api/runs/{run}/stop`, `POST /api/stop-everything` | Run and stop |

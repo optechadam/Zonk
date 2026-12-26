@@ -254,3 +254,62 @@ async fn a_project_is_duplicated_whoever_has_it_open() {
     let listed = bench.get("/api/projects").await.json();
     assert_eq!(listed.as_array().unwrap().len(), 3);
 }
+
+#[tokio::test]
+async fn deleted_projects_are_removed_for_good_one_or_all() {
+    let mut bench = bench().await;
+    let mut ids = Vec::new();
+    for name in ["Door", "Bell", "Fan", "Kept"] {
+        ids.push(bench.project(name, "{}").await);
+    }
+    let page = || json!({ "page": "a" }).to_string();
+    for id in &ids[..3] {
+        let path = format!("/api/projects/{id}");
+        assert_eq!(bench.ask(Method::DELETE, &path, page()).await.code(), "ok");
+    }
+    let names = |list: serde_json::Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|found| found["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // One is removed for good, and the answer is empty.
+    let one = format!("/api/trash/{}", ids[1]);
+    let removed = bench.ask(Method::DELETE, &one, String::new()).await;
+    assert_eq!(
+        (removed.status, removed.json()),
+        (StatusCode::OK, json!({}))
+    );
+    assert_eq!(names(bench.get("/api/trash").await.json()), ["Fan", "Door"]);
+    // It can't come back, and removing it again is a missing project, as is a project that
+    // isn't in the trash, which stays where it is.
+    let back = bench
+        .post(&format!("/api/trash/{}/restore", ids[1]), json!({}))
+        .await;
+    assert_eq!(
+        (back.status, back.code().as_str()),
+        (StatusCode::NOT_FOUND, "project_missing")
+    );
+    for not_there in [&one, &format!("/api/trash/{}", ids[3]), "/api/trash/x"] {
+        let reply = bench.ask(Method::DELETE, not_there, String::new()).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{not_there}");
+    }
+    assert_eq!(names(bench.get("/api/projects").await.json()), ["Kept"]);
+    // Without the class code, nothing is removed.
+    let cookie = std::mem::replace(&mut bench.cookie, "zonk=12".into());
+    for path in ["/api/trash", &format!("/api/trash/{}", ids[0])] {
+        let refused = bench.ask(Method::DELETE, path, String::new()).await;
+        assert_eq!(refused.code(), "not_logged_in", "{path}");
+    }
+    bench.cookie = cookie;
+    assert_eq!(names(bench.get("/api/trash").await.json()), ["Fan", "Door"]);
+    // The rest are removed at once, and an empty trash can be emptied again.
+    for _ in 0..2 {
+        let emptied = bench.ask(Method::DELETE, "/api/trash", String::new()).await;
+        assert_eq!(
+            (emptied.status, emptied.json()),
+            (StatusCode::OK, json!({}))
+        );
+        assert_eq!(bench.get("/api/trash").await.json(), json!([]));
+    }
+    assert_eq!(names(bench.get("/api/projects").await.json()), ["Kept"]);
+}
