@@ -940,36 +940,50 @@ mod tests {
 
     #[test]
     fn saving_log_lines_and_changing_projects_at_once_never_wait_on_each_other() {
+        const TURNS: usize = 30;
         let (_folder, store) = store();
         let id = store.create("Doorbell", EMPTY).unwrap().id;
         let store = std::sync::Arc::new(store);
-        let (done, finished) = std::sync::mpsc::channel();
+        // Each thread says so after every turn. Locks that wait on each other stop both for
+        // good, while a busy computer or a slow card only makes the turns take longer, so the
+        // test looks for a long time with no turn at all, not at how long they take together.
+        let (turned, turns) = std::sync::mpsc::channel();
         // Saving lines takes `unsaved` then `known`; a change takes `known` then `listed`. In
         // the wrong order, these two would sooner or later each hold what the other waits for.
         let lines = {
-            let (store, id, done) = (std::sync::Arc::clone(&store), id.clone(), done.clone());
+            let (store, id, turned) = (std::sync::Arc::clone(&store), id.clone(), turned.clone());
             std::thread::spawn(move || {
-                for _ in 0..30 {
+                for _ in 0..TURNS {
                     store.hold(&id, line("ring"));
                     assert_eq!(store.save_held(), []);
                     assert!(!store.newest_lines(&id, 5).unwrap().is_empty());
+                    turned.send("lines").unwrap();
                 }
-                done.send("lines").unwrap();
             })
         };
         let changes = std::thread::spawn(move || {
-            for turn in 0..30 {
+            for turn in 0..TURNS {
                 store.rename(&id, &format!("Doorbell {turn}")).unwrap();
                 assert_eq!(store.list().len(), 1);
+                turned.send("changes").unwrap();
             }
-            done.send("changes").unwrap();
         });
-        for _ in 0..2 {
-            let finished = finished.recv_timeout(Duration::from_secs(20));
-            assert!(finished.is_ok(), "the store's locks waited on each other");
+        let mut had = Vec::new();
+        for _ in 0..TURNS * 2 {
+            let turn = turns.recv_timeout(Duration::from_secs(20));
+            assert!(
+                turn.is_ok(),
+                "the store's locks waited on each other after {} turns",
+                had.len()
+            );
+            had.extend(turn);
         }
         lines.join().unwrap();
         changes.join().unwrap();
+        for thread in ["lines", "changes"] {
+            let count = had.iter().filter(|turn| **turn == thread).count();
+            assert_eq!(count, TURNS, "{thread}");
+        }
     }
 
     #[cfg(target_os = "linux")]
