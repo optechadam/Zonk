@@ -17,7 +17,9 @@ use zonk_wire::{
     messages::{FromPage, FromPi, Seen},
 };
 
-use crate::app::{App, PAGE_GONE};
+use zonk_app::PAGE_GONE;
+
+use crate::site::Site;
 
 /// A page looks again when something it shows may have changed, at most this often.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
@@ -31,7 +33,7 @@ pub(crate) struct Who {
 }
 
 pub(crate) async fn connect(
-    State(app): State<Arc<App>>,
+    State(app): State<Arc<Site>>,
     Query(who): Query<Who>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
@@ -39,12 +41,12 @@ pub(crate) async fn connect(
     upgrade.on_upgrade(move |socket| talk(app, who.page, socket))
 }
 
-async fn talk(app: Arc<App>, page: PageId, mut socket: WebSocket) {
+async fn talk(app: Arc<Site>, page: PageId, mut socket: WebSocket) {
     let mut project: Option<String> = None;
     // What the page was last sent. The first message also says the version of these messages.
     let mut sent: Option<Seen> = None;
     let mut heard = Instant::now();
-    let [mut runs, mut projects, mut pages] = app.changes();
+    let [mut runs, mut projects, mut pages] = app.app().changes();
     // What the run of the project it watches does, which no other page needs to hear of.
     let mut run: Option<Watch> = None;
     // The lines its log gets, likewise.
@@ -67,8 +69,8 @@ async fn talk(app: Arc<App>, page: PageId, mut socket: WebSocket) {
                         if project != watched {
                             project = watched;
                             // Before the look, so nothing the run does in between is missed.
-                            run = project.as_deref().map(|id| app.run_changes(id));
-                            log = project.as_deref().and_then(|id| app.log_changes(id));
+                            run = project.as_deref().map(|id| app.app().run_changes(id));
+                            log = project.as_deref().and_then(|id| app.app().log_changes(id));
                             due = true;
                         }
                     }
@@ -76,7 +78,7 @@ async fn talk(app: Arc<App>, page: PageId, mut socket: WebSocket) {
                     FromPage::Unknown => {}
                 }
                 if let Some(Ok(id)) = project.as_deref().map(str::parse) {
-                    app.heard_from(&id, &page);
+                    app.app().heard_from(&id, &page);
                 }
             }
             // The app keeps what sends these until Zonk ends, and then nobody is left to tell.
@@ -127,8 +129,8 @@ async fn own_changed(run: &mut Option<Watch>) {
 }
 
 /// What the page should see now. Looking can wait for the SD card, so it has its own thread.
-async fn look(app: &Arc<App>, page: &PageId, project: Option<String>) -> Option<Seen> {
+async fn look(app: &Arc<Site>, page: &PageId, project: Option<String>) -> Option<Seen> {
     let (app, page) = (Arc::clone(app), page.clone());
-    let look = tokio::task::spawn_blocking(move || app.seen(&page, project.as_deref()));
+    let look = tokio::task::spawn_blocking(move || app.app().seen(&page, project.as_deref()));
     look.await.ok()
 }

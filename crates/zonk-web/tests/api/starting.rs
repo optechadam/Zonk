@@ -16,12 +16,12 @@ async fn projects_start_with_the_pi_as_they_last_ran() {
         assert_eq!(bench.post(&path, json!({})).await.code(), "ok");
         bench.switch_on(id).await;
     }
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     bench
         .save(&alarm, "a", 1, &light().replace(r#""on""#, r#""off""#))
         .await;
     let before = bench.board.told().len();
-    bench.app.start_projects();
+    bench.app.app().start_projects();
     let running = runner(&bench.app).running();
     let names: Vec<&str> = running.iter().map(|run| run.name.as_str()).collect();
     assert_eq!(names, ["Alarm", "Same"]);
@@ -30,7 +30,7 @@ async fn projects_start_with_the_pi_as_they_last_ran() {
     assert_eq!(seen(&alarm)["project"]["ran_revision"], 1);
     assert_eq!(seen(&alarm)["project"]["revision"], 2);
     assert_eq!(seen(&same)["project"]["ran_revision"], 1);
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     let told = bench.board.told().split_off(before);
     assert!(told.contains(&"D16 on".to_owned()), "{told:?}");
     assert!(told.contains(&"D5 on".to_owned()), "{told:?}");
@@ -57,7 +57,7 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
         let id = bench.project(name, &light()).await;
         let path = format!("/api/projects/{id}/run");
         assert_eq!(bench.post(&path, json!({})).await.code(), "ok");
-        bench.app.shut_down().unwrap();
+        bench.app.app().shut_down().unwrap();
         ids.push(id);
     }
     assert_eq!(bench.switch_on(&ids[0]).await, Json::Null);
@@ -68,7 +68,7 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
     let blocked =
         "Second also starts with the Pi and needs the LED button on D16, so it won't start.";
     assert_eq!(bench.switch_on(&ids[0]).await, blocked);
-    bench.app.start_projects();
+    bench.app.app().start_projects();
     assert_eq!(runner(&bench.app).running().len(), 1);
     let problems = bench.get("/api/status").await.json()["problems"].to_string();
     assert!(problems.contains("I couldn't start Never. Press ZONK!"));
@@ -79,7 +79,7 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
     let off = json!({ "on": false });
     let path = format!("/api/projects/{}/start-with-pi", ids[1]);
     assert_eq!(bench.post(&path, off).await.json()["warning"], Json::Null);
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 async fn ran_once(bench: &Bench, projects: &[(&str, &str)]) -> Vec<String> {
@@ -88,7 +88,7 @@ async fn ran_once(bench: &Bench, projects: &[(&str, &str)]) -> Vec<String> {
         let id = bench.project(name, workspace).await;
         let path = format!("/api/projects/{id}/run");
         assert_eq!(bench.post(&path, json!({})).await.code(), "ok");
-        bench.app.shut_down().unwrap();
+        bench.app.app().shut_down().unwrap();
         ids.push(id);
     }
     ids
@@ -141,7 +141,7 @@ async fn the_start_order_says_which_projects_get_their_sockets() {
         ]
     );
     assert_eq!(bench.get("/api/starts").await.json(), reordered);
-    bench.app.start_projects();
+    bench.app.app().start_projects();
     let running: Vec<String> = runner(&bench.app)
         .running()
         .into_iter()
@@ -152,7 +152,7 @@ async fn the_start_order_says_which_projects_get_their_sockets() {
         running.contains(&ids[1]) && running.contains(&ids[2]),
         "{running:?}"
     );
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 #[tokio::test]
@@ -197,7 +197,7 @@ async fn pressing_zonk_says_if_a_start_with_the_pi_would_clash() {
         (&Json::Null, &json!(false))
     );
     assert!(reply["run"].is_number());
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     for id in &ids {
         bench.switch_on(id).await;
     }
@@ -208,7 +208,7 @@ async fn pressing_zonk_says_if_a_start_with_the_pi_would_clash() {
         (&reply["warning"], &reply["clash"]),
         (&json!(first), &json!(true))
     );
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     let reply = bench.post(&run(&ids[0]), json!({})).await.json();
     let blocked =
         "Alarm also starts with the Pi and needs the LED button on D16, so it won't start.";
@@ -216,7 +216,7 @@ async fn pressing_zonk_says_if_a_start_with_the_pi_would_clash() {
         (&reply["warning"], &reply["clash"]),
         (&json!(blocked), &json!(true))
     );
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     // Once the alarm uses another socket, both can start.
     let alarm = store(&bench.app).get(&project(&ids[1])).unwrap();
     let moved = light().replace("D16", "D5");
@@ -232,7 +232,7 @@ async fn pressing_zonk_says_if_a_start_with_the_pi_would_clash() {
         (&reply["warning"], &reply["clash"]),
         (&Json::Null, &json!(false))
     );
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
     let never = bench.project("Never", &light()).await;
     let switched = bench
         .post(
@@ -284,16 +284,16 @@ async fn a_start_with_a_broken_project_says_why() {
 async fn projects_that_were_not_started_on_purpose_are_named() {
     let bench = bench().await;
     let problems = async || bench.get("/api/status").await.json()["problems"].to_string();
-    bench.app.skip_projects();
+    bench.app.app().skip_projects();
     assert!(!problems().await.contains("by surprise"));
     for name in ["A", "B", "C"] {
         let id = bench.project(name, "{}").await;
         bench.switch_on(&id).await;
-        bench.app.skip_projects();
+        bench.app.app().skip_projects();
     }
     let problems = problems().await;
     for names in ["start A.", "start A and B.", "start A, B and C."] {
         assert!(problems.contains(names), "{names} in {problems}");
     }
-    assert!(runner(&bench.app).running().is_empty() && bench.app.is_well());
+    assert!(runner(&bench.app).running().is_empty() && bench.app.app().is_well());
 }

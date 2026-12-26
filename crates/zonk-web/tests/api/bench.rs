@@ -18,7 +18,7 @@ use zonk_board::MemoryBoard;
 use zonk_runner::Recorder;
 use zonk_store::{EntryKind, ProjectId, Store};
 use zonk_web::{
-    Access, App, router,
+    Access, Site, router,
     testing::{app_on, seen, store},
 };
 
@@ -72,7 +72,7 @@ pub(crate) async fn wait_until_within(
 pub(crate) struct Bench {
     pub(crate) folder: tempfile::TempDir,
     pub(crate) board: MemoryBoard,
-    pub(crate) app: Arc<App>,
+    pub(crate) app: Arc<Site>,
     pub(crate) router: Router,
     pub(crate) cookie: String,
     pub(crate) _recorder: Recorder,
@@ -97,7 +97,7 @@ impl Reply {
     }
 }
 
-pub(crate) fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<App>, Recorder) {
+pub(crate) fn app(access: Access) -> (tempfile::TempDir, MemoryBoard, Arc<Site>, Recorder) {
     let folder = tempfile::tempdir().unwrap();
     let board = MemoryBoard::new();
     let store = Arc::new(Store::open(folder.path()).unwrap());

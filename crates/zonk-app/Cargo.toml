@@ -1,0 +1,32 @@
+[package]
+name = "zonk-app"
+description = "What Zonk does with projects for whoever is using it, with no web server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# `every_error`, and what tests need to look inside the app.
+test-fixtures = ["zonk-errors/test-fixtures"]
+
+[dependencies]
+getrandom.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+zonk-errors.workspace = true
+zonk-runner.workspace = true
+zonk-store.workspace = true
+zonk-util = { workspace = true, features = ["changes"] }
+zonk-wire.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+zonk-board = { workspace = true, features = ["memory"] }
+zonk-errors = { workspace = true, features = ["test-fixtures"] }
+zonk-modules = { workspace = true, features = ["test-fixtures"] }

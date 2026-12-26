@@ -10,6 +10,7 @@ use axum::{
     routing::{delete, get, post},
 };
 use serde_json::value::RawValue;
+use zonk_app::{App, RunAction, Start, Watching};
 use zonk_errors::ZonkError;
 use zonk_runner::StartedBy;
 use zonk_store::{ProjectId, StoreError};
@@ -25,14 +26,14 @@ use zonk_wire::{
 use crate::{
     WebError,
     answer::{Answer, Asker, Body, Failure, answer},
-    app::{App, RunAction, Start, Watching},
     guard::is_allowed,
     live,
+    site::Site,
 };
 
-type Shared = State<Arc<App>>;
+type Shared = State<Arc<Site>>;
 
-pub(crate) fn routes() -> Router<Arc<App>> {
+pub(crate) fn routes() -> Router<Arc<Site>> {
     Router::new()
         .route("/api/hello", get(hello))
         .route("/api/login", post(log_in))
@@ -74,10 +75,10 @@ pub(crate) fn routes() -> Router<Arc<App>> {
 
 /// Does work that may wait for the SD card, away from the threads that serve pages.
 async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
-    app: Arc<App>,
+    app: Arc<Site>,
     work: impl FnOnce(&App) -> Result<T, F> + Send + 'static,
 ) -> Result<T, Failure> {
-    let done = tokio::task::spawn_blocking(move || work(&app)).await;
+    let done = tokio::task::spawn_blocking(move || work(app.app())).await;
     done.map_err(|error| {
         tracing::error!(%error, "a request broke");
         ZonkError::from(StoreError::failed("a request", io::Error::other(error)))
@@ -136,7 +137,7 @@ async fn picture(State(app): Shared, Path((id, path)): Path<(String, String)>) -
 }
 
 async fn status(State(app): Shared) -> Answer {
-    let problems = app.problems().into_iter();
+    let problems = app.app().problems().into_iter();
     let problems: Vec<_> = problems
         .map(|(message, detail)| Trouble { message, detail })
         .collect();
@@ -152,7 +153,7 @@ async fn status(State(app): Shared) -> Answer {
 }
 
 async fn list(State(app): Shared) -> Answer {
-    answer(&app.projects())
+    answer(&app.app().projects())
 }
 
 async fn create(State(app): Shared, Body(new): Body<NewProject<Box<RawValue>>>) -> Answer {
@@ -177,7 +178,7 @@ async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>
 
 async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
     let id = project_id(&id)?;
-    app.close(&id, &page.page);
+    app.app().close(&id, &page.page);
     done()
 }
 
@@ -286,12 +287,12 @@ async fn set_breakpoints(
     Path(run): Path<RunId>,
     Body(breakpoints): Body<Breakpoints>,
 ) -> Answer {
-    app.set_breakpoints(run, breakpoints.blocks);
+    app.app().set_breakpoints(run, breakpoints.blocks);
     done()
 }
 
 async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
-    app.set_slow(run, gap(slow.seconds)?);
+    app.app().set_slow(run, gap(slow.seconds)?);
     done()
 }
 
@@ -300,7 +301,7 @@ async fn give_answer(
     Path(run): Path<RunId>,
     Body(typed): Body<Typed>,
 ) -> Answer {
-    app.give_answer(run, typed.text);
+    app.app().give_answer(run, typed.text);
     done()
 }
 
@@ -317,22 +318,21 @@ fn gap(seconds: Option<f64>) -> Result<Option<Duration>, ZonkError> {
         .transpose()
 }
 
-impl RunAction {
-    /// Every action, with the word at the end of an address that names it.
-    const ALL: [(&str, Self); 6] = [
-        ("stop", Self::Stop),
-        ("pause", Self::Pause),
-        ("step", Self::Step),
-        ("step-over", Self::StepOver),
-        ("step-out", Self::StepOut),
-        ("keep-going", Self::KeepGoing),
-    ];
+/// Every action a page can ask of a run, with the word at the end of an address that names it.
+const ACTIONS: [(&str, RunAction); 6] = [
+    ("stop", RunAction::Stop),
+    ("pause", RunAction::Pause),
+    ("step", RunAction::Step),
+    ("step-over", RunAction::StepOver),
+    ("step-out", RunAction::StepOut),
+    ("keep-going", RunAction::KeepGoing),
+];
 
-    fn named(word: &str) -> Option<Self> {
-        let mut all = Self::ALL.into_iter();
-        all.find(|(name, _)| *name == word)
-            .map(|(_, action)| action)
-    }
+/// The action an address names.
+fn action_named(word: &str) -> Option<RunAction> {
+    let mut all = ACTIONS.into_iter();
+    all.find(|(name, _)| *name == word)
+        .map(|(_, action)| action)
 }
 
 async fn act(
@@ -340,8 +340,8 @@ async fn act(
     Path((run, action)): Path<(RunId, String)>,
     Asker(caller): Asker,
 ) -> Answer {
-    let action = RunAction::named(&action).ok_or_else(no_such_address)?;
-    app.ask(run, action, &caller);
+    let action = action_named(&action).ok_or_else(no_such_address)?;
+    app.app().ask(run, action, &caller);
     done()
 }
 
@@ -353,7 +353,7 @@ pub(crate) fn no_such_address() -> Failure {
 }
 
 async fn stop_everything(State(app): Shared, Asker(caller): Asker) -> Answer {
-    app.stop_everything(&caller);
+    app.app().stop_everything(&caller);
     done()
 }
 

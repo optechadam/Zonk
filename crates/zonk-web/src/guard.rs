@@ -9,13 +9,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::{WebError, answer::Failure, app::App, files};
+use crate::{WebError, answer::Failure, files, site::Site};
 
 /// What a page can ask for without the class code.
 const OPEN_TO_ALL: [&str; 2] = ["/api/hello", "/api/login"];
 
 /// Lets a request through if it comes from this Pi's own pages, by someone who may be here.
-pub(crate) async fn check(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+pub(crate) async fn check(State(app): State<Arc<Site>>, request: Request, next: Next) -> Response {
     let path = request.uri().path();
     let refused = check_origin(&app, request.method(), path, request.headers()).err();
     let refused = refused.or_else(|| check_code(&app, path, request.headers()).err());
@@ -48,7 +48,7 @@ pub(crate) async fn check(State(app): State<Arc<App>>, request: Request, next: N
 }
 
 fn check_origin(
-    app: &App,
+    app: &Site,
     method: &Method,
     path: &str,
     headers: &HeaderMap,
@@ -74,7 +74,7 @@ fn check_origin(
     Ok(())
 }
 
-fn check_code(app: &App, path: &str, headers: &HeaderMap) -> Result<(), WebError> {
+fn check_code(app: &Site, path: &str, headers: &HeaderMap) -> Result<(), WebError> {
     if !path.starts_with("/api/") || OPEN_TO_ALL.contains(&path) {
         return Ok(());
     }
@@ -88,7 +88,7 @@ fn check_code(app: &App, path: &str, headers: &HeaderMap) -> Result<(), WebError
 }
 
 /// Whether a request comes from someone who may use the editor.
-pub(crate) fn is_allowed(app: &App, headers: &HeaderMap) -> bool {
+pub(crate) fn is_allowed(app: &Site, headers: &HeaderMap) -> bool {
     let cookies: Vec<&str> = headers
         .get_all(header::COOKIE)
         .iter()

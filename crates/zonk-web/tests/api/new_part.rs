@@ -352,7 +352,7 @@ async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
     })
     .await;
     assert_eq!(bench.board.told(), ["D5 on", "D5 off"]);
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }
 
 /// A level out of 255, which no built-in part offers: 255 for every 100 the meter reads.
@@ -557,5 +557,5 @@ async fn a_new_part_can_bring_a_unit_no_built_in_part_has() {
             &zonk_runner::Caller::Unnamed,
         )
         .unwrap();
-    bench.app.shut_down().unwrap();
+    bench.app.app().shut_down().unwrap();
 }

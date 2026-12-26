@@ -113,18 +113,19 @@ mod tests {
             .chain(shared(zonk_engine::every_error()))
             .chain(shared(zonk_store::every_error()))
             .chain(shared(zonk_runner::every_error()))
+            .chain(shared(zonk_app::every_error()))
             .chain(shared(zonk_web::every_error()))
             .chain(shared(every_error()))
             .collect();
         let chosen = [
             &zonk_engine::CHOSEN_NAMES[..],
             &zonk_runner::CHOSEN_NAMES,
-            &zonk_web::CHOSEN_NAMES,
+            &zonk_app::CHOSEN_NAMES,
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 6, hardware 15, modules 1, drivers 1, blocks 51, storage 12, running 3, web 17,
-        // program 5.
+        // Shared 6, hardware 15, modules 1, drivers 1, blocks 51, storage 12, running 3, app 5,
+        // web 12, program 5.
         assert_eq!(errors.len(), 111);
     }
 
