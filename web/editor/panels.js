@@ -68,10 +68,24 @@ export function chooseProject(current) {
           button("Get it back", trying(problem, async () => {
             await post(`/api/trash/${id}/restore`);
             await fill();
+          })),
+          button("Delete for good", trying(problem, async () => {
+            const sure = await confirmWith(`Delete ${name} for good?`,
+              "It will be gone from this Pi. You can't undo this.", "Delete for good", { careful: true });
+            if (!sure) return;
+            await ask("DELETE", `/api/trash/${id}`);
+            await fill();
           })))));
     };
     const gone = make("ul", { class: "list" });
-    const trash = make("details", { hidden: true }, make("summary", {}, "Deleted projects"), gone);
+    const empty = button("Empty deleted projects", trying(problem, async () => {
+      const sure = await confirmWith("Empty deleted projects?",
+        "Every deleted project will be gone from this Pi. You can't undo this.", "Empty them", { careful: true });
+      if (!sure) return;
+      await ask("DELETE", "/api/trash");
+      await fill();
+    }));
+    const trash = make("details", { hidden: true }, make("summary", {}, "Deleted projects"), gone, empty);
     trying(problem, fill)();
     return [
       make("div", { class: "row" },

@@ -96,13 +96,16 @@ export function askFor(title, { value = "", label = "Name", done = "OK", most = 
 }
 
 /** Asks a yes or no question. */
-export function confirmWith(title, words, yes) {
-  return dialog(title, (close) => [
-    make("p", {}, words),
-    make("div", { class: "row" },
-      button(yes, () => close(true), "z-stop"),
-      button("Cancel", () => close(false))),
-  ]).then(Boolean);
+export function confirmWith(title, words, yes, { careful = false } = {}) {
+  return dialog(title, (close) => {
+    const cancel = button("Cancel", () => close(false));
+    // What can't be undone is never the choice that Enter takes.
+    if (careful) cancel.autofocus = true;
+    return [
+      make("p", {}, words),
+      make("div", { class: "row" }, button(yes, () => close(true), careful ? "z-plain" : "z-stop"), cancel),
+    ];
+  }).then(Boolean);
 }
 
 /** A date and time in words, for a Pi that may not know the date. */

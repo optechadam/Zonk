@@ -382,3 +382,81 @@ fn a_project_is_duplicated_from_my_projects() {
             .wait_for("return document.querySelectorAll('#blocks .blocklyDraggable').length === 2");
     }
 }
+
+/// The names under "Deleted projects" in the open list, from the top.
+fn deleted_shown(browser: &Browser) -> Json {
+    browser.run(
+        "return [...document.querySelectorAll('dialog[open] details .item')]
+             .map((item) => item.textContent);",
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn deleted_projects_are_deleted_for_good_one_or_all_only_after_asking() {
+    for dark in [false, true] {
+        let look = if dark { "dark" } else { "light" };
+        let browser = Browser::logged_in_with(dark);
+        let ids = ["Alarm", "Bell", "Counter", "Kept"]
+            .map(|name| browser.store.create(name, "{}").unwrap().id);
+        for id in &ids[..3] {
+            browser.store.delete(id).unwrap();
+        }
+        let deleted = || browser.store.deleted().unwrap().len();
+        browser.click("#projects");
+        browser.wait_for(
+            "const summary = document.querySelector('dialog[open] summary');
+             return !!summary?.checkVisibility() && summary.getBoundingClientRect().height > 0;",
+        );
+        browser.click("dialog[open] summary");
+        assert_eq!(deleted_shown(&browser), json!(["Counter", "Bell", "Alarm"]));
+        let tall = browser.run(
+            "return [...document.querySelectorAll('dialog[open] details button')]
+                 .every((button) => button.getBoundingClientRect().height >= 44);",
+        );
+        assert_eq!(tall, json!(true));
+        browser.take_picture(&format!("deleted-projects-{look}"));
+        // Zonk asks first, and Cancel is the choice that Enter takes.
+        browser.press("Delete for good");
+        browser.wait_for_words("Delete Alarm for good?");
+        browser.wait_for_words("You can't undo this.");
+        assert_eq!(
+            browser.run("return document.activeElement.textContent;"),
+            json!("Cancel")
+        );
+        browser.take_picture(&format!("delete-for-good-{look}"));
+        browser.press("Cancel");
+        assert_eq!(deleted(), 3);
+        assert_eq!(deleted_shown(&browser), json!(["Counter", "Bell", "Alarm"]));
+        // Saying yes removes that one and leaves the rest.
+        browser.press("Delete for good");
+        browser.wait_for_words("Delete Alarm for good?");
+        browser.press("Delete for good");
+        browser.until("one is gone for good", || deleted() == 2);
+        browser.wait_for(
+            "return document.querySelectorAll('dialog[open] details .item').length === 2;",
+        );
+        assert_eq!(deleted_shown(&browser), json!(["Counter", "Bell"]));
+        // One that has gone already, from another page, says so.
+        browser.store.remove_deleted(&ids[1]).unwrap();
+        browser.press("Delete for good");
+        browser.wait_for_words("Delete Bell for good?");
+        browser.press("Delete for good");
+        browser.wait_for_words("I can't find this project. It may have been deleted.");
+        // Emptying asks too. No changes nothing, and yes leaves none and hides the part.
+        browser.press("Empty deleted projects");
+        browser.wait_for_words("Every deleted project will be gone from this Pi.");
+        browser.press("Cancel");
+        assert_eq!(deleted(), 1);
+        browser.press("Empty deleted projects");
+        browser.press("Empty them");
+        browser.until("the trash is empty", || deleted() == 0);
+        browser.wait_for("return document.querySelector('dialog[open] details').hidden;");
+        // The project that was never deleted is still there.
+        assert_eq!(browser.store.list().len(), 1);
+        assert_eq!(
+            browser.run("return document.querySelector('dialog[open] .item strong').textContent;"),
+            json!("Kept")
+        );
+    }
+}
