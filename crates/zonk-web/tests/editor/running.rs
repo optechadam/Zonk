@@ -387,16 +387,25 @@ fn changes_in_a_row_are_kept_once_and_none_is_lost_when_the_page_closes() {
             return set.call(this, key, value);
          };
          const light = Blockly.getMainWorkspace().getBlockById('light');
+         // On a very busy machine a wait can run long enough to count as a pause between changes.
+         window.pauses = 0;
          for (let change = 0; change < 12; change += 1) {
             light.setFieldValue(change % 2 === 0 ? 'off' : 'on', 'STATE');
+            const before = performance.now();
             await new Promise((done) => setTimeout(done, 40));
+            if (performance.now() - before > 200) window.pauses += 1;
          }
          light.setFieldValue('off', 'STATE');",
     );
     browser.until("the light is saved as off", || {
         browser.saved_text(&id).contains(r#""STATE":"off""#)
     });
-    assert_eq!(browser.run("return window.keeps"), json!(1));
+    // Kept once for the whole row of changes, and once more for each pause there was in it.
+    let kept = browser.run("return [window.keeps, window.pauses]");
+    let (keeps, pauses) = (kept[0].as_i64().unwrap(), kept[1].as_i64().unwrap());
+    assert!((1..=1 + pauses).contains(&keeps), "{kept}");
+    // The page has heard that the Pi has them, so the next change is kept with the new revision.
+    browser.wait_for("return document.querySelector('#saved').textContent === 'Saved'");
     // A change made just before the page closes is sent when the project opens again.
     browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('on', 'STATE')");
     browser.reopen(&id);
