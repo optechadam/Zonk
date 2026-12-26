@@ -1,5 +1,7 @@
 //! Something that reads on or off, such as a button, a touch sensor or a motion sensor.
 
+use std::borrow::Cow::Borrowed;
+
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Input, InputSettings, Place, Pull, SocketKind, Wire};
 use zonk_engine::{Act, Field, Give, Pattern, Places, Reading, Slot, Type, Watch, When};
@@ -9,35 +11,35 @@ use super::{Driver, Part, Signal, settings, wire, wrong_part};
 use crate::error::Fault;
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "digital_in",
+    kind: Borrowed("digital_in"),
     socket: SocketKind::Digital,
-    readings: &[Field {
-        name: "on",
+    readings: Borrowed(&[Field {
+        name: Borrowed("on"),
         kind: Type::Boolean,
-        shown: &[],
+        shown: Borrowed(&[]),
         range: None,
-    }],
-    commands: &[],
-    actions: &[
+    }]),
+    commands: Borrowed(&[]),
+    actions: Borrowed(&[
         (
-            "is_on",
+            Borrowed("is_on"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
                 places: Places::Exact,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
         (
-            "turned_on",
+            Borrowed("turned_on"),
             Pattern::When(When {
                 field: 0,
                 watch: Watch::TurnsTrue,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read,
 };
 

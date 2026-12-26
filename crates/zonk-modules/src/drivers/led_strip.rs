@@ -1,6 +1,8 @@
 //! LEDs in a row that can each be any color, such as a WS2813 ring or stick, which take their
 //! colors as pulses on one wire, in the PWM socket.
 
+use std::borrow::Cow::Borrowed;
+
 use serde::Deserialize;
 use zonk_board::{Board, HardwareError, Place, Rgb, SocketKind, Strip, Wire};
 use zonk_engine::{Act, Command, Do, Param, Pattern, Places, Slot, Type, Undo, Value};
@@ -15,15 +17,15 @@ use crate::error::Fault;
 const LED: Slot = number_input("led", "LED", 0.0);
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "led_strip",
+    kind: Borrowed("led_strip"),
     socket: SocketKind::Pwm,
-    readings: &[],
-    commands: &[
+    readings: Borrowed(&[]),
+    commands: Borrowed(&[
         Command {
-            name: "set_led",
+            name: Borrowed("set_led"),
             // The LED's number as the blocks gave it, so the strip can say when it has no such
             // LED, then its color.
-            takes: &[
+            takes: Borrowed(&[
                 Param {
                     kind: Type::Number,
                     range: None,
@@ -32,41 +34,51 @@ pub(crate) const DRIVER: Driver = Driver {
                 COLOR_PART,
                 COLOR_PART,
                 COLOR_PART,
-            ],
+            ]),
             undo: OFF,
         },
         Command {
-            name: "set_all",
-            takes: &[COLOR_PART, COLOR_PART, COLOR_PART],
+            name: Borrowed("set_all"),
+            takes: Borrowed(&[COLOR_PART, COLOR_PART, COLOR_PART]),
             undo: OFF,
         },
         Command {
-            name: "off",
-            takes: &[],
+            name: Borrowed("off"),
+            takes: Borrowed(&[]),
             undo: OFF,
         },
-    ],
-    actions: &[
+    ]),
+    actions: Borrowed(&[
         (
-            "set_led",
-            Pattern::Do(Do { command: "set_led" }),
-            &[Slot::Socket, LED, RED, GREEN, BLUE],
+            Borrowed("set_led"),
+            Pattern::Do(Do {
+                command: Borrowed("set_led"),
+            }),
+            Borrowed(&[Slot::Socket, LED, RED, GREEN, BLUE]),
         ),
         (
-            "set_all",
-            Pattern::Do(Do { command: "set_all" }),
-            &[Slot::Socket, RED, GREEN, BLUE],
+            Borrowed("set_all"),
+            Pattern::Do(Do {
+                command: Borrowed("set_all"),
+            }),
+            Borrowed(&[Slot::Socket, RED, GREEN, BLUE]),
         ),
-        ("off", Pattern::Do(Do { command: "off" }), &[Slot::Socket]),
-    ],
-    standard: &[],
+        (
+            Borrowed("off"),
+            Pattern::Do(Do {
+                command: Borrowed("off"),
+            }),
+            Borrowed(&[Slot::Socket]),
+        ),
+    ]),
+    standard: Borrowed(&[]),
     read,
 };
 
 /// What turns every LED off.
 const OFF: Option<Undo> = Some(Undo {
-    command: "off",
-    values: &[],
+    command: Borrowed("off"),
+    values: Borrowed(&[]),
 });
 
 #[derive(Deserialize)]
@@ -129,7 +141,7 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act.command {
+        match &*act.command {
             "set_led" => {
                 let place = led_place(&self.socket, self.colors.len(), act.number(0)?)?;
                 let color = Rgb::from(act.color(1)?);

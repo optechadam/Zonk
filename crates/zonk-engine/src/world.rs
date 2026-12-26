@@ -1,6 +1,7 @@
 //! What all scripts of one project share, and the devices they act on.
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fmt,
     time::Duration,
@@ -32,16 +33,20 @@ const SLOW_MOST: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Act {
     /// The command, by the name its driver gives it, such as `turn`.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
     /// Its values, in order, each of the type the command takes.
     pub values: Vec<Value>,
 }
 
 impl Act {
-    /// A command with these values.
+    /// A command with these values. The name is a `&'static str` for a command written in
+    /// Rust, or the name its driver declared, which costs nothing to copy when it is built in.
     #[must_use]
-    pub const fn new(command: &'static str, values: Vec<Value>) -> Self {
-        Self { command, values }
+    pub fn new(command: impl Into<Cow<'static, str>>, values: Vec<Value>) -> Self {
+        Self {
+            command: command.into(),
+            values,
+        }
     }
 
     /// The number in this place.
@@ -187,7 +192,7 @@ pub trait Devices {
     /// Whether this is something to read, not to change.
     fn is_sensor(&self, device: DeviceId) -> bool;
     /// What a device reads, as its driver declares it, so its readings can be shown.
-    fn fields(&self, _device: DeviceId) -> &'static [Field] {
+    fn fields(&self, _device: DeviceId) -> &[Field] {
         &[]
     }
     /// Turns every output off, and waits until that is certain.
@@ -256,7 +261,7 @@ pub(crate) struct World {
     slow: Option<Duration>,
     /// The value each part was last sent by each action in this run, such as the angle a servo
     /// was told, for a part that can't say it back.
-    sent: BTreeMap<(DeviceId, &'static str), Value>,
+    sent: BTreeMap<DeviceId, BTreeMap<String, Value>>,
     /// The "turn servo" steps that have said, in this run, that their angle was past an end.
     ends_said: BTreeSet<usize>,
     /// How many questions have been asked, so they are answered in order.
@@ -436,17 +441,21 @@ impl World {
     }
 
     /// Notes the value a part was sent by an action, such as the angle a servo was told.
-    pub(crate) fn sent(&mut self, device: DeviceId, action: &'static str, value: Value) {
-        self.sent.insert((device, action), value);
+    /// The name is copied only the first time, so a loop that sends again and again copies
+    /// nothing.
+    pub(crate) fn sent(&mut self, device: DeviceId, action: &str, value: Value) {
+        let sent = self.sent.entry(device).or_default();
+        match sent.get_mut(action) {
+            Some(last) => *last = value,
+            None => {
+                sent.insert(action.to_owned(), value);
+            }
+        }
     }
 
     /// The value a part was last sent by an action in this run.
     pub(crate) fn last_sent(&self, device: DeviceId, action: &str) -> Option<&Value> {
-        let found = self
-            .sent
-            .iter()
-            .find(|((to, by), _)| *to == device && *by == action);
-        found.map(|(_, value)| value)
+        self.sent.get(&device)?.get(action)
     }
 
     /// Whether this step has yet to say, in this run, that a number it sent was past an end of
@@ -743,6 +752,12 @@ mod tests {
         assert_eq!(world.last_sent(servo, "turn"), None);
         world.sent(servo, "turn", Value::Number(45.0));
         assert_eq!(world.last_sent(servo, "turn"), Some(&Value::Number(45.0)));
+        world.sent(servo, "turn", Value::Number(90.0));
+        assert_eq!(
+            world.last_sent(servo, "turn"),
+            Some(&Value::Number(90.0)),
+            "the newest value takes the place of the last"
+        );
         assert_eq!(
             world.last_sent(servo, "spin"),
             None,

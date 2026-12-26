@@ -1,5 +1,7 @@
 //! A buzzer, which plays a pitch until it is told to be quiet.
 
+use std::borrow::Cow::Borrowed;
+
 use zonk_board::{Board, HIGHEST_HZ, HardwareError, LOWEST_HZ, Place, SocketKind, Tone};
 use zonk_engine::{
     Act, Command, Do, ForATime, Morse, Param, Past, Pattern, Places, Range, Slot, Tune, Type, Undo,
@@ -13,13 +15,13 @@ use super::{Driver, Part, number_input, one_pin, wrong_part};
 const HZ: Slot = number_input("hz", "HZ", 440.0);
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "tone",
+    kind: Borrowed("tone"),
     socket: SocketKind::Digital,
-    readings: &[],
-    commands: &[
+    readings: Borrowed(&[]),
+    commands: Borrowed(&[
         Command {
-            name: "tone",
-            takes: &[Param {
+            name: Borrowed("tone"),
+            takes: Borrowed(&[Param {
                 kind: Type::Number,
                 range: Some(Range {
                     least: LOWEST_HZ,
@@ -27,54 +29,62 @@ pub(crate) const DRIVER: Driver = Driver {
                     past: Past::Quietly,
                 }),
                 places: Places::Exact,
-            }],
+            }]),
             undo: QUIET,
         },
         Command {
-            name: "quiet",
-            takes: &[],
+            name: Borrowed("quiet"),
+            takes: Borrowed(&[]),
             undo: QUIET,
         },
-    ],
-    actions: &[
+    ]),
+    actions: Borrowed(&[
         (
-            "play",
-            Pattern::ForATime(ForATime { command: "tone" }),
-            &[Slot::Note, Slot::Seconds, Slot::Socket],
-        ),
-        (
-            "start",
-            Pattern::Do(Do { command: "tone" }),
-            &[Slot::Socket, HZ],
-        ),
-        (
-            "stop",
-            Pattern::Do(Do { command: "quiet" }),
-            &[Slot::Socket],
-        ),
-        (
-            "tune",
-            Pattern::Tune(Tune { command: "tone" }),
-            &[Slot::Tune, Slot::Socket],
-        ),
-        (
-            "morse",
-            Pattern::Morse(Morse {
-                command: "tone",
-                // The pitch of Morse code.
-                values: &[Value::Number(600.0)],
+            Borrowed("play"),
+            Pattern::ForATime(ForATime {
+                command: Borrowed("tone"),
             }),
-            &[Slot::Code, Slot::Socket],
+            Borrowed(&[Slot::Note, Slot::Seconds, Slot::Socket]),
         ),
-    ],
-    standard: &[],
+        (
+            Borrowed("start"),
+            Pattern::Do(Do {
+                command: Borrowed("tone"),
+            }),
+            Borrowed(&[Slot::Socket, HZ]),
+        ),
+        (
+            Borrowed("stop"),
+            Pattern::Do(Do {
+                command: Borrowed("quiet"),
+            }),
+            Borrowed(&[Slot::Socket]),
+        ),
+        (
+            Borrowed("tune"),
+            Pattern::Tune(Tune {
+                command: Borrowed("tone"),
+            }),
+            Borrowed(&[Slot::Tune, Slot::Socket]),
+        ),
+        (
+            Borrowed("morse"),
+            Pattern::Morse(Morse {
+                command: Borrowed("tone"),
+                // The pitch of Morse code.
+                values: Borrowed(&[Value::Number(600.0)]),
+            }),
+            Borrowed(&[Slot::Code, Slot::Socket]),
+        ),
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("Buzzer", name, table, connect),
 };
 
 /// What makes it quiet again.
 const QUIET: Option<Undo> = Some(Undo {
-    command: "quiet",
-    values: &[],
+    command: Borrowed("quiet"),
+    values: Borrowed(&[]),
 });
 
 /// Connects it to the board, at this place, called `socket` in messages.
@@ -100,7 +110,7 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act.command {
+        match &*act.command {
             "tone" => Ok(self.tone.start(act.number(0)?)?),
             "quiet" => Ok(self.tone.quiet()?),
             _ => Err(wrong_part(&self.socket)),

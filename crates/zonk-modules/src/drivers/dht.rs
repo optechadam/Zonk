@@ -1,5 +1,7 @@
 //! A DHT11 temperature and humidity sensor, which sends its readings as pulses on one wire.
 
+use std::borrow::Cow::Borrowed;
+
 use zonk_board::{Air, Board, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
     Act, Change, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Unit, Units,
@@ -17,43 +19,43 @@ const FAHRENHEIT: Change = Change {
 
 /// The scale a temperature is given in. The sensor reads degrees Celsius.
 const SCALE: Slot = Slot::Units(Units {
-    name: "scale",
-    field: "SCALE",
-    units: &[
+    name: Borrowed("scale"),
+    field: Borrowed("SCALE"),
+    units: Borrowed(&[
         Unit {
-            id: "C",
-            shown: "°C",
+            id: Borrowed("C"),
+            shown: Borrowed("°C"),
             change: None,
         },
         Unit {
-            id: "F",
-            shown: "°F",
+            id: Borrowed("F"),
+            shown: Borrowed("°F"),
             change: Some(FAHRENHEIT),
         },
-    ],
+    ]),
 });
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "dht",
+    kind: Borrowed("dht"),
     socket: SocketKind::Digital,
-    readings: &[
+    readings: Borrowed(&[
         Field {
-            name: "celsius",
+            name: Borrowed("celsius"),
             kind: Type::Number,
-            shown: &[
+            shown: Borrowed(&[
                 Shown {
                     change: None,
                     places: Places::Tenths,
-                    unit: "°C",
+                    unit: Borrowed("°C"),
                     label: None,
                 },
                 Shown {
                     change: Some(FAHRENHEIT),
                     places: Places::Tenths,
-                    unit: "°F",
+                    unit: Borrowed("°F"),
                     label: None,
                 },
-            ],
+            ]),
             // What a DHT11 measures.
             range: Some(Span {
                 least: 0,
@@ -62,43 +64,43 @@ pub(crate) const DRIVER: Driver = Driver {
             }),
         },
         Field {
-            name: "humidity",
+            name: Borrowed("humidity"),
             kind: Type::Number,
-            shown: &[Shown {
+            shown: Borrowed(&[Shown {
                 change: None,
                 places: Places::Whole,
-                unit: "%",
-                label: Some("humidity"),
-            }],
+                unit: Borrowed("%"),
+                label: Some(Borrowed("humidity")),
+            }]),
             range: Some(Span {
                 least: 0,
                 most: 100,
                 rearm: 2,
             }),
         },
-    ],
-    commands: &[],
-    actions: &[
+    ]),
+    commands: Borrowed(&[]),
+    actions: Borrowed(&[
         (
-            "temperature",
+            Borrowed("temperature"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 places: Places::Tenths,
             }),
-            &[Slot::Socket, SCALE],
+            Borrowed(&[Slot::Socket, SCALE]),
         ),
         (
-            "humidity",
+            Borrowed("humidity"),
             Pattern::Give(Give {
                 field: 1,
                 gives: Type::Number,
                 places: Places::Whole,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("Climate", name, table, connect),
 };
 

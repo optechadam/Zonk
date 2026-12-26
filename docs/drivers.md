@@ -37,17 +37,17 @@ A driver is one kind of part, in one Rust file. It says, as data, everything the
 ```rust
 pub struct Driver {
     /// The `type` in a module file, such as "analog".
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     /// The kind of socket it goes in.
     pub socket: SocketKind,
     /// Its settings in a module file besides `pin`, such as `leds` or `pull`.
-    pub settings: &'static [Setting],
+    pub settings: Cow<'static, [Setting]>,
     /// What it reads, in order. A driver that reads nothing isn't a sensor.
-    pub readings: &'static [Field],
+    pub readings: Cow<'static, [Field]>,
     /// What it can be told to do.
-    pub commands: &'static [Command],
+    pub commands: Cow<'static, [Command]>,
     /// What a block can `use` it for.
-    pub actions: &'static [Action],
+    pub actions: Cow<'static, [Action]>,
     /// Connects it to the board, with the settings its module file gave.
     pub connect: fn(&dyn Board, &Place, &Settings) -> Result<Box<dyn Part>, HardwareError>,
 }
@@ -75,6 +75,8 @@ A command has a name, the types of the values it takes, and the command that und
 
 Readings work the same way: `digital_in` and `digital_out` read `on` (boolean), `pulse_echo` reads `centimeters`, `analog` reads `level`, and `dht` reads `celsius` and `humidity`. A number reading also declares its range, such as 0 to 100 for a level, and how far it must go back past a "when" block's limit before that block can start again. A "when" block's limit is kept inside that range, and the editor offers only numbers in it.
 
+Every name and list a driver declares is a `Cow<'static, …>`: borrowed or owned. A driver that comes with Zonk is a constant, so it writes each one as `Borrowed("turn")` or `Borrowed(&[…])`. A driver made while Zonk runs, such as one for a part that a file describes, owns its `String`s and `Vec`s instead. `Modules::read_with` takes either and keeps its own copy, so a driver need not outlive the modules read with it. A test in `crates/zonk-modules/src/file.rs`, `a_driver_made_while_zonk_runs_reads_module_files_and_runs_its_part`, builds one that way. What a block says before anything was sent, `NotYet`, is still `&'static`, because an error's code is.
+
 All the drivers are listed in one table, `DRIVERS`, in `crates/zonk-modules/src/drivers.rs`, with one file for each beside it. When Zonk reads a module file, the `type` picks the driver, and the driver reads its own settings. The runner connects each part with `driver.connect` and keeps the `Part`. `Kind`, `Signal` and `SignalFile` are gone.
 
 ### Block patterns
@@ -94,10 +96,10 @@ What a block *does* stays the engine's job, because that's where the timing, the
 ```rust
 pub struct Action {
     /// The part after the dot in `use`, such as "level".
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     pub pattern: Pattern,
     /// The slots its words must have, in order: what fills the command's values.
-    pub inputs: &'static [Input],
+    pub inputs: Cow<'static, [Input]>,
 }
 ```
 
@@ -112,9 +114,9 @@ Slots that mean something to a pattern stay in the engine: `socket`, `compare`, 
 ```rust
 pub struct Input {
     /// Its name between braces in a module file, such as `degrees`.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The name the editor gives its socket or list, such as `DEGREES`.
-    pub field: &'static str,
+    pub field: Cow<'static, str>,
     pub kind: InputKind,
 }
 
@@ -122,10 +124,10 @@ pub enum InputKind {
     /// A socket for a number block, which starts holding this number.
     Number { start: f64 },
     /// A socket for a block of any type, sent as text, such as the screen's TEXT.
-    Text { start: &'static str },
+    Text { start: Cow<'static, str> },
     /// A list to pick from, such as the screen's LINE: the words shown, the name a project
     /// keeps, and the value sent.
-    Choice(&'static [Choice]),
+    Choice(Cow<'static, [Choice]>),
 }
 ```
 
@@ -137,12 +139,12 @@ A reading has one unit of its own, the one its part reads in: centimeters for th
 
 ```rust
 const UNIT: Slot = Slot::Units(Units {
-    name: "unit",
-    field: "UNIT",
-    units: &[
-        Unit { id: "cm", shown: "cm", change: None },
-        Unit { id: "in", shown: "inches", change: Some(INCHES) },
-    ],
+    name: Borrowed("unit"),
+    field: Borrowed("UNIT"),
+    units: Borrowed(&[
+        Unit { id: Borrowed("cm"), shown: Borrowed("cm"), change: None },
+        Unit { id: Borrowed("in"), shown: Borrowed("inches"), change: Some(INCHES) },
+    ]),
 });
 
 const INCHES: Change = Change { times: 1.0, over: 2.54, plus: 0.0 };

@@ -1,5 +1,7 @@
 //! A level from 0 to 100, in an analog socket, such as a light sensor or a knob.
 
+use std::borrow::Cow::Borrowed;
+
 use zonk_board::{Board, HIGHEST_LEVEL, HardwareError, Place, Sensor, SocketKind};
 use zonk_engine::{
     Act, Drawer, Field, Give, Pattern, Places, Reading, Shown, Slot, Span, Type, Watch, When,
@@ -9,37 +11,37 @@ use zonk_errors::ZonkError;
 use super::{Driver, Part, StandardBlock, one_pin, wrong_part};
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "analog",
+    kind: Borrowed("analog"),
     socket: SocketKind::Analog,
-    readings: &[Field {
-        name: "level",
+    readings: Borrowed(&[Field {
+        name: Borrowed("level"),
         kind: Type::Number,
-        shown: &[Shown {
+        shown: Borrowed(&[Shown {
             change: None,
             places: Places::Whole,
-            unit: "",
-            label: Some("level"),
-        }],
+            unit: Borrowed(""),
+            label: Some(Borrowed("level")),
+        }]),
         // A level must go back 2 past a limit before its event can happen again.
         range: Some(Span {
             least: 0,
             most: HIGHEST_LEVEL as i32,
             rearm: 2,
         }),
-    }],
-    commands: &[],
-    actions: &[
+    }]),
+    commands: Borrowed(&[]),
+    actions: Borrowed(&[
         (
-            "level",
+            Borrowed("level"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 places: Places::Whole,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
         (
-            "passes",
+            Borrowed("passes"),
             Pattern::When(When {
                 field: 0,
                 watch: Watch::Passes {
@@ -47,24 +49,24 @@ pub(crate) const DRIVER: Driver = Driver {
                     start: 50,
                 },
             }),
-            &[Slot::Socket, Slot::Compare, Slot::Limit],
+            Borrowed(&[Slot::Socket, Slot::Compare, Slot::Limit]),
         ),
-    ],
+    ]),
     // Named after the part, such as "light level", so each sensor's blocks read as its own.
-    standard: &[
+    standard: Borrowed(&[
         StandardBlock {
-            id: "when_level",
+            id: Borrowed("when_level"),
             drawer: Drawer::Events,
-            text: "when {part} level {socket} {compare} {limit}",
-            action: "passes",
+            text: Borrowed("when {part} level {socket} {compare} {limit}"),
+            action: Borrowed("passes"),
         },
         StandardBlock {
-            id: "level",
+            id: Borrowed("level"),
             drawer: Drawer::Sensors,
-            text: "{part} level {socket}",
-            action: "level",
+            text: Borrowed("{part} level {socket}"),
+            action: Borrowed("level"),
         },
-    ],
+    ]),
     read: |name, table| one_pin("Analog", name, table, connect),
 };
 

@@ -1,7 +1,11 @@
 //! The blocks that module files describe, and what each kind of block does. This is the contract
 //! between the module files, the compiler and the editor's drawers.
+//!
+//! Each name and list a driver declares is a [`Cow`]. A driver that comes with Zonk is written
+//! as a constant and borrows them. A driver made while Zonk runs, for a part that a file
+//! describes, owns them.
 
-use std::collections::BTreeMap;
+use std::{borrow::Cow, collections::BTreeMap};
 
 use crate::value::{Type, Value};
 
@@ -17,19 +21,19 @@ pub struct ModuleBlock {
     /// What it does with that part.
     pub pattern: Pattern,
     /// What that part reads, as its driver declares it.
-    pub readings: &'static [Field],
+    pub readings: Cow<'static, [Field]>,
     /// What that part can be told, as its driver declares it.
-    pub commands: &'static [Command],
+    pub commands: Cow<'static, [Command]>,
     /// The block's slots, in the order its driver lists them. The slots after the socket fill a
     /// command's values in this order.
-    pub slots: &'static [Slot],
+    pub slots: Cow<'static, [Slot]>,
     /// The sockets the module can be plugged into.
     pub sockets: Vec<String>,
 }
 
 /// How a module's block works: one of the engine's few patterns, with what it needs from its
 /// part's driver. A new kind of part uses these, so the engine knows no kind of part by name.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     /// Sends its part a command for the block's seconds, then undoes it.
     ForATime(ForATime),
@@ -64,7 +68,7 @@ pub enum Shape {
 impl Pattern {
     /// Where a block with this pattern goes. The compiler and the drawers both ask this.
     #[must_use]
-    pub const fn shape(self) -> Shape {
+    pub const fn shape(&self) -> Shape {
         match self {
             Self::When(_) => Shape::Event,
             Self::Give(give) => Shape::Gives(give.gives),
@@ -75,7 +79,7 @@ impl Pattern {
 
     /// The type of value a block with this pattern gives, if it gives one.
     #[must_use]
-    pub const fn gives(self) -> Option<Type> {
+    pub const fn gives(&self) -> Option<Type> {
         match self.shape() {
             Shape::Gives(kind) => Some(kind),
             Shape::Event | Shape::Step | Shape::GivesNamed => None,
@@ -84,15 +88,15 @@ impl Pattern {
 }
 
 /// One thing a part reads, such as a distance in centimeters, as its driver declares it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Field {
     /// Its name, such as `centimeters`.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The type of its value.
     pub kind: Type,
     /// How a number is shown live, once for each unit it is shown in. A boolean is shown as on or
     /// off.
-    pub shown: &'static [Shown],
+    pub shown: Cow<'static, [Shown]>,
     /// The numbers a number reading can be. `None` for a boolean or a string.
     pub range: Option<Span>,
 }
@@ -110,16 +114,16 @@ pub struct Span {
 }
 
 /// One way a reading is shown live, such as a distance in inches.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Shown {
     /// What it is changed into first, if anything.
     pub change: Option<Change>,
     /// How closely it is shown.
     pub places: Places,
     /// The unit written after it, such as `cm`.
-    pub unit: &'static str,
+    pub unit: Cow<'static, str>,
     /// The word written before it, such as `level`, if any.
-    pub label: Option<&'static str>,
+    pub label: Option<Cow<'static, str>>,
 }
 
 /// What a reading is changed into, such as a distance in centimeters into inches: the reading
@@ -154,25 +158,25 @@ impl Change {
 }
 
 /// One unit a block can give its reading in, as its part's driver declares it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Unit {
     /// The name a saved project keeps, such as `in`. It never changes.
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     /// The words shown in the block's list, such as `inches`.
-    pub shown: &'static str,
+    pub shown: Cow<'static, str>,
     /// What the reading is changed into. `None` for the unit the part reads in.
     pub change: Option<Change>,
 }
 
 /// A slot that picks the unit a block's reading is given in, or its limit is written in.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Units {
     /// Its name between braces in a module file, such as `unit`.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The name the editor gives its list, such as `UNIT`.
-    pub field: &'static str,
+    pub field: Cow<'static, str>,
     /// The units to pick from. The first is picked in a new block.
-    pub units: &'static [Unit],
+    pub units: Cow<'static, [Unit]>,
 }
 
 /// How closely a number is given or shown, as closer than that is only noise to a kid.
@@ -221,10 +225,10 @@ pub struct Give {
 
 /// A block that gives the last value this run sent its part with a command, as for a part that
 /// can't be read, such as a servo.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Remembered {
     /// The command whose last value it gives, by its name.
-    pub sent_by: &'static str,
+    pub sent_by: Cow<'static, str>,
     /// Its type.
     pub gives: Type,
     /// How closely it is given.
@@ -234,19 +238,19 @@ pub struct Remembered {
 }
 
 /// Something a part can be told, as its driver declares it, such as a servo's `turn`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Command {
     /// Its name, such as `turn`.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The values it takes, in order.
-    pub takes: &'static [Param],
+    pub takes: Cow<'static, [Param]>,
     /// The command that undoes it, when a note ends or the part isn't used any more. `None` if
     /// there is nothing to undo.
     pub undo: Option<Undo>,
 }
 
 /// One value a command takes.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     /// Its type. A string takes a value of any type, written as the console would.
     pub kind: Type,
@@ -257,7 +261,7 @@ pub struct Param {
 }
 
 /// The numbers a command's value can be.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Range {
     /// The lowest.
     pub least: f64,
@@ -268,19 +272,19 @@ pub struct Range {
 }
 
 /// What a command says when a block gives it a number past an end of its range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Past {
     /// Nothing, as for a color.
     Quietly,
     /// These words in the console, once for each block in a run, so a loop doesn't fill it.
     /// `{went}` becomes the end it went to and `{asked}` the number it was given.
-    Says(&'static str),
+    Says(Cow<'static, str>),
 }
 
 impl Past {
     /// What it says when a number past the end went to `went` instead of `asked`, if anything.
     #[must_use]
-    pub fn words(self, asked: f64, went: f64) -> Option<String> {
+    pub fn words(&self, asked: f64, went: f64) -> Option<String> {
         let Self::Says(words) = self else {
             return None;
         };
@@ -294,47 +298,47 @@ impl Past {
 }
 
 /// The command, and its values, that undoes another.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Undo {
     /// Its name, such as `relax`.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
     /// Its values, such as `false` for a light's `set`.
-    pub values: &'static [Value],
+    pub values: Cow<'static, [Value]>,
 }
 
 /// A block that sends its part one command now, with the values its slots give, in order. What
 /// the command does stays until the part is undone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Do {
     /// The command, by its name.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
 }
 
 /// A block that sends its part one command, with the values its slots give, for as many seconds as
 /// its `seconds` slot says, then undoes it, as "play note" does. The end of a sound is quiet for a
 /// moment, so repeated notes sound separate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForATime {
     /// The command, by its name.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
 }
 
 /// A block that plays a tune: each note is a command that takes its pitch in hertz, undone at
 /// the note's end, and a rest sends nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tune {
     /// The command, by its name.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
 }
 
 /// A block that sends Morse code: a command with these values for each dot or dash, and the
 /// command that undoes it for each gap.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Morse {
     /// The command, by its name.
-    pub command: &'static str,
+    pub command: Cow<'static, str>,
     /// Its values, such as the pitch of a buzzer's Morse.
-    pub values: &'static [Value],
+    pub values: Cow<'static, [Value]>,
 }
 
 /// A block that starts its stack when one of its part's readings changes.
@@ -511,7 +515,7 @@ impl Drawer {
 
 /// A slot in a module block's words, such as `{socket}`. The engine names only the slots that
 /// mean something to a pattern; every other value a block sends is an input its driver declares.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Slot {
     /// Which socket the module is in.
     Socket,
@@ -548,7 +552,7 @@ impl Slot {
 
     /// Its name between braces in a module file.
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::Socket => "socket",
             Self::Code => "code",
@@ -557,8 +561,8 @@ impl Slot {
             Self::Tune => "tune",
             Self::Limit => "limit",
             Self::Compare => "compare",
-            Self::Units(units) => units.name,
-            Self::Input(input) => input.name,
+            Self::Units(units) => &units.name,
+            Self::Input(input) => &input.name,
         }
     }
 
@@ -571,12 +575,12 @@ impl Slot {
 
 /// A value a block sends its part, declared by the part's driver. The editor draws every input
 /// from this alone, so a new part's block needs no code in the editor.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     /// Its name between braces in a module file, such as `degrees`.
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// The name the editor gives its socket or list, such as `DEGREES`.
-    pub field: &'static str,
+    pub field: Cow<'static, str>,
     /// What goes in it.
     pub kind: InputKind,
 }
@@ -585,8 +589,8 @@ impl Input {
     /// The type of value it sends: none for a list with no choices, which the driver check turns
     /// down.
     #[must_use]
-    pub fn gives(self) -> Option<Type> {
-        match self.kind {
+    pub fn gives(&self) -> Option<Type> {
+        match &self.kind {
             InputKind::Number { .. } => Some(Type::Number),
             InputKind::Text { .. } => Some(Type::String),
             InputKind::Choice(choices) => choices.first().map(|choice| choice.value.kind()),
@@ -595,7 +599,7 @@ impl Input {
 }
 
 /// What goes in an input.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum InputKind {
     /// A socket for a number block, which starts holding this number. The command it fills says
     /// how far the number may go.
@@ -606,19 +610,19 @@ pub enum InputKind {
     /// A socket for a block of any type, sent as text. It starts holding this text.
     Text {
         /// The text it starts with.
-        start: &'static str,
+        start: Cow<'static, str>,
     },
     /// A list to pick from. The first choice is picked to begin with.
-    Choice(&'static [Choice]),
+    Choice(Cow<'static, [Choice]>),
 }
 
 /// One choice in an input's list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     /// The words the list shows.
-    pub shown: &'static str,
+    pub shown: Cow<'static, str>,
     /// The name a saved project keeps.
-    pub id: &'static str,
+    pub id: Cow<'static, str>,
     /// The value the block sends when it is picked.
     pub value: Value,
 }
@@ -630,7 +634,9 @@ pub type Catalog = BTreeMap<String, ModuleBlock>;
 mod tests {
     use super::*;
 
-    const SET: Do = Do { command: "set" };
+    const SET: Do = Do {
+        command: Cow::Borrowed("set"),
+    };
 
     const INCHES: Change = Change {
         times: 1.0,
@@ -671,7 +677,7 @@ mod tests {
             says: "Turn it first.",
         };
         let sent = Remembered {
-            sent_by: "turn",
+            sent_by: "turn".to_owned().into(),
             gives: Type::Number,
             places: Places::Tenths,
             not_yet,
@@ -698,7 +704,11 @@ mod tests {
 
     #[test]
     fn a_number_past_an_end_says_where_it_went_in_the_driver_s_words_or_nothing() {
-        let says = Past::Says("It goes from 0 to 9, so it went to {went} instead of {asked}.");
+        let says = Past::Says(
+            "It goes from 0 to 9, so it went to {went} instead of {asked}."
+                .to_owned()
+                .into(),
+        );
         assert_eq!(
             says.words(12.5, 9.0).as_deref(),
             Some("It goes from 0 to 9, so it went to 9 instead of 12.5.")
@@ -720,8 +730,8 @@ mod tests {
     #[test]
     fn an_input_gives_the_type_of_what_goes_in_it_and_is_named_as_its_driver_says() {
         let input = |kind| Input {
-            name: "speed",
-            field: "SPEED",
+            name: "speed".to_owned().into(),
+            field: "SPEED".to_owned().into(),
             kind,
         };
         let number = input(InputKind::Number { start: 3.0 });
@@ -733,20 +743,22 @@ mod tests {
             "inputs are each driver's own"
         );
         assert_eq!(
-            input(InputKind::Text { start: "hi" }).gives(),
+            input(InputKind::Text {
+                start: "hi".to_owned().into()
+            })
+            .gives(),
             Some(Type::String)
         );
         let fast = Choice {
-            shown: "fast",
-            id: "fast",
+            shown: "fast".to_owned().into(),
+            id: "fast".to_owned().into(),
             value: Value::Boolean(true),
         };
-        let choices: &'static [Choice] = Box::leak(Box::new([fast]));
         assert_eq!(
-            input(InputKind::Choice(choices)).gives(),
+            input(InputKind::Choice(vec![fast].into())).gives(),
             Some(Type::Boolean)
         );
-        assert_eq!(input(InputKind::Choice(&[])).gives(), None);
+        assert_eq!(input(InputKind::Choice(Vec::new().into())).gives(), None);
     }
 
     #[test]
@@ -764,7 +776,8 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), Drawer::ALL.len());
-        let mut names: Vec<&str> = Slot::ALL.map(Slot::name).to_vec();
+        let slots = Slot::ALL;
+        let mut names: Vec<&str> = slots.iter().map(Slot::name).collect();
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), Slot::ALL.len());
@@ -810,11 +823,15 @@ mod tests {
             Pattern::Do(SET),
             Pattern::When(PRESSED),
             Pattern::When(passes),
-            Pattern::ForATime(ForATime { command: "tone" }),
-            Pattern::Tune(Tune { command: "tone" }),
+            Pattern::ForATime(ForATime {
+                command: Cow::Borrowed("tone"),
+            }),
+            Pattern::Tune(Tune {
+                command: Cow::Borrowed("tone"),
+            }),
             Pattern::Morse(Morse {
-                command: "set",
-                values: &[Value::Boolean(true)],
+                command: Cow::Borrowed("set"),
+                values: vec![Value::Boolean(true)].into(),
             }),
         ] {
             assert_eq!(action.gives(), None, "{action:?}");

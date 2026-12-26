@@ -1,5 +1,7 @@
 //! Something on or off, such as a light or a relay.
 
+use std::borrow::Cow::Borrowed;
+
 use zonk_board::{Board, HardwareError, Output, Place, SocketKind};
 use zonk_engine::{
     Act, Choice, Command, Do, Field, Give, Input, InputKind, Morse, Param, Pattern, Places,
@@ -11,68 +13,70 @@ use super::{Driver, Part, one_pin, wrong_part};
 
 /// On or off.
 pub(crate) const ON_OFF: Slot = Slot::Input(Input {
-    name: "on_off",
-    field: "STATE",
-    kind: InputKind::Choice(&[
+    name: Borrowed("on_off"),
+    field: Borrowed("STATE"),
+    kind: InputKind::Choice(Borrowed(&[
         Choice {
-            shown: "on",
-            id: "on",
+            shown: Borrowed("on"),
+            id: Borrowed("on"),
             value: Value::Boolean(true),
         },
         Choice {
-            shown: "off",
-            id: "off",
+            shown: Borrowed("off"),
+            id: Borrowed("off"),
             value: Value::Boolean(false),
         },
-    ]),
+    ])),
 });
 
 pub(crate) const DRIVER: Driver = Driver {
-    kind: "digital_out",
+    kind: Borrowed("digital_out"),
     socket: SocketKind::Digital,
-    readings: &[Field {
-        name: "on",
+    readings: Borrowed(&[Field {
+        name: Borrowed("on"),
         kind: Type::Boolean,
-        shown: &[],
+        shown: Borrowed(&[]),
         range: None,
-    }],
-    commands: &[Command {
-        name: "set",
-        takes: &[Param {
+    }]),
+    commands: Borrowed(&[Command {
+        name: Borrowed("set"),
+        takes: Borrowed(&[Param {
             kind: Type::Boolean,
             range: None,
             places: Places::Exact,
-        }],
+        }]),
         undo: Some(Undo {
-            command: "set",
-            values: &[Value::Boolean(false)],
+            command: Borrowed("set"),
+            values: Borrowed(&[Value::Boolean(false)]),
         }),
-    }],
-    actions: &[
+    }]),
+    actions: Borrowed(&[
         (
-            "set",
-            Pattern::Do(Do { command: "set" }),
-            &[Slot::Socket, ON_OFF],
-        ),
-        (
-            "morse",
-            Pattern::Morse(Morse {
-                command: "set",
-                values: &[Value::Boolean(true)],
+            Borrowed("set"),
+            Pattern::Do(Do {
+                command: Borrowed("set"),
             }),
-            &[Slot::Code, Slot::Socket],
+            Borrowed(&[Slot::Socket, ON_OFF]),
         ),
         (
-            "is_on",
+            Borrowed("morse"),
+            Pattern::Morse(Morse {
+                command: Borrowed("set"),
+                values: Borrowed(&[Value::Boolean(true)]),
+            }),
+            Borrowed(&[Slot::Code, Slot::Socket]),
+        ),
+        (
+            Borrowed("is_on"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
                 places: Places::Exact,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("DigitalOut", name, table, connect),
 };
 
@@ -99,7 +103,7 @@ impl Part for Connected {
     }
 
     fn act(&mut self, act: Act) -> Result<(), ZonkError> {
-        match act.command {
+        match &*act.command {
             "set" => Ok(self.output.set(act.truth(0)?)?),
             _ => Err(wrong_part(&self.socket)),
         }

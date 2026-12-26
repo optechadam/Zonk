@@ -440,7 +440,7 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 words.push_str(&escape(text));
                 continue;
             }
-            Piece::Slot(slot) => *slot,
+            Piece::Slot(slot) => slot,
         };
         slots.push(match slot {
             Slot::Socket => {
@@ -452,9 +452,9 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 let options: Vec<(&str, &str)> = units
                     .units
                     .iter()
-                    .map(|unit| (unit.shown, unit.id))
+                    .map(|unit| (unit.shown.as_ref(), unit.id.as_ref()))
                     .collect();
-                choices(units.field, &options)
+                choices(&units.field, &options)
             }
             Slot::Note => {
                 fields.insert("NOTE".into(), json!("C4"));
@@ -470,21 +470,21 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 number("SECONDS")
             }
             Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
-            Slot::Input(input) => match input.kind {
+            Slot::Input(input) => match &input.kind {
                 InputKind::Number { start } => {
-                    numbers.push((input.field, start));
-                    number(input.field)
+                    numbers.push((input.field.as_ref(), *start));
+                    number(&input.field)
                 }
                 InputKind::Text { start } => {
-                    strings.push((input.field, start));
-                    any(input.field)
+                    strings.push((input.field.as_ref(), start.as_ref()));
+                    any(&input.field)
                 }
                 InputKind::Choice(list) => {
                     let options: Vec<(&str, &str)> = list
                         .iter()
-                        .map(|choice| (choice.shown, choice.id))
+                        .map(|choice| (choice.shown.as_ref(), choice.id.as_ref()))
                         .collect();
-                    choices(input.field, &options)
+                    choices(&input.field, &options)
                 }
             },
         });
@@ -1699,12 +1699,14 @@ mod tests {
 
     #[test]
     fn a_limit_starts_where_its_block_says_inside_the_range_of_its_reading() {
+        use std::borrow::Cow::Borrowed;
+
         use zonk_engine::{Compare, Field, Span};
 
         const READINGS: &[Field] = &[Field {
-            name: "lux",
+            name: Borrowed("lux"),
             kind: Type::Number,
-            shown: &[],
+            shown: Borrowed(&[]),
             range: Some(Span {
                 least: -10,
                 most: 900,
@@ -1717,9 +1719,9 @@ mod tests {
             parts: Vec::new(),
             signal: "lux".into(),
             pattern: action,
-            readings: READINGS,
-            commands: &[],
-            slots: &[Slot::Socket, Slot::Limit],
+            readings: Borrowed(READINGS),
+            commands: Borrowed(&[]),
+            slots: vec![Slot::Socket, Slot::Limit].into(),
         };
         let bright = When {
             field: 0,
@@ -1739,40 +1741,46 @@ mod tests {
             "a reading it hasn't has no range to keep inside"
         );
         assert_eq!(
-            limit(&text(Pattern::Do(zonk_engine::Do { command: "set" }))),
+            limit(&text(Pattern::Do(zonk_engine::Do {
+                command: Borrowed("set")
+            }))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
         );
     }
 
     #[test]
     fn a_block_draws_the_inputs_its_driver_declares_even_ones_no_built_in_driver_has() {
+        use std::borrow::Cow::Borrowed;
+
         use zonk_engine::{Choice, Input, Value};
 
         const TURNS: Slot = Slot::Input(Input {
-            name: "turns",
-            field: "TURNS",
+            name: Borrowed("turns"),
+            field: Borrowed("TURNS"),
             kind: InputKind::Number { start: 3.0 },
         });
         const WAY: Slot = Slot::Input(Input {
-            name: "way",
-            field: "WAY",
-            kind: InputKind::Choice(&[
+            name: Borrowed("way"),
+            field: Borrowed("WAY"),
+            kind: InputKind::Choice(Borrowed(&[
                 Choice {
-                    shown: "clockwise",
-                    id: "right",
+                    shown: Borrowed("clockwise"),
+                    id: Borrowed("right"),
                     value: Value::Boolean(true),
                 },
                 Choice {
-                    shown: "back",
-                    id: "left",
+                    shown: Borrowed("back"),
+                    id: Borrowed("left"),
                     value: Value::Boolean(false),
                 },
-            ]),
+            ])),
         });
         const NAME: Slot = Slot::Input(Input {
-            name: "name",
-            field: "NAME",
-            kind: InputKind::Text { start: "Ada" },
+            name: Borrowed("name"),
+            field: Borrowed("NAME"),
+            kind: InputKind::Text {
+                start: Borrowed("Ada"),
+            },
         });
         let (modules, _) = everything();
         let module = modules.modules().first().unwrap();
@@ -1791,10 +1799,12 @@ mod tests {
                 Piece::Slot(Slot::Socket),
             ],
             signal: "fan".into(),
-            pattern: Pattern::Do(zonk_engine::Do { command: "spin" }),
-            readings: &[],
-            commands: &[],
-            slots: &[Slot::Socket, TURNS, WAY, NAME],
+            pattern: Pattern::Do(zonk_engine::Do {
+                command: Borrowed("spin"),
+            }),
+            readings: Borrowed(&[]),
+            commands: Borrowed(&[]),
+            slots: vec![Slot::Socket, TURNS, WAY, NAME].into(),
         };
         let drawn = module_block(module, &spin, &["D5".into()]);
         let definition = &drawn.definition;

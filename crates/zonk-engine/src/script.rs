@@ -1,6 +1,6 @@
 //! One script while it runs: where it is, and what it is waiting for.
 
-use std::{cmp::Ordering, time::Duration};
+use std::{cmp::Ordering, sync::Arc, time::Duration};
 
 use zonk_errors::{Internal, Problem as _, ZonkError};
 
@@ -96,17 +96,17 @@ pub(crate) enum Ready<'a> {
 }
 
 /// A tune or some Morse code that a script is playing, a note or part at a time.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Playing {
     Tune {
         device: DeviceId,
-        command: &'static Command,
+        command: Arc<Command>,
         tune: usize,
     },
     Morse {
         device: DeviceId,
-        command: &'static Command,
-        on: &'static [Value],
+        command: Arc<Command>,
+        on: Arc<[Value]>,
         code: usize,
     },
 }
@@ -495,7 +495,7 @@ impl ScriptRun {
     ) -> TurnEnd {
         for _ in 0..TURN {
             world.spend(1);
-            let end = match self.playing {
+            let end = match self.playing.take() {
                 Some((playing, place)) => self
                     .play(program, playing, place, world, devices)
                     .map(|()| None),
@@ -870,19 +870,19 @@ impl ScriptRun {
 
             Does::Send {
                 device,
-                command,
+                ref command,
                 ref fixed,
             } => {
                 let act = self.act(command, fixed, world)?;
                 if let [value] = act.values.as_slice() {
-                    world.sent(device, command.name, value.clone());
+                    world.sent(device, &command.name, value.clone());
                 }
-                match command.undo {
+                match &command.undo {
                     Some(undo) if undo.command == act.command && *undo.values == *act.values => {
                         world.turn_off(devices, device, act)?;
                     }
                     Some(undo) => {
-                        let off = Act::new(undo.command, undo.values.to_vec());
+                        let off = Act::new(undo.command.clone(), undo.values.to_vec());
                         world.turn_on(devices, device, act, off)?;
                     }
                     None => devices.act(device, act)?,
@@ -890,7 +890,7 @@ impl ScriptRun {
             }
             Does::LastSent {
                 device,
-                command,
+                ref command,
                 places,
                 not_yet,
             } => {
@@ -900,7 +900,7 @@ impl ScriptRun {
             }
             Does::ForATime {
                 device,
-                command,
+                ref command,
                 ref fixed,
             } => {
                 let seconds = self.take_number(0.0, LONGEST_NOTE)?;
@@ -910,26 +910,26 @@ impl ScriptRun {
             }
             Does::Tune {
                 device,
-                command,
+                ref command,
                 tune,
             } => {
                 let playing = Playing::Tune {
                     device,
-                    command,
+                    command: Arc::clone(command),
                     tune,
                 };
                 self.playing = Some((playing, 0));
             }
             Does::Morse {
                 device,
-                command,
-                on,
+                ref command,
+                ref on,
                 code,
             } => {
                 let playing = Playing::Morse {
                     device,
-                    command,
-                    on,
+                    command: Arc::clone(command),
+                    on: Arc::clone(on),
                     code,
                 };
                 self.playing = Some((playing, 0));
@@ -1017,43 +1017,13 @@ impl ScriptRun {
         world: &mut World,
         devices: &mut dyn Devices,
     ) -> Result<(), ZonkError> {
-        let next = match playing {
-            Playing::Tune {
-                device,
-                command,
-                tune,
-            } => match program.tunes.get(tune).and_then(|notes| notes.get(place)) {
-                Some(note) => {
-                    let seconds = world.beats_last(note.beats);
-                    let sound = match note.hz {
-                        Some(hz) => {
-                            let act = Act::new(command.name, vec![Value::number(hz)]);
-                            Some((device, (act, undo(command)?)))
-                        }
-                        None => None,
-                    };
-                    Some((sound, seconds, gap(seconds)))
-                }
-                None => None,
-            },
-            Playing::Morse {
-                device,
-                command,
-                on,
-                code,
-            } => match program.morse.get(code).and_then(|steps| steps.get(place)) {
-                Some(step) => {
-                    let seconds = world.units_last(step.units);
-                    let sound = if step.on {
-                        let act = Act::new(command.name, on.to_vec());
-                        Some((device, (act, undo(command)?)))
-                    } else {
-                        None
-                    };
-                    Some((sound, seconds, 0.0))
-                }
-                None => None,
-            },
+        // If the next note can't be worked out, the tune stays where it was.
+        let next = match next_sound(program, &playing, place, world) {
+            Ok(next) => next,
+            Err(error) => {
+                self.playing = Some((playing, place));
+                return Err(error);
+            }
         };
         if let Some((sound, seconds, gap)) = next {
             self.playing = Some((playing, place.saturating_add(1)));
@@ -1067,7 +1037,7 @@ impl ScriptRun {
     /// Turns something on for a while, or rests if there is nothing to turn on.
     fn sound(
         &mut self,
-        what: Option<(DeviceId, (Act, Act))>,
+        what: Option<Sound>,
         seconds: f64,
         gap: f64,
         world: &mut World,
@@ -1199,7 +1169,7 @@ impl ScriptRun {
     /// takes any value, written as the console would.
     fn act(
         &mut self,
-        command: &'static Command,
+        command: &Command,
         fixed: &[Option<Value>],
         world: &mut World,
     ) -> Result<Act, ZonkError> {
@@ -1213,11 +1183,11 @@ impl ScriptRun {
         }
         given.reverse();
         let mut values = Vec::with_capacity(given.len());
-        for (value, param) in given.into_iter().zip(command.takes) {
+        for (value, param) in given.into_iter().zip(command.takes.iter()) {
             values.push(match param.kind {
                 Type::Number => {
                     let asked = value.as_number();
-                    let went = param.range.map_or(asked, |range| {
+                    let went = param.range.as_ref().map_or(asked, |range| {
                         let went = asked.clamp(range.least, range.most);
                         // Said once for each block in a run, so a loop doesn't fill the console.
                         let place = self.step.saturating_sub(1);
@@ -1237,7 +1207,7 @@ impl ScriptRun {
                 Type::Boolean | Type::List(_) => value,
             });
         }
-        Ok(Act::new(command.name, values))
+        Ok(Act::new(command.name.clone(), values))
     }
 }
 
@@ -1297,15 +1267,67 @@ fn internal(detail: String) -> ZonkError {
     Internal { detail }.into()
 }
 
+/// A sound to turn on and the command that turns it off.
+type Sound = (DeviceId, (Act, Act));
+
+/// The next note of a tune or part of some Morse code: what to turn on, if anything, for how many
+/// seconds, and how long it is quiet at its end. `None` when there are no more.
+fn next_sound(
+    program: &Program,
+    playing: &Playing,
+    place: usize,
+    world: &World,
+) -> Result<Option<(Option<Sound>, f64, f64)>, ZonkError> {
+    let next = match *playing {
+        Playing::Tune {
+            device,
+            ref command,
+            tune,
+        } => match program.tunes.get(tune).and_then(|notes| notes.get(place)) {
+            Some(note) => {
+                let seconds = world.beats_last(note.beats);
+                let sound = match note.hz {
+                    Some(hz) => {
+                        let act = Act::new(command.name.clone(), vec![Value::number(hz)]);
+                        Some((device, (act, undo(command)?)))
+                    }
+                    None => None,
+                };
+                Some((sound, seconds, gap(seconds)))
+            }
+            None => None,
+        },
+        Playing::Morse {
+            device,
+            ref command,
+            ref on,
+            code,
+        } => match program.morse.get(code).and_then(|steps| steps.get(place)) {
+            Some(step) => {
+                let seconds = world.units_last(step.units);
+                let sound = if step.on {
+                    let act = Act::new(command.name.clone(), on.to_vec());
+                    Some((device, (act, undo(command)?)))
+                } else {
+                    None
+                };
+                Some((sound, seconds, 0.0))
+            }
+            None => None,
+        },
+    };
+    Ok(next)
+}
+
 /// What undoes a command that is sent for a while. Its driver must name one.
 fn undo(command: &Command) -> Result<Act, ZonkError> {
-    let undo = command.undo.ok_or_else(|| {
+    let undo = command.undo.as_ref().ok_or_else(|| {
         internal(format!(
             "nothing undoes {}, so it can't be sent for a while",
             command.name
         ))
     })?;
-    Ok(Act::new(undo.command, undo.values.to_vec()))
+    Ok(Act::new(undo.command.clone(), undo.values.to_vec()))
 }
 
 /// The silence at the end of a note, so repeated notes sound separate.

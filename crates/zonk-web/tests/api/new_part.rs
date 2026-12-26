@@ -2,7 +2,7 @@
 //! know has a block of every pattern, and a meter has a unit no built-in part has. Nothing else in
 //! Zonk changes for either.
 
-use std::sync::Arc;
+use std::{borrow::Cow::Borrowed, sync::Arc};
 
 use serde_json::{Value as Json, json};
 use zonk_board::{Board, HardwareError, MemoryBoard, Output, Place, Sensor};
@@ -23,15 +23,15 @@ use crate::bench::{Bench, wait_until};
 
 /// How bright, from 0 to 100.
 const LEVEL: Slot = Slot::Input(Input {
-    name: "level",
-    field: "LEVEL",
+    name: Borrowed("level"),
+    field: Borrowed("LEVEL"),
     kind: InputKind::Number { start: 50.0 },
 });
 
 /// Turns the dimmer to a level, which this pretend one shows by being on or off.
 const GLOW: Command = Command {
-    name: "glow",
-    takes: &[Param {
+    name: Borrowed("glow"),
+    takes: Borrowed(&[Param {
         kind: Type::Number,
         range: Some(Range {
             least: 0.0,
@@ -39,40 +39,40 @@ const GLOW: Command = Command {
             past: Past::Quietly,
         }),
         places: Places::Whole,
-    }],
+    }]),
     undo: Some(Undo {
-        command: "glow",
-        values: &[Value::Number(0.0)],
+        command: Borrowed("glow"),
+        values: Borrowed(&[Value::Number(0.0)]),
     }),
 };
 
 /// Whether it is lit, read back from its pin.
 const LIT: Field = Field {
-    name: "lit",
+    name: Borrowed("lit"),
     kind: Type::Boolean,
-    shown: &[],
+    shown: Borrowed(&[]),
     range: None,
 };
 
 static DIMMER: Driver = Driver {
-    kind: "dimmer",
+    kind: Borrowed("dimmer"),
     socket: SocketKind::Digital,
-    readings: &[LIT],
-    commands: &[GLOW],
-    actions: &[
+    readings: Borrowed(&[LIT]),
+    commands: Borrowed(&[GLOW]),
+    actions: Borrowed(&[
         (
-            "lit",
+            Borrowed("lit"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Boolean,
                 places: Places::Exact,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
         (
-            "brightness",
+            Borrowed("brightness"),
             Pattern::Remembered(Remembered {
-                sent_by: "glow",
+                sent_by: Borrowed("glow"),
                 gives: Type::Number,
                 places: Places::Whole,
                 not_yet: NotYet {
@@ -80,41 +80,47 @@ static DIMMER: Driver = Driver {
                     says: "I don't know how bright the dimmer is yet. Turn it up first.",
                 },
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
         (
-            "when_lit",
+            Borrowed("when_lit"),
             Pattern::When(When {
                 field: 0,
                 watch: Watch::TurnsTrue,
             }),
-            &[Slot::Socket],
+            Borrowed(&[Slot::Socket]),
         ),
         (
-            "glow",
-            Pattern::Do(Do { command: "glow" }),
-            &[Slot::Socket, LEVEL],
-        ),
-        (
-            "glow_for",
-            Pattern::ForATime(ForATime { command: "glow" }),
-            &[Slot::Socket, LEVEL, Slot::Seconds],
-        ),
-        (
-            "tune",
-            Pattern::Tune(Tune { command: "glow" }),
-            &[Slot::Socket, Slot::Tune],
-        ),
-        (
-            "morse",
-            Pattern::Morse(Morse {
-                command: "glow",
-                values: &[Value::Number(100.0)],
+            Borrowed("glow"),
+            Pattern::Do(Do {
+                command: Borrowed("glow"),
             }),
-            &[Slot::Socket, Slot::Code],
+            Borrowed(&[Slot::Socket, LEVEL]),
         ),
-    ],
-    standard: &[],
+        (
+            Borrowed("glow_for"),
+            Pattern::ForATime(ForATime {
+                command: Borrowed("glow"),
+            }),
+            Borrowed(&[Slot::Socket, LEVEL, Slot::Seconds]),
+        ),
+        (
+            Borrowed("tune"),
+            Pattern::Tune(Tune {
+                command: Borrowed("glow"),
+            }),
+            Borrowed(&[Slot::Socket, Slot::Tune]),
+        ),
+        (
+            Borrowed("morse"),
+            Pattern::Morse(Morse {
+                command: Borrowed("glow"),
+                values: Borrowed(&[Value::Number(100.0)]),
+            }),
+            Borrowed(&[Slot::Socket, Slot::Code]),
+        ),
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("Dimmer", name, table, connect),
 };
 
@@ -364,53 +370,53 @@ const OF_255: Change = Change {
 
 /// What a meter's level is given in. The meter reads percent.
 const SHARE: Slot = Slot::Units(Units {
-    name: "share",
-    field: "SHARE",
-    units: &[
+    name: Borrowed("share"),
+    field: Borrowed("SHARE"),
+    units: Borrowed(&[
         Unit {
-            id: "percent",
-            shown: "percent",
+            id: Borrowed("percent"),
+            shown: Borrowed("percent"),
             change: None,
         },
         Unit {
-            id: "of_255",
-            shown: "out of 255",
+            id: Borrowed("of_255"),
+            shown: Borrowed("out of 255"),
             change: Some(OF_255),
         },
-    ],
+    ]),
 });
 
 static METER: Driver = Driver {
-    kind: "meter",
+    kind: Borrowed("meter"),
     socket: SocketKind::Analog,
-    readings: &[Field {
-        name: "level",
+    readings: Borrowed(&[Field {
+        name: Borrowed("level"),
         kind: Type::Number,
-        shown: &[Shown {
+        shown: Borrowed(&[Shown {
             change: None,
             places: Places::Whole,
-            unit: "",
+            unit: Borrowed(""),
             label: None,
-        }],
+        }]),
         range: Some(Span {
             least: 0,
             most: 100,
             rearm: 2,
         }),
-    }],
-    commands: &[],
-    actions: &[
+    }]),
+    commands: Borrowed(&[]),
+    actions: Borrowed(&[
         (
-            "level",
+            Borrowed("level"),
             Pattern::Give(Give {
                 field: 0,
                 gives: Type::Number,
                 places: Places::Whole,
             }),
-            &[Slot::Socket, SHARE],
+            Borrowed(&[Slot::Socket, SHARE]),
         ),
         (
-            "under",
+            Borrowed("under"),
             Pattern::When(When {
                 field: 0,
                 watch: Watch::Passes {
@@ -418,10 +424,10 @@ static METER: Driver = Driver {
                     start: 50,
                 },
             }),
-            &[Slot::Socket, Slot::Limit, SHARE],
+            Borrowed(&[Slot::Socket, Slot::Limit, SHARE]),
         ),
-    ],
-    standard: &[],
+    ]),
+    standard: Borrowed(&[]),
     read: |name, table| one_pin("Meter", name, table, meter),
 };
 
