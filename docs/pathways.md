@@ -1,6 +1,6 @@
 # Pathways
 
-Status: agreed on 2026-12-24 (#306), and built in the Pathways milestone, tracked in #316, except the **Start from this project** button (#315). The teacher guide says how to write, check and load one, and `pathways/example` is an example to copy.
+Status: agreed on 2026-12-24 (#306), and built in the Pathways milestone, tracked in #316. The teacher guide says how to write, check and load one, and `pathways/example` is an example to copy.
 
 A pathway is a teacher's own set of lessons, in tabs, such as one tab for each day of a club. Students choose it in the Lessons panel beside the Zonk guide, the user guide's lessons that come with Zonk. Its lessons work the way the guide's do: block samples show as blocks, bold names of parts put a ring around them, and numbered steps can be gone through one at a time.
 
@@ -45,7 +45,7 @@ starter: Doorbell.json
 
 - The lesson gets a **Start from this project** button. Pressing it makes a new project from those blocks, named after the lesson, and opens it. It is always a new project, so it never changes one a student already has, and pressing it again makes another, with a number after its name.
 - The file is found by its name anywhere in the vault, as pictures are, or by its path. The `.json` can be left off.
-- To make the file, build the project in Zonk and press **Save to a file** beside it in the list of projects.
+- To make the file, build the project in Zonk, choose it in the list of projects and press **Save to a file**.
 - The file is a project as Zonk saves it, with its blocks under `workspace`, or only the blocks, as the editor sends them.
 - A starter project that isn't in the vault, or isn't a saved project, doesn't stop the pathway: the lesson has no button, and the status page and `zonk lessons check` say which note and line named it.
 
@@ -64,7 +64,7 @@ starter: Doorbell.json
 | `[words](https://example.org)` | A link that says it needs the internet |
 | Properties, such as `tags` | Not shown, and only the ones above mean anything |
 
-A **Start from this project** button comes later, in #315. Anything else Obsidian or its plugins add, such as Dataview queries, canvases and embedded notes, is shown as text, the way HTML is. Nothing in a pathway can run a script.
+Anything else Obsidian or its plugins add, such as Dataview queries, canvases and embedded notes, is shown as text, the way HTML is. Nothing in a pathway can run a script.
 
 ## Loading a pathway
 
