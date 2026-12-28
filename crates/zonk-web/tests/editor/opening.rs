@@ -186,6 +186,40 @@ fn a_project_deleted_while_the_list_is_open_leaves_one_list() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_that_cant_be_opened_leaves_the_open_one_saving() {
+    let browser = Browser::logged_in();
+    let other = browser.store.create("Alarm", "{}").unwrap().id;
+    let id = browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    // The Pi can't be reached for the other project, and for nothing else.
+    browser.run(&format!(
+        "const real = window.fetch;
+         window.fetch = (address, ...rest) => String(address).includes({})
+            ? Promise.reject(new Error('cut off')) : real(address, ...rest);",
+        json!(format!("/{other}/open"))
+    ));
+    browser.click("#projects");
+    browser.wait_for(
+        "const rows = [...document.querySelectorAll('dialog[open] .item')];
+         const row = rows.find((row) => row.querySelector('strong')?.textContent === 'Alarm');
+         row?.click();
+         return !!row;",
+    );
+    browser.press("Open");
+    browser.wait_for_words("I can't reach the Pi.");
+    // The page still shows the first project, so a change to it still goes to the Pi.
+    assert_eq!(
+        browser.run("return document.querySelector('#name').textContent"),
+        "Doorbell"
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE');");
+    browser.until("the change is saved", || {
+        browser.saved_text(&id).contains(r#""STATE":"off""#)
+    });
+    browser.wait_for("return document.querySelector('#saved').textContent === 'Saved'");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn blocks_this_pi_does_not_know_are_kept_exactly() {
     let browser = Browser::logged_in();
     let mystery = json!({
