@@ -1,6 +1,9 @@
-//! A servo on the Pi's own PWM, which sends a steady pulse without the processor's help.
+//! A servo or a dimmed light on the Pi's own PWM, which sends a steady pulse without the
+//! processor's help.
 //!
 //! A servo looks at a pulse every 20 ms: the longer the pulse, the further round its arm turns.
+//! A light is pulsed a thousand times a second, too fast to see: the longer each pulse, the
+//! brighter it looks.
 
 use std::{
     fmt,
@@ -9,7 +12,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{MOST_DEGREES, Place, Servo, Wire};
+use zonk_board::{Dimmer, MOST_DEGREES, MOST_PERCENT, Place, Servo, Wire};
 use zonk_util::sync::lock;
 
 use crate::socket::Socket;
@@ -20,6 +23,9 @@ const PERIOD: Duration = Duration::from_millis(20);
 const NO_TURN_MICROS: f64 = 600.0;
 /// How much longer the pulse gets for each degree.
 const MICROS_PER_DEGREE: f64 = 10.0;
+/// How often a dimmed light is pulsed: a thousand times a second, far past what an eye or a
+/// phone's camera sees flicker.
+const DIM_PERIOD: Duration = Duration::from_millis(1);
 
 /// What the system said when the PWM couldn't be used.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,7 +45,7 @@ pub(crate) trait PwmLine: fmt::Debug + Send {
     fn stop(&mut self) -> Result<(), PwmFault>;
 }
 
-/// The servos, one on each socket that has a PWM channel.
+/// The servos and dimmers, one part on each socket that has a PWM channel.
 #[derive(Debug, Clone)]
 pub(crate) struct Servos {
     pwms: Arc<dyn Pwms>,
@@ -56,12 +62,22 @@ impl Servos {
 
     /// Takes the servo on a socket. Only the PWM socket's first wire has a channel.
     pub(crate) fn add(&self, place: &Place) -> Result<Arm, HardwareError> {
+        self.take(place, "servo").map(Arm)
+    }
+
+    /// Takes a socket to dim what is in it. Only the PWM socket's first wire has a channel.
+    pub(crate) fn dimmer(&self, place: &Place) -> Result<Dimmed, HardwareError> {
+        self.take(place, "dimmer").map(Dimmed)
+    }
+
+    /// Takes a socket's channel for a part, called `module` if it can't have it.
+    fn take(&self, place: &Place, module: &str) -> Result<Channel, HardwareError> {
         let socket = Socket::try_from(place.socket)?;
         let name = socket.to_string();
         // Only the PWM socket's first wire has a PWM channel.
         if socket != Socket::Pwm || place.wire != Wire::First {
             return Err(HardwareError::NoTimingHere {
-                module: "servo".into(),
+                module: module.into(),
                 socket: name,
             });
         }
@@ -77,7 +93,7 @@ impl Servos {
                 detail,
             })?;
         *taken = true;
-        Ok(Arm {
+        Ok(Channel {
             line,
             socket: name,
             taken: Arc::clone(&self.taken),
@@ -85,15 +101,25 @@ impl Servos {
     }
 }
 
-/// A servo that was taken. Dropping it lets the arm go limp and gives the socket back.
+/// A socket's PWM channel that was taken. Dropping it stops the pulses and gives the socket back.
 #[derive(Debug)]
-pub(crate) struct Arm {
+struct Channel {
     line: Box<dyn PwmLine>,
     socket: String,
     taken: Arc<Mutex<bool>>,
 }
 
-impl Arm {
+impl Channel {
+    fn pulse(&mut self, period: Duration, high: Duration) -> Result<(), HardwareError> {
+        let done = self.line.pulse(period, high);
+        done.map_err(|fault| self.failed(fault))
+    }
+
+    fn stop(&mut self) -> Result<(), HardwareError> {
+        let done = self.line.stop();
+        done.map_err(|fault| self.failed(fault))
+    }
+
     fn failed(&self, PwmFault(detail): PwmFault) -> HardwareError {
         HardwareError::PinFailed {
             socket: self.socket.clone(),
@@ -102,24 +128,44 @@ impl Arm {
     }
 }
 
-impl Servo for Arm {
-    fn turn(&mut self, degrees: f64) -> Result<(), HardwareError> {
-        let high = pulse_for(degrees);
-        let done = self.line.pulse(PERIOD, high);
-        done.map_err(|fault| self.failed(fault))
-    }
-
-    fn relax(&mut self) -> Result<(), HardwareError> {
-        let done = self.line.stop();
-        done.map_err(|fault| self.failed(fault))
+impl Drop for Channel {
+    fn drop(&mut self) {
+        // Whoever stops a project makes its parts safe first, so an error was already reported.
+        drop(self.line.stop());
+        *lock(&self.taken) = false;
     }
 }
 
-impl Drop for Arm {
-    fn drop(&mut self) {
-        // Whoever stops a project checks this with `relax`, so an error was already reported.
-        drop(self.line.stop());
-        *lock(&self.taken) = false;
+/// A servo that was taken. Dropping it lets the arm go limp and gives the socket back.
+#[derive(Debug)]
+pub(crate) struct Arm(Channel);
+
+impl Servo for Arm {
+    fn turn(&mut self, degrees: f64) -> Result<(), HardwareError> {
+        let Self(channel) = self;
+        channel.pulse(PERIOD, pulse_for(degrees))
+    }
+
+    fn relax(&mut self) -> Result<(), HardwareError> {
+        let Self(channel) = self;
+        channel.stop()
+    }
+}
+
+/// A socket taken to dim what is in it. Dropping it turns it off and gives the socket back.
+#[derive(Debug)]
+pub(crate) struct Dimmed(Channel);
+
+impl Dimmer for Dimmed {
+    fn dim(&mut self, percent: f64) -> Result<(), HardwareError> {
+        let Self(channel) = self;
+        let high = on_for(percent);
+        // No pulses at all is off for certain, whatever the PWM does with a pulse of no length.
+        if high.is_zero() {
+            channel.stop()
+        } else {
+            channel.pulse(DIM_PERIOD, high)
+        }
     }
 }
 
@@ -132,6 +178,16 @@ fn pulse_for(degrees: f64) -> Duration {
     };
     let micros = MICROS_PER_DEGREE.mul_add(degrees, NO_TURN_MICROS);
     Duration::from_secs_f64(micros / 1_000_000.0)
+}
+
+/// How long of each period a dimmer is on. Percentages past either end go to that end.
+fn on_for(percent: f64) -> Duration {
+    let percent = if percent.is_nan() {
+        0.0
+    } else {
+        percent.clamp(0.0, MOST_PERCENT)
+    };
+    DIM_PERIOD.mul_f64(percent / MOST_PERCENT)
 }
 
 #[cfg(test)]
@@ -165,6 +221,75 @@ mod tests {
                 "20000 600",
                 "stop",
             ]
+        );
+    }
+
+    #[test]
+    fn a_percentage_is_that_much_of_each_millisecond_and_none_is_no_pulses() {
+        let pwms = FakePwms::default();
+        let servos = Servos::new(pwms.clone());
+        let place = Place::new(SocketId::PWM, Wire::First);
+        let mut dimmed = servos.dimmer(&place).unwrap();
+        for percent in [50.0, 100.0, 10.0, 0.5, 0.0, 250.0, -5.0, f64::NAN] {
+            dimmed.dim(percent).unwrap();
+        }
+        assert_eq!(
+            pwms.log(),
+            [
+                "open 0",
+                "1000 500",
+                "1000 1000",
+                "1000 100",
+                "1000 5",
+                "stop",
+                "1000 1000",
+                "stop",
+                "stop",
+            ]
+        );
+        pwms.fail();
+        for percent in [50.0, 0.0] {
+            assert_eq!(
+                dimmed.dim(percent).unwrap_err(),
+                HardwareError::PinFailed {
+                    socket: "PWM".into(),
+                    detail: "unplugged".into()
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_dimmer_and_a_servo_cant_share_the_socket_and_dropping_one_frees_it() {
+        let pwms = FakePwms::default();
+        let servos = Servos::new(pwms.clone());
+        let place = Place::new(SocketId::PWM, Wire::First);
+        let busy = HardwareError::SocketBusy {
+            socket: "PWM".into(),
+        };
+        let dimmed = servos.dimmer(&place).unwrap();
+        assert_eq!(servos.add(&place).unwrap_err(), busy);
+        assert_eq!(servos.dimmer(&place).unwrap_err(), busy);
+        drop(dimmed);
+        assert_eq!(pwms.log(), ["open 0", "stop", "closed"]);
+        let arm = servos.add(&place).unwrap();
+        assert_eq!(servos.dimmer(&place).unwrap_err(), busy);
+        drop(arm);
+        assert!(servos.dimmer(&place).is_ok());
+    }
+
+    #[test]
+    fn a_dimmer_needs_the_pwm_sockets_first_wire() {
+        let servos = Servos::new(FakePwms::default());
+        let error = servos
+            .dimmer(&Place::new(SocketId::D5, Wire::First))
+            .unwrap_err();
+        assert_eq!(
+            error,
+            HardwareError::NoTimingHere {
+                module: "dimmer".into(),
+                socket: "D5".into()
+            }
         );
     }
 

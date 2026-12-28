@@ -7,7 +7,7 @@ use std::{
 
 use zonk_board::HardwareError;
 use zonk_board::{
-    Air, Board, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor, Servo,
+    Air, Board, Dimmer, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor, Servo,
     Sockets, Strip, Tone, Wire,
 };
 
@@ -142,6 +142,10 @@ impl Board for Hat {
         Ok(Box::new(self.servos.add(place)?))
     }
 
+    fn dimmer(&self, place: &Place) -> Result<Box<dyn Dimmer>, HardwareError> {
+        Ok(Box::new(self.servos.dimmer(place)?))
+    }
+
     /// A strip of LEDs, lit by the strip helper. Only the PWM socket's first wire can time them.
     fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
         let socket = Socket::try_from(place.socket)?;
@@ -271,6 +275,11 @@ mod tests {
             assert!(pins.level(16));
             buzzer.start(440.0).unwrap();
             servo.turn(90.0).unwrap();
+            drop(servo);
+            let mut dimmer = hat.dimmer(&first(SocketId::PWM)).unwrap();
+            assert!(hat.servo(&first(SocketId::PWM)).is_err());
+            dimmer.dim(50.0).unwrap();
+            assert_eq!(pwms.log().last().map(String::as_str), Some("1000 500"));
             drop((
                 light,
                 button,
@@ -279,7 +288,7 @@ mod tests {
                 light_sensor,
                 screen,
                 air,
-                servo,
+                dimmer,
             ));
             assert!(!pins.level(16) && !pins.level(5));
             assert_eq!(pwms.log().last().map(String::as_str), Some("closed"));

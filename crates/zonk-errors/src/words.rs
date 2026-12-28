@@ -132,11 +132,17 @@ sentences! {
     /// the angle asked for where `{went}` and `{asked}` are.
     SERVO_PAST_END =
         "The servo turns from 0 to 180 degrees, so it went to {went} instead of {asked}.";
+    /// A socket was told to be on for less than none of the time, or more than all of it. The
+    /// engine puts the percentage it went to and the one asked for where `{went}` and `{asked}`
+    /// are.
+    PERCENT_PAST_END =
+        "A socket can be on from 0 to 100 percent of the time, so it went to {went} instead of \
+         {asked}.";
 
     // What `zonk test` prints. A line that begins with two spaces is one of a list under the
     // line before it.
 
-    /// The light stopped blinking.
+    /// The light stopped blinking, or a dimmed one was turned off.
     TEST_LIGHT_DONE = "Done. The light should be off.";
     /// The button went down.
     TEST_PRESSED = "  pressed";
@@ -263,6 +269,18 @@ pub fn test_servo(socket: &str, places: usize, seconds: u64) -> String {
 #[must_use]
 pub fn test_servo_place(degrees: f64, place: &str) -> String {
     format!("  {degrees:.0} degrees: {place}")
+}
+
+/// `zonk test dim` is about to dim a light.
+#[must_use]
+pub fn test_dim(socket: &str, steps: usize, seconds: u64) -> String {
+    format!("The light on {socket} goes through {steps} brightnesses, {seconds} seconds each.")
+}
+
+/// How bright the light is next. `look` says it in words, such as "about half as bright".
+#[must_use]
+pub fn test_dim_step(percent: f64, look: &str) -> String {
+    format!("  on {percent:.0} percent of the time: {look}")
 }
 
 /// `zonk test strip` is about to light an LED strip. `last` is the number of its last LED.
@@ -397,6 +415,8 @@ fn every() -> (Vec<String>, Vec<&'static str>) {
         test_presses(3),
         test_servo("PWM", 5, 2),
         test_servo_place(90.0, "the middle"),
+        test_dim("PWM", 4, 2),
+        test_dim_step(50.0, "about half as bright"),
         test_strip("D18", 254),
         test_strip_color("red"),
         test_silent(1200),
@@ -448,6 +468,10 @@ mod tests {
         assert_eq!(
             test_servo_place(45.0, "a quarter"),
             "  45 degrees: a quarter"
+        );
+        assert_eq!(
+            test_dim_step(10.0, "dim"),
+            "  on 10 percent of the time: dim"
         );
         assert_eq!(
             test_air(21.46, 39.6, 84, 2),

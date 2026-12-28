@@ -1334,6 +1334,33 @@
           "name": "SOCKET",
           "options": [
             [
+              "PWM",
+              "PWM"
+            ]
+          ],
+          "type": "field_zonk_socket"
+        },
+        {
+          "check": "Number",
+          "name": "PERCENT",
+          "type": "input_value"
+        }
+      ],
+      "inputsInline": true,
+      "message0": "turn %1 on %2 percent of the time",
+      "nextStatement": null,
+      "previousStatement": null,
+      "style": "lights_blocks",
+      "tooltip": "For the PWM output.",
+      "type": "mod:pwm_output:set",
+      "zonk_icon": "/brand/icons/parts/led.svg"
+    },
+    {
+      "args0": [
+        {
+          "name": "SOCKET",
+          "options": [
+            [
               "A0",
               "A0"
             ],
@@ -2187,6 +2214,23 @@
       },
       "kind": "block",
       "type": "mod:led_strip:off"
+    },
+    {
+      "fields": {
+        "SOCKET": "PWM"
+      },
+      "inputs": {
+        "PERCENT": {
+          "shadow": {
+            "fields": {
+              "NUM": 50.0
+            },
+            "type": "zonk_number"
+          }
+        }
+      },
+      "kind": "block",
+      "type": "mod:pwm_output:set"
     },
     {
       "fields": {

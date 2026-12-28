@@ -10,8 +10,8 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Board, HardwareError, Input, InputSettings, Output, Place, Rgb, Screen, ScreenSettings,
-    Sensor, Servo, Sockets, Strip, Tone, Wire,
+    Air, Board, Dimmer, HardwareError, Input, InputSettings, Output, Place, Rgb, Screen,
+    ScreenSettings, Sensor, Servo, Sockets, Strip, Tone, Wire,
 };
 
 /// The board. Copies share the same sockets.
@@ -156,6 +156,10 @@ impl Board for MemoryBoard {
     }
 
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
+        Ok(self.take(place)?)
+    }
+
+    fn dimmer(&self, place: &Place) -> Result<Box<dyn Dimmer>, HardwareError> {
         Ok(self.take(place)?)
     }
 
@@ -309,6 +313,12 @@ impl Servo for Taken {
 
     fn relax(&mut self) -> Result<(), HardwareError> {
         self.tell("relaxed")
+    }
+}
+
+impl Dimmer for Taken {
+    fn dim(&mut self, percent: f64) -> Result<(), HardwareError> {
+        self.tell(&format!("{percent:.0} percent"))
     }
 }
 
@@ -483,6 +493,26 @@ mod tests {
             ["PWM 90 degrees", "PWM 12 degrees", "PWM relaxed"]
         );
         drop(servo);
+        assert_eq!(board.taken(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_dimmer_says_how_much_of_the_time_it_is_on() {
+        let board = MemoryBoard::new();
+        let place = Place::new(SocketId::PWM, Wire::First);
+        let mut dimmer = board.dimmer(&place).unwrap();
+        assert!(board.dimmer(&place).is_err(), "one part on a socket");
+        assert!(board.servo(&place).is_err(), "and not a servo beside it");
+        dimmer.dim(50.0).unwrap();
+        dimmer.dim(12.4).unwrap();
+        dimmer.dim(0.0).unwrap();
+        board.break_socket("PWM");
+        assert!(dimmer.dim(100.0).is_err());
+        assert_eq!(
+            board.told(),
+            ["PWM 50 percent", "PWM 12 percent", "PWM 0 percent"]
+        );
+        drop(dimmer);
         assert_eq!(board.taken(), Vec::<String>::new());
     }
 

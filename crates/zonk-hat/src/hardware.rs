@@ -286,8 +286,13 @@ fn write_to(path: &Path, value: &str) -> Result<(), PwmFault> {
 
 impl PwmLine for SysfsChannel {
     fn pulse(&mut self, period: Duration, high: Duration) -> Result<(), PwmFault> {
-        // The period first, because a pulse can't be set longer than it.
-        self.write("period", period.as_nanos())?;
+        // The period first, because a pulse can't be set longer than it. The channel keeps the
+        // pulse of whatever used it last, so a shorter period than that pulse is refused, such as
+        // a dimmer's after a servo's: then the pulse is set to nothing first.
+        if self.write("period", period.as_nanos()).is_err() {
+            self.write("duty_cycle", 0)?;
+            self.write("period", period.as_nanos())?;
+        }
         self.write("duty_cycle", high.as_nanos())?;
         self.write("enable", 1)
     }
