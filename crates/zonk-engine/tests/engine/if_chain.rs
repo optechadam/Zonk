@@ -159,6 +159,27 @@ fn an_empty_else_if_counts_as_false_like_an_empty_if() {
     );
 }
 
+/// An "if" whose only "else if" has this number in its names, with a true condition.
+fn else_if_numbered(number: u64) -> String {
+    let slots = [
+        slot("CONDITION", &truth(false)),
+        slot(&format!("CONDITION{number}"), &truth(true)),
+        slot(&format!("DO{number}"), &log("far")),
+        slot("ELSE", &log("else")),
+    ];
+    block("zonk_if", "if", "", &slots.join(","))
+}
+
+#[test]
+fn an_else_if_past_the_most_parts_is_not_there() {
+    // The page shows no more parts than this, so the Pi runs no more.
+    assert_eq!(written(&[else_if_numbered(50)]), ["far"]);
+    assert_eq!(written(&[else_if_numbered(51)]), ["else"]);
+    // A number this big once made a part for every number up to it, and ran out of memory.
+    assert_eq!(written(&[else_if_numbered(50_000_000)]), ["else"]);
+    assert_eq!(written(&[else_if_numbered(u64::MAX)]), ["else"]);
+}
+
 #[test]
 fn an_else_if_condition_must_be_a_boolean() {
     let parts = [

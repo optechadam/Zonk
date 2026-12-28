@@ -39,7 +39,7 @@ pub use error::CHOSEN_NAMES;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
 pub use error::{BlockError, Wanted};
-pub use grows::{Buttons, GROWS, Grows, Row};
+pub use grows::{Buttons, GROWS, Grows, MOST_PARTS, Row};
 pub use list::{Full, Item, Items, List, MOST_ITEMS};
 pub use program::{Device, DeviceId, Problem, Program};
 pub use run::{Next, Run};

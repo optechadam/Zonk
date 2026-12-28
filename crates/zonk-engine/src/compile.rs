@@ -15,7 +15,9 @@ use crate::{
         When,
     },
     count::Count,
-    grows::{CASE_STACK, CASE_VALUE, DEFAULT, ELSE, IF_CONDITION, IF_STACK, SWITCH_VALUE},
+    grows::{
+        CASE_STACK, CASE_VALUE, DEFAULT, ELSE, IF_CONDITION, IF_STACK, MOST_PARTS, SWITCH_VALUE,
+    },
     list::Item,
     music::{note_hz, read_morse, read_tune},
     program::{
@@ -1398,7 +1400,8 @@ fn case_count(block: &Block) -> usize {
 
 /// The slots of an "if": `CONDITION` and `DO`, then a numbered pair for each "else if", such as
 /// `CONDITION1` and `DO1`. An empty "else if" saves neither, so the last pair with either is the
-/// last part.
+/// last part. A number past `MOST_PARTS` isn't a part: the page shows none there, and a huge number
+/// in a damaged project would otherwise make a part for every number up to it.
 fn if_parts(block: &Block) -> Vec<(String, String)> {
     let numbered = |name: &str| {
         [IF_CONDITION, IF_STACK]
@@ -1409,6 +1412,7 @@ fn if_parts(block: &Block) -> Vec<(String, String)> {
         .inputs
         .keys()
         .filter_map(|name| numbered(name))
+        .filter(|&number| number <= MOST_PARTS)
         .max()
         .unwrap_or(0);
     let mut parts = vec![(IF_CONDITION.to_owned(), IF_STACK.to_owned())];
