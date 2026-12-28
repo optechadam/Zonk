@@ -217,7 +217,20 @@ impl App {
     /// Takes a project back to a checkpoint, if this page may change it.
     pub fn go_back(&self, id: &ProjectId, page: &PageId, number: u64) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
-        self.store.go_back(id, number).map(|_project| ())
+        let project = self.store.go_back(id, number)?;
+        self.ran_or_stopped(id, page, project.workspace.get(), project.revision);
+        Ok(())
+    }
+
+    /// After a project's blocks changed: what runs is always what the blocks say, so blocks that
+    /// do something else stop the run. Blocks that were only moved still do what runs, so pages
+    /// say it is the newest version.
+    fn ran_or_stopped(&self, id: &ProjectId, page: &PageId, workspace: &str, revision: u64) {
+        let by = Caller::Page(page.clone());
+        if self.runner.stop_if_changed(id.as_str(), workspace, &by) == Edited::Same {
+            self.pages().ran.insert(id.clone(), revision);
+            self.changes.changed();
+        }
     }
 
     /// The projects in the trash.
@@ -522,17 +535,7 @@ impl App {
             return Err(error);
         }
         let saved = self.store.save(id, revision, workspace.get())?;
-        // What runs is always what the blocks say: blocks that do something else stop the run.
-        // Blocks that were only moved still do what runs, so pages say it is the newest version.
-        let by = Caller::Page(page.clone());
-        if self
-            .runner
-            .stop_if_changed(id.as_str(), workspace.get(), &by)
-            == Edited::Same
-        {
-            self.pages().ran.insert(id.clone(), saved);
-            self.changes.changed();
-        }
+        self.ran_or_stopped(id, page, workspace.get(), saved);
         Ok(saved)
     }
 
