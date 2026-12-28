@@ -703,13 +703,87 @@ For any of them, print the level in a forever loop first to see the numbers your
 
 Only the moisture sensor's prongs go in the soil. Keep its top part and the cable dry.
 
+## PWM
+
+A digital pin is on or off, so an LED on one is lit or dark. To make it half as bright, the Pi uses a trick: it switches the pin on and off very fast, and changes how much of the time it's on. This is **PWM**, short for pulse-width modulation. A **pulse** is one stretch of on, and its width is how long it lasts. Dimmers, fans and robot arms all work this way.
+
+Only the socket named `PWM` can do it. Take the LED out of `D18` and plug it into `PWM`.
+
+### Dim a light
+
+**turn [PWM] on [50] percent of the time** is in the **Lights** drawer. The number says how much of the time the pin is on:
+
+```zonk
+when started
+  turn [PWM] on [10] percent of the time
+  wait [2] seconds
+  turn [PWM] on [50] percent of the time
+  wait [2] seconds
+  turn [PWM] on [100] percent of the time
+  wait [2] seconds
+  turn [PWM] on [0] percent of the time
+```
+
+The LED is dim, then brighter, then as bright as it gets, then off. At 10 it's on for a tenth of the time and off for the rest. The Pi switches it a thousand times a second, far too fast to see, so your eye sees a steady, dimmer light. In [Digital pins](#digital-pins), a blink with no waits looked on all the time. This is the same thing, done on purpose.
+
+0 is off and 100 is on all the time. A number past either end goes to that end, and the console tells you: "A socket can be on from 0 to 100 percent of the time, so it went to 100 instead of 150."
+
+### Fade up and down
+
+The "for" loop from [Count with for](#count-with-for) can go through the percentages. Make a number variable `i`:
+
+```zonk
+when started
+  forever
+    for [i] in [numbers from [0] to [100] by [5]]
+      turn [PWM] on [i] percent of the time
+      wait [0.05] seconds
+    for [i] in [numbers from [100] to [0] by [-5]]
+      turn [PWM] on [i] percent of the time
+      wait [0.05] seconds
+```
+
+The LED fades up for a second, then down for a second, again and again. Change the waits to make it breathe slower or faster.
+
+### Turn a servo
+
+A **servo** is a small motor that turns its arm to an angle and holds it there. It uses PWM another way: 50 times a second it gets a pulse, and it reads the width of that pulse as an angle. A short pulse means one end, and a long pulse the other. Zonk works out the pulse, and you give the angle.
+
+A socket holds one part, so take the LED out of `PWM`, plug the servo in, and make a new project. **turn servo** is in the **Motion** drawer:
+
+```zonk
+when started
+  turn servo [PWM] to [0] degrees
+  wait [1] seconds
+  turn servo [PWM] to [90] degrees
+  wait [1] seconds
+  turn servo [PWM] to [180] degrees
+```
+
+0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after each turn. When your project stops, the servo lets go, and you can turn the arm by hand.
+
+### Sweep the arm
+
+"servo [PWM] angle" gives the angle your project last told the servo. Add 10 to it each time round a loop, and the arm sweeps from one end to the other:
+
+```zonk
+when started
+  turn servo [PWM] to [0] degrees
+  wait [0.5] seconds
+  repeat [18]
+    turn servo [PWM] to [servo [PWM] angle + [10]] degrees
+    wait [0.1] seconds
+```
+
+A servo can't tell Zonk where its arm really is, so "servo angle" is where the arm was sent: it may still be on its way, or something may be in the way. Ask for it before your project has turned the servo, and Zonk stops that stack and says to turn it first.
+
+**Try this:** plug the knob from [Analog pins](#analog-pins) into `A2`, and make it set the LED's brightness. "knob position" goes from 0 to 100, the same as the percentage. Then swap the LED for the servo and make the knob set its angle: the angle goes up to 180, so times the knob's number by 1.8.
+
 ## More parts
 
 The temperature and humidity sensor plugs into a digital socket too, but it sends numbers, not just on or off. "temperature in °C or °F" tells you how warm the air is, and "humidity" how much water is in it, from 0 to 100 percent.
 
-A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
-
-An LED can plug into the `PWM` socket too. There, "turn [PWM] on [50] percent of the time" dims it: the Pi switches it on and off a thousand times a second, too fast to see, and the number says how much of the time it's on. 0 is off, 100 is as bright as it gets, and a number past either end goes to that end, with a line in the console to tell you. The block is in the **Lights** drawer.
+A servo and a dimmed LED plug into the `PWM` socket, and only that one. [PWM](#pwm) shows both.
 
 An LED ring, stick or strip plugs into the `PWM` socket too, and the same LED strip blocks work for all of them. Each LED can be any color you mix from red, green and blue, each from 0 to 255. The ring has 20 LEDs, numbered 0 to 19, not 1 to 20: most code counts from 0, so the first LED is LED 0 and the last is LED 19. "set LED strip LED" sets one and leaves the others as they are, so you can light them one at a time:
 
@@ -723,8 +797,6 @@ when started
 ```
 
 "set all of LED strip" sets every LED at once, and "turn LED strip off" turns them all off. An LED number past the end of your strip, such as LED 20 on the ring, lights nothing, because there's no LED there. When your project stops, the strip goes dark.
-
-"servo [PWM] angle" gives the angle your project last told the servo, so you can sweep it a step at a time with "turn servo to (servo angle + 10)". A servo can't tell Zonk where its arm really is, so this is where the arm was sent: it may still be on its way, or something may be in the way. Ask for it before your project has turned the servo, and Zonk stops that stack and says to turn it first.
 
 A screen plugs into an `I2C` socket. Any of the three works. It shows two lines of 16 letters.
 
@@ -1129,6 +1201,8 @@ Finding out why something doesn't work is called debugging. Everyone who writes 
 | List | Several values of one type, kept in order |
 | Item | One of the values in a list |
 | Position | Where an item is in its list, counted from 0. Programmers also call it an index |
+| PWM | Switching a pin on and off very fast, and changing how much of the time it's on. Short for pulse-width modulation |
+| Servo | A small motor that turns its arm to an angle and holds it |
 
 ---
 

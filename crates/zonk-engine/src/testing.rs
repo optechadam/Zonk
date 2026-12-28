@@ -762,6 +762,7 @@ impl Devices for Pretend {
             ("clear", []) => "clear".into(),
             ("turn", [Value::Number(degrees)]) => format!("{degrees:.1} degrees"),
             ("relax", []) => "relaxed".into(),
+            ("dim", [Value::Number(percent)]) => format!("{percent} percent"),
             ("set_led", [led, red, green, blue]) => format!("led {led} {red} {green} {blue}"),
             ("set_all", [red, green, blue]) => format!("all {red} {green} {blue}"),
             ("off", []) => "ring off".into(),
