@@ -1,7 +1,15 @@
 #!/bin/sh
 set -e
 
+# dpkg sets this when it installs into another folder. packaging/test.sh does too.
+root=${DPKG_ROOT:-}
+
 # An upgrade leaves it running. It is restarted once the new version is in place.
-if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+if [ "$1" = remove ] && [ -z "$root" ] && [ -d /run/systemd/system ]; then
     systemctl disable --now --quiet zonk.service zonk-strip.service zonk-name.service
+fi
+# Here and not after the files are removed, because the script that does it is one of them.
+if [ "$1" = remove ]; then
+    "$root/usr/share/zonk/boot-config.sh" remove "$root/boot/firmware/config.txt" ||
+        echo "I couldn't take Zonk's lines out of config.txt. They are marked with \"# Zonk:\"."
 fi
