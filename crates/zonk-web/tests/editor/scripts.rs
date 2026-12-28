@@ -175,6 +175,79 @@ fn a_change_made_while_a_save_is_on_its_way_is_kept_with_what_was_sent() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_change_made_after_a_save_whose_answer_was_lost_is_still_saved() {
+    let browser = page();
+    let found = browser.run(
+        "const { Saver, unsent } = await import('/editor/saving.js');
+         const { Kept } = await import('/editor/kept.js');
+         const held = new Map();
+         const storage = new Kept({
+            getItem: (key) => held.get(key) ?? null,
+            setItem: (key, value) => held.set(key, value),
+            removeItem: (key) => held.delete(key),
+         });
+         // The Pi, as its store answers: the same blocks again change nothing, and blocks sent
+         // from an old revision are refused.
+         const same = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+         const fails = (code) => { throw Object.assign(new Error(code), { code }); };
+         const run = async (arrives) => {
+            const pi = { revision: 4, workspace: { n: 0 } };
+            const sent = [];
+            const lost = [];
+            let reach = 'yes';
+            const saver = new Saver({
+               id: 'a', revision: 4, storage, show: () => {},
+               lost: (error) => lost.push(error.code),
+               send: async (revision, workspace) => {
+                  sent.push([revision, workspace]);
+                  if (reach === 'no') fails('offline');
+                  if (!same(workspace, pi.workspace)) {
+                     if (revision !== pi.revision) fails('project_changed');
+                     pi.revision += 1;
+                     pi.workspace = workspace;
+                  }
+                  if (reach === 'answer lost') fails('offline');
+                  return pi.revision;
+               },
+            });
+            reach = arrives ? 'answer lost' : 'no';
+            saver.changed({ n: 1 });
+            await saver.flush().catch(() => {});
+            const kept = unsent('a', storage);
+            saver.changed({ n: 2 });
+            reach = 'yes';
+            await saver.flush().catch(() => {});
+            return { pi, sent, lost, kept, left: unsent('a', storage), revision: saver.revision, waiting: saver.waiting };
+         };
+         return { arrived: await run(true), never: await run(false) };",
+    );
+    for case in ["arrived", "never"] {
+        let found = &found[case];
+        assert_eq!(found["lost"], json!([]), "{case}");
+        assert_eq!(
+            found["pi"],
+            json!({ "revision": 6, "workspace": { "n": 2 } }),
+            "{case}"
+        );
+        assert_eq!(found["revision"], 6, "{case}");
+        assert_eq!(found["waiting"], false, "{case}");
+        assert_eq!(found["left"], json!(null), "{case}");
+        // What may have arrived is sent again as it was, then the change made after it.
+        assert_eq!(
+            found["sent"],
+            json!([[4, { "n": 1 }], [4, { "n": 1 }], [5, { "n": 2 }]]),
+            "{case}"
+        );
+        assert_eq!(
+            found["kept"],
+            json!({ "revision": 4, "workspace": { "n": 1 } }),
+            "{case}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn saving_keeps_changes_until_the_pi_has_them() {
     let browser = page();
     let found = browser.run(
