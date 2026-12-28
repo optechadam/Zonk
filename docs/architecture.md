@@ -497,12 +497,15 @@ A new block starts on the board's first socket of the module's kind: `D5` for di
 | `dht` | `temperature`, `humidity` | DHT11. DHT22 later |
 | `text_screen` | `show`, `clear`, and `color` with `backlight = true` | Grove 16 x 2 LCD, Grove LCD RGB Backlight |
 | `servo` | `turn`, `angle` | Servo, in the PWM socket |
+| `pwm_out` | `dim` | Anything to switch on and off many times a second, such as an LED to dim, in the PWM socket |
 | `led_strip` | `set_led`, `set_all`, `off` | A ring, stick or strip of WS2813 LEDs, in the PWM socket. `leds` says how many it can number, up to 255. The built-in LED strip says 255, so one set of blocks works for any length |
 
 - `is_on` on an output reads its pin back, so it says whether the pin is on. It can't tell whether a relay clicked or a light is plugged in.
 - `passes` is one event block with a choice of `>` or `<`, saved as `above` or `below` in its `COMPARE` field.
 - A strip's LEDs are numbered from 0 to one less than its `leds`, in the order the data wire reaches them, as the hardware and most code count; a ring is a strip with its ends joined. `set_led` sets one and leaves the rest as they are; the runner keeps every LED's color and sends the whole strip each time, and the HAT passes it on only as far as the last LED lit now or before, as the LEDs past that are dark already and a long strip takes a while to send. When a project starts, the HAT darkens the whole strip once. A number that isn't a whole number in that range is a `no_such_led` mistake for that stack. Colors are numbers from 0 to 255, as on the color screen. The strip goes dark when the project ends. The HAT's strip sends the colors to the strip helper, described under the drivers. If the helper can't light them, the HAT says `strip_unavailable` and the helper's log says why.
 - `turn` takes an angle from 0 to 180 degrees. Angles past either end go to that end, as color numbers past 255 do, and each "turn servo" block that does this prints a line saying so in the console, once a run, so a loop doesn't fill it. The servo holds its angle until the project ends, then goes limp. `angle` gives the angle the engine last sent it in this run, kept in the run's world, since a servo can't report its arm. Before the first turn it is a `not_sent_yet` error for that stack, with words from the servo's driver.
+
+- `dim` takes how much of the time the pin is on, from 0 to 100 percent. The Pi's PWM switches the pin a thousand times a second, so an LED looks dimmer and doesn't flicker. A number past either end goes to that end, and each block that does this prints a line saying so in the console, once a run, as "turn servo" does. At 0 the pulses stop, and the pin goes off when the project ends.
 
 - `works_at` lists the module's supply voltages, such as `["3.3V"]`. A module without `3.3V` is refused, because that is what the sockets supply. Left out, it is `["3.3V", "5V"]`, which fits Grove modules, so the built-in files leave it out.
 - `standard` takes the standard blocks of the signals it names, instead of writing each block out. Only the `analog` driver offers them now: `standard = ["light"]` gives "when light level … > 50" and "light level", named after the signal and with the block IDs `when_level` and `level`. A block in `[[blocks]]` that uses the same action as a standard one takes its place, so a file can reword it or give it another ID; any other block is added after them. A module needs at least one block, its own or standard. Naming a signal that isn't there, or one whose type has no standard blocks, is refused.
@@ -556,7 +559,7 @@ Chips that need calculations, pictures or a setup sequence, such as many weather
 | Socket | Connects to |
 |---|---|
 | D5, D16, D18, D22, D24, D26 | BCM pins n and n+1 |
-| PWM | BCM 12 and 13. The Pi's own PWM sends a servo its pulse on BCM 12, which the kernel then holds, so the PWM socket takes only servos |
+| PWM | BCM 12 and 13. The Pi's own PWM sends a servo its pulse on BCM 12, or switches a dimmed light, and the kernel then holds that pin, so the PWM socket takes only parts that use the PWM |
 | A0, A2, A4, A6 | Channels n and n+1 of the HAT's analog chip, which is on the I2C bus |
 | I2C (three) | The Pi's I2C bus. All three are the same bus, so blocks don't ask which one. Two modules with the same address can't be used together |
 

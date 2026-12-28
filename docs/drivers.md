@@ -72,6 +72,7 @@ A command has a name, the types of the values it takes, and the command that und
 | `text_screen` | `show(number, string)`, `color(number, number, number)`, `clear` | `clear` |
 | `servo` | `turn(number)`, `relax` | `relax` |
 | `led_strip` | `set_led(number, number, number, number)`, `set_all(number, number, number)`, `off` | `off` |
+| `pwm_out` | `dim(number)` | `dim(0)` |
 
 Readings work the same way: `digital_in` and `digital_out` read `on` (boolean), `pulse_echo` reads `centimeters`, `analog` reads `level`, and `dht` reads `celsius` and `humidity`. A number reading also declares its range, such as 0 to 100 for a level, and how far it must go back past a "when" block's limit before that block can start again. A "when" block's limit is kept inside that range, and the editor offers only numbers in it.
 

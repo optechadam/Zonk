@@ -709,6 +709,8 @@ The temperature and humidity sensor plugs into a digital socket too, but it send
 
 A servo plugs into the `PWM` socket, and only that one. "turn servo to 90 degrees" turns its arm and holds it there. 0 is one end, 180 is the other, and 90 is the middle. The number says where the arm points, not how far it turns, so "turn servo to 90 degrees" twice leaves it at 90. To turn it 45 degrees further each time, use "turn servo to" with "servo angle + 45". A number past either end turns it all the way to that end, and the console tells you, such as "The servo turns from 0 to 180 degrees, so it went to 180 instead of 270." The arm takes a moment to get there, so put a short wait after it before the next turn. When your project stops, the servo lets go, and you can turn the arm by hand.
 
+An LED can plug into the `PWM` socket too. There, "turn [PWM] on [50] percent of the time" dims it: the Pi switches it on and off a thousand times a second, too fast to see, and the number says how much of the time it's on. 0 is off, 100 is as bright as it gets, and a number past either end goes to that end, with a line in the console to tell you. The block is in the **Lights** drawer.
+
 An LED ring, stick or strip plugs into the `PWM` socket too, and the same LED strip blocks work for all of them. Each LED can be any color you mix from red, green and blue, each from 0 to 255. The ring has 20 LEDs, numbered 0 to 19, not 1 to 20: most code counts from 0, so the first LED is LED 0 and the last is LED 19. "set LED strip LED" sets one and leaves the others as they are, so you can light them one at a time:
 
 ```zonk

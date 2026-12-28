@@ -79,6 +79,9 @@ mod:led_strip:set_all on PWM
 mod:led_strip:off on PWM
   0 ms board: PWM leds dark
   stopped at 0 ms, board: PWM leds dark
+mod:pwm_output:set on PWM
+  0 ms board: PWM 50 percent
+  stopped at 3000 ms, board: PWM 0 percent
 mod:buzzer:play_note on D5
   0 ms board: D5 262
   230 ms board: D5 quiet

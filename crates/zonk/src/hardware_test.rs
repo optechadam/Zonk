@@ -18,7 +18,8 @@ use crate::{
 };
 
 const USAGE: &str = "Try: zonk test light D16, button D16, tone D5 440, song D5, distance D22, \
-                     analog A0, air D5, servo PWM, strip PWM 20, screen, color screen or bus";
+                     analog A0, air D5, servo PWM, dim PWM, strip PWM 20, screen, color screen or \
+                     bus";
 /// Where `zonk test servo` sends the arm, and what to see.
 const SWEEP: [(f64, &str); 5] = [
     (90.0, "the middle"),
@@ -26,6 +27,13 @@ const SWEEP: [(f64, &str); 5] = [
     (180.0, "the other end"),
     (45.0, "a quarter of the way round"),
     (90.0, "the middle again"),
+];
+/// How much of the time `zonk test dim` keeps the light on, and what to see.
+const BRIGHTNESSES: [(f64, &str); 4] = [
+    (10.0, "dim"),
+    (50.0, "brighter"),
+    (100.0, "as bright as it gets"),
+    (0.0, "off"),
 ];
 /// How many times `zonk test light` blinks, and how long each half of a blink lasts: slow
 /// enough to count by eye.
@@ -45,7 +53,8 @@ const STRIP_COLORS: [(Rgb, &str); 4] = [
     (Rgb::new(0, 64, 0), "green"),
     (Rgb::new(0, 0, 64), "blue"),
 ];
-/// How long the servo holds each place, to see where the arm went.
+/// How long the servo holds each place, to see where the arm went, and a dimmed light each
+/// brightness.
 const HOLD_EACH: Duration = Duration::from_secs(2);
 /// How long `zonk test tone` sounds before it is stopped and timed.
 const TONE_FOR: Duration = Duration::from_secs(1);
@@ -90,6 +99,7 @@ pub fn run(words: &[&str]) -> Result<(), ZonkError> {
         ["analog", socket] => analog(socket),
         ["air", socket] => air(socket),
         ["servo", socket] => servo(socket),
+        ["dim", socket] => dim(socket),
         ["strip", socket, leds] => strip(socket, leds),
         ["screen"] => screen(false),
         ["color", "screen"] => screen(true),
@@ -162,6 +172,19 @@ fn servo(socket: &str) -> Result<(), ZonkError> {
     }
     servo.relax()?;
     say(words::TEST_SERVO_DONE)
+}
+
+/// Dims a light on the PWM socket. It should never flicker.
+fn dim(socket: &str) -> Result<(), ZonkError> {
+    let mut light = Hat::open()?.dimmer(&Place::new(socket.parse()?, Wire::First))?;
+    let seconds = HOLD_EACH.as_secs();
+    say(&words::test_dim(socket, BRIGHTNESSES.len(), seconds))?;
+    for (percent, look) in BRIGHTNESSES {
+        say(&words::test_dim_step(percent, look))?;
+        light.dim(percent)?;
+        thread::sleep(HOLD_EACH);
+    }
+    say(words::TEST_LIGHT_DONE)
 }
 
 /// Lights each LED on its own, from the first, then all of them in each color. Goes through the

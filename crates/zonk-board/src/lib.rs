@@ -75,7 +75,7 @@ pub struct Sockets {
     pub analog: Vec<String>,
     /// For modules on the I2C bus, such as a screen.
     pub i2c: Vec<String>,
-    /// For modules that need a steady pulse, such as a servo.
+    /// For modules that need a steady pulse, such as a servo or a dimmed light.
     pub pwm: Vec<String>,
 }
 
@@ -108,6 +108,9 @@ pub trait Board: Send + Sync {
     fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError>;
     /// A servo. Starts limp, until it is told an angle.
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError>;
+    /// Something that is on for part of the time, many times a second, such as a light to dim.
+    /// Starts off.
+    fn dimmer(&self, place: &Place) -> Result<Box<dyn Dimmer>, HardwareError>;
     /// A strip of `leds` LEDs that can each be any color, such as a ring or a stick. Starts dark.
     fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError>;
 }
@@ -144,6 +147,14 @@ pub trait Servo: Send {
     fn turn(&mut self, degrees: f64) -> Result<(), HardwareError>;
     /// Stops holding, so the arm can be turned by hand. It has happened when this returns.
     fn relax(&mut self) -> Result<(), HardwareError>;
+}
+
+/// Something switched on and off many times a second, too fast to see, such as a light. The
+/// more of the time it is on, the brighter it looks.
+pub trait Dimmer: Send {
+    /// Keeps it on for this much of the time, from 0, off, to 100 percent, on all the time. A
+    /// number past either end goes to that end. It has happened when this returns.
+    fn dim(&mut self, percent: f64) -> Result<(), HardwareError>;
 }
 
 /// A color, mixed from red, green and blue, each from 0 to 255.
@@ -197,6 +208,9 @@ pub const HIGHEST_HZ: f64 = 5_000.0;
 
 /// A servo turns from 0 to this many degrees.
 pub const MOST_DEGREES: f64 = 180.0;
+
+/// A dimmer is on from 0 to this many percent of the time.
+pub const MOST_PERCENT: f64 = 100.0;
 
 /// A sensor that measures by itself in the background, such as a distance sensor, a light
 /// sensor or a temperature sensor. `T` is what it measures; the [`Board`] method that gives it

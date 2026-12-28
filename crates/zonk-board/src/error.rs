@@ -86,7 +86,7 @@ pub enum HardwareError {
         /// What the system reported.
         detail: String,
     },
-    /// The Pi's PWM, which a servo needs, isn't turned on. It is, once the Pi restarts after
+    /// The Pi's PWM, which a servo or a dimmed light needs, isn't turned on. It is, once the Pi restarts after
     /// Zonk is installed.
     #[error("pwm_off socket={socket} detail={detail:?}")]
     PwmOff {
@@ -177,10 +177,9 @@ impl Problem for HardwareError {
                 "I can't reach the analog and I2C sockets. Unplug what's in them and try again."
                     .into()
             }
-            Self::PwmOff { socket, .. } => format!(
-                "The {socket} socket isn't ready for a servo yet. Restart the Pi once, then try \
-                 again."
-            ),
+            Self::PwmOff { socket, .. } => {
+                format!("The {socket} socket isn't ready yet. Restart the Pi once, then try again.")
+            }
             Self::StripUnavailable { socket, .. } => {
                 format!("I can't light the LEDs on {socket}. Restart the Pi, then try again.")
             }

@@ -389,6 +389,81 @@ mod tests {
         assert_eq!(lines.last().map(String::as_str), Some("Stopped."));
     }
 
+    /// "turn PWM on … percent of the time" blocks, one under another, each with this number.
+    fn dimmed(percents: &[f64]) -> String {
+        let mut blocks = String::new();
+        for (index, percent) in percents.iter().enumerate().rev() {
+            let next = if blocks.is_empty() {
+                String::new()
+            } else {
+                format!(r#","next":{{"block":{blocks}}}"#)
+            };
+            blocks = format!(
+                r#"{{"type":"mod:pwm_output:set","id":"dim{index}","fields":{{"SOCKET":"PWM"}},
+                "inputs":{{"PERCENT":{{"shadow":{{"type":"zonk_number","id":"n{index}",
+                "fields":{{"NUM":{percent}}}}}}}}}{next}}}"#
+            );
+        }
+        blocks
+    }
+
+    #[test]
+    fn the_pwm_socket_is_on_for_a_percentage_of_the_time() {
+        let board = MemoryBoard::new();
+        let text = started(&dimmed(&[0.0, 50.0, 100.0, 150.0, -5.0, 12.5, 0.0]));
+        let (result, lines) = shown(&text, &board, false);
+        assert_eq!(result, Ok(()));
+        // A number past an end goes to that end, and the console says so.
+        assert_eq!(
+            lines,
+            [
+                "Running. Press Ctrl+C to stop.",
+                "A socket can be on from 0 to 100 percent of the time, so it went to 100 \
+                 instead of 150.",
+                "A socket can be on from 0 to 100 percent of the time, so it went to 0 instead \
+                 of -5.",
+                "Finished.",
+            ]
+        );
+        assert_eq!(
+            board.told()[..7],
+            [
+                "PWM 0 percent",
+                "PWM 50 percent",
+                "PWM 100 percent",
+                "PWM 100 percent",
+                "PWM 0 percent",
+                "PWM 12 percent",
+                "PWM 0 percent",
+            ]
+        );
+        assert!(board.taken().is_empty());
+    }
+
+    #[test]
+    fn stop_turns_a_dimmed_light_off() {
+        let board = MemoryBoard::new();
+        let (result, lines) = shown(&started(&dimmed(&[50.0])), &board, true);
+        assert_eq!(result, Ok(()));
+        assert_eq!(lines.last().unwrap(), "Stopped.");
+        assert_eq!(board.told(), ["PWM 50 percent", "PWM 0 percent"]);
+        assert!(board.taken().is_empty());
+    }
+
+    #[test]
+    fn a_dimmed_light_and_a_servo_cant_share_the_pwm_socket_in_one_project() {
+        let board = MemoryBoard::new();
+        let servo = r#"{"type":"mod:servo:turn","id":"turn","fields":{"SOCKET":"PWM"},
+            "inputs":{"DEGREES":{"shadow":{"type":"zonk_number","id":"d",
+            "fields":{"NUM":90}}}},"next":{"block":DIMMED}}"#;
+        let text = started(&servo.replacen("DIMMED", &dimmed(&[50.0]), 1));
+        let (result, lines) = shown(&text, &board, false);
+        assert!(result.is_err(), "{lines:?}");
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(board.told().is_empty(), "nothing started");
+        assert!(board.taken().is_empty());
+    }
+
     #[test]
     fn a_mistake_names_the_block_and_starts_nothing() {
         let board = MemoryBoard::new();

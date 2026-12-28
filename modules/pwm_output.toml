@@ -1,0 +1,18 @@
+schema = 1
+id = "pwm_output"
+name = "PWM output"
+sockets = "pwm"
+icon = "led"
+tested = false
+
+# Switches the PWM socket's pin on and off a thousand times a second, on for the percentage of
+# the time its block gives. An LED looks dimmer the less it is on. It needs the Pi's PWM, as the
+# servo does, which Zonk turns on when it is installed and which works after the Pi restarts.
+[signals]
+pin = { type = "pwm_out", pin = 1 }
+
+[[blocks]]
+id = "set"
+category = "lights"
+text = "turn {socket} on {percent} percent of the time"
+use = "pin.dim"

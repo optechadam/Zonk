@@ -19,7 +19,9 @@ Only let students switch low-voltage things with the relay, such as a fan or pum
 
 The servo only works in the PWM socket, and only after the Pi has restarted once since Zonk was installed: installing turns on the Pi's PWM, which starts with the Pi. Until then its block says to restart. The Pi's headphone jack shares that PWM, so it may go quiet; Zonk's sounds come from the buzzer, not the jack. The Grove servo is made for 4.8 to 6 V and turns at the sockets' 3.3 V with less strength. `zonk test servo PWM` turns it to five places so you can check it.
 
-LED rings, sticks and strips use the PWM socket too, so a project can't use one and the servo at the same time. `sudo zonk test strip PWM 20` lights each of the ring's 20 LEDs in turn, then the whole ring red, green and blue; give it the number of LEDs on yours, such as 10 for the stick or 30 for a short strip. The LEDs take their power from the socket's 3.3 V, so keep the color numbers low when many are lit.
+A Grove LED in the PWM socket can be dimmed with "turn PWM on 50 percent of the time", which needs the Pi's PWM as the servo does. `zonk test dim PWM` shows it dim, brighter, full and off, two seconds each; it should never flicker.
+
+LED rings, sticks and strips use the PWM socket too, so a project can use only one of a servo, a dimmed light and a strip. `sudo zonk test strip PWM 20` lights each of the ring's 20 LEDs in turn, then the whole ring red, green and blue; give it the number of LEDs on yours, such as 10 for the stick or 30 for a short strip. The LEDs take their power from the socket's 3.3 V, so keep the color numbers low when many are lit.
 - A computer with a web browser, on the same network as the Pi
 
 Zonk doesn't need the internet once it's installed. Students don't need accounts.

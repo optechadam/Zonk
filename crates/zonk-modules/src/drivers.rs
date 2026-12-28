@@ -19,13 +19,14 @@ mod digital_in;
 mod digital_out;
 mod led_strip;
 mod pulse_echo;
+mod pwm_out;
 mod servo;
 mod text_screen;
 mod tone;
 
 /// Every kind of part that comes with Zonk. A test can read module files with these and a
 /// driver of its own, with [`Modules::read_with`](crate::Modules::read_with).
-pub const DRIVERS: [&Driver; 9] = [
+pub const DRIVERS: [&Driver; 10] = [
     &digital_out::DRIVER,
     &digital_in::DRIVER,
     &tone::DRIVER,
@@ -35,6 +36,7 @@ pub const DRIVERS: [&Driver; 9] = [
     &text_screen::DRIVER,
     &servo::DRIVER,
     &led_strip::DRIVER,
+    &pwm_out::DRIVER,
 ];
 
 /// Reads a signal's settings, as its module file gives them without `type`, with the signal's
@@ -1805,7 +1807,7 @@ mod tests {
         assert_eq!(
             fault("type = \"laser\"\npin = 1"),
             "signal lamp: unknown variant `laser`, expected one of `digital_out`, `digital_in`, \
-             `tone`, `pulse_echo`, `analog`, `dht`, `text_screen`, `servo`, `led_strip`"
+             `tone`, `pulse_echo`, `analog`, `dht`, `text_screen`, `servo`, `led_strip`, `pwm_out`"
         );
         assert!(
             fault("type = \"digital_out\"").contains("missing field `pin`"),

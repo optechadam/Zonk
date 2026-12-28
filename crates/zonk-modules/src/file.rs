@@ -11,7 +11,7 @@ use crate::{
     error::{BlockFault, Fault, ModuleError},
 };
 
-const BUILT_IN: [(&str, &str); 18] = [
+const BUILT_IN: [(&str, &str); 19] = [
     (
         "led_button.toml",
         include_str!("../../../modules/led_button.toml"),
@@ -35,6 +35,10 @@ const BUILT_IN: [(&str, &str); 18] = [
     (
         "led_strip.toml",
         include_str!("../../../modules/led_strip.toml"),
+    ),
+    (
+        "pwm_output.toml",
+        include_str!("../../../modules/pwm_output.toml"),
     ),
     (
         "light_sensor.toml",
@@ -681,6 +685,7 @@ use = "bulb.set"
                 "relay",
                 "servo",
                 "led_strip",
+                "pwm_output",
                 "light_sensor",
                 "moisture_sensor",
                 "sound_sensor",
@@ -693,7 +698,7 @@ use = "bulb.set"
             ]
         );
         let catalog = found.catalog(&Sockets::base_hat());
-        assert_eq!(catalog.len(), 43);
+        assert_eq!(catalog.len(), 44);
         assert_eq!(
             catalog["mod:servo:angle"].pattern,
             offered("servo", "angle")
@@ -763,12 +768,13 @@ use = "bulb.set"
 
     /// Parts that work in the tests but that nobody has tried on a real Pi yet. A part comes off
     /// this list, and gets `tested = true` in its file, once a person has tried it.
-    const STILL_TO_TRY: [&str; 11] = [
+    const STILL_TO_TRY: [&str; 12] = [
         "led",
         "touch_sensor",
         "motion_sensor",
         "servo",
         "led_strip",
+        "pwm_output",
         "sound_sensor",
         "knob",
         "lcd",
@@ -1179,6 +1185,7 @@ use = "dial.level"
                 ("relay", Some("relay")),
                 ("servo", Some("servo")),
                 ("led_strip", Some("strip")),
+                ("pwm_output", Some("led")),
                 ("light_sensor", Some("light")),
                 ("moisture_sensor", Some("moisture")),
                 ("sound_sensor", Some("sound")),
