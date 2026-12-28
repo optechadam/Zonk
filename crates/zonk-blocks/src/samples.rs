@@ -1922,6 +1922,56 @@ mod tests {
         assert_eq!(times[..3], [0, 100, 200], "a tenth of a second apart");
     }
 
+    /// What the part on `PWM` was told in a sample, with the time of each.
+    fn pwm(line: &str, until: u64) -> Vec<String> {
+        let mut bench = bench_with_parts(&sample_with(line));
+        assert_eq!(bench.devices.sockets, ["PWM"], "{line}");
+        bench.until(until);
+        let told = bench.devices.told.iter();
+        told.filter_map(|told| {
+            told.split_once(" PWM ")
+                .map(|(at, what)| format!("{at} {what}"))
+        })
+        .collect()
+    }
+
+    #[test]
+    fn the_pwm_lesson_dims_the_led_then_fades_it_up_and_down() {
+        assert_eq!(
+            pwm("  turn [PWM] on [10] percent of the time", 7_000),
+            [
+                "0 10 percent",
+                "2000 50 percent",
+                "4000 100 percent",
+                "6000 0 percent"
+            ]
+        );
+        let fade = pwm("      turn [PWM] on [i] percent of the time", 4_150);
+        let up = (0..=20).map(|step| (step * 50, step * 5));
+        let down = (0..=20).map(|step| (1_050 + step * 50, 100 - step * 5));
+        let once: Vec<String> = up
+            .chain(down)
+            .map(|(at, percent)| format!("{at} {percent} percent"))
+            .collect();
+        assert_eq!(fade[..42], once);
+        // And round again, from dark.
+        assert_eq!(fade[42], "2100 0 percent");
+        assert_eq!(fade.len(), 84, "two whole rounds");
+    }
+
+    #[test]
+    fn the_pwm_lesson_turns_the_servo_to_three_places_then_sweeps_it() {
+        assert_eq!(
+            pwm("  turn servo [PWM] to [90] degrees", 5_000),
+            ["0 0.0 degrees", "1000 90.0 degrees", "2000 180.0 degrees"]
+        );
+        let sweep = pwm("servo [PWM] angle + [10]", 5_000);
+        let mut expected = vec!["0 0.0 degrees".to_owned()];
+        expected
+            .extend((1..=18).map(|step| format!("{} {}.0 degrees", 400 + step * 100, step * 10)));
+        assert_eq!(sweep, expected);
+    }
+
     /// What a strip on `PWM` was told, without the times.
     fn strip(bench: &Bench) -> Vec<&str> {
         let told = bench.devices.told.iter();
