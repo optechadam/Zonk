@@ -790,7 +790,7 @@ Who can open the editor is two separate choices:
 | Blocks in one stack | 500. The editor suggests splitting at 200 |
 | JSON nesting | 2,000 levels |
 | Scripts running in one project | 200, then a clear error |
-| Text value length | 200 characters |
+| Text value length | 200 characters. More is a mistake shown on the text block |
 | Saved projects | 200 |
 
 ## Setup and settings
