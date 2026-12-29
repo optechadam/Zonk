@@ -92,7 +92,7 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 - **Locked down to start with:** only the Pi itself can open the editor until you let other computers in with one setting. A class code keeps classmates out of each other's projects.
 - **Settings on the SD card:** the Pi's name and class code are in a file you can change from any computer, so a forgotten code is easy to fix.
 - **A status page** shows every project running on a Pi and the sockets each one uses, lets you stop them, and lists anything to fix, such as a mistake in a settings file.
-- **Start order** lists the projects that start with the Pi, says which ones won't start and why, and lets you take them off. If a project makes Zonk end twice within a minute, Zonk starts without it.
+- **Start order** lists the projects that start with the Pi, says which ones won't start and why, and lets you take them off. If a project makes Zonk end twice within a minute, or three times within half an hour, Zonk starts without it.
 - **Logs and the debugger** for helping a student who is stuck: look back at what happened, keep a copy, or step through the blocks together.
 - **Deleted projects come back:** Zonk keeps the last 20.
 - **Private:** projects and logs stay on the Pi, and students don't enter a name, email address or password.

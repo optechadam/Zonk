@@ -234,7 +234,7 @@ Zonk saves as students work and keeps earlier copies, so closing the page or los
 
 Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. **Start order**, at the bottom of the editor, lists them in the order they start, says which ones won't start and why, and lets you take them off. Check it before passing a Pi to another student.
 
-If Zonk ends by surprise twice within a minute, it starts without those projects, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
+If Zonk ends by surprise twice within a minute, or three times within half an hour, it starts without those projects until half an hour has gone by with no surprise, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
 
 Removing Zonk with `sudo apt remove zonk` leaves the projects on the card, in `/var/lib/zonk`.
 
