@@ -650,12 +650,14 @@ impl<'a> Compiler<'a> {
         self.fill(block, built_in)?;
         let (does, named) = match value {
             ValueBlock::Number => (Does::Give(Value::number(number_field(block, "NUM")?)), None),
-            ValueBlock::Text => (
-                Does::Give(Value::String(
-                    choice(block, "TEXT")?.chars().take(LONGEST_TEXT).collect(),
-                )),
-                None,
-            ),
+            ValueBlock::Text => {
+                let text = choice(block, "TEXT")?;
+                if text.chars().count() > LONGEST_TEXT {
+                    let most = LONGEST_TEXT;
+                    return Err(at(block, BlockError::TextTooLong { most }));
+                }
+                (Does::Give(Value::String(text.to_owned())), None)
+            }
             ValueBlock::Boolean => {
                 let boolean = match picked(block)? {
                     BooleanChoice::True => true,
@@ -2336,16 +2338,29 @@ mod tests {
         assert_eq!(problem(wrong).0, BlockError::BadMorse { found: "S".into() });
     }
 
-    #[test]
-    fn very_long_text_is_cut_off() {
-        let text = "é".repeat(LONGEST_TEXT + 1);
+    /// A print block holding a text block with these words.
+    fn print_text(words: &str) -> String {
         let inputs = format!(
-            r#""TEXT":{{"shadow":{{"type":"zonk_text","id":"t","fields":{{"TEXT":"{text}"}}}}}}"#
+            r#""TEXT":{{"shadow":{{"type":"zonk_text","id":"t","fields":{{"TEXT":"{words}"}}}}}}"#
         );
-        let cut = Value::String("é".repeat(LONGEST_TEXT));
+        block("zonk_log", "l", "", &inputs)
+    }
+
+    #[test]
+    fn text_longer_than_a_string_may_start_is_a_mistake_on_its_block() {
+        let too_long = print_text(&"é".repeat(LONGEST_TEXT + 1));
         assert_eq!(
-            steps(&[block("zonk_log", "l", "", &inputs)])[0],
-            Does::Give(cut)
+            problem(too_long),
+            (BlockError::TextTooLong { most: LONGEST_TEXT }, "t".into())
+        );
+    }
+
+    #[test]
+    fn text_as_long_as_a_string_may_start_is_read_whole_counting_letters() {
+        let longest = "é".repeat(LONGEST_TEXT);
+        assert_eq!(
+            steps(&[print_text(&longest)])[0],
+            Does::Give(Value::String(longest))
         );
     }
 
