@@ -942,6 +942,9 @@ struct Shown {
     name: String,
     /// Whether the words are a size, as in `![[doorbell.png|300]]`, or the name itself.
     plain_name: bool,
+    /// How many pictures inside its words have started and not yet ended, so their ends
+    /// aren't taken for its own.
+    inside: usize,
 }
 
 impl Shown {
@@ -1000,6 +1003,8 @@ impl Render<'_, '_> {
             if let Some(picture) = shown.as_mut() {
                 match event {
                     Event::Text(text) | Event::Code(text) => picture.words.push_str(&text),
+                    Event::Start(Tag::Image { .. }) => picture.inside += 1,
+                    Event::End(TagEnd::Image) if picture.inside > 0 => picture.inside -= 1,
                     Event::End(TagEnd::Image) => {
                         events.push(Event::Html(picture.html().into()));
                         shown = None;
@@ -1139,6 +1144,7 @@ impl Render<'_, '_> {
             words: String::new(),
             name: path.to_owned(),
             plain_name: link_type == LinkType::WikiLink { has_pothole: false },
+            inside: 0,
         })
     }
 
@@ -1964,6 +1970,8 @@ mod tests {
             "1 Day/pictures/Board photo.JPEG",
             "attachments/wiring.svg",
             "attachments/film.gif",
+            "1 Day/big.png",
+            "1 Day/small.png",
         ]
         .iter()
         .map(|path| ((*path).to_owned(), b"picture".to_vec()))
@@ -2018,6 +2026,76 @@ mod tests {
                 "Clip.mp4 isn't a PNG, JPEG or SVG picture, so it can't be shown",
             ]
         );
+    }
+
+    /// The only lesson's HTML, checking that its words read with no notes.
+    fn picture_html(lesson: &str) -> String {
+        let (pathway, notes) = with_pictures(lesson);
+        assert_eq!(notes, []);
+        pathway.tabs[0].lessons[0].html.clone()
+    }
+
+    #[test]
+    fn a_picture_in_a_link_is_inside_the_closed_link() {
+        assert_eq!(
+            picture_html("[![doorbell](doorbell.png)](https://example.org) after\n"),
+            format!(
+                "<p><a href=\"https://example.org\"><img class=\"lesson-picture\" \
+                 src=\"{PICTURES}1%20Day/doorbell.png\" alt=\"doorbell\"></a> after</p>\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_picture_in_a_pictures_words_joins_its_words() {
+        let big = format!(
+            "<img class=\"lesson-picture\" src=\"{PICTURES}1%20Day/big.png\" alt=\"a b c\">"
+        );
+        assert_eq!(
+            picture_html("![a ![b](small.png) c](big.png)\n"),
+            format!("<p>{big}</p>\n")
+        );
+        assert_eq!(
+            picture_html("![a ![b ![c](small.png) d](small.png) e](big.png) after\n"),
+            format!(
+                "<p><img class=\"lesson-picture\" src=\"{PICTURES}1%20Day/big.png\" \
+                 alt=\"a b c d e\"> after</p>\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_link_around_a_picture_in_a_pictures_words_is_closed_before_what_follows() {
+        assert_eq!(
+            picture_html("[![a ![b](small.png) c](big.png)](https://example.org) after\n"),
+            format!(
+                "<p><a href=\"https://example.org\"><img class=\"lesson-picture\" \
+                 src=\"{PICTURES}1%20Day/big.png\" alt=\"a b c\"></a> after</p>\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_link_in_a_pictures_words_joins_its_words() {
+        assert_eq!(
+            picture_html("![see [this](Other.md)](big.png) after\n"),
+            format!(
+                "<p><img class=\"lesson-picture\" src=\"{PICTURES}1%20Day/big.png\" \
+                 alt=\"see this\"> after</p>\n"
+            )
+        );
+    }
+
+    #[test]
+    fn a_missing_picture_in_a_link_keeps_its_words_in_the_closed_link() {
+        let (pathway, notes) =
+            with_pictures("[![The bell](nowhere.png)](https://example.org) after\n");
+        assert_eq!(
+            pathway.tabs[0].lessons[0].html,
+            "<p><a href=\"https://example.org\">The bell</a> after</p>\n"
+        );
+        let said: Vec<&str> = notes.iter().map(|note| note.what.as_str()).collect();
+        assert_eq!(said, ["the picture nowhere.png isn't in the pathway"]);
     }
 
     #[test]
