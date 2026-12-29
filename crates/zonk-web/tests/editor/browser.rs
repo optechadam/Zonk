@@ -474,6 +474,33 @@ impl Browser {
         self.run("window.fetch = () => Promise.reject(new Error('cut off'));");
     }
 
+    /// Opens `path` in another page, and uses it from now on. From before it loads, its requests
+    /// to addresses that start with `api` act as if the Pi couldn't be reached, until
+    /// `reach_again`. The page that opens it has to be one of Zonk's.
+    pub fn open_cut_off(&self, path: &str, api: &str) {
+        let before = self.pages();
+        // A page opened this way keeps what is set on it before it loads, because its window
+        // is used again for the first page it loads from the same place.
+        self.run(&format!(
+            "const opened = window.open({path}, '_blank');
+             const real = opened.fetch.bind(opened);
+             opened.cutOff = true;
+             opened.fetch = (asked, ...rest) => opened.cutOff && String(asked).startsWith({api})
+                 ? Promise.reject(new TypeError('cut off'))
+                 : real(asked, ...rest);",
+            path = json!(path),
+            api = json!(api),
+        ));
+        self.until("the page opens", || self.pages().len() > before.len());
+        let opened = self.pages().into_iter().find(|page| !before.contains(page));
+        self.use_page(&opened.unwrap());
+    }
+
+    /// Lets a page opened with `open_cut_off` reach the Pi again.
+    pub fn reach_again(&self) {
+        self.run("window.cutOff = false;");
+    }
+
     /// What the messages over the blocks say.
     pub fn wait_for_words(&self, words: &str) {
         self.wait_for(&format!(

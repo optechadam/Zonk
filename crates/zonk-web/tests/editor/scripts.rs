@@ -315,6 +315,133 @@ fn saving_keeps_changes_until_the_pi_has_them() {
     );
 }
 
+/// A made-up Pi and clock for a `Saver`, which the script after it drives. `fails(code)` makes
+/// `send` throw that code, and `answer = ok` makes it work again.
+const SAVER_BENCH: &str = "
+    const { Saver, unsent } = await import('/editor/saving.js');
+    const { Kept } = await import('/editor/kept.js');
+    const held = new Map();
+    const storage = new Kept({
+       getItem: (key) => held.get(key) ?? null,
+       setItem: (key, value) => held.set(key, value),
+       removeItem: (key) => held.delete(key),
+    });
+    const sent = [];
+    const shown = [];
+    const waits = [];
+    const timers = [];
+    const ok = async (revision) => revision + 1;
+    const fails = (code) => async () => { throw Object.assign(new Error(`words for ${code}`), { code }); };
+    let answer = ok;
+    const saver = new Saver({
+       id: 'a', revision: 4, storage, lost: () => {},
+       send: async (revision, workspace) => { sent.push([revision, workspace]); return answer(revision); },
+       show: (state, error) => shown.push([state, error?.code ?? null, error?.message ?? null]),
+       timer: (action, wait) => { waits.push(wait); timers.push(action); return () => {}; },
+    });
+    const tick = () => new Promise((done) => setTimeout(done, 0));
+";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_too_big_to_save_waits_for_a_change() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{SAVER_BENCH}
+         const out = {{}};
+         answer = fails('project_too_big');
+         saver.changed({{ n: 1 }});
+         await saver.flush().catch(() => {{}});
+         out.failed = {{
+            shown: [...shown], sent: sent.length, waits: [...waits],
+            kept: unsent('a', storage), waiting: saver.waiting,
+         }};
+         // Pressing ZONK! sends them again.
+         await saver.flush().catch(() => {{}});
+         out.again = {{ sent: sent.length, waits: [...waits] }};
+         // A change goes in their place.
+         answer = ok;
+         saver.changed({{ n: 2 }});
+         await saver.flush();
+         out.changed = {{ sent, kept: unsent('a', storage), last: shown.at(-1) }};
+         return out;"
+    ));
+    let words = json!(["failed", "project_too_big", "words for project_too_big"]);
+    assert_eq!(
+        found["failed"],
+        json!({
+            "shown": [["saved", null, null], ["saving", null, null], words],
+            "sent": 1,
+            // Only the wait after the change: nothing sends the same blocks again by itself.
+            "waits": [2000],
+            "kept": { "revision": 4, "workspace": { "n": 1 } },
+            "waiting": true,
+        })
+    );
+    assert_eq!(found["again"], json!({ "sent": 2, "waits": [2000] }));
+    assert_eq!(
+        found["changed"],
+        json!({
+            "sent": [[4, { "n": 1 }], [4, { "n": 1 }], [4, { "n": 2 }]],
+            "kept": null,
+            "last": ["saved", null, null],
+        })
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_save_the_pi_fails_is_tried_again_later_each_time_but_offline_every_few_seconds() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{SAVER_BENCH}
+         const out = {{}};
+         answer = fails('disk_trouble');
+         saver.changed({{ n: 1 }});
+         waits.length = 0;
+         for (let i = 0; i < 7; i++) await saver.flush().catch(() => {{}});
+         out.failing = {{ waits: [...waits], last: shown.at(-1), kept: unsent('a', storage) }};
+         // The timer sends them again by itself.
+         timers.at(-1)();
+         await tick();
+         out.timed = sent.length;
+         answer = ok;
+         await saver.flush();
+         out.saved = {{ last: shown.at(-1), kept: unsent('a', storage) }};
+         // A save that works starts the waits over.
+         answer = fails('disk_trouble');
+         saver.changed({{ n: 2 }});
+         waits.length = 0;
+         await saver.flush().catch(() => {{}});
+         out.over = [...waits];
+         answer = fails('offline');
+         waits.length = 0;
+         for (let i = 0; i < 3; i++) await saver.flush().catch(() => {{}});
+         timers.at(-1)();
+         await tick();
+         out.offline = {{ waits: [...waits], last: shown.at(-1)[0], sent: sent.length }};
+         return out;"
+    ));
+    assert_eq!(
+        found["failing"],
+        json!({
+            "waits": [3000, 6000, 12000, 24000, 48000, 60000, 60000],
+            "last": ["failed", "disk_trouble", "words for disk_trouble"],
+            "kept": { "revision": 4, "workspace": { "n": 1 } },
+        })
+    );
+    assert_eq!(found["timed"], 8);
+    assert_eq!(
+        found["saved"],
+        json!({ "last": ["saved", null, null], "kept": null })
+    );
+    assert_eq!(found["over"], json!([3000]));
+    assert_eq!(
+        found["offline"],
+        json!({ "waits": [3000, 3000, 3000, 3000], "last": "offline", "sent": 14 })
+    );
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_live_message_goes_to_whoever_asked_for_its_kind() {
