@@ -342,7 +342,7 @@ mod tests {
             Start::begin(&machine.data_folder, &Moment::now());
         }
         assert!(serve_once(&machine).is_empty());
-        let log = store.log(&project.id).unwrap().newest(1).unwrap();
+        let log = store.newest_lines(&project.id, 1).unwrap();
         assert!(log[0].text.contains("Night light"), "{log:?}");
     }
 
