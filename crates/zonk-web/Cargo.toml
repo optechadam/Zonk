@@ -30,11 +30,11 @@ zonk-blocks.workspace = true
 zonk-board.workspace = true
 zonk-errors.workspace = true
 zonk-modules.workspace = true
+zonk-pathways.workspace = true
 zonk-runner.workspace = true
 zonk-store.workspace = true
 zonk-util = { workspace = true, features = ["changes"] }
 zonk-wire.workspace = true
-zip.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
@@ -48,4 +48,5 @@ zonk-board = { workspace = true, features = ["memory"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-errors = { workspace = true, features = ["test-fixtures"] }
 zonk-modules = { workspace = true, features = ["test-fixtures"] }
+zonk-pathways = { workspace = true, features = ["test-fixtures"] }
 zonk-web = { workspace = true, features = ["test-fixtures"] }

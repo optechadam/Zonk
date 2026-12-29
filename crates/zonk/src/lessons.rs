@@ -5,7 +5,7 @@ use std::io;
 
 use zonk_errors::{ZonkError, command::wrong, words};
 use zonk_hat::Hat;
-use zonk_web::{CheckWords, check_typed};
+use zonk_pathways::{CheckWords, check_typed};
 
 use crate::options::Flag;
 

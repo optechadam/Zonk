@@ -14,7 +14,7 @@ use zonk_errors::{
     command::{about, end, help_line, read_words, say, wrong},
     words,
 };
-use zonk_web::{CheckWords, check_typed};
+use zonk_pathways::{CheckWords, check_typed};
 
 /// Where the help's explanations start.
 const ABOUT_AT: usize = 30;

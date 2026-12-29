@@ -8,6 +8,7 @@ use zonk_app::App;
 use zonk_blocks::editor_blocks;
 use zonk_board::Sockets;
 use zonk_errors::ZonkError;
+use zonk_pathways::PathwayFiles;
 use zonk_runner::Runner;
 use zonk_store::Store;
 #[cfg(not(any(test, feature = "test-fixtures")))]
@@ -17,7 +18,7 @@ use crate::{
     WebError,
     class_code::{Access, ClassCode, read_secret},
     lessons::lessons_json,
-    pathways::{PathwayFiles, Served},
+    pathways::Served,
 };
 
 /// What the web server needs to start.

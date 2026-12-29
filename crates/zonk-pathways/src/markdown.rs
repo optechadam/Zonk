@@ -13,7 +13,7 @@ const SAMPLE: &str = "zonk";
 
 /// What a page does with the links and pictures in its markdown, and what it says when a block
 /// sample can't be blocks.
-pub(crate) trait Page {
+pub trait Page {
     /// Whether `[[name]]` is a link, as Obsidian writes one.
     const WIKI_LINKS: bool;
 
@@ -39,7 +39,7 @@ pub(crate) trait Page {
 }
 
 /// What becomes of a picture in markdown.
-pub(crate) enum Picture<P> {
+pub enum Picture<P> {
     /// It stays as markdown makes it.
     Kept,
     /// Only its words are shown.
@@ -65,7 +65,7 @@ struct Gathering<P> {
 
 /// Markdown, from a note whose words start on `first_line`, as the events of its HTML. HTML in it
 /// is text, and each block sample is its blocks, or stays text and the page is told why.
-pub(crate) fn walk<'e, P: Page>(
+pub fn walk<'e, P: Page>(
     markdown: &'e str,
     first_line: usize,
     samples: &Samples,
@@ -165,7 +165,7 @@ pub(crate) fn walk<'e, P: Page>(
 }
 
 /// The events of a page as its HTML.
-pub(crate) fn html_of<'e>(events: impl IntoIterator<Item = Event<'e>>) -> String {
+pub fn html_of<'e>(events: impl IntoIterator<Item = Event<'e>>) -> String {
     let mut out = String::new();
     html::push_html(&mut out, events.into_iter());
     out

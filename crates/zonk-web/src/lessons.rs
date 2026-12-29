@@ -1,7 +1,7 @@
 //! The user guide as lessons, for the editor and its own page. Each `##` section of
 //! `docs/user-guide.md` is one lesson, so the guide stays the only copy. The guide is read into the
 //! program when it is built, so the Pi always has the lessons for the Zonk it runs, without the
-//! internet. Its block samples, written as text, are shown as blocks: see [`crate::markdown`].
+//! internet. Its block samples, written as text, are shown as blocks: see [`zonk_pathways::markdown`].
 
 use std::convert::Infallible;
 
@@ -9,8 +9,11 @@ use pulldown_cmark::{CowStr, LinkType};
 use serde_json::{Value as Json, json};
 
 use zonk_blocks::{Samples, Unreadable};
-
-use crate::markdown::{Page, Picture, html_of, walk};
+use zonk_pathways::{
+    Lesson,
+    markdown::{Page, Picture, html_of, walk},
+    samples_of, slug,
+};
 
 const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 /// Where links to the other documents go. They need the internet.
@@ -26,41 +29,10 @@ pub(crate) struct Lessons {
     pub(crate) footer: String,
 }
 
-/// One section of the guide, or one note of a pathway.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Lesson {
-    /// Its name in links, made from its title.
-    pub slug: String,
-    /// Its title, as the list shows it.
-    pub title: String,
-    /// What it says, as HTML.
-    pub html: String,
-    /// The address of the project it starts from, if a pathway's lesson names one. The guide's
-    /// lessons have none.
-    pub starter: Option<String>,
-}
-
 /// The lessons, as `/api/lessons` gives them, with samples shown as the blocks in `blocks`, the
 /// editor's list. A sample that this Pi's blocks can't show stays text.
 pub(crate) fn lessons_json(blocks: &Json) -> String {
     read(GUIDE, &samples_of(blocks)).to_json().to_string()
-}
-
-/// The words of the blocks in `blocks`, the editor's list, for reading samples.
-pub(crate) fn samples_of(blocks: &Json) -> Samples {
-    let definitions = blocks.get("blocks").and_then(Json::as_array);
-    Samples::new(definitions.map(Vec::as_slice).unwrap_or_default())
-}
-
-impl Lesson {
-    /// The lesson as `/api/lessons` gives it.
-    pub(crate) fn to_json(&self) -> Json {
-        let mut lesson = json!({"slug": self.slug, "title": self.title, "html": self.html});
-        if let (Some(starter), Some(lesson)) = (&self.starter, lesson.as_object_mut()) {
-            lesson.insert("starter".into(), json!(starter));
-        }
-        lesson
-    }
 }
 
 impl Lessons {
@@ -120,18 +92,6 @@ fn read(markdown: &str, samples: &Samples) -> Lessons {
     }
 }
 
-/// A title as a link name: small letters and digits, with a dash between words.
-pub(crate) fn slug(title: &str) -> String {
-    // The way GitHub names a heading, so a link in the guide works there and here.
-    title
-        .trim()
-        .chars()
-        .filter(|letter| letter.is_alphanumeric() || matches!(letter, ' ' | '-' | '_'))
-        .flat_map(char::to_lowercase)
-        .map(|letter| if letter == ' ' { '-' } else { letter })
-        .collect()
-}
-
 /// Markdown as HTML. HTML written in the guide is shown as text, never used, and links to other
 /// documents go to them on GitHub. Block samples carry their blocks.
 fn to_html(markdown: &str, samples: &Samples) -> String {
@@ -186,8 +146,8 @@ mod tests {
     use zonk_modules::Modules;
 
     use super::*;
-    use crate::pathways::{PathwayFiles, read as read_pathway};
     use zonk_blocks::editor_blocks;
+    use zonk_pathways::{PathwayFiles, read_with_samples as read_pathway};
 
     /// The blocks of the editor, with every module.
     fn editor() -> Json {
@@ -366,17 +326,6 @@ mod tests {
     }
 
     #[test]
-    fn slugs_are_made_as_github_makes_them() {
-        assert_eq!(
-            slug("When something isn't right"),
-            "when-something-isnt-right"
-        );
-        assert_eq!(slug("Copy, rename and delete"), "copy-rename-and-delete");
-        assert_eq!(slug("  2 parts  "), "2-parts");
-        assert_eq!(slug("Speed - up"), "speed---up");
-    }
-
-    #[test]
     fn the_lessons_are_ready_as_json() {
         let json: serde_json::Value = serde_json::from_str(&lessons_json(&editor())).unwrap();
         let lessons = read(GUIDE, &samples());
@@ -494,7 +443,7 @@ mod tests {
             pictures: Vec::new(),
             projects: Vec::new(),
         };
-        let (pathway, _) = read_pathway(&files, &samples, "0.4.0").unwrap();
+        let (pathway, _) = read_pathway(&files, &samples).unwrap();
         (guide, pathway.tabs[0].lessons[0].html.clone())
     }
 
