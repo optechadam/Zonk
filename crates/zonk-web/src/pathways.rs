@@ -9,17 +9,18 @@
 use std::{collections::BTreeMap, fmt};
 
 use axum::body::Bytes;
-use pulldown_cmark::{CowStr, Event, LinkType, Options, Parser, Tag, TagEnd, html};
+use pulldown_cmark::{CowStr, Event, LinkType, Tag, TagEnd};
 use serde_json::{Value as Json, json};
 use thiserror::Error;
-use zonk_blocks::{Samples, editor_blocks};
+use zonk_blocks::{Samples, Unreadable, editor_blocks};
 use zonk_board::Sockets;
 use zonk_errors::{MOST_PROJECT_BYTES, MOST_PROJECT_MEGABYTES};
 use zonk_modules::Modules;
 
 use crate::{
     WebError,
-    lessons::{Lesson, escape, sample_figure, samples_of, slug, starts_sample},
+    lessons::{Lesson, samples_of, slug},
+    markdown::{Page, Picture, escape, html_of, walk},
 };
 
 /// The note at the top of a vault that says what the pathway is.
@@ -926,29 +927,19 @@ struct Render<'a, 'n> {
     notes: &'n mut Vec<Note>,
 }
 
-/// What became of the start of a link or picture, so its end does the same.
-enum Kept {
-    Kept,
-    Dropped,
-}
-
-/// A picture being read from a note: its address, and the words that describe it so far.
+/// A picture a note shows: its address, and the name it was found by.
 struct Shown {
     address: String,
-    words: String,
     /// The name the picture was found by, which describes it when nothing else does.
     name: String,
     /// Whether the words are a size, as in `![[doorbell.png|300]]`, or the name itself.
     plain_name: bool,
-    /// How many pictures inside its words have started and not yet ended, so their ends
-    /// aren't taken for its own.
-    inside: usize,
 }
 
 impl Shown {
     /// The picture, at most as wide as the lesson, and as wide as `|300` says if it says.
-    fn html(&self) -> String {
-        let words = self.words.trim();
+    fn html(&self, words: &str) -> String {
+        let words = words.trim();
         let (width, height) = words
             .split_once('x')
             .map_or((words, ""), |(width, height)| (width, height));
@@ -976,138 +967,61 @@ impl Shown {
 
 impl Render<'_, '_> {
     fn html(&mut self, markdown: &str) -> String {
-        let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS;
-        let mut events = Vec::new();
-        let mut sample: Option<(Vec<Event<'_>>, usize)> = None;
-        let mut open: Vec<Kept> = Vec::new();
-        let mut shown: Option<Shown> = None;
-        let folder: Vec<&str> = self.file.split('/').collect();
-        let folder = folder.split_last().map_or(&[][..], |(_, folder)| folder);
-        // Where each newline is, so an event's line is a search and not a count from the top.
-        // Events don't always come in the order of their places, so a running count won't do.
-        let newlines: Vec<usize> = markdown.match_indices('\n').map(|(at, _)| at).collect();
-        for (event, place) in Parser::new_ext(markdown, options).into_offset_iter() {
-            let line = self.first_line + newlines.partition_point(|&at| at < place.start);
-            if let Some((kept, _)) = sample.as_mut() {
-                let ended = matches!(event, Event::End(TagEnd::CodeBlock));
-                kept.push(event);
-                if ended && let Some((kept, line)) = sample.take() {
-                    events.extend(self.sample(kept, line));
-                }
-                continue;
-            }
-            if let Some(picture) = shown.as_mut() {
-                match event {
-                    Event::Text(text) | Event::Code(text) => picture.words.push_str(&text),
-                    Event::Start(Tag::Image { .. }) => picture.inside += 1,
-                    Event::End(TagEnd::Image) if picture.inside > 0 => picture.inside -= 1,
-                    Event::End(TagEnd::Image) => {
-                        events.push(Event::Html(picture.html().into()));
-                        shown = None;
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-            match event {
-                event if starts_sample(&event) => sample = Some((vec![event], line)),
-                Event::Html(text) | Event::InlineHtml(text) => events.push(Event::Text(text)),
-                Event::Start(Tag::Link {
-                    link_type,
-                    dest_url,
-                    title,
-                    id,
-                }) => {
-                    let wiki = matches!(link_type, LinkType::WikiLink { .. });
-                    let note = wiki
-                        || (!dest_url.contains(':')
-                            && !dest_url.starts_with('#')
-                            && dest_url.to_lowercase().ends_with(".md"));
-                    if !note {
-                        events.push(Event::Start(Tag::Link {
-                            link_type,
-                            dest_url,
-                            title,
-                            id,
-                        }));
-                        open.push(Kept::Kept);
-                        continue;
-                    }
-                    match self.links.find(&dest_url) {
-                        Some(Target::Lesson(address)) => {
-                            events.push(Event::Start(Tag::Link {
-                                link_type: LinkType::Inline,
-                                dest_url: CowStr::from(address.clone()),
-                                title,
-                                id,
-                            }));
-                            open.push(Kept::Kept);
-                        }
-                        found => {
-                            if found.is_none() {
-                                self.note(
-                                    line,
-                                    if wiki {
-                                        format!("the link [[{dest_url}]] goes to no lesson")
-                                    } else {
-                                        format!("the link to {dest_url} goes to no lesson")
-                                    },
-                                );
-                            }
-                            open.push(Kept::Dropped);
-                        }
-                    }
-                }
-                Event::Start(Tag::Image {
-                    link_type,
-                    dest_url,
-                    ..
-                }) => match self.picture(&dest_url, link_type, folder, line) {
-                    Some(picture) => shown = Some(picture),
-                    // One that can't be shown keeps its words.
-                    None => open.push(Kept::Dropped),
-                },
-                Event::End(TagEnd::Link | TagEnd::Image) => {
-                    if let Some(Kept::Kept) = open.pop() {
-                        events.push(event);
-                    }
-                }
-                other => events.push(other),
-            }
-        }
-        let mut out = String::new();
-        html::push_html(&mut out, callouts(events).into_iter());
-        out
+        let (samples, first_line) = (self.samples, self.first_line);
+        html_of(callouts(walk(markdown, first_line, samples, self)))
     }
 
-    /// A sample as blocks, or as it was with a note saying why.
-    fn sample<'e>(&mut self, kept: Vec<Event<'e>>, line: usize) -> Vec<Event<'e>> {
-        let text: String = kept
-            .iter()
-            .filter_map(|event| match event {
-                Event::Text(text) => Some(text.as_ref()),
-                _ => None,
-            })
-            .collect();
-        match sample_figure(&text, self.samples) {
-            Ok(figure) => vec![Event::Html(figure.into())],
-            Err(why) => {
-                let what = format!("the block sample stays text, because {}", why.problem);
-                self.note(line + why.line, what);
-                kept
-            }
-        }
+    fn note(&mut self, line: usize, what: String) {
+        self.notes.push(Note {
+            file: self.file.to_owned(),
+            line,
+            what,
+        });
     }
+}
 
-    /// The picture that a note's `![[name]]` or `![words](path)` shows, or nothing, with a note
-    /// saying why. `![[Another note]]`, which Obsidian shows as that note, stays as its words.
-    fn picture(
+impl Page for Render<'_, '_> {
+    const WIKI_LINKS: bool = true;
+
+    type Picture = Shown;
+
+    /// A link to another note goes to its lesson, or is only its words when the note isn't a
+    /// lesson, with a note saying so when there is no such note. Other links stay.
+    fn link<'e>(
         &mut self,
-        dest: &str,
         link_type: LinkType,
-        folder: &[&str],
+        dest: CowStr<'e>,
         line: usize,
-    ) -> Option<Shown> {
+    ) -> Option<(LinkType, CowStr<'e>)> {
+        let wiki = matches!(link_type, LinkType::WikiLink { .. });
+        let note = wiki
+            || (!dest.contains(':')
+                && !dest.starts_with('#')
+                && dest.to_lowercase().ends_with(".md"));
+        if !note {
+            return Some((link_type, dest));
+        }
+        match self.links.find(&dest) {
+            Some(Target::Lesson(address)) => {
+                Some((LinkType::Inline, CowStr::from(address.clone())))
+            }
+            Some(Target::Other) => None,
+            None => {
+                let what = if wiki {
+                    format!("the link [[{dest}]] goes to no lesson")
+                } else {
+                    format!("the link to {dest} goes to no lesson")
+                };
+                self.note(line, what);
+                None
+            }
+        }
+    }
+
+    /// The picture that a note's `![[name]]` or `![words](path)` shows, or only its words, with a
+    /// note saying why. `![[Another note]]`, which Obsidian shows as that note, stays as its
+    /// words.
+    fn picture(&mut self, link_type: LinkType, dest: &str, line: usize) -> Picture<Shown> {
         let wiki = matches!(link_type, LinkType::WikiLink { .. });
         let name = dest.split(['#', '|']).next().unwrap_or_default().trim();
         let file = name.rsplit('/').next().unwrap_or_default();
@@ -1115,15 +1029,17 @@ impl Render<'_, '_> {
             .rsplit_once('.')
             .map(|(_, end)| end.to_ascii_lowercase());
         if wiki && ending.as_ref().is_none_or(|end| end == "md") {
-            return None;
+            return Picture::Dropped;
         }
         if picture_type(name).is_none() {
             self.note(
                 line,
                 format!("{name} isn't a PNG, JPEG or SVG picture, so it can't be shown"),
             );
-            return None;
+            return Picture::Dropped;
         }
+        let folder: Vec<&str> = self.file.split('/').collect();
+        let folder = folder.split_last().map_or(&[][..], |(_, folder)| folder);
         let found = if wiki {
             self.pictures.named(name, folder)
         } else if name.contains(':') {
@@ -1133,23 +1049,22 @@ impl Render<'_, '_> {
         };
         let Some(path) = found else {
             self.note(line, format!("the picture {name} isn't in the pathway"));
-            return None;
+            return Picture::Dropped;
         };
-        Some(Shown {
+        Picture::Shown(Shown {
             address: format!("{}{}", self.pictures.address, encoded(path)),
-            words: String::new(),
             name: path.to_owned(),
             plain_name: link_type == LinkType::WikiLink { has_pothole: false },
-            inside: 0,
         })
     }
 
-    fn note(&mut self, line: usize, what: String) {
-        self.notes.push(Note {
-            file: self.file.to_owned(),
-            line,
-            what,
-        });
+    fn show(&self, picture: Shown, words: &str) -> String {
+        picture.html(words)
+    }
+
+    fn unreadable(&mut self, _text: &str, why: &Unreadable, line: usize) {
+        let what = format!("the block sample stays text, because {}", why.problem);
+        self.note(line + why.line, what);
     }
 }
 

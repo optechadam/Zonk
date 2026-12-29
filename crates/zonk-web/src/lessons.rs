@@ -1,18 +1,20 @@
 //! The user guide as lessons, for the editor and its own page. Each `##` section of
 //! `docs/user-guide.md` is one lesson, so the guide stays the only copy. The guide is read into the
 //! program when it is built, so the Pi always has the lessons for the Zonk it runs, without the
-//! internet. Its block samples, written as text, are shown as blocks: see [`crate::samples`].
+//! internet. Its block samples, written as text, are shown as blocks: see [`crate::markdown`].
 
-use pulldown_cmark::{CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd, html};
+use std::convert::Infallible;
+
+use pulldown_cmark::{CowStr, LinkType};
 use serde_json::{Value as Json, json};
 
 use zonk_blocks::{Samples, Unreadable};
 
+use crate::markdown::{Page, Picture, html_of, walk};
+
 const GUIDE: &str = include_str!("../../../docs/user-guide.md");
 /// Where links to the other documents go. They need the internet.
 const DOCUMENTS: &str = "https://github.com/optechadam/Zonk/blob/main/docs/";
-/// A code block in the guide with this language is a block sample.
-const SAMPLE: &str = "zonk";
 
 /// The user guide, cut into lessons.
 #[derive(Debug)]
@@ -133,90 +135,39 @@ pub(crate) fn slug(title: &str) -> String {
 /// Markdown as HTML. HTML written in the guide is shown as text, never used, and links to other
 /// documents go to them on GitHub. Block samples carry their blocks.
 fn to_html(markdown: &str, samples: &Samples) -> String {
-    let mut events = Vec::new();
-    // A sample's events, kept until its end shows whether it can be blocks.
-    let mut sample: Option<Vec<Event<'_>>> = None;
-    for event in Parser::new_ext(markdown, Options::ENABLE_TABLES).map(own_event) {
-        match (sample.as_mut(), event) {
-            (None, event @ Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))))
-                if starts_sample(&event) =>
-            {
-                sample = Some(vec![event]);
-            }
-            (Some(kept), event @ Event::End(TagEnd::CodeBlock)) => {
-                kept.push(event);
-                events.extend(as_blocks(kept, samples));
-                sample = None;
-            }
-            (Some(kept), event) => kept.push(event),
-            (None, event) => events.push(event),
-        }
+    html_of(walk(markdown, 1, samples, &mut Guide))
+}
+
+/// How the guide's lessons treat links and pictures.
+struct Guide;
+
+impl Page for Guide {
+    /// The guide is written for GitHub, which has no `[[name]]` links.
+    const WIKI_LINKS: bool = false;
+
+    /// The guide leaves its pictures as they are.
+    type Picture = Infallible;
+
+    fn link<'e>(
+        &mut self,
+        link_type: LinkType,
+        dest: CowStr<'e>,
+        _line: usize,
+    ) -> Option<(LinkType, CowStr<'e>)> {
+        Some((link_type, elsewhere(dest)))
     }
-    events.extend(sample.into_iter().flatten());
-    let mut out = String::new();
-    html::push_html(&mut out, events.into_iter());
-    out
-}
 
-/// Shows HTML in the guide as text, and sends links to other documents to GitHub.
-fn own_event(event: Event<'_>) -> Event<'_> {
-    match event {
-        Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
-        Event::Start(Tag::Link {
-            link_type,
-            dest_url,
-            title,
-            id,
-        }) => Event::Start(Tag::Link {
-            link_type,
-            dest_url: elsewhere(dest_url),
-            title,
-            id,
-        }),
-        other => other,
+    fn picture(&mut self, _link_type: LinkType, _dest: &str, _line: usize) -> Picture<Infallible> {
+        Picture::Kept
     }
-}
 
-pub(crate) fn starts_sample(event: &Event<'_>) -> bool {
-    matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) if language.as_ref() == SAMPLE)
-}
-
-/// A sample's code block, as a figure with its blocks and its text, which the page shows in
-/// place of the blocks to screen readers. One that can't be blocks stays as it was.
-fn as_blocks<'a>(kept: &mut Vec<Event<'a>>, samples: &Samples) -> Vec<Event<'a>> {
-    let text: String = kept
-        .iter()
-        .filter_map(|event| match event {
-            Event::Text(text) => Some(text.as_ref()),
-            _ => None,
-        })
-        .collect();
-    match sample_figure(&text, samples) {
-        Ok(figure) => vec![Event::Html(figure.into())],
-        Err(why) => {
-            tracing::warn!("a block sample in the lessons stays text, {why}: {text}");
-            std::mem::take(kept)
-        }
+    fn show(&self, picture: Infallible, _words: &str) -> String {
+        match picture {}
     }
-}
 
-/// A sample's text as a figure with its blocks and its text, or why this Pi's blocks can't show
-/// it.
-pub(crate) fn sample_figure(text: &str, samples: &Samples) -> Result<String, Unreadable> {
-    let project = samples.read(text)?;
-    Ok(format!(
-        "<figure class=\"lesson-blocks\" data-blocks=\"{}\"><pre><code>{}</code></pre></figure>\n",
-        escape(&project.to_string()),
-        escape(text),
-    ))
-}
-
-/// Text that is safe in HTML, in an element or an attribute in double quotes.
-pub(crate) fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
+    fn unreadable(&mut self, text: &str, why: &Unreadable, _line: usize) {
+        tracing::warn!("a block sample in the lessons stays text, {why}: {text}");
+    }
 }
 
 /// A link to another document in `docs/`, such as `teacher-guide.md`, goes to it on GitHub.
@@ -235,6 +186,7 @@ mod tests {
     use zonk_modules::Modules;
 
     use super::*;
+    use crate::pathways::{PathwayFiles, read as read_pathway};
     use zonk_blocks::editor_blocks;
 
     /// The blocks of the editor, with every module.
@@ -527,6 +479,48 @@ mod tests {
             .sum();
         assert_eq!(figures, samples);
         assert!(samples >= 52, "{samples}");
+    }
+
+    /// Some words as the HTML of the guide's lesson and of a pathway's lesson.
+    fn in_both(words: &str) -> (String, String) {
+        let samples = samples();
+        let guide = to_html(words, &samples);
+        let files = PathwayFiles {
+            id: "Club".into(),
+            notes: vec![
+                ("Pathway.md".into(), "---\ntitle: T\n---\n".into()),
+                ("Day/Lesson.md".into(), words.into()),
+            ],
+            pictures: Vec::new(),
+            projects: Vec::new(),
+        };
+        let (pathway, _) = read_pathway(&files, &samples, "0.4.0").unwrap();
+        (guide, pathway.tabs[0].lessons[0].html.clone())
+    }
+
+    #[test]
+    fn html_in_a_note_is_text_in_the_guide_and_in_a_pathway() {
+        let (guide, pathway) = in_both(
+            "<script>alert(1)</script>\n\nA <b>bold</b> [<i>try</i>](https://example.org).\n",
+        );
+        let text = "&lt;script&gt;alert(1)&lt;/script&gt;\n\
+                    <p>A &lt;b&gt;bold&lt;/b&gt; <a href=\"https://example.org\">&lt;i&gt;try&lt;/i&gt;</a>.</p>\n";
+        assert_eq!(guide, text);
+        assert_eq!(pathway, text);
+    }
+
+    #[test]
+    fn a_sample_is_the_same_figure_in_the_guide_and_in_a_pathway() {
+        let (guide, pathway) = in_both("```zonk\nwhen started\n  print [\"a < b & c\"]\n```\n");
+        assert!(
+            guide.starts_with("<figure class=\"lesson-blocks\""),
+            "{guide}"
+        );
+        assert_eq!(guide, pathway);
+        let (guide, pathway) = in_both("```zonk\nwhen started\n  dance\n```\n");
+        let text = "<pre><code class=\"language-zonk\">when started\n  dance\n</code></pre>\n";
+        assert_eq!(guide, text);
+        assert_eq!(pathway, text);
     }
 
     #[test]
