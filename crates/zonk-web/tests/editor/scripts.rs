@@ -753,6 +753,59 @@ fn a_message_that_arrives_after_the_project_closed_changes_nothing() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_same_project_opened_again_keeps_the_run_that_stop_stops() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{STATE_BENCH}
+         const out = {{}};
+         const run = () => state.seen?.project?.live?.run ?? null;
+         state.opened('a');
+         state.heard(others(about('a', live('keeping_on')), 'b'));
+         // Opened again, after going back to a checkpoint, before the Pi says anything new.
+         out.again = look(state.opened('a'));
+         out.again_can_stop = state.canStop;
+         out.again_run = run();
+         // Paused, it is still the run that Stop stops.
+         state.heard(about('a', live('running', {{ inside: {{ paused: true }} }})));
+         state.opened('a');
+         out.paused_can_stop = state.canStop;
+         out.paused_run = run();
+         // Another project starts with nothing known, and so does the first one opened after it.
+         out.other = look(state.opened('c'));
+         out.other_can_stop = state.canStop;
+         out.other_seen = state.seen;
+         out.back = look(state.opened('a'));
+         out.back_can_stop = state.canStop;
+         out.back_seen = state.seen;
+         // What the Pi said of a run that ended doesn't make the project opened again Stop.
+         state.heard(about('a', live('stopped')));
+         out.ended = look(state.opened('a'));
+         out.ended_run = run();
+         return out;"
+    ));
+    let view = |stop: bool, tag: &str, others: u32| {
+        json!({
+            "starting": false, "stop": stop, "tag": tag, "moving": tag == "running", "shown": true,
+            "words": null, "others": others, "earlier": false, "deleted": false,
+        })
+    };
+    assert_eq!(found["again"], view(true, "keeping_on", 1));
+    assert_eq!(found["again_can_stop"], true);
+    assert_eq!(found["again_run"], 7);
+    assert_eq!(found["paused_can_stop"], true);
+    assert_eq!(found["paused_run"], 7);
+    assert_eq!(found["other"], view(false, "", 0));
+    assert_eq!(found["other_can_stop"], false);
+    assert_eq!(found["other_seen"], json!(null));
+    assert_eq!(found["back"], view(false, "", 0));
+    assert_eq!(found["back_can_stop"], false);
+    assert_eq!(found["back_seen"], json!(null));
+    assert_eq!(found["ended"], view(false, "", 0));
+    assert_eq!(found["ended_run"], 7);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_message_that_the_open_project_is_gone_closes_it() {
     let browser = page();
     let found = browser.run(&format!(

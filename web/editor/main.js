@@ -36,6 +36,11 @@ let saver = null;
 let open = null;
 /** Whether the open project runs, as the Pi says. */
 const state = new RunningState();
+/**
+ * The open project's run as the page last showed it, so a problem is shown once. Opening a
+ * project, the same one again too, draws its blocks anew, so its problems are shown again.
+ */
+let shownRun = null;
 /** A button that does something only once at a time is doing it. */
 let busy = false;
 /** Ends when that button is done. */
@@ -232,6 +237,7 @@ async function openProject(id, takeOver = false) {
   document.title = `${about.name} - Zonk`;
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
   showRunning(state.opened(id));
+  shownRun = null;
   at("undo").disabled = at("redo").disabled = !canChange;
   // It is saved in the project, which an older Zonk can't change. Like the name, it is the
   // project's own, so a page that is only looking can't flip it.
@@ -440,7 +446,6 @@ async function openStarts() {
 }
 
 function show(now) {
-  const before = state.seen;
   const current = state.mine(now);
   const view = state.heard(now, { waiting: saver?.waiting ?? false });
   hide("offline");
@@ -454,7 +459,8 @@ function show(now) {
   showRunning(view);
   blocks.showBusy(current.live?.blocks ?? []);
   showReadings(current.live?.readings ?? []);
-  showProblems(before?.project?.live, current.live);
+  showProblems(shownRun, current.live);
+  shownRun = current.live;
   if (current.name !== open.name) {
     open.name = current.name;
     showName(current.name);

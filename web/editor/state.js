@@ -69,12 +69,14 @@ export class RunningState {
   /**
    * A project was opened. Until the Pi says something about it, nothing is known of its run, so
    * what the project before did doesn't make ZONK! Stop. The same project opened again keeps
-   * showing what it does.
+   * showing what it does, and what the Pi last said about it, so Stop has the run it stops.
    */
   opened(id) {
-    if (id !== this.#id) this.#doing = null;
+    if (id !== this.#id) {
+      this.#doing = null;
+      this.#seen = null;
+    }
     this.#id = id;
-    this.#seen = null;
     return this.#view();
   }
 
