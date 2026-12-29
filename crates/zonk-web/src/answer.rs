@@ -213,7 +213,7 @@ mod tests {
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (
-                StoreError::failed("disk", std::io::Error::other("gone")).into(),
+                StoreError::failed("projects/1/project.json", std::io::Error::other("gone")).into(),
                 StatusCode::INTERNAL_SERVER_ERROR,
             ),
             (

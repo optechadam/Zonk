@@ -1,6 +1,6 @@
 //! The ID that names a project, and its folder.
 
-use std::{borrow::Borrow, fmt, io, str::FromStr};
+use std::{borrow::Borrow, fmt, str::FromStr};
 
 use serde::{Deserialize, Serialize};
 
@@ -19,8 +19,7 @@ impl ProjectId {
     /// A new ID, chosen at random.
     pub fn random() -> Result<Self, StoreError> {
         let mut bytes = [0; 16];
-        getrandom::fill(&mut bytes)
-            .map_err(|error| StoreError::failed("a new project's ID", io::Error::other(error)))?;
+        getrandom::fill(&mut bytes).map_err(no_random)?;
         Ok(Self(format!("{:032x}", u128::from_be_bytes(bytes))))
     }
 
@@ -29,6 +28,11 @@ impl ProjectId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// The error when the system gives no random numbers for a new ID.
+fn no_random(error: getrandom::Error) -> StoreError {
+    StoreError::no_random("a new project's ID", error)
 }
 
 impl FromStr for ProjectId {
@@ -82,6 +86,8 @@ impl fmt::Display for ProjectId {
 
 #[cfg(test)]
 mod tests {
+    use zonk_errors::Problem;
+
     use super::*;
 
     const GOOD: &str = "0123456789abcdef0123456789abcdef";
@@ -119,6 +125,20 @@ mod tests {
         let other = ProjectId::random().unwrap();
         assert_eq!(one.as_str().parse::<ProjectId>().unwrap(), one);
         assert_ne!(one, other);
+    }
+
+    #[test]
+    fn no_random_numbers_for_an_id_is_not_blamed_on_the_sd_card() {
+        let error = no_random(getrandom::Error::UNSUPPORTED);
+        assert_eq!(error.code(), "no_random");
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "no_random what=\"a new project's ID\" detail={:?}",
+                getrandom::Error::UNSUPPORTED.to_string()
+            )
+        );
+        assert!(!error.message().contains("SD card"), "{}", error.message());
     }
 
     #[test]

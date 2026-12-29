@@ -182,7 +182,8 @@ fn from_hex(text: &str) -> Option<Vec<u8>> {
 /// # Errors
 ///
 /// `StorageFailed` if the secret is there but can't be read, or a new one can't be kept. One
-/// that can't be read is left as it is, because a new one would log everyone out.
+/// that can't be read is left as it is, because a new one would log everyone out. `NoRandom` if
+/// the system gives no random numbers to make a new one.
 pub fn read_secret(folder: &Path) -> Result<[u8; 64], ZonkError> {
     let file = folder.join("secret");
     let failed = |error| StoreError::failed(file.display(), error);
@@ -190,7 +191,8 @@ pub fn read_secret(folder: &Path) -> Result<[u8; 64], ZonkError> {
         return Ok(secret);
     }
     let mut secret = [0; 64];
-    getrandom::fill(&mut secret).map_err(|error| failed(io::Error::other(error)))?;
+    getrandom::fill(&mut secret)
+        .map_err(|error| StoreError::no_random("the login secret", error))?;
     write_whole(&file, &secret, Readers::Owner).map_err(failed)?;
     Ok(secret)
 }

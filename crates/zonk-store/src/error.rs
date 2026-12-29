@@ -32,14 +32,22 @@ pub enum StoreError {
         /// The most projects.
         most: usize,
     },
-    /// Something couldn't be read or kept.
+    /// A file or folder couldn't be read or kept.
     #[error("storage_failed what={what:?} cause=[{cause}]")]
     StorageFailed {
-        /// What was being read or kept, such as a file.
+        /// The file or folder being read or kept.
         what: String,
         /// What the system reported.
         #[source]
         cause: io::Error,
+    },
+    /// The system gave no random numbers.
+    #[error("no_random what={what:?} detail={detail:?}")]
+    NoRandom {
+        /// What they were for, such as a new project's ID.
+        what: String,
+        /// What the system reported.
+        detail: String,
     },
     /// The SD card is full.
     #[error("storage_full what={what:?} cause=[{cause}]")]
@@ -74,7 +82,9 @@ pub enum StoreError {
 }
 
 impl StoreError {
-    /// `what` couldn't be read or kept, because of `cause`. A full card has its own error.
+    /// The file or folder `what` couldn't be read or kept, because of `cause`. A full card has
+    /// its own error. Only for files and folders: anything else that breaks is not the card's
+    /// fault, and saying it is sends whoever looks the wrong way.
     #[must_use]
     pub fn failed(what: impl fmt::Display, cause: io::Error) -> Self {
         let what = what.to_string();
@@ -83,6 +93,15 @@ impl StoreError {
                 Self::StorageFull { what, cause }
             }
             _ => Self::StorageFailed { what, cause },
+        }
+    }
+
+    /// The system gave no random numbers for `what`, and said `cause`.
+    #[must_use]
+    pub fn no_random(what: impl fmt::Display, cause: impl fmt::Display) -> Self {
+        Self::NoRandom {
+            what: what.to_string(),
+            detail: cause.to_string(),
         }
     }
 }
@@ -104,6 +123,7 @@ impl Problem for StoreError {
             Self::BadName { .. } => "bad_name",
             Self::TooManyProjects { .. } => "too_many_projects",
             Self::StorageFailed { .. } => "storage_failed",
+            Self::NoRandom { .. } => "no_random",
             Self::StorageFull { .. } => "storage_full",
             Self::ProjectChanged => "project_changed",
             Self::ProjectNewer { .. } => "project_newer",
@@ -128,6 +148,10 @@ impl Problem for StoreError {
             }
             Self::StorageFailed { .. } => {
                 "I couldn't use the SD card. Keep this page open and tell your teacher.".into()
+            }
+            Self::NoRandom { .. } => {
+                "Something inside me went wrong. Try that again. If it keeps happening, tell your teacher."
+                    .into()
             }
             Self::StorageFull { .. } => {
                 "The SD card is full. Keep this page open and empty the deleted projects in My projects."
@@ -158,7 +182,9 @@ impl Problem for StoreError {
         match self {
             Self::ProjectMissing | Self::CheckpointMissing => Kind::Missing,
             Self::NameTaken { .. } | Self::ProjectChanged | Self::StartsChanged => Kind::Clash,
-            Self::StorageFailed { .. } | Self::StorageFull { .. } => Kind::PiFailed,
+            Self::StorageFailed { .. } | Self::NoRandom { .. } | Self::StorageFull { .. } => {
+                Kind::PiFailed
+            }
             Self::BadName { .. }
             | Self::TooManyProjects { .. }
             | Self::ProjectNewer { .. }
@@ -184,6 +210,10 @@ pub fn every_error() -> Vec<StoreError> {
         StorageFailed {
             what: "projects/1/project.json".into(),
             cause: cause(),
+        },
+        NoRandom {
+            what: "a new project's ID".into(),
+            detail: "unexpected situation".into(),
         },
         StorageFull {
             what: "projects/1/project.json".into(),
@@ -224,6 +254,7 @@ mod tests {
                 ("bad_name", Kind::Mistake),
                 ("too_many_projects", Kind::Mistake),
                 ("storage_failed", Kind::PiFailed),
+                ("no_random", Kind::PiFailed),
                 ("storage_full", Kind::PiFailed),
                 ("project_changed", Kind::Clash),
                 ("project_newer", Kind::Mistake),
