@@ -6,7 +6,7 @@ use zonk_board::{Board, Dimmer, HardwareError, MOST_PERCENT, Place, SocketKind};
 use zonk_engine::{Act, Command, Do, Param, Past, Pattern, Places, Range, Slot, Type, Undo, Value};
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, number_input, one_pin, wrong_part};
+use super::{Driver, Part, number_input, one_timed_pin, wrong_part};
 
 /// How much of the time it is on, starting at half, so the first try shows a light that is
 /// neither off nor fully on.
@@ -40,7 +40,7 @@ pub(crate) const DRIVER: Driver = Driver {
         Borrowed(&[Slot::Socket, PERCENT]),
     )]),
     standard: Borrowed(&[]),
-    read: |name, table| one_pin("Dimmed", name, table, connect),
+    read: |name, table| one_timed_pin("Dimmed", name, table, connect),
 };
 
 /// Connects it to the board, at this place, called `socket` in messages.

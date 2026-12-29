@@ -10,6 +10,7 @@ mod folder;
 pub use drivers::every_error as driver_errors;
 pub use drivers::{
     Action, Connect, DRIVERS, Driver, PART, Part, Signal, StandardBlock, check_part, one_pin,
+    one_timed_pin,
 };
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;

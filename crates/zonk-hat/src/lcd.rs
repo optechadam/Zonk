@@ -17,7 +17,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Place, SCREEN_LINES, Screen, SocketId, screen_row};
+use zonk_board::{PartKind, Place, SCREEN_LINES, Screen, SocketId, screen_row};
 use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
@@ -126,10 +126,7 @@ impl Lcds {
 
     /// Starts using the screen. `backlight` is for the RGB one.
     pub(crate) fn add(&self, place: &Place, backlight: bool) -> Result<Lcd, HardwareError> {
-        if place.socket != SOCKET {
-            let name = place.socket.to_string();
-            return Err(HardwareError::UnknownSocket { name });
-        }
+        PartKind::Screen.check(place)?;
         let mut taken = lock(&self.taken);
         if *taken {
             let socket = place.socket.to_string();

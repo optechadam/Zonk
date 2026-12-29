@@ -9,7 +9,8 @@ use zonk_engine::{Act, Command, Do, Param, Pattern, Places, Slot, Type, Undo, Va
 use zonk_errors::ZonkError;
 
 use super::{
-    BLUE, COLOR_PART, Driver, GREEN, Part, RED, Signal, number_input, settings, wire, wrong_part,
+    BLUE, COLOR_PART, Driver, GREEN, Part, RED, Signal, number_input, settings, timed_wire,
+    wrong_part,
 };
 use crate::error::Fault;
 
@@ -95,7 +96,7 @@ struct LedStrip {
     leds: u8,
 }
 
-/// `NoLeds` for a strip without any.
+/// `NoLeds` for a strip without any, and `OnlyFirstPin` for one on pin 2.
 fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
     let file: File = settings(name, table)?;
     if file.leds == 0 {
@@ -104,7 +105,7 @@ fn read(name: &str, table: toml::Table) -> Result<Box<dyn Signal>, Fault> {
         });
     }
     Ok(Box::new(LedStrip {
-        wire: wire(name, file.pin)?,
+        wire: timed_wire(name, file.pin)?,
         leds: file.leds,
     }))
 }

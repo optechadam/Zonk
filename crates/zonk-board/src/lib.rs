@@ -3,6 +3,7 @@
 mod error;
 #[cfg(any(test, feature = "memory"))]
 mod memory;
+mod part;
 mod socket;
 
 pub use error::HardwareError;
@@ -10,6 +11,9 @@ pub use error::HardwareError;
 pub use error::every_error;
 #[cfg(any(test, feature = "memory"))]
 pub use memory::MemoryBoard;
+pub use part::PartKind;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub use part::{placements, try_part};
 pub use socket::{SocketId, SocketKind};
 use zonk_errors::{Internal, ZonkError};
 
