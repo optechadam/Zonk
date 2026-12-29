@@ -252,6 +252,8 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | Distance in inches | The reading in cm divided by 2.54. Each block has its own choice, so both can be used in one project |
 | Tempo | Changes tunes only. "Play note" and Morse code are in seconds |
 
+A block works out its spaces in the order it shows them, left to right. It shows when a space does something, such as asking a question: the left one asks first.
+
 ## Allowed values
 
 Anything outside these ranges is moved to the nearest allowed value, so a typing slip can't freeze or crash a project.

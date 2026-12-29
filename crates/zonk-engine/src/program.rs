@@ -441,7 +441,7 @@ pub(crate) enum BinaryOp {
     ListJoin,
     /// The parts of the first string between each place the second comes.
     Split,
-    /// The second value's items written as a string, with the first string between them.
+    /// The first value's items written as a string, with the second string between them.
     ListToString,
     /// The letter of the second string at the position the first number gives.
     Letter,
@@ -477,7 +477,7 @@ impl BinaryOp {
             }
             Self::ListJoin => left.list_joined(right)?,
             Self::Split => left.split_by(right)?,
-            Self::ListToString => right.list_to_string(left)?,
+            Self::ListToString => left.list_to_string(right)?,
             Self::Letter => right.letter_at(left)?,
         })
     }

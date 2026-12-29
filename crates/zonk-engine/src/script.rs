@@ -690,7 +690,7 @@ impl ScriptRun {
                 self.touch(Named::Variable(place), at);
             }
             Does::PositionOf(named) => {
-                let (list, item) = self.take_two()?;
+                let (item, list) = self.take_two()?;
                 let found = list.as_list().and_then(|list| list.position(&item));
                 let place = found.ok_or_else(|| BlockError::NotInList {
                     list: self.name_of(program, named),
