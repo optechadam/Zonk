@@ -750,7 +750,7 @@ impl ScriptRun {
                     .chars()
                     .take(LONGEST_LINE)
                     .collect();
-                world.print(&question);
+                world.prompt(&question);
                 self.waiting = Waiting::Answer {
                     order: world.ask(),
                     question,
@@ -956,7 +956,7 @@ impl ScriptRun {
                     let error = BlockError::AnswerNotANumber {
                         text: crate::value::start_of(&text),
                     };
-                    world.print(&error.message());
+                    world.prompt(&error.message());
                     return false;
                 }
             }
