@@ -404,12 +404,13 @@ impl Checkpoints {
             .try_for_each(|file| remove_if_there(file))
     }
 
-    /// Removes the oldest automatic checkpoint, to make room. Returns whether there was one.
-    pub(crate) fn remove_oldest(&self, keep: Option<u64>) -> Result<bool, StoreError> {
+    /// Removes the oldest automatic checkpoint that isn't in `keep`, to make room. Returns whether
+    /// there was one.
+    pub(crate) fn remove_oldest(&self, keep: &[u64]) -> Result<bool, StoreError> {
         let entries = self.entries()?;
         let oldest = entries
             .iter()
-            .find(|found| !found.named && Some(found.number) != keep);
+            .find(|found| !found.named && !keep.contains(&found.number));
         oldest.map_or(Ok(false), |old| self.remove(old.number).map(|()| true))
     }
 }
@@ -680,7 +681,7 @@ mod tests {
         assert_eq!(all.len(), 2);
         assert_eq!(all[0].name.as_deref(), Some("too"));
         assert!(automatic.exists());
-        assert_eq!(checkpoints.remove_oldest(None), Ok(false), "both are named");
+        assert_eq!(checkpoints.remove_oldest(&[]), Ok(false), "both are named");
         checkpoints.remove(2).unwrap();
         assert_eq!(file_names(&checkpoints), ["00000001-named.json"]);
     }
@@ -751,7 +752,7 @@ mod tests {
             left[1], "00000007-auto.json",
             "the newest 20 automatic ones"
         );
-        assert_eq!(checkpoints.remove_oldest(Some(1)), Ok(true));
+        assert_eq!(checkpoints.remove_oldest(&[1]), Ok(true));
         assert_eq!(file_names(&checkpoints)[1], "00000008-auto.json");
     }
 
@@ -775,8 +776,8 @@ mod tests {
         for (blocks, name) in [(1, Some("first")), (2, None), (3, None)] {
             checkpoints.add(copy(blocks, name), None).unwrap();
         }
-        assert_eq!(checkpoints.remove_oldest(Some(2)), Ok(true));
-        assert_eq!(checkpoints.remove_oldest(Some(2)), Ok(false));
+        assert_eq!(checkpoints.remove_oldest(&[2]), Ok(true));
+        assert_eq!(checkpoints.remove_oldest(&[2]), Ok(false));
         let left: Vec<u64> = checkpoints
             .list()
             .unwrap()
@@ -784,5 +785,20 @@ mod tests {
             .map(|c| c.number)
             .collect();
         assert_eq!(left, [2, 1]);
+    }
+
+    #[test]
+    fn room_is_made_around_every_checkpoint_to_keep() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        for blocks in 1..=3 {
+            checkpoints.add(copy(blocks, None), None).unwrap();
+        }
+        assert_eq!(checkpoints.remove_oldest(&[1, 3]), Ok(true));
+        assert_eq!(checkpoints.remove_oldest(&[1, 3]), Ok(false));
+        assert_eq!(
+            file_names(&checkpoints),
+            ["00000001-auto.json", "00000003-auto.json"]
+        );
     }
 }
