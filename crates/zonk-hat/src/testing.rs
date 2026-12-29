@@ -213,6 +213,11 @@ impl FakePwms {
         self.state().failing = true;
     }
 
+    /// As if the PWM answered again after [`FakePwms::fail`].
+    pub fn mend(&self) {
+        self.state().failing = false;
+    }
+
     fn state(&self) -> MutexGuard<'_, PwmState> {
         self.0.lock().unwrap()
     }
