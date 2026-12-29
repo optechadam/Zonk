@@ -588,6 +588,14 @@ impl World {
         };
         self.reports.push(report);
     }
+
+    /// Prints a line that asks a person for an answer, such as a question, always. It isn't
+    /// counted with the prints: a stack waits for a person after each one, so these can't flood
+    /// the console.
+    pub(crate) fn prompt(&mut self, text: &str) {
+        let line = text.chars().take(LONGEST_LINE).collect();
+        self.reports.push(Report::Printed(line));
+    }
 }
 
 /// How many of something are allowed each second.
