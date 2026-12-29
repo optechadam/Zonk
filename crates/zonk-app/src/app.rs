@@ -237,7 +237,8 @@ impl App {
     }
 
     /// Makes a checkpoint because someone asked for one. It is kept like a named one, so it gets
-    /// a name even if they gave none. Returns its number.
+    /// a name even if they gave none. Returns its number. Any page may, whoever is changing the
+    /// project, because it only adds a copy and the project stays as it is.
     pub fn checkpoint(&self, id: &ProjectId, name: Option<&str>) -> Result<u64, ZonkError> {
         let name = name.filter(|name| !name.trim().is_empty());
         let name = name.unwrap_or(SAVED_BY_YOU);
@@ -413,9 +414,16 @@ impl App {
         Ok(())
     }
 
-    /// Switches "Run when the Pi turns on". Returns what may keep it, or another project that
-    /// starts with the Pi, from starting.
-    pub fn set_start_with_pi(&self, id: &ProjectId, on: bool) -> Result<Warning, ZonkError> {
+    /// Switches "Run when the Pi turns on", if this page may change the project: the switch is
+    /// the project's own, like its name. Returns what may keep it, or another project that starts
+    /// with the Pi, from starting.
+    pub fn set_start_with_pi(
+        &self,
+        id: &ProjectId,
+        page: &PageId,
+        on: bool,
+    ) -> Result<Warning, ZonkError> {
+        self.check_editor(id, page)?;
         self.store.set_start_with_pi(id, on)?;
         let warning = if on { self.start_warning(id) } else { None };
         Ok(warning.into())
@@ -547,6 +555,12 @@ impl App {
 
     /// Checks that a page may change a project. A page that lost its connection for a while may
     /// go on, unless someone else started in the meantime.
+    ///
+    /// The rule: a page that is only looking, because another page edits the project, may do
+    /// anything that leaves the project's blocks, its name and its "Run when the Pi turns on"
+    /// switch as they are. So saving, renaming, going back to a checkpoint, deleting and the
+    /// switch ask here first. Running, stopping, making a checkpoint, duplicating and saving to
+    /// a file don't, and neither does the start order, which belongs to no single project.
     pub fn check_editor(&self, id: &ProjectId, page: &PageId) -> Result<(), ZonkError> {
         match self.editor(id, page) {
             Editor::SomeoneElse => Err(AppError::OpenElsewhere.into()),
@@ -572,7 +586,10 @@ impl App {
     }
 
     /// Runs the version that is on disk, as the page watching it asks. Also gives what may keep
-    /// it, or another project, from starting with the Pi, if it starts with the Pi.
+    /// it, or another project, from starting with the Pi, if it starts with the Pi. Any page may,
+    /// whoever is changing the project: a project keeps running after its page closes, so any
+    /// page may start or stop it. The version it marks to start with the Pi is the saved one,
+    /// which only the page that edits can change.
     pub fn run(
         &self,
         id: &ProjectId,
@@ -907,6 +924,66 @@ mod tests {
         // A page that nobody holds the project against may change it too.
         app.close(&id, &page("mine"));
         assert_eq!(app.rename(&id, &page("other"), "Theirs"), Ok(()));
+    }
+
+    fn starts_with_pi(app: &App, id: &ProjectId) -> bool {
+        app.store().summary(id).unwrap().start_with_pi
+    }
+
+    #[test]
+    fn a_page_that_is_only_looking_cant_flip_the_switch() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        app.open(&id, &page("mine"), false).unwrap();
+        assert_eq!(
+            app.set_start_with_pi(&id, &page("other"), true),
+            elsewhere()
+        );
+        assert!(!starts_with_pi(&app, &id));
+        app.set_start_with_pi(&id, &page("mine"), true).unwrap();
+        assert_eq!(
+            app.set_start_with_pi(&id, &page("other"), false),
+            elsewhere()
+        );
+        assert!(starts_with_pi(&app, &id));
+    }
+
+    #[test]
+    fn the_page_that_edits_or_any_page_when_nobody_does_flips_the_switch() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        app.set_start_with_pi(&id, &page("anyone"), true).unwrap();
+        assert!(starts_with_pi(&app, &id));
+        app.open(&id, &page("mine"), false).unwrap();
+        app.set_start_with_pi(&id, &page("mine"), false).unwrap();
+        assert!(!starts_with_pi(&app, &id));
+        app.set_start_with_pi(&id, &page("mine"), true).unwrap();
+        assert!(starts_with_pi(&app, &id));
+        // Once the page that edits closes it, or goes quiet, another page may.
+        app.close(&id, &page("mine"));
+        app.set_start_with_pi(&id, &page("other"), false).unwrap();
+        assert!(!starts_with_pi(&app, &id));
+        app.open(&id, &page("mine"), false).unwrap();
+        app.lose_page(&id);
+        app.set_start_with_pi(&id, &page("other"), true).unwrap();
+        assert!(starts_with_pi(&app, &id));
+    }
+
+    #[test]
+    fn a_page_that_is_only_looking_can_still_run_the_project_and_make_a_checkpoint() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        app.open(&id, &page("mine"), false).unwrap();
+        let other = Caller::Page(page("other"));
+        let watching = Watching::default();
+        app.run(&id, StartedBy::Zonk, &other, &watching).unwrap();
+        assert_eq!(running_names(&app), ["Lights"]);
+        let number = app.checkpoint(&id, Some("Looked at")).unwrap();
+        let made = app.checkpoints(&id).unwrap();
+        assert!(made.iter().any(|one| one.number == number));
+        // The page that edits still does.
+        let (_, editor) = app.open(&id, &page("mine"), false).unwrap();
+        assert_eq!(editor, Editor::You);
     }
 
     /// A project that turns a light on and keeps it on.

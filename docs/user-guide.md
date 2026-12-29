@@ -1156,7 +1156,7 @@ Zonk marks the block that had the problem and tells you what happened. Press **S
 |---|---|
 | I can't hear the distance sensor on D22. Is it plugged in? | Push the cable in at both ends, and check the socket name on your block. Your stack starts again by itself when the sensor answers. |
 | Motion alarm is using the distance sensor on D22. | Stop that project, or plug your sensor into another socket. |
-| This project is open somewhere else. | Another page has it open. You can look at it, or press **Take over** to change it here. |
+| This project is open somewhere else. | Another page has it open. You can look at it, run it and make a checkpoint. To change its blocks, its name or **Run when the Pi turns on**, press **Take over**. |
 | This Pi doesn't know some of these blocks. | The project was made on a Pi with other parts. Your blocks are kept. Ask your teacher about the missing part. |
 | I can't divide by zero. | Look at the number after ÷. If it's a variable, it may still be 0. |
 | This space needs a number, but that block gives a string. | Swap in a block of the right shape, or use a block that turns one type into another. |

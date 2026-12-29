@@ -150,9 +150,11 @@ pub struct Duplicate {
     pub name: String,
 }
 
-/// Turns "Run when the Pi turns on" on or off.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Turns "Run when the Pi turns on" on or off. Only a page that may change the project can.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Switch {
+    /// The page that is asking.
+    pub page: PageId,
     /// Whether the project starts with the Pi.
     pub on: bool,
 }
@@ -535,7 +537,13 @@ mod tests {
 
     #[test]
     fn the_start_switch_and_the_start_order() {
-        pin(&Switch { on: true }, json!({ "on": true }));
+        let switch = Switch {
+            page: "p1".parse().unwrap(),
+            on: true,
+        };
+        pin(&switch, json!({ "page": "p1", "on": true }));
+        // Only a page that may change the project can flip it, so a switch names its page.
+        refused::<Switch>(json!({ "on": true }));
         let order = Order {
             ids: vec!["a".into(), "b".into()],
         };

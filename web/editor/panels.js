@@ -133,7 +133,7 @@ export function chooseStarts() {
     let order = [];
     /** The project the arrows move. */
     let chosen = null;
-    const switchStart = (id, on) => post(project(id, "/start-with-pi"), { on });
+    const switchStart = (id, on) => post(project(id, "/start-with-pi"), { page, on });
     const move = async (from, to) => {
       if (to === from || to < 0 || to >= order.length) return;
       const ids = [...order];
