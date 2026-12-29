@@ -81,6 +81,17 @@ pub fn sync_folder(folder: &Path) -> io::Result<()> {
     return fs::metadata(folder).map(|_found| ());
 }
 
+/// Makes a folder, and syncs the folder it is in, so the new one lasts through a power cut.
+///
+/// # Errors
+///
+/// The error from the system: the folder is already there, the folder it would be in is missing,
+/// or it couldn't be synced.
+pub fn make_folder(folder: &Path) -> io::Result<()> {
+    fs::create_dir(folder)?;
+    folder.parent().map_or(Ok(()), sync_folder)
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
@@ -158,6 +169,24 @@ mod tests {
         let written = fs::read_to_string(&path).unwrap();
         assert_eq!((written.as_str(), mode(&path)), ("whole", 0o600));
         assert_eq!(names(folder.path()), ["secret"]);
+    }
+
+    #[test]
+    fn a_folder_is_made_where_there_is_room_for_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let made = folder.path().join("project");
+        make_folder(&made).unwrap();
+        assert!(made.is_dir());
+        // A folder that is already there is refused, so two projects can't share one.
+        let again = make_folder(&made).unwrap_err();
+        assert_eq!(again.kind(), io::ErrorKind::AlreadyExists);
+        // One inside a folder that is missing fails and leaves nothing.
+        let nowhere = folder.path().join("none").join("project");
+        assert_eq!(
+            make_folder(&nowhere).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        assert!(!folder.path().join("none").exists());
     }
 
     #[test]

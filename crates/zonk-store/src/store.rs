@@ -12,7 +12,7 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use zonk_errors::{ProjectError, ZonkError};
 use zonk_util::{
-    files::sync_folder,
+    files::{make_folder, sync_folder},
     log::log_failure,
     sync::{Changes, Watch, lock},
 };
@@ -207,7 +207,16 @@ impl Store {
             workspace,
         };
         let folder = self.folder_of(&project.id);
-        fs::create_dir(&folder).map_err(|error| failed(&folder, error))?;
+        // The folder is synced into `projects/`, so a power cut just after can't lose it.
+        if let Err(error) = make_folder(&folder) {
+            if error.kind() != ErrorKind::AlreadyExists {
+                log_failure(
+                    fs::remove_dir_all(&folder),
+                    "a half-made project wasn't cleared away",
+                );
+            }
+            return Err(failed(&folder, error).into());
+        }
         if let Err(error) = self.write(&mut known, &mut project, Part::Both) {
             // Without its files, the folder is nothing. Left behind, it only takes up room.
             log_failure(
