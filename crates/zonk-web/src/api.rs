@@ -4,7 +4,7 @@ use std::{io, net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
-    extract::{ConnectInfo, Path, Query, State},
+    extract::{ConnectInfo, State},
     http::{HeaderMap, HeaderValue, header},
     response::IntoResponse,
     routing::{delete, get, post},
@@ -25,7 +25,7 @@ use zonk_wire::{
 
 use crate::{
     WebError,
-    answer::{Answer, Asker, Body, Failure, answer},
+    answer::{Answer, Asked, Asker, Body, Failure, Place, answer},
     guard::is_allowed,
     live,
     site::Site,
@@ -121,7 +121,7 @@ async fn pathways(State(app): Shared) -> Answer {
     Ok((json, app.pathways().to_owned()).into_response())
 }
 
-async fn pathway(State(app): Shared, Path(id): Path<String>) -> Answer {
+async fn pathway(State(app): Shared, Place(id): Place<String>) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
     Ok((json, app.pathway(&id)?.to_owned()).into_response())
 }
@@ -130,7 +130,7 @@ async fn pathway(State(app): Shared, Path(id): Path<String>) -> Answer {
 /// this Pi's pages, because it is sandboxed and may load nothing.
 const PICTURE_POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
 
-async fn picture(State(app): Shared, Path((id, path)): Path<(String, String)>) -> Answer {
+async fn picture(State(app): Shared, Place((id, path)): Place<(String, String)>) -> Answer {
     let (kind, bytes) = app.picture(&id, &path)?;
     let headers = [
         (header::CONTENT_TYPE, kind),
@@ -140,7 +140,7 @@ async fn picture(State(app): Shared, Path((id, path)): Path<(String, String)>) -
 }
 
 /// The blocks a lesson's project starts from, for the page to make a new project with.
-async fn starter(State(app): Shared, Path((id, path)): Path<(String, String)>) -> Answer {
+async fn starter(State(app): Shared, Place((id, path)): Place<(String, String)>) -> Answer {
     let json = [(header::CONTENT_TYPE, "application/json")];
     Ok((json, app.starter(&id, &path)?.to_owned()).into_response())
 }
@@ -173,7 +173,7 @@ async fn create(State(app): Shared, Body(new): Body<NewProject<Box<RawValue>>>) 
     answer(&made.await?.summary())
 }
 
-async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+async fn open(State(app): Shared, Place(id): Place<String>, Body(page): Body<Page>) -> Answer {
     let id = project_id(&id)?;
     let opened = work(app, move |app| app.open(&id, &page.page, page.take_over));
     let (project, editor) = opened.await?;
@@ -185,7 +185,7 @@ async fn open(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>
     })
 }
 
-async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+async fn close(State(app): Shared, Place(id): Place<String>, Body(page): Body<Page>) -> Answer {
     let id = project_id(&id)?;
     app.app().close(&id, &page.page);
     done()
@@ -193,7 +193,7 @@ async fn close(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page
 
 async fn save(
     State(app): Shared,
-    Path(id): Path<String>,
+    Place(id): Place<String>,
     Body(save): Body<Save<Box<RawValue>>>,
 ) -> Answer {
     let id = project_id(&id)?;
@@ -205,13 +205,13 @@ async fn save(
     })
 }
 
-async fn remove(State(app): Shared, Path(id): Path<String>, Body(page): Body<Page>) -> Answer {
+async fn remove(State(app): Shared, Place(id): Place<String>, Body(page): Body<Page>) -> Answer {
     let id = project_id(&id)?;
     work(app, move |app| app.delete(&id, &page.page)).await?;
     done()
 }
 
-async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name>) -> Answer {
+async fn rename(State(app): Shared, Place(id): Place<String>, Body(new): Body<Name>) -> Answer {
     let id = project_id(&id)?;
     work(app, move |app| app.rename(&id, &new.page, &new.name)).await?;
     done()
@@ -219,7 +219,7 @@ async fn rename(State(app): Shared, Path(id): Path<String>, Body(new): Body<Name
 
 async fn duplicate(
     State(app): Shared,
-    Path(id): Path<String>,
+    Place(id): Place<String>,
     Body(copy): Body<Duplicate>,
 ) -> Answer {
     let id = project_id(&id)?;
@@ -229,7 +229,7 @@ async fn duplicate(
 
 async fn start_with_pi(
     State(app): Shared,
-    Path(id): Path<String>,
+    Place(id): Place<String>,
     Body(switch): Body<Switch>,
 ) -> Answer {
     let id = project_id(&id)?;
@@ -269,7 +269,7 @@ async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
 
 async fn run(
     State(app): Shared,
-    Path(id): Path<String>,
+    Place(id): Place<String>,
     Asker(caller): Asker,
     Body(start): Body<HowToRun>,
 ) -> Answer {
@@ -293,21 +293,21 @@ async fn run(
 
 async fn set_breakpoints(
     State(app): Shared,
-    Path(run): Path<RunId>,
+    Place(run): Place<RunId>,
     Body(breakpoints): Body<Breakpoints>,
 ) -> Answer {
     app.app().set_breakpoints(run, breakpoints.blocks);
     done()
 }
 
-async fn set_slow(State(app): Shared, Path(run): Path<RunId>, Body(slow): Body<Slow>) -> Answer {
+async fn set_slow(State(app): Shared, Place(run): Place<RunId>, Body(slow): Body<Slow>) -> Answer {
     app.app().set_slow(run, gap(slow.seconds)?);
     done()
 }
 
 async fn give_answer(
     State(app): Shared,
-    Path(run): Path<RunId>,
+    Place(run): Place<RunId>,
     Body(typed): Body<Typed>,
 ) -> Answer {
     app.app().give_answer(run, typed.text);
@@ -346,7 +346,7 @@ fn action_named(word: &str) -> Option<RunAction> {
 
 async fn act(
     State(app): Shared,
-    Path((run, action)): Path<(RunId, String)>,
+    Place((run, action)): Place<(RunId, String)>,
     Asker(caller): Asker,
 ) -> Answer {
     let action = action_named(&action).ok_or_else(no_such_address)?;
@@ -366,14 +366,14 @@ async fn stop_everything(State(app): Shared, Asker(caller): Asker) -> Answer {
     done()
 }
 
-async fn checkpoints(State(app): Shared, Path(id): Path<String>) -> Answer {
+async fn checkpoints(State(app): Shared, Place(id): Place<String>) -> Answer {
     let id = project_id(&id)?;
     answer(&work(app, move |app| app.checkpoints(&id)).await?)
 }
 
 async fn checkpoint(
     State(app): Shared,
-    Path(id): Path<String>,
+    Place(id): Place<String>,
     Body(new): Body<NewCheckpoint>,
 ) -> Answer {
     let id = project_id(&id)?;
@@ -385,7 +385,7 @@ async fn checkpoint(
 
 async fn go_back(
     State(app): Shared,
-    Path((id, number)): Path<(String, u64)>,
+    Place((id, number)): Place<(String, u64)>,
     Body(page): Body<Page>,
 ) -> Answer {
     let id = project_id(&id)?;
@@ -402,21 +402,21 @@ async fn empty_trash(State(app): Shared) -> Answer {
     done()
 }
 
-async fn remove_deleted(State(app): Shared, Path(id): Path<String>) -> Answer {
+async fn remove_deleted(State(app): Shared, Place(id): Place<String>) -> Answer {
     let id = project_id(&id)?;
     work(app, move |app| app.remove_deleted(&id)).await?;
     done()
 }
 
-async fn restore(State(app): Shared, Path(id): Path<String>) -> Answer {
+async fn restore(State(app): Shared, Place(id): Place<String>) -> Answer {
     let id = project_id(&id)?;
     answer(&work(app, move |app| app.restore(&id)).await?)
 }
 
 async fn read_log(
     State(app): Shared,
-    Path(id): Path<String>,
-    Query(form): Query<LogForm>,
+    Place(id): Place<String>,
+    Asked(form): Asked<LogForm>,
 ) -> Answer {
     let id = project_id(&id)?;
     if !form.file {
@@ -434,7 +434,7 @@ async fn read_log(
 }
 
 /// A project's blocks as a file to download, named after the project.
-async fn project_file(State(app): Shared, Path(id): Path<String>) -> Answer {
+async fn project_file(State(app): Shared, Place(id): Place<String>) -> Answer {
     let id = project_id(&id)?;
     let (name, text) = work(app, move |app| app.as_file(&id)).await?;
     let attached = format!("attachment; filename=\"{}\"", file_name(&name));
