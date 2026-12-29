@@ -1,7 +1,8 @@
-//! Finds teachers' pathways in `zonk/pathways/` on the SD card. `zonk-web` reads them.
+//! Finds teachers' pathways in `zonk/pathways/` on the SD card. `zonk-pathways` opens them, and
+//! `zonk-web` serves them.
 
 use zonk_errors::ZonkError;
-use zonk_web::{PathwayFiles, read_pathways_in};
+use zonk_pathways::{PathwayFiles, read_pathways_in};
 
 use crate::settings::Machine;
 

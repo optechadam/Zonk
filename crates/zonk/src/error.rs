@@ -166,6 +166,7 @@ mod tests {
             .chain(shared(zonk_runner::every_error()))
             .chain(shared(zonk_app::every_error()))
             .chain(shared(zonk_web::every_error()))
+            .chain(shared(zonk_pathways::every_error()))
             .chain(shared(every_error()))
             .collect();
         let chosen = [
@@ -175,8 +176,8 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 6, hardware 15, modules 1, blocks 52, storage 13, running 3, app 5, web 14,
-        // program 6.
+        // Shared 6, hardware 15, modules 1, blocks 52, storage 13, running 3, app 5, web 10,
+        // pathways 4, program 6.
         assert_eq!(errors.len(), 115);
         // What each driver's blocks say before anything is sent shares one of those codes, and
         // has its own words.

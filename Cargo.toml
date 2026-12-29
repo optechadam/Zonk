@@ -17,6 +17,7 @@ zonk-engine = { path = "crates/zonk-engine" }
 zonk-errors = { path = "crates/zonk-errors" }
 zonk-hat = { path = "crates/zonk-hat" }
 zonk-modules = { path = "crates/zonk-modules" }
+zonk-pathways = { path = "crates/zonk-pathways" }
 zonk-runner = { path = "crates/zonk-runner" }
 zonk-store = { path = "crates/zonk-store" }
 zonk-util = { path = "crates/zonk-util" }

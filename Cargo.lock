@@ -1746,6 +1746,7 @@ dependencies = [
  "zonk-errors",
  "zonk-hat",
  "zonk-modules",
+ "zonk-pathways",
  "zonk-runner",
  "zonk-store",
  "zonk-util",
@@ -1841,7 +1842,7 @@ dependencies = [
  "tempfile",
  "zonk-board",
  "zonk-errors",
- "zonk-web",
+ "zonk-pathways",
 ]
 
 [[package]]
@@ -1856,6 +1857,23 @@ dependencies = [
  "zonk-board",
  "zonk-engine",
  "zonk-errors",
+]
+
+[[package]]
+name = "zonk-pathways"
+version = "0.4.0"
+dependencies = [
+ "pulldown-cmark",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tracing",
+ "zip",
+ "zonk-blocks",
+ "zonk-board",
+ "zonk-engine",
+ "zonk-errors",
+ "zonk-modules",
 ]
 
 [[package]]
@@ -1941,13 +1959,13 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
- "zip",
  "zonk-app",
  "zonk-blocks",
  "zonk-board",
  "zonk-engine",
  "zonk-errors",
  "zonk-modules",
+ "zonk-pathways",
  "zonk-runner",
  "zonk-store",
  "zonk-util",

@@ -12,7 +12,7 @@ use zonk_errors::{
 };
 use zonk_modules::module_files_in;
 
-use crate::check_pathway;
+use crate::vault::check_pathway;
 
 /// The sentences a program's `check` says when what is typed after it is wrong. Each names the
 /// program, so it says what to type in that program.

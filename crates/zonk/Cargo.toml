@@ -24,6 +24,7 @@ zonk-engine.workspace = true
 thiserror.workspace = true
 zonk-errors.workspace = true
 zonk-modules.workspace = true
+zonk-pathways.workspace = true
 zonk-hat.workspace = true
 zonk-runner.workspace = true
 zonk-store.workspace = true
@@ -37,6 +38,7 @@ ureq.workspace = true
 zonk-board = { workspace = true, features = ["memory", "test-fixtures"] }
 zonk-engine = { workspace = true, features = ["test-fixtures"] }
 zonk-modules = { workspace = true, features = ["test-fixtures"] }
+zonk-pathways = { workspace = true, features = ["test-fixtures"] }
 zonk-app = { workspace = true, features = ["test-fixtures"] }
 zonk-runner = { workspace = true, features = ["test-fixtures"] }
 zonk-store = { workspace = true, features = ["test-fixtures"] }

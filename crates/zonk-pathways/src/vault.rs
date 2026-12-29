@@ -15,8 +15,8 @@ use zonk_errors::{ZonkError, words};
 use zonk_modules::{ModuleError, Modules};
 
 use crate::{
-    WebError,
-    pathways::{PathwayFault, PathwayFiles, is_project, picture_type, read_pathway},
+    PathwayError,
+    pathway::{PathwayFault, PathwayFiles, is_project, picture_type, read_pathway},
 };
 
 const MEGABYTE: u64 = 1024 * 1024;
@@ -33,7 +33,7 @@ const MAC_EXTRAS: &str = "__MACOSX";
 /// normal, and no problem.
 pub fn read_pathways_in(folder: &Path) -> (Vec<PathwayFiles>, Vec<ZonkError>) {
     let unreadable = |error: &std::io::Error| {
-        ZonkError::from(WebError::PathwaysUnreadable {
+        ZonkError::from(PathwayError::FolderUnreadable {
             folder: folder.display().to_string(),
             detail: error.to_string(),
         })
@@ -63,7 +63,7 @@ pub fn read_pathways_in(folder: &Path) -> (Vec<PathwayFiles>, Vec<ZonkError>) {
         match read_pathway_at(&entry.path(), &id) {
             Ok(Some(files)) => pathways.push(files),
             Ok(None) => {}
-            Err(fault) => problems.push(WebError::PathwayUnreadable { pathway: id, fault }.into()),
+            Err(fault) => problems.push(PathwayError::Unreadable { pathway: id, fault }.into()),
         }
     }
     (pathways, problems)
