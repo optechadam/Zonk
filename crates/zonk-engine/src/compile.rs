@@ -1947,7 +1947,7 @@ mod tests {
             (300.0, "cm", below(300.0, 302.0)),
         ] {
             let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"{unit}""#);
-            let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();
+            let program = read(&[block("mod:distance:when_closer", "c", &fields, "")]).unwrap();
             assert_eq!(
                 program.scripts[0].event,
                 first(0, expected),
@@ -1958,18 +1958,23 @@ mod tests {
 
     #[test]
     fn a_when_block_watches_the_reading_it_names_with_its_limit_in_that_reading_s_unit() {
-        let humid = block("mod:air:when_humid", "h", r#""SOCKET":"D5","LIMIT":70"#, "");
+        let humid = block(
+            "mod:temp_humidity:when_humid",
+            "h",
+            r#""SOCKET":"D5","LIMIT":70"#,
+            "",
+        );
         assert_eq!(
             read(&[humid]).unwrap().scripts[0].event,
             first(1, above(70.0, 68.0))
         );
         for (limit, scale, expected) in [
             (77, "F", above(25.0, 24.0)),
-            (212, "F", above(80.0, 79.0)),
-            (-50, "C", above(-40.0, -40.0)),
+            (212, "F", above(50.0, 49.0)),
+            (-50, "C", above(0.0, 0.0)),
         ] {
             let fields = format!(r#""SOCKET":"D5","LIMIT":{limit},"SCALE":"{scale}""#);
-            let warmer = block("mod:air:when_warmer", "w", &fields, "");
+            let warmer = block("mod:temp_humidity:when_warmer", "w", &fields, "");
             assert_eq!(
                 read(&[warmer]).unwrap().scripts[0].event,
                 first(0, expected),
@@ -1981,11 +1986,11 @@ mod tests {
     #[test]
     fn a_when_block_whose_reading_has_no_range_is_a_mistake_in_its_driver() {
         let mut catalog = catalog();
-        if let Some(found) = catalog.get_mut("mod:light:when_level") {
+        if let Some(found) = catalog.get_mut("mod:light_sensor:when_level") {
             found.readings = Vec::new().into();
         }
         let fields = r#""SOCKET":"A0","COMPARE":"above","LIMIT":5"#;
-        let text = project(&[block("mod:light:when_level", "l", fields, "")]);
+        let text = project(&[block("mod:light_sensor:when_level", "l", fields, "")]);
         let problem = Program::read(&text, &catalog).unwrap_err();
         assert_eq!(problem.block.as_deref(), Some("l"));
         assert!(
@@ -2006,7 +2011,7 @@ mod tests {
             ("below", 99.0, below(99.0, 100.0)),
         ] {
             let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
-            let program = read(&[block("mod:light:when_level", "l", &fields, "")]).unwrap();
+            let program = read(&[block("mod:light_sensor:when_level", "l", &fields, "")]).unwrap();
             assert_eq!(
                 program.scripts[0].event,
                 first(0, expected),
@@ -2014,12 +2019,12 @@ mod tests {
             );
         }
         let sideways = r#""SOCKET":"A0","COMPARE":"sideways","LIMIT":5"#;
-        let found = read(&[block("mod:light:when_level", "l", sideways, "")]).unwrap_err();
+        let found = read(&[block("mod:light_sensor:when_level", "l", sideways, "")]).unwrap_err();
         assert!(matches!(
             block_error(&found.error),
             BlockError::UnknownChoice { .. }
         ));
-        let level = block("mod:light:level", "v", r#""SOCKET":"D16""#, "");
+        let level = block("mod:light_sensor:level", "v", r#""SOCKET":"D16""#, "");
         let log = block("zonk_log", "w", "", &slot("TEXT", &level));
         let found = read(&[when_started(&[log])]).unwrap_err();
         assert_eq!(
@@ -2046,7 +2051,7 @@ mod tests {
     fn temperature_is_in_celsius_or_fahrenheit_and_gives_a_number() {
         let temperature = |scale: &str| {
             let fields = format!(r#""SOCKET":"D5","SCALE":"{scale}""#);
-            let reading = block("mod:air:temperature", "t", &fields, "");
+            let reading = block("mod:temp_humidity:temperature", "t", &fields, "");
             read(&[when_started(&[block(
                 "zonk_log",
                 "w",
@@ -2075,7 +2080,7 @@ mod tests {
             block_error(&temperature("K").unwrap_err().error),
             BlockError::UnknownChoice { .. }
         ));
-        let humidity = block("mod:air:humidity", "h", r#""SOCKET":"D5""#, "");
+        let humidity = block("mod:temp_humidity:humidity", "h", r#""SOCKET":"D5""#, "");
         let wait = block("zonk_wait", "w", "", &slot("SECONDS", &humidity));
         let program = read(&[when_started(&[wait])]).unwrap();
         assert!(program.steps.iter().any(|step| step.does
@@ -2118,10 +2123,10 @@ mod tests {
 
     #[test]
     fn a_block_whose_command_or_slot_its_driver_lacks_is_a_mistake_in_the_driver() {
-        let off = block("mod:ring:off", "o", r#""SOCKET":"PWM""#, "");
+        let off = block("mod:led_strip:off", "o", r#""SOCKET":"PWM""#, "");
         let text = project(&[when_started(&[off])]);
         let mut lacking = catalog();
-        if let Some(found) = lacking.get_mut("mod:ring:off") {
+        if let Some(found) = lacking.get_mut("mod:led_strip:off") {
             found.commands = Vec::new().into();
         }
         let problem = Program::read(&text, &lacking).unwrap_err();
@@ -2131,10 +2136,10 @@ mod tests {
                 .error
                 .downcast_ref::<Internal>()
                 .map(|found| found.detail.as_str()),
-            Some("mod:ring:off has no off command")
+            Some("mod:led_strip:off has no off command")
         );
         let mut odd = catalog();
-        if let Some(found) = odd.get_mut("mod:ring:off") {
+        if let Some(found) = odd.get_mut("mod:led_strip:off") {
             found.slots = vec![Slot::Socket, Slot::Code].into();
         }
         let problem = Program::read(&text, &odd).unwrap_err();
@@ -2143,7 +2148,7 @@ mod tests {
                 .error
                 .downcast_ref::<Internal>()
                 .map(|found| found.detail.as_str()),
-            Some("mod:ring:off can't send a code slot")
+            Some("mod:led_strip:off can't send a code slot")
         );
     }
 
@@ -2152,7 +2157,7 @@ mod tests {
         let text = block("zonk_text", "t", r#""TEXT":"Hi""#, "");
         let show = |line: &str| {
             let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
-            block("mod:screen:show", "s", &fields, &slot("TEXT", &text))
+            block("mod:lcd_rgb:show", "s", &fields, &slot("TEXT", &text))
         };
         let program = read(&[when_started(&[show("2")])]).unwrap();
         assert!(program.steps.iter().any(
@@ -2168,7 +2173,7 @@ mod tests {
             slot("GREEN", &text),
             number("BLUE", 3.0)
         );
-        let color = block("mod:screen:color", "c", r#""SOCKET":"I2C""#, &inputs);
+        let color = block("mod:lcd_rgb:color", "c", r#""SOCKET":"I2C""#, &inputs);
         assert!(matches!(
             block_error(&read(&[when_started(&[color])]).unwrap_err().error),
             BlockError::WrongType { .. }
@@ -2186,10 +2191,10 @@ mod tests {
         );
         let set = |led: &str| {
             let inputs = format!("{led},{color}");
-            block("mod:ring:set_led", "s", r#""SOCKET":"PWM""#, &inputs)
+            block("mod:led_strip:set_led", "s", r#""SOCKET":"PWM""#, &inputs)
         };
-        let all = block("mod:ring:set_all", "a", r#""SOCKET":"PWM""#, &color);
-        let off = block("mod:ring:off", "o", r#""SOCKET":"PWM""#, "");
+        let all = block("mod:led_strip:set_all", "a", r#""SOCKET":"PWM""#, &color);
+        let off = block("mod:led_strip:off", "o", r#""SOCKET":"PWM""#, "");
         let program = read(&[when_started(&[set(&number("LED", 4.0)), all, off])]).unwrap();
         let ring = DeviceId::new(0);
         let does: Vec<_> = program.steps.iter().map(|step| step.does.clone()).collect();
@@ -2209,7 +2214,7 @@ mod tests {
             ),
             BlockError::WrongType { .. }
         ));
-        let in_d5 = block("mod:ring:off", "o", r#""SOCKET":"D5""#, "");
+        let in_d5 = block("mod:led_strip:off", "o", r#""SOCKET":"D5""#, "");
         assert!(
             read(&[when_started(&[in_d5])]).is_err(),
             "only the PWM socket"
@@ -2436,7 +2441,7 @@ mod tests {
         let truth = boolean("b", "true");
         let pressed = block("mod:led_button:is_pressed", "p", r#""SOCKET":"D16""#, "");
         let distance = block(
-            "mod:ranger:distance",
+            "mod:distance:distance",
             "d",
             r#""SOCKET":"D22","UNIT":"cm""#,
             "",

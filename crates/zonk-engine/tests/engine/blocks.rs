@@ -29,7 +29,7 @@ pub(crate) fn when_pressed(blocks: &[String]) -> String {
 pub(crate) fn when_closer(limit: f64, blocks: &[String]) -> String {
     let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"cm""#);
     with_next(
-        &block("mod:ranger:when_closer", "closer", &fields, ""),
+        &block("mod:distance:when_closer", "closer", &fields, ""),
         blocks,
     )
 }
@@ -37,16 +37,19 @@ pub(crate) fn when_closer(limit: f64, blocks: &[String]) -> String {
 pub(crate) fn when_light(above: bool, limit: f64, blocks: &[String]) -> String {
     let compare = if above { "above" } else { "below" };
     let fields = format!(r#""SOCKET":"A0","COMPARE":"{compare}","LIMIT":{limit}"#);
-    with_next(&block("mod:light:when_level", compare, &fields, ""), blocks)
+    with_next(
+        &block("mod:light_sensor:when_level", compare, &fields, ""),
+        blocks,
+    )
 }
 
 pub(crate) fn show(line: u8, value: &str) -> String {
     let fields = format!(r#""SOCKET":"I2C","LINE":"{line}""#);
-    block("mod:screen:show", "show", &fields, &slot("TEXT", value))
+    block("mod:lcd_rgb:show", "show", &fields, &slot("TEXT", value))
 }
 
 pub(crate) fn clear_screen() -> String {
-    block("mod:screen:clear", "clear", r#""SOCKET":"I2C""#, "")
+    block("mod:lcd_rgb:clear", "clear", r#""SOCKET":"I2C""#, "")
 }
 
 pub(crate) fn screen_color(red: f64, green: f64, blue: f64) -> String {
@@ -56,7 +59,7 @@ pub(crate) fn screen_color(red: f64, green: f64, blue: f64) -> String {
         number("GREEN", green),
         number("BLUE", blue)
     );
-    block("mod:screen:color", "color", r#""SOCKET":"I2C""#, &inputs)
+    block("mod:lcd_rgb:color", "color", r#""SOCKET":"I2C""#, &inputs)
 }
 
 /// Sets an LED of the ring on PWM, given as a block, to a color.
@@ -68,7 +71,7 @@ pub(crate) fn set_led(led: &str, red: f64, green: f64, blue: f64) -> String {
         number("GREEN", green),
         number("BLUE", blue)
     );
-    block("mod:ring:set_led", "led", r#""SOCKET":"PWM""#, &inputs)
+    block("mod:led_strip:set_led", "led", r#""SOCKET":"PWM""#, &inputs)
 }
 
 /// Sets every LED of the ring on PWM to a color.
@@ -79,12 +82,12 @@ pub(crate) fn set_all_leds(red: f64, green: f64, blue: f64) -> String {
         number("GREEN", green),
         number("BLUE", blue)
     );
-    block("mod:ring:set_all", "all", r#""SOCKET":"PWM""#, &inputs)
+    block("mod:led_strip:set_all", "all", r#""SOCKET":"PWM""#, &inputs)
 }
 
 /// Turns the ring on PWM off.
 pub(crate) fn leds_off() -> String {
-    block("mod:ring:off", "off", r#""SOCKET":"PWM""#, "")
+    block("mod:led_strip:off", "off", r#""SOCKET":"PWM""#, "")
 }
 
 pub(crate) fn turn_servo(degrees: &str) -> String {
@@ -97,7 +100,7 @@ pub(crate) fn turn_servo(degrees: &str) -> String {
 }
 
 pub(crate) fn light_level() -> String {
-    block("mod:light:level", "level", r#""SOCKET":"A0""#, "")
+    block("mod:light_sensor:level", "level", r#""SOCKET":"A0""#, "")
 }
 
 pub(crate) fn broadcast(message: &str) -> String {
@@ -187,7 +190,7 @@ pub(crate) fn set(name: &str, value: &str) -> String {
 
 pub(crate) fn distance(unit: &str) -> String {
     let fields = format!(r#""SOCKET":"D22","UNIT":"{unit}""#);
-    block("mod:ranger:distance", "distance", &fields, "")
+    block("mod:distance:distance", "distance", &fields, "")
 }
 
 pub(crate) fn no_echo() -> ZonkError {
@@ -238,7 +241,7 @@ pub(crate) fn with_variables(variables: &[(&str, &str)], blocks: &[String]) -> B
 
 pub(crate) fn air(kind: &str, fields: &str) -> String {
     let fields = format!(r#""SOCKET":"D5"{fields}"#);
-    block(&format!("mod:air:{kind}"), kind, &fields, "")
+    block(&format!("mod:temp_humidity:{kind}"), kind, &fields, "")
 }
 
 /// A project that goes step by step from the start.
