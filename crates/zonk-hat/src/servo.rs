@@ -12,10 +12,8 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Dimmer, MOST_DEGREES, MOST_PERCENT, Place, Servo, SocketId, Wire};
+use zonk_board::{Dimmer, MOST_DEGREES, MOST_PERCENT, PartKind, Place, Servo, SocketId, Wire};
 use zonk_util::sync::lock;
-
-use crate::socket::Socket;
 
 /// How often a servo wants a pulse.
 const PERIOD: Duration = Duration::from_millis(20);
@@ -62,19 +60,19 @@ impl Servos {
 
     /// Takes the servo on a socket. Only the PWM socket's first wire has a channel.
     pub(crate) fn add(&self, place: &Place) -> Result<Arm, HardwareError> {
-        self.take(place, "servo").map(Arm)
+        self.take(place, PartKind::Servo).map(Arm)
     }
 
     /// Takes a socket to dim what is in it. Only the PWM socket's first wire has a channel.
     pub(crate) fn dimmer(&self, place: &Place) -> Result<Dimmed, HardwareError> {
-        self.take(place, "dimmer").map(Dimmed)
+        self.take(place, PartKind::Dimmer).map(Dimmed)
     }
 
     /// Stops the PWM socket's pulses, which a process that was killed leaves running, and gives
     /// the channel back. A PWM that isn't turned on has nothing to stop. `SocketBusy` if a part
     /// here still has it.
     pub(crate) fn all_off(&self) -> Result<(), HardwareError> {
-        match self.take(&Place::new(SocketId::PWM, Wire::First), "servo") {
+        match self.take(&Place::new(SocketId::PWM, Wire::First), PartKind::Servo) {
             // Taking the channel stops its pulses and says if that fails. Dropping it gives it
             // back.
             Ok(_channel) => Ok(()),
@@ -86,17 +84,10 @@ impl Servos {
         }
     }
 
-    /// Takes a socket's channel for a part, called `module` if it can't have it.
-    fn take(&self, place: &Place, module: &str) -> Result<Channel, HardwareError> {
-        let socket = Socket::try_from(place.socket)?;
-        let name = socket.to_string();
-        // Only the PWM socket's first wire has a PWM channel.
-        if socket != Socket::Pwm || place.wire != Wire::First {
-            return Err(HardwareError::NoTimingHere {
-                module: module.into(),
-                socket: name,
-            });
-        }
+    /// Takes the channel for a part of this kind. Only the PWM socket's first wire has one.
+    fn take(&self, place: &Place, part: PartKind) -> Result<Channel, HardwareError> {
+        part.check(place)?;
+        let name = place.socket.to_string();
         let mut taken = lock(&self.taken);
         if *taken {
             return Err(HardwareError::SocketBusy { socket: name });

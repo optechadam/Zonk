@@ -8,7 +8,7 @@ use zonk_engine::{
 };
 use zonk_errors::ZonkError;
 
-use super::{Driver, Part, number_input, one_pin, wrong_part};
+use super::{Driver, Part, number_input, one_timed_pin, wrong_part};
 
 /// An angle, starting in the middle, so the first try shows which way is which.
 const DEGREES: Slot = number_input("degrees", "DEGREES", 90.0);
@@ -60,7 +60,7 @@ pub(crate) const DRIVER: Driver = Driver {
         ),
     ]),
     standard: Borrowed(&[]),
-    read: |name, table| one_pin("Arm", name, table, connect),
+    read: |name, table| one_timed_pin("Arm", name, table, connect),
 };
 
 /// What lets it go limp.

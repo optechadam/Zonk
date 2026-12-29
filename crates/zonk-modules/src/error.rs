@@ -100,6 +100,13 @@ pub enum Fault {
         /// The pin it names.
         pin: u8,
     },
+    /// A signal that needs the Pi's own timing, such as a servo, uses the PWM socket's second
+    /// pin, which has none.
+    #[error("signal {signal}: pin must be 1, because only pin 1 of the PWM socket can do this")]
+    OnlyFirstPin {
+        /// The signal's name.
+        signal: String,
+    },
     /// A signal needs another kind of socket than the module's.
     #[error("signal {signal} needs sockets = \"{}\"", needs.word())]
     SignalNeedsSockets {
@@ -304,6 +311,12 @@ mod tests {
                     pin: 3,
                 },
                 "signal bulb: pin must be 1 or 2, not 3",
+            ),
+            (
+                Fault::OnlyFirstPin {
+                    signal: "arm".into(),
+                },
+                "signal arm: pin must be 1, because only pin 1 of the PWM socket can do this",
             ),
             (
                 Fault::SignalNeedsSockets {

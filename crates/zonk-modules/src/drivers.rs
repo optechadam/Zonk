@@ -266,6 +266,18 @@ pub(crate) fn wire(name: &str, pin: u8) -> Result<Wire, Fault> {
     }
 }
 
+/// The wire a pin names, for a part that needs the Pi's own timing, such as a servo: only the
+/// PWM socket's first wire has it. `BadPin` for a pin that isn't 1 or 2, and `OnlyFirstPin` for
+/// pin 2.
+pub(crate) fn timed_wire(name: &str, pin: u8) -> Result<Wire, Fault> {
+    match wire(name, pin)? {
+        Wire::First => Ok(Wire::First),
+        Wire::Second => Err(Fault::OnlyFirstPin {
+            signal: name.to_owned(),
+        }),
+    }
+}
+
 /// Connects a part to the board, at this place, called by this socket's name in messages.
 pub type Connect = fn(&dyn Board, &Place, String) -> Result<Box<dyn Part>, HardwareError>;
 
@@ -287,6 +299,33 @@ pub fn one_pin(
     table: toml::Table,
     connect: Connect,
 ) -> Result<Box<dyn Signal>, Fault> {
+    read_one_pin(what, name, table, connect, wire)
+}
+
+/// Reads the settings of a part with one pin and nothing else, as [`one_pin`] does, for a part
+/// that needs the Pi's own timing, such as a servo. Only the PWM socket's first wire has it, so
+/// the pin must be 1.
+///
+/// # Errors
+///
+/// As [`one_pin`], and `OnlyFirstPin` for pin 2.
+pub fn one_timed_pin(
+    what: &'static str,
+    name: &str,
+    table: toml::Table,
+    connect: Connect,
+) -> Result<Box<dyn Signal>, Fault> {
+    read_one_pin(what, name, table, connect, timed_wire)
+}
+
+/// Reads `pin`, and nothing else, into the wire `wire_of` gives for it.
+fn read_one_pin(
+    what: &'static str,
+    name: &str,
+    table: toml::Table,
+    connect: Connect,
+    wire_of: fn(&str, u8) -> Result<Wire, Fault>,
+) -> Result<Box<dyn Signal>, Fault> {
     #[derive(serde::Deserialize)]
     #[serde(deny_unknown_fields)]
     struct File {
@@ -295,7 +334,7 @@ pub fn one_pin(
     let file: File = settings(name, table)?;
     Ok(Box::new(OnePin {
         what,
-        wire: wire(name, file.pin)?,
+        wire: wire_of(name, file.pin)?,
         connect,
     }))
 }
@@ -1869,6 +1908,39 @@ mod tests {
                 pin: 3
             }
         );
+    }
+
+    #[test]
+    fn a_part_that_needs_the_pis_timing_takes_only_pin_1() {
+        let drivers = Drivers::sort(&DRIVERS);
+        let read = |text: &str| read_signal(&drivers, "lamp", toml::from_str(text).unwrap());
+        for kind in ["servo", "pwm_out", "led_strip"] {
+            let leds = if kind == "led_strip" {
+                "\nleds = 3"
+            } else {
+                ""
+            };
+            let with = |pin: u8| read(&format!("type = \"{kind}\"\npin = {pin}{leds}"));
+            let (_, first) = with(1).unwrap();
+            assert_eq!(first.wire(), Wire::First, "{kind}");
+            assert_eq!(
+                with(2).unwrap_err(),
+                Fault::OnlyFirstPin {
+                    signal: "lamp".into()
+                },
+                "{kind}"
+            );
+            assert_eq!(
+                with(3).unwrap_err(),
+                Fault::BadPin {
+                    signal: "lamp".into(),
+                    pin: 3
+                },
+                "{kind}"
+            );
+        }
+        let (_, light) = read("type = \"digital_out\"\npin = 2").unwrap();
+        assert_eq!(light.wire(), Wire::Second, "other parts take either pin");
     }
 
     /// A part that does these commands, and no others.

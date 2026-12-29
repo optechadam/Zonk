@@ -1,5 +1,6 @@
 //! A board in memory. It records what it is told and gives back the readings it is given. It
-//! doesn't imitate hardware, so passing a test with it says nothing about the drivers.
+//! takes each kind of part only where the Base HAT does, but doesn't imitate hardware beyond
+//! that, so passing a test with it says nothing about the drivers.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -10,7 +11,7 @@ use zonk_errors::ZonkError;
 use zonk_util::sync::lock;
 
 use crate::{
-    Air, Board, Dimmer, HardwareError, Input, InputSettings, Output, Place, Rgb, Screen,
+    Air, Board, Dimmer, HardwareError, Input, InputSettings, Output, PartKind, Place, Rgb, Screen,
     ScreenSettings, Sensor, Servo, Sockets, Strip, Tone, Wire,
 };
 
@@ -91,7 +92,9 @@ impl MemoryBoard {
         lock(&self.0)
     }
 
-    fn take(&self, place: &Place) -> Result<Box<Taken>, HardwareError> {
+    /// Takes a wire for a part of this kind, where the Base HAT would take it.
+    fn take(&self, part: PartKind, place: &Place) -> Result<Box<Taken>, HardwareError> {
+        part.check(place)?;
         self.check(place.socket.name())?;
         if !self.state().taken.insert(*place) {
             let socket = place.socket.to_string();
@@ -122,23 +125,25 @@ impl Board for MemoryBoard {
     }
 
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError> {
-        Ok(self.take(place)?)
+        Ok(self.take(PartKind::Output, place)?)
     }
 
     fn input(&self, place: &Place, _: InputSettings) -> Result<Box<dyn Input>, HardwareError> {
-        Ok(self.take(place)?)
+        Ok(self.take(PartKind::Input, place)?)
     }
 
     fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError> {
-        Ok(self.take(place)?)
+        Ok(self.take(PartKind::Tone, place)?)
     }
 
     fn distance(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
-        Ok(Box::new(MemoryDistance(self.take(place)?)))
+        Ok(Box::new(MemoryDistance(
+            self.take(PartKind::Distance, place)?,
+        )))
     }
 
     fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
-        Ok(Box::new(MemoryLevel(self.take(place)?)))
+        Ok(Box::new(MemoryLevel(self.take(PartKind::Analog, place)?)))
     }
 
     fn screen(
@@ -146,25 +151,25 @@ impl Board for MemoryBoard {
         place: &Place,
         settings: ScreenSettings,
     ) -> Result<Box<dyn Screen>, HardwareError> {
-        let taken = self.take(place)?;
+        let taken = self.take(PartKind::Screen, place)?;
         let backlight = settings.backlight;
         Ok(Box::new(MemoryScreen { taken, backlight }))
     }
 
     fn climate(&self, place: &Place) -> Result<Box<dyn Sensor<Air>>, HardwareError> {
-        Ok(self.take(place)?)
+        Ok(self.take(PartKind::Climate, place)?)
     }
 
     fn servo(&self, place: &Place) -> Result<Box<dyn Servo>, HardwareError> {
-        Ok(self.take(place)?)
+        Ok(self.take(PartKind::Servo, place)?)
     }
 
     fn dimmer(&self, place: &Place) -> Result<Box<dyn Dimmer>, HardwareError> {
-        Ok(self.take(place)?)
+        Ok(self.take(PartKind::Dimmer, place)?)
     }
 
     fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
-        let taken = self.take(place)?;
+        let taken = self.take(PartKind::Strip, place)?;
         Ok(Box::new(MemoryStrip { taken, leds }))
     }
 }
@@ -376,6 +381,22 @@ mod tests {
     };
 
     #[test]
+    fn it_takes_each_kind_of_part_only_where_the_base_hat_does() {
+        let board = MemoryBoard::new();
+        for (part, place, said) in crate::placements() {
+            assert_eq!(
+                crate::try_part(&board, part, &place),
+                said,
+                "{part:?} at {place:?}"
+            );
+            assert!(
+                board.taken().is_empty(),
+                "{part:?} at {place:?} was given back"
+            );
+        }
+    }
+
+    #[test]
     fn a_wire_belongs_to_one_user_until_it_is_dropped() {
         let board = MemoryBoard::new();
         let first = Place::new(SocketId::D16, Wire::First);
@@ -443,12 +464,13 @@ mod tests {
             .unwrap();
         board.set_level("D22", Ok(Some(55.0)));
         assert_eq!(ranger.latest(), Ok(None));
-        drop(ranger);
         let mut level = board
-            .analog(&Place::new(SocketId::D22, Wire::First))
+            .analog(&Place::new(SocketId::A0, Wire::First))
             .unwrap();
-        board.set_distance("D22", Ok(Some(12.0)));
-        assert_eq!(level.latest(), Ok(Some(55.0)));
+        board.set_level("A0", Ok(Some(40.0)));
+        board.set_distance("A0", Ok(Some(12.0)));
+        assert_eq!(level.latest(), Ok(Some(40.0)));
+        assert_eq!(ranger.latest(), Ok(None));
     }
 
     #[test]

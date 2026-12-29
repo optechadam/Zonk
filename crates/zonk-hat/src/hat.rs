@@ -7,8 +7,8 @@ use std::{
 
 use zonk_board::HardwareError;
 use zonk_board::{
-    Air, Board, Dimmer, Input, InputSettings, Output, Place, Screen, ScreenSettings, Sensor, Servo,
-    Sockets, Strip, Tone, Wire,
+    Air, Board, Dimmer, Input, InputSettings, Output, PartKind, Place, Screen, ScreenSettings,
+    Sensor, Servo, Sockets, Strip, Tone, Wire,
 };
 
 use crate::{
@@ -22,7 +22,6 @@ use crate::{
     ranger::Ranger,
     rangers::Rangers,
     servo::Servos,
-    socket::Socket,
     strip::{self, HelperStrip},
 };
 
@@ -86,10 +85,12 @@ impl Hat {
     }
 
     fn take_dht(&self, place: &Place) -> Result<Dht, HardwareError> {
+        PartKind::Climate.check(place)?;
         Ok(Dht::new(self.gpio.open(place, Setup::Pulses)?))
     }
 
     fn take_ranger(&self, place: &Place) -> Result<Ranger, HardwareError> {
+        PartKind::Distance.check(place)?;
         Ok(Ranger::new(self.gpio.open(place, Setup::Output)?))
     }
 }
@@ -100,6 +101,7 @@ impl Board for Hat {
     }
 
     fn output(&self, place: &Place) -> Result<Box<dyn Output>, HardwareError> {
+        PartKind::Output.check(place)?;
         Ok(Box::new(Light(self.gpio.open(place, Setup::Output)?)))
     }
 
@@ -108,12 +110,14 @@ impl Board for Hat {
         place: &Place,
         settings: InputSettings,
     ) -> Result<Box<dyn Input>, HardwareError> {
+        PartKind::Input.check(place)?;
         let InputSettings { pull, invert } = settings;
         let setup = Setup::Switch { pull, invert };
         Ok(Box::new(Button(self.gpio.open(place, setup)?)))
     }
 
     fn tone(&self, place: &Place) -> Result<Box<dyn Tone>, HardwareError> {
+        PartKind::Tone.check(place)?;
         let wired = self.gpio.open(place, Setup::Output)?;
         Ok(Box::new(Buzzer::new(wired.socket, wired)?))
     }
@@ -123,6 +127,7 @@ impl Board for Hat {
     }
 
     fn analog(&self, place: &Place) -> Result<Box<dyn Sensor<f64>>, HardwareError> {
+        PartKind::Analog.check(place)?;
         Ok(Box::new(self.levels.add(place)?))
     }
 
@@ -151,14 +156,8 @@ impl Board for Hat {
 
     /// A strip of LEDs, lit by the strip helper. Only the PWM socket's first wire can time them.
     fn strip(&self, place: &Place, leds: u8) -> Result<Box<dyn Strip>, HardwareError> {
-        let socket = Socket::try_from(place.socket)?;
-        if socket != Socket::Pwm || place.wire != Wire::First {
-            return Err(HardwareError::NoTimingHere {
-                module: "LED strip".into(),
-                socket: socket.to_string(),
-            });
-        }
-        let strip = HelperStrip::connect(&self.strip_helper, &socket.to_string(), leds)?;
+        PartKind::Strip.check(place)?;
+        let strip = HelperStrip::connect(&self.strip_helper, &place.socket.to_string(), leds)?;
         Ok(Box::new(strip))
     }
 }
@@ -300,6 +299,20 @@ mod tests {
             })
         );
         assert_eq!(pins.log(), ["26 Output", "26 Released"]);
+    }
+
+    #[test]
+    fn it_takes_each_kind_of_part_only_where_the_base_hat_does() {
+        let lights = Told::default();
+        let (_folder, path, _helper) = helper(lights, Duration::from_secs(1));
+        let hat = hat_with_helper(path);
+        for (part, place, said) in zonk_board::placements() {
+            assert_eq!(
+                zonk_board::try_part(&hat, part, &place),
+                said,
+                "{part:?} at {place:?}"
+            );
+        }
     }
 
     #[test]

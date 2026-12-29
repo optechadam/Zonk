@@ -1321,6 +1321,42 @@ use = "dial.level"
     }
 
     #[test]
+    fn a_part_that_needs_the_pis_timing_must_use_pin_1_of_the_pwm_socket() {
+        for (file, signal) in [
+            ("servo.toml", "arm"),
+            ("pwm_output.toml", "pin"),
+            ("led_strip.toml", "lights"),
+        ] {
+            let (_, text) = BUILT_IN
+                .into_iter()
+                .find(|(name, _)| *name == file)
+                .unwrap();
+            let (id, _) = file.split_once('.').unwrap();
+            let own = text.replacen(&format!("id = \"{id}\""), "id = \"lamp\"", 1);
+            assert_eq!(read(&own).problems, [], "{file}");
+            let second = own.replacen(", pin = 1", ", pin = 2", 1);
+            assert_ne!(second, own, "{file}");
+            let found = read(&second);
+            assert_eq!(found.modules.len(), BUILT_IN.len(), "{file}");
+            let refused = fault(&found);
+            assert_eq!(
+                refused,
+                Fault::OnlyFirstPin {
+                    signal: signal.into()
+                },
+                "{file}"
+            );
+            assert_eq!(
+                refused.to_string(),
+                format!(
+                    "signal {signal}: pin must be 1, because only pin 1 of the PWM socket can do \
+                     this"
+                )
+            );
+        }
+    }
+
+    #[test]
     fn two_blocks_cannot_share_an_id() {
         let (_, block) = GOOD.split_once("[[blocks]]").unwrap();
         let found = read(&format!("{GOOD}[[blocks]]{block}"));
