@@ -371,12 +371,13 @@ function welcome() {
 
 // Running
 
-async function run() {
+/** Starts the open project. With `step`, it starts paused before its first block, as Step does. */
+async function run({ step = false } = {}) {
   starting = true;
   at("state").textContent = "Starting";
   showRunning();
   try {
-    await startRun();
+    await startRun({ step });
   } finally {
     starting = false;
     showRunning();
@@ -384,13 +385,14 @@ async function run() {
   }
 }
 
-async function startRun() {
+async function startRun({ step }) {
   hide("problem");
   hide("clash");
   blocks.showProblems([]);
   await saveAll();
   try {
     const { run: started, warning, clash } = await post(project(open.id, "/run"), {
+      step,
       breakpoints: blocks.breakpoints,
       slow: debuggerPanel.slow,
     });
@@ -403,7 +405,7 @@ async function startRun() {
       button("Stop that project", once(async () => {
         await post(`/api/runs/${error.holder}/stop`);
         await until(() => !seen?.running.some((other) => other.run === error.holder));
-        await run();
+        await run({ step });
       }), "z-stop"),
     ]);
   }
@@ -672,11 +674,7 @@ async function start() {
     opened: () => side.show("debugger"),
     slowed: runAtPace,
     fail: (error) => showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page.")),
-    beforeStart: async () => {
-      hide("problem");
-      blocks.showProblems([]);
-      await saveAll();
-    },
+    start: once(() => run({ step: true })),
   });
   side = new Side(document.querySelector(".building"));
   side.add(debuggerPanel.frame, { id: "debugger", needsProject: true });
