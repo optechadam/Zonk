@@ -120,7 +120,7 @@ impl Value {
 
     /// What a variable of this type holds before anything is put in it.
     #[must_use]
-    pub const fn starting(kind: Type) -> Self {
+    pub fn starting(kind: Type) -> Self {
         match kind {
             Type::Number => Self::Number(0.0),
             Type::String => Self::String(String::new()),
