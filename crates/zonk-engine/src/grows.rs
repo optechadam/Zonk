@@ -1,26 +1,13 @@
 //! The blocks that grow by parts: the "if", with an "else if" for each part and an "else" at its
 //! end, and the switch, with a case for each part and a default at its end. Each is described
-//! here once, row by row. The compiler reads a saved block by these names and the editor builds
-//! the block from them, so the two can't come to disagree.
+//! here once, row by row, with the slot names in `names`. The compiler reads a saved block by
+//! these names and the editor builds the block from them, so the two can't come to disagree.
 
 use crate::{
     built_in::{BuiltIn, StepBlock},
+    names::{CASE, CONDITION, DEFAULT, DO, ELSE, VALUE},
     value::Type,
 };
-
-/// The slots of an "if" part: its condition and its blocks. An "else if" adds a number to each.
-pub(crate) const IF_CONDITION: &str = "CONDITION";
-pub(crate) const IF_STACK: &str = "DO";
-/// The slot of the blocks an "if" runs when nothing is true.
-pub(crate) const ELSE: &str = "ELSE";
-/// The slot of the value a switch checks.
-pub(crate) const SWITCH_VALUE: &str = "VALUE";
-/// The start of the name of a switch's field for each case's value, and of its slot for each
-/// case's blocks. The first case's are `CASE0` and `DO0`.
-pub(crate) const CASE_VALUE: &str = "CASE";
-pub(crate) const CASE_STACK: &str = "DO";
-/// The slot of the blocks a switch runs when no case matches.
-pub(crate) const DEFAULT: &str = "DEFAULT";
 
 /// The most parts a block grows to. The page's `grow.js` stops at the same number, so a part past
 /// it is one the page never shows.
@@ -132,7 +119,7 @@ pub static GROWS: [Grows; 2] = [
         block: BuiltIn::Step(StepBlock::If),
         first: &[
             Row::Value {
-                name: IF_CONDITION,
+                name: CONDITION,
                 says: "if",
                 takes: &[Type::Boolean],
             },
@@ -140,13 +127,13 @@ pub static GROWS: [Grows; 2] = [
                 name: "THEN",
                 says: "then",
             },
-            Row::Stack { name: IF_STACK },
+            Row::Stack { name: DO },
         ],
         // "then" goes on the line of its condition, and each part's blocks start their own line.
         one_line: true,
         part: &[
             Row::Value {
-                name: IF_CONDITION,
+                name: CONDITION,
                 says: "else if",
                 takes: &[Type::Boolean],
             },
@@ -154,7 +141,7 @@ pub static GROWS: [Grows; 2] = [
                 name: "THEN",
                 says: "then",
             },
-            Row::Stack { name: IF_STACK },
+            Row::Stack { name: DO },
         ],
         least: 0,
         // The "if" itself is part 0, with no number in its names.
@@ -180,7 +167,7 @@ pub static GROWS: [Grows; 2] = [
     Grows {
         block: BuiltIn::Step(StepBlock::Switch),
         first: &[Row::Value {
-            name: SWITCH_VALUE,
+            name: VALUE,
             says: "switch",
             takes: &[Type::Number, Type::String],
         }],
@@ -190,9 +177,9 @@ pub static GROWS: [Grows; 2] = [
             Row::Typed {
                 name: "CASE_ROW",
                 says: "case",
-                field: CASE_VALUE,
+                field: CASE,
             },
-            Row::Stack { name: CASE_STACK },
+            Row::Stack { name: DO },
         ],
         least: 1,
         counts_from: 0,

@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 
 use serde_json::{Map, Value as Json, json};
-use zonk_engine::{Item, StepBlock, Type, ValueBlock};
+use zonk_engine::{Item, StepBlock, Type, ValueBlock, names};
 
 /// How much further in a line goes for the blocks inside the one above it.
 const INDENT: usize = 2;
@@ -299,16 +299,12 @@ enum Lists {
     Same,
 }
 
-/// The slot of a block's list, and of one item of it.
-const LIST_SLOT: &str = "LIST";
-const ITEM_SLOT: &str = "ITEM";
-/// The slot of a "for" loop that takes its variable's block, and the type of that block.
-const LOOP_VARIABLE_SLOT: &str = "VAR";
+/// The type of the block a "for" loop's first slot takes.
 const VARIABLE_BLOCK: &str = "variables_get";
 /// The blocks that give an item of their list.
 const ITEM_OF: [&str; 3] = ["zonk_list_item", "zonk_list_last", "zonk_list_random"];
 /// The slots of the two lists a block joins.
-const JOINED: [&str; 2] = ["A", "B"];
+const JOINED: [&str; 2] = [names::A, names::B];
 
 impl Template {
     /// Reads a block's definition. A block with a slot that can't be written as text has none.
@@ -607,7 +603,7 @@ impl Function {
     /// The slot that names this function.
     fn named(&self) -> Part {
         Part::Slot {
-            name: "FUNCTION".to_owned(),
+            name: names::FUNCTION.to_owned(),
             slot: Slot::Choice(vec![(self.name.clone(), self.id())]),
         }
     }
@@ -615,7 +611,7 @@ impl Function {
     /// The slot that names one of its inputs.
     fn input(&self, input: &str) -> Part {
         Part::Slot {
-            name: "INPUT".to_owned(),
+            name: names::INPUT.to_owned(),
             slot: Slot::Choice(vec![(input.to_owned(), self.input_id(input))]),
         }
     }
@@ -638,7 +634,7 @@ impl Function {
         for (input, kind) in &self.inputs {
             call.push(Part::Word(input.clone()));
             call.push(Part::Slot {
-                name: format!("IN_{}", self.input_id(input)),
+                name: format!("{}{}", names::CALL_INPUT, self.input_id(input)),
                 slot: Slot::Value(Some(*kind)),
             });
         }
@@ -667,7 +663,12 @@ impl Function {
             templates.push(template(
                 "zonk_set_input",
                 Shape::Step,
-                vec![word("set"), self.input(input), word("to"), value("VALUE")],
+                vec![
+                    word("set"),
+                    self.input(input),
+                    word("to"),
+                    value(names::VALUE),
+                ],
             ));
             if *kind == Type::Number {
                 templates.push(template(
@@ -677,7 +678,7 @@ impl Function {
                         word("change"),
                         self.input(input),
                         word("by"),
-                        value("DELTA"),
+                        value(names::DELTA),
                     ],
                 ));
             }
@@ -742,7 +743,7 @@ fn returns() -> [Template; 2] {
             vec![
                 word(),
                 Part::Slot {
-                    name: "VALUE".to_owned(),
+                    name: names::VALUE.to_owned(),
                     slot: Slot::Value(None),
                 },
             ],
@@ -764,7 +765,7 @@ fn switches() -> Vec<Template> {
         for cases in 1..=MOST_SAMPLE_CASES {
             for default in [false, true] {
                 let value = Part::Slot {
-                    name: "VALUE".to_owned(),
+                    name: names::VALUE.to_owned(),
                     slot: Slot::Value(Some(kind)),
                 };
                 let mut rows = vec![Row {
@@ -775,16 +776,16 @@ fn switches() -> Vec<Template> {
                     parts: vec![
                         word("case"),
                         Part::Slot {
-                            name: format!("CASE{number}"),
+                            name: format!("{}{number}", names::CASE),
                             slot: case.clone(),
                         },
                     ],
-                    inside: Some(format!("DO{number}")),
+                    inside: Some(format!("{}{number}", names::DO)),
                 }));
                 if default {
                     rows.push(Row {
                         parts: vec![word("default")],
-                        inside: Some("DEFAULT".to_owned()),
+                        inside: Some(names::DEFAULT.to_owned()),
                     });
                 }
                 templates.push(Template {
@@ -820,22 +821,26 @@ fn if_chains() -> Vec<Template> {
     for else_ifs in 0..=MOST_SAMPLE_ELSE_IFS {
         for otherwise in [false, true] {
             let mut rows = vec![Row {
-                parts: vec![word("if"), condition("CONDITION".to_owned()), word("then")],
-                inside: Some("DO".to_owned()),
+                parts: vec![
+                    word("if"),
+                    condition(names::CONDITION.to_owned()),
+                    word("then"),
+                ],
+                inside: Some(names::DO.to_owned()),
             }];
             rows.extend((1..=else_ifs).map(|number| Row {
                 parts: vec![
                     word("else"),
                     word("if"),
-                    condition(format!("CONDITION{number}")),
+                    condition(format!("{}{number}", names::CONDITION)),
                     word("then"),
                 ],
-                inside: Some(format!("DO{number}")),
+                inside: Some(format!("{}{number}", names::DO)),
             }));
             if otherwise {
                 rows.push(Row {
                     parts: vec![word("else")],
-                    inside: Some("ELSE".to_owned()),
+                    inside: Some(names::ELSE.to_owned()),
                 });
             }
             templates.push(Template {
@@ -869,7 +874,7 @@ fn list_builders() -> Vec<Template> {
                 .map(|word| Part::Word(word.to_owned()))
                 .collect();
             parts.extend((0..items).map(|number| Part::Slot {
-                name: format!("{ITEM_SLOT}{number}"),
+                name: format!("{}{number}", names::ITEM),
                 slot: Slot::Value(Some(item)),
             }));
             templates.push(Template {
@@ -882,7 +887,7 @@ fn list_builders() -> Vec<Template> {
                 typed_variable: false,
                 lists: None,
                 extra: Some(json!({ "items": items })),
-                fields: vec![("TYPE", json!(item.check()))],
+                fields: vec![(names::TYPE, json!(item.check()))],
             });
         }
     }
@@ -900,12 +905,12 @@ fn counts() -> [Template; 2] {
         let mut parts = vec![
             word("numbers"),
             word("from"),
-            number("FROM"),
+            number(names::FROM),
             word("to"),
-            number("TO"),
+            number(names::TO),
         ];
         if by {
-            parts.extend([word("by"), number("BY")]);
+            parts.extend([word("by"), number(names::BY)]);
         }
         Template {
             kind: ValueBlock::Numbers.kind().to_owned(),
@@ -1375,7 +1380,7 @@ impl<'a> Reader<'a> {
             gives = JOINED.iter().find_map(|slot| Self::given(&fills, slot));
         }
         if template.lists == Some(Lists::Same) {
-            gives = Self::given(&fills, LIST_SLOT);
+            gives = Self::given(&fills, names::LIST);
         }
         if self.learning && Self::guessed(template, &fills) {
             gives = None;
@@ -1446,9 +1451,9 @@ impl<'a> Reader<'a> {
     /// The type of the list in a block: of the block in its list slot, or else of its list
     /// variable.
     fn list_of(&self, fills: &Fills) -> Option<Type> {
-        let in_slot = fills.iter().any(|(name, _)| name == LIST_SLOT);
+        let in_slot = fills.iter().any(|(name, _)| name == names::LIST);
         if in_slot {
-            return Self::given(fills, LIST_SLOT);
+            return Self::given(fills, names::LIST);
         }
         Self::variable_of(fills).and_then(|name| self.variable_type(name))
     }
@@ -1459,9 +1464,9 @@ impl<'a> Reader<'a> {
         match template.lists {
             None => true,
             Some(Lists::Items) => {
-                let item = Self::given(fills, ITEM_SLOT);
+                let item = Self::given(fills, names::ITEM);
                 let list = self.list_of(fills);
-                let named = fills.iter().all(|(name, _)| name != LIST_SLOT);
+                let named = fills.iter().all(|(name, _)| name != names::LIST);
                 if let (true, None, Some(item), Some(variable)) =
                     (named, list, item, Self::variable_of(fills))
                 {
@@ -1482,8 +1487,8 @@ impl<'a> Reader<'a> {
             }
             Some(Lists::For) => {
                 // Its first space takes a variable's block and nothing else.
-                let item = Self::given(fills, LIST_SLOT).and_then(item_of);
-                let Some(variable) = Self::variable_in(fills, LOOP_VARIABLE_SLOT) else {
+                let item = Self::given(fills, names::LIST).and_then(item_of);
+                let Some(variable) = Self::variable_in(fills, names::VAR) else {
                     return false;
                 };
                 match (item, self.variable_type(variable)) {
