@@ -349,7 +349,7 @@ fn quoted(text: &str) -> String {
 fn theme(tokens: &Tokens, light: &Palette, dark: &Palette) -> Result<String, BrandError> {
     let mut block_styles = Vec::new();
     let mut category_styles = Vec::new();
-    let mut text_rules = Vec::new();
+    let mut bright_styles = Vec::new();
     for (drawer, styles, hats, bright) in all_styles() {
         let base = light.get(&format!("cat-{drawer}"))?;
         for style in styles {
@@ -371,9 +371,7 @@ fn theme(tokens: &Tokens, light: &Palette, dark: &Palette) -> Result<String, Bra
             }
             block_styles.push(((*style).to_owned(), Json::Object(colors)));
             if bright {
-                text_rules.push(format!(
-                    ".blocklySvg .{style} > g > text.blocklyText.blocklyFieldText"
-                ));
+                bright_styles.push(*style);
             }
         }
         category_styles.push((
@@ -419,10 +417,13 @@ export const zonkDark = Blockly.Theme.defineTheme("zonk-dark", {{
   startHats: true,
 }});
 
-// Words on bright blocks are night, not Blockly's default white.
-// Blockly puts the block's style name on the block's SVG group; check this
-// selector against your renderer if the words stay white.
-export const zonkBlockTextCss = `{rules} {{ fill: {on_bright}; }}`;
+// Words on bright blocks are night, not Blockly's default white: their own
+// words, the words of a list on them, and their pictures, which are drawn white.
+// Blockly puts the block's style name on the block's SVG group; check these
+// selectors against your renderer if the words stay white.
+export const zonkBlockTextCss = `{words} {{ fill: {on_bright}; }}
+{lists} {{ fill: {on_bright} !important; }}
+{pictures} {{ filter: invert(1); }}`;
 
 export function injectZonkBlockText(doc = document) {{
   if (doc.getElementById("zonk-block-text")) return;
@@ -437,9 +438,28 @@ export function injectZonkBlockText(doc = document) {{
         font = font.compact(),
         light = components(light)?.pretty(0),
         dark = components(dark)?.pretty(0),
-        rules = text_rules.join(",\n"),
+        words = rules(
+            &bright_styles,
+            ".blocklySvg .",
+            " > g > text.blocklyText.blocklyFieldText"
+        ),
+        lists = rules(
+            &bright_styles,
+            ".injectionDiv .",
+            " > g > text.blocklyDropdownText"
+        ),
+        pictures = rules(&bright_styles, ".injectionDiv .", " > g > image"),
         on_bright = light.get("on-bright")?,
     ))
+}
+
+/// One selector for each style, between a start and an end, joined into one rule's selectors.
+fn rules(styles: &[&str], start: &str, end: &str) -> String {
+    styles
+        .iter()
+        .map(|style| format!("{start}{style}{end}"))
+        .collect::<Vec<_>>()
+        .join(",\n")
 }
 
 fn components(palette: &Palette) -> Result<Json, BrandError> {
@@ -599,6 +619,26 @@ mod tests {
             built.theme
         );
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_lists_and_pictures_on_every_bright_style_are_dark_and_none_on_a_deep_one() {
+        let built = build(TOKENS).unwrap();
+        for (_, styles, _, bright) in all_styles() {
+            for style in styles {
+                for rule in [
+                    format!(".injectionDiv .{style} > g > text.blocklyDropdownText"),
+                    format!(".injectionDiv .{style} > g > image"),
+                ] {
+                    assert_eq!(
+                        built.theme.contains(&format!("{rule},"))
+                            || built.theme.contains(&format!("{rule} {{")),
+                        bright,
+                        "{rule}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

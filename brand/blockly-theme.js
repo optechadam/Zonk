@@ -199,9 +199,10 @@ export const zonkDark = Blockly.Theme.defineTheme("zonk-dark", {
   startHats: true,
 });
 
-// Words on bright blocks are night, not Blockly's default white.
-// Blockly puts the block's style name on the block's SVG group; check this
-// selector against your renderer if the words stay white.
+// Words on bright blocks are night, not Blockly's default white: their own
+// words, the words of a list on them, and their pictures, which are drawn white.
+// Blockly puts the block's style name on the block's SVG group; check these
+// selectors against your renderer if the words stay white.
 export const zonkBlockTextCss = `.blocklySvg .events_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .hat_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .control_blocks > g > text.blocklyText.blocklyFieldText,
@@ -210,7 +211,25 @@ export const zonkBlockTextCss = `.blocklySvg .events_blocks > g > text.blocklyTe
 .blocklySvg .lights_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .sensors_blocks > g > text.blocklyText.blocklyFieldText,
 .blocklySvg .screen_blocks > g > text.blocklyText.blocklyFieldText,
-.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }`;
+.blocklySvg .logic_blocks > g > text.blocklyText.blocklyFieldText { fill: #14161f; }
+.injectionDiv .events_blocks > g > text.blocklyDropdownText,
+.injectionDiv .hat_blocks > g > text.blocklyDropdownText,
+.injectionDiv .control_blocks > g > text.blocklyDropdownText,
+.injectionDiv .loop_blocks > g > text.blocklyDropdownText,
+.injectionDiv .procedure_blocks > g > text.blocklyDropdownText,
+.injectionDiv .lights_blocks > g > text.blocklyDropdownText,
+.injectionDiv .sensors_blocks > g > text.blocklyDropdownText,
+.injectionDiv .screen_blocks > g > text.blocklyDropdownText,
+.injectionDiv .logic_blocks > g > text.blocklyDropdownText { fill: #14161f !important; }
+.injectionDiv .events_blocks > g > image,
+.injectionDiv .hat_blocks > g > image,
+.injectionDiv .control_blocks > g > image,
+.injectionDiv .loop_blocks > g > image,
+.injectionDiv .procedure_blocks > g > image,
+.injectionDiv .lights_blocks > g > image,
+.injectionDiv .sensors_blocks > g > image,
+.injectionDiv .screen_blocks > g > image,
+.injectionDiv .logic_blocks > g > image { filter: invert(1); }`;
 
 export function injectZonkBlockText(doc = document) {
   if (doc.getElementById("zonk-block-text")) return;
