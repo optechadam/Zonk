@@ -86,14 +86,171 @@ said=$(systemd-analyze verify --man=no "$work/zonk.service" "$work/zonk-name.ser
     "$work/zonk-strip.service" 2>&1 | grep -F "$work" || true)
 [ -z "$said" ] || fail "$said"
 
-# Every service in the package is turned on when it is installed, and off when it is removed.
+# Every service in the package is turned on when it is installed, stopped when it is removed, and
+# forgotten when it is purged.
+services=$root/usr/share/zonk/services.sh
+[ -x "$services" ] || fail "services.sh can't be run"
 for unit in "$root"/usr/lib/systemd/system/*.service; do
     name=$(basename "$unit")
-    grep 'systemctl enable' "$root/DEBIAN/postinst" | grep -qw "$name" || fail "$name isn't turned on"
-    grep 'systemctl disable' "$root/DEBIAN/prerm" | grep -qw "$name" || fail "$name isn't turned off"
+    grep '^services=' "$services" | grep -qw "$name" || fail "$name isn't turned on"
+    grep 'deb-systemd-invoke stop' "$root/DEBIAN/prerm" | grep -qw "$name" || fail "$name isn't stopped"
+    grep 'deb-systemd-helper purge' "$root/DEBIAN/postrm" | grep -qw "$name" || fail "$name isn't forgotten"
 done
-grep -q 'systemctl restart zonk-strip.service' "$root/DEBIAN/postinst" ||
-    fail "the strip helper isn't started"
+
+# A pretend systemctl, for a pretend Pi in $DPKG_ROOT. It writes in said.txt what it was asked to
+# change. A service is turned on while it has a link where systemd keeps them, runs while it has a
+# file in running/, and fails to start while it has one in broken/.
+mkdir -p "$work/bin"
+cat > "$work/bin/systemctl" << 'EOF'
+#!/bin/sh
+verb= units= quiet=no
+for word; do
+    case $word in
+    --quiet) quiet=yes ;;
+    -*) ;;
+    *) if [ -z "$verb" ]; then verb=$word; else units="$units $word"; fi ;;
+    esac
+done
+wants=$DPKG_ROOT/etc/systemd/system/multi-user.target.wants
+case $verb in
+is-active | is-enabled) ;;
+*) echo "$verb$units" >> "$DPKG_ROOT/said.txt" ;;
+esac
+for unit in $units; do
+    case $verb in
+    is-active) [ -e "$DPKG_ROOT/running/$unit" ] || exit 3 ;;
+    is-enabled)
+        if [ -L "$wants/$unit" ]; then state=enabled; else state=disabled; fi
+        [ "$quiet" = yes ] || echo "$state"
+        [ "$state" = enabled ]
+        ;;
+    enable) mkdir -p "$wants" && ln -sf "/usr/lib/systemd/system/$unit" "$wants/$unit" ;;
+    start | restart)
+        rm -f "$DPKG_ROOT/running/$unit"
+        [ ! -e "$DPKG_ROOT/broken/$unit" ] || exit 1
+        touch "$DPKG_ROOT/running/$unit"
+        ;;
+    stop) rm -f "$DPKG_ROOT/running/$unit" ;;
+    esac
+done
+EOF
+chmod 755 "$work/bin/systemctl"
+all="zonk-name.service zonk-strip.service zonk.service"
+# A new pretend Pi, with the package's service files and nothing turned on or running.
+new_pi() {
+    pi=$work/$1
+    mkdir -p "$pi/usr/lib/systemd/system" "$pi/running" "$pi/broken"
+    cp "$root"/usr/lib/systemd/system/*.service "$pi/usr/lib/systemd/system/"
+}
+# As dpkg runs it, on the pretend Pi. Puts what it says in $said.
+on_pi() {
+    : > "$pi/said.txt"
+    said=$(DPKG_ROOT=$pi DPKG_MAINTSCRIPT_PACKAGE=zonk PATH="$work/bin:$PATH" "$@" 2> /dev/null)
+}
+is_on() { [ -L "$pi/etc/systemd/system/multi-user.target.wants/$1" ]; }
+is_running() { [ -e "$pi/running/$1" ]; }
+# What a teacher does with sudo systemctl disable --now.
+turn_off() {
+    rm "$pi/etc/systemd/system/multi-user.target.wants/$1"
+    rm -f "$pi/running/$1"
+}
+running_said="Zonk is running. On this Pi, open http://localhost in a web browser."
+
+# A first install turns on all three and starts the helper, then Zonk.
+new_pi first
+on_pi "$services" enable ""
+for unit in $all; do
+    is_on "$unit" || fail "a first install didn't turn on $unit"
+done
+on_pi "$services" start
+[ "$said" = "$running_said" ] || fail "a first install said: $said"
+[ "$(cat "$pi/said.txt")" = "$(printf 'restart zonk-strip.service\nrestart zonk.service')" ] ||
+    fail "a first install didn't start the helper, then Zonk: $(cat "$pi/said.txt")"
+
+# An update leaves a service that was turned off and stopped as it is, and says so for Zonk.
+for unit in zonk.service zonk-strip.service zonk-name.service; do
+    new_pi "off-$unit"
+    on_pi "$services" enable ""
+    on_pi "$services" start
+    turn_off "$unit"
+    on_pi "$services" enable 1.2.2
+    ! is_on "$unit" || fail "an update turned $unit back on"
+    on_pi "$services" start
+    ! is_running "$unit" || fail "an update started $unit, which was off"
+    for other in $all; do
+        [ "$other" = "$unit" ] || is_on "$other" || fail "turning $unit off turned $other off too"
+    done
+done
+[ "$said" = "$running_said" ] || fail "an update with the name service off said: $said"
+pi=$work/off-zonk.service
+on_pi "$services" start
+[ "$said" = "Zonk is turned off, so it was left off. To turn it on, run: sudo systemctl enable --now zonk" ] ||
+    fail "an update with Zonk off said: $said"
+[ "$(cat "$pi/said.txt")" = "restart zonk-strip.service" ] ||
+    fail "an update with Zonk off didn't start just the helper: $(cat "$pi/said.txt")"
+
+# An update with everything running starts the helper again, then Zonk.
+new_pi update
+on_pi "$services" enable ""
+on_pi "$services" start
+on_pi "$services" enable 1.2.2
+on_pi "$services" start
+[ "$said" = "$running_said" ] || fail "an update said: $said"
+[ "$(cat "$pi/said.txt")" = "$(printf 'restart zonk-strip.service\nrestart zonk.service')" ] ||
+    fail "an update didn't start the helper again, then Zonk: $(cat "$pi/said.txt")"
+for unit in $all; do
+    is_on "$unit" || fail "an update turned $unit off"
+done
+# Zonk is turned on but doesn't start.
+touch "$pi/broken/zonk.service"
+on_pi "$services" start
+[ "$said" = "Zonk didn't start. To see why, run: sudo journalctl -u zonk" ] ||
+    fail "Zonk failing to start said: $said"
+
+# An update from a version that didn't have a service turns the new one on.
+new_pi added
+on_pi "$services" enable ""
+turn_off zonk-strip.service
+rm "$pi/var/lib/systemd/deb-systemd-helper-enabled/zonk-strip.service.dsh-also" \
+    "$pi/var/lib/systemd/deb-systemd-helper-enabled/multi-user.target.wants/zonk-strip.service"
+on_pi "$services" enable 1.2.2
+is_on zonk-strip.service || fail "an update didn't turn on a new service"
+
+# Versions from before services.sh didn't keep track of what they turned on. An update from one
+# leaves each service it had as it is, and turns on the helper if it didn't have it: it came in 0.4.0.
+new_pi untracked
+for unit in zonk-name.service zonk.service; do
+    mkdir -p "$pi/etc/systemd/system/multi-user.target.wants"
+    ln -s "/usr/lib/systemd/system/$unit" "$pi/etc/systemd/system/multi-user.target.wants/$unit"
+done
+turn_off zonk.service
+on_pi "$services" enable 0.3.0
+! is_on zonk.service || fail "an update from 0.3.0 turned Zonk back on"
+is_on zonk-name.service || fail "an update from 0.3.0 turned the name service off"
+is_on zonk-strip.service || fail "an update from 0.3.0 didn't turn on the helper"
+turn_off zonk-strip.service
+on_pi "$services" enable 0.4.0
+! is_on zonk-strip.service || fail "an update after 0.3.0 turned the helper back on"
+new_pi untracked-0.4.0
+mkdir -p "$pi/etc/systemd/system/multi-user.target.wants"
+ln -s /usr/lib/systemd/system/zonk.service "$pi/etc/systemd/system/multi-user.target.wants/zonk.service"
+on_pi "$services" enable 0.4.0
+! is_on zonk-strip.service || fail "an update from 0.4.0 turned the helper back on"
+is_on zonk.service || fail "an update from 0.4.0 turned Zonk off"
+
+# Purging forgets what was turned off, so installing again turns everything on.
+new_pi purged
+on_pi "$services" enable ""
+turn_off zonk.service
+on_pi "$root/DEBIAN/postrm" purge
+for unit in $all; do
+    ! is_on "$unit" || fail "purging left $unit turned on"
+done
+[ ! -e "$pi/var/lib/systemd/deb-systemd-helper-enabled" ] || fail "purging left what was turned on"
+on_pi "$services" enable ""
+is_on zonk.service || fail "installing after purging left Zonk off"
+! "$services" sideways 2> /dev/null || fail "services.sh accepted a wrong action"
+
 # The Zonk service can reach the helper's socket: the helper's group is Zonk's own.
 grep -qx 'Group=zonk' "$root/usr/lib/systemd/system/zonk-strip.service" ||
     fail "the zonk group can't reach the strip helper"

@@ -45,7 +45,7 @@ sudo dpkg -i zonk_0.4.0_arm64.deb
 
 It turns on I2C for the analog and I2C sockets, and adds two lines to `/boot/firmware/config.txt`: one keeps a buzzer on `D5` quiet while the Pi starts, and one lets a servo use the `PWM` socket. Restart the Pi once for those to work.
 
-To update Zonk, install a newer package the same way. Projects and settings stay. `sudo dpkg -r zonk` removes the program and leaves the projects in `/var/lib/zonk`.
+To update Zonk, install a newer package the same way. Projects and settings stay. An update starts Zonk's services again, except one that was turned off, which stays off. `sudo dpkg -r zonk` removes the program and leaves the projects in `/var/lib/zonk`. Installing it again later keeps a turned-off service off; `sudo dpkg --purge zonk` forgets that, and its settings in `/etc/zonk` too.
 
 ### Zonk runs as a service
 
@@ -60,6 +60,8 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 | Read what the LED strip helper says | `sudo journalctl -u zonk-strip` |
 | Restart it, after changing `/etc/zonk/zonk.toml` | `sudo systemctl restart zonk` |
 | Stop it until the next start, to free the pins | `sudo systemctl stop zonk` |
+| Turn it off, so it doesn't start with the Pi or after an update | `sudo systemctl disable --now zonk` |
+| Turn it on again | `sudo systemctl enable --now zonk` |
 | Check the parts plugged in, with the service stopped | `zonk test` |
 
 ## What it does

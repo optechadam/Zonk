@@ -38,7 +38,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
    sudo dpkg -i zonk_0.4.0_arm64.deb
    ```
 
-   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
+   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay, and if you turned Zonk off, it stays off. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
 2. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Turn the Pi off, put its SD card in any computer, and open `zonk/settings.toml`. Take away the `#` in front of the name and change it:
 
    ```toml
