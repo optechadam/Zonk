@@ -501,6 +501,33 @@ impl Browser {
         self.run("window.cutOff = false;");
     }
 
+    /// Makes the page lose its live connection to the Pi, while Zonk goes on running, as if the
+    /// network broke. It can't connect again until `reach_the_pi_again`.
+    pub fn lose_the_pi(&self) {
+        self.run(
+            "const Real = window.zonkRealSocket ??= WebSocket;
+             const send = Real.prototype.send;
+             // The page's own connection is found by the next thing it sends, at most 3 seconds on.
+             const socket = await new Promise((found) => {
+                 Real.prototype.send = function (text) {
+                     found(this);
+                     return send.call(this, text);
+                 };
+             });
+             Real.prototype.send = send;
+             // A connection to an address that isn't the live one fails at once.
+             window.WebSocket = class extends Real {
+                 constructor() { super(`ws://${location.host}/api/not-live`); }
+             };
+             socket.close();",
+        );
+    }
+
+    /// Lets the page connect to the Pi again after `lose_the_pi`.
+    pub fn reach_the_pi_again(&self) {
+        self.run("window.WebSocket = window.zonkRealSocket;");
+    }
+
     /// What the messages over the blocks say.
     pub fn wait_for_words(&self, words: &str) {
         self.wait_for(&format!(

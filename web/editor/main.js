@@ -477,6 +477,22 @@ function noticeOthers({ editor, revision }) {
   }
 }
 
+/**
+ * Without the Pi, nobody knows what runs, so nothing on the page says what the project is doing.
+ * The next live update shows it all again.
+ */
+function forgetTheRun() {
+  doing = null;
+  showRunning();
+  document.body.classList.remove("is-running");
+  at("state").textContent = "";
+  blocks.showBusy([]);
+  showReadings([]);
+  // An answer to an "ask" block couldn't be sent.
+  consolePanel?.heard(null);
+  debuggerPanel?.lost();
+}
+
 /** Shows each sensor's reading as the Pi sends it: a label, a value and a unit for each part. */
 function showReadings(readings) {
   at("readings").replaceChildren(...readings.map(({ module, socket, shown }) => {
@@ -573,11 +589,7 @@ async function start() {
   });
   live = new Live({
     lost: () => {
-      // Without the Pi, nobody knows what runs, so nothing says it does.
-      doing = null;
-      showRunning();
-      document.body.classList.remove("is-running");
-      at("state").textContent = "";
+      forgetTheRun();
       notice("offline", "I can't reach the Pi. I'll keep trying, and your blocks are safe here. Projects on the Pi keep running.");
     },
     outdated: () => {

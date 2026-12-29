@@ -4,7 +4,7 @@ use std::{thread, time::Duration};
 
 use serde_json::{Value as Json, json};
 
-use crate::{browser::Browser, light, number, started, wait};
+use crate::{browser::Browser, debugging, light, number, started, wait};
 
 const RUNNING: &str = "return document.querySelector('#state').textContent.startsWith('Running')";
 
@@ -326,6 +326,95 @@ fn zonk_doesnt_say_running_when_the_pi_cant_be_reached() {
     );
     browser.start_zonk();
     browser.wait_for("return !document.querySelector('[data-key=offline]')");
+}
+
+/// A stack that reads the distance sensor on D22 again and again.
+fn measuring() -> Json {
+    json!({
+        "type": "zonk_forever", "id": "forever", "inputs": { "DO": { "block": {
+            "type": "zonk_log", "id": "write", "inputs": { "TEXT": { "block": {
+                "type": "mod:distance:distance", "id": "distance",
+                "fields": { "SOCKET": "D22", "UNIT": "cm" },
+            } } },
+            "next": { "block": wait("wait", 0.1) },
+        } } },
+    })
+}
+
+/// What the readings under the blocks say, and how many blocks have the running mark.
+fn readings_and_marks(browser: &Browser) -> Json {
+    browser.run(
+        "return {
+             readings: document.querySelector('#readings').textContent,
+             running: document.querySelectorAll('.zonk-busy').length,
+         };",
+    )
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn readings_and_running_marks_go_when_the_pi_cant_be_reached() {
+    let mut browser = Browser::logged_in();
+    browser.board.set_distance("D22", Ok(Some(25.4)));
+    browser.open_project("Parking", &started(&[measuring()]));
+    browser.click("#run");
+    browser.wait_for_words("25.4 cm, 10.0 inches");
+    browser.wait_for("return !!document.querySelector('.zonk-busy')");
+    browser.stop_zonk();
+    browser.wait_for("return !!document.querySelector('[data-key=offline]')");
+    assert_eq!(
+        readings_and_marks(&browser),
+        json!({ "readings": "", "running": 0 })
+    );
+}
+
+/// Makes the page lose the Pi while the project goes on running there, checks that nothing on
+/// the page says what the project is doing, then lets the page reach the Pi again.
+fn lose_the_pi_for_a_while(browser: &Browser) {
+    browser.lose_the_pi();
+    browser.wait_for("return !!document.querySelector('[data-key=offline]')");
+    assert_eq!(debugging::debugger_shows(browser), debugging::away());
+    assert_eq!(
+        readings_and_marks(browser),
+        json!({ "readings": "", "running": 0 })
+    );
+    browser.reach_the_pi_again();
+    browser.wait_for("return !document.querySelector('[data-key=offline]')");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_marks_and_readings_come_back_when_the_pi_is_reached_again() {
+    let browser = Browser::logged_in();
+    browser.board.set_distance("D22", Ok(Some(25.4)));
+    browser.open_project("Parking", &started(&[measuring()]));
+    browser.click("#debugger");
+    browser.click("#run");
+    debugging::panel_says(&browser, "Running.");
+    browser.wait_for_words("25.4 cm, 10.0 inches");
+    browser.wait_for("return !!document.querySelector('.zonk-busy')");
+    lose_the_pi_for_a_while(&browser);
+    debugging::panel_says(&browser, "Running.");
+    browser.wait_for_words("25.4 cm, 10.0 inches");
+    browser.wait_for("return !!document.querySelector('.zonk-busy')");
+    // Paused at a breakpoint, the paused mark comes back too.
+    debugging::right_click(&browser, "wait");
+    browser.press("Add breakpoint");
+    debugging::panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+    debugging::paused_on(&browser, "wait");
+    let mut debugger = debugging::debugger_shows(&browser);
+    lose_the_pi_for_a_while(&browser);
+    debugging::paused_on(&browser, "wait");
+    // The timer may have gone on meanwhile.
+    let mut again = debugging::debugger_shows(&browser);
+    for shown in [&mut debugger, &mut again] {
+        shown.as_object_mut().unwrap().remove("timer");
+    }
+    assert_eq!(again, debugger);
+    browser.wait_for_words("25.4 cm, 10.0 inches");
+    // Its buttons work again. After the wait, the loop goes round.
+    browser.press("Step");
+    debugging::paused_on(&browser, "forever");
 }
 
 #[test]

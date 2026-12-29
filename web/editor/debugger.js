@@ -84,6 +84,8 @@ export class DebuggerPanel {
   #project = null;
   #live = null;
   #wasPaused = false;
+  /** Whether the Pi can't be reached now. */
+  #away = false;
   #slowed;
 
   /**
@@ -213,7 +215,20 @@ export class DebuggerPanel {
 
   /** Called with each live update about the open project's run, or nothing. */
   heard(live) {
-    this.#live = live ?? null;
+    this.#hear(live ?? null, false);
+  }
+
+  /**
+   * Called when the Pi can't be reached. Nobody knows what the run is doing, so it says nothing
+   * about it, and its buttons are off until the next live update.
+   */
+  lost() {
+    this.#hear(null, true);
+  }
+
+  #hear(live, away) {
+    this.#away = away;
+    this.#live = live;
     const paused = Boolean(live?.inside?.paused && live.inside.next_block);
     // Reaching a breakpoint opens the debugger, so the kid sees why everything stopped.
     if (paused && !this.#wasPaused && this.#panel.hidden) this.#opened();
@@ -245,7 +260,9 @@ export class DebuggerPanel {
     const paused = Boolean(inside?.paused);
     const next = inside?.next_block ?? null;
     let state = "Not running. Press Step to start your project one block at a time.";
-    if (paused && next) {
+    if (this.#away) {
+      state = "I can't reach the Pi, so I can't tell what your project is doing. I'll keep trying.";
+    } else if (paused && next) {
       const why = this.#blocks.breakpoints.includes(next) ? "Stopped at a breakpoint. " : "";
       state = `${why}Paused before: ${this.#words(next)}`;
     } else if (paused) {
@@ -255,13 +272,15 @@ export class DebuggerPanel {
     }
     this.#state.textContent = state;
     this.#pause.disabled = !inside || paused;
-    this.#step.disabled = !this.#project || (inside !== null && !(paused && next));
+    this.#step.disabled = this.#away || !this.#project || (inside !== null && !(paused && next));
     this.#stepOver.disabled = !(paused && next);
     this.#stepOut.disabled = !(paused && next && inside?.can_step_out);
     this.#carryOn.disabled = !paused;
     this.#drawVariables(inside);
     this.#drawStacks(inside);
-    this.#timer.textContent = inside ? `${inside.timer.toFixed(2)} seconds` : "Not running.";
+    let timer = this.#away ? "I can't tell right now." : "Not running.";
+    if (inside) timer = `${inside.timer.toFixed(2)} seconds`;
+    this.#timer.textContent = timer;
     this.#drawBreakpoints();
   }
 
