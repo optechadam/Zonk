@@ -23,6 +23,45 @@ const trying = (problem, action) => async () => {
 
 const problemLine = () => make("p", { class: "problem", role: "alert" });
 
+/** The project a row is for. */
+const idOf = (row) => row.dataset.id ?? row.querySelector("[data-id]")?.dataset.id;
+
+/** The rows of a list that have something to press, so not "No projects yet." */
+const rowsOf = (list) => [...list.children].filter((row) => controls(row).length > 0);
+
+const controls = (row) => [...row.querySelectorAll("button, a[href]")];
+
+/**
+ * Notes where the keyboard focus is in these lists before they are drawn again, and gives what
+ * puts it back after: on the same button of the same project's row, or else on the row that took
+ * its place, the last row, or `fallback` when the list is empty. Without it the focus would go
+ * with the old buttons, and someone using the keyboard would start again from the top.
+ */
+function keepFocus(lists, fallback) {
+  const focused = document.activeElement;
+  for (const list of lists) {
+    const rows = rowsOf(list);
+    const row = rows.find((found) => found.contains(focused));
+    if (!row) continue;
+    const id = idOf(row);
+    const place = rows.indexOf(row);
+    const button = controls(row).indexOf(focused);
+    return () => {
+      const now = rowsOf(list);
+      const same = (id && now.find((found) => idOf(found) === id)) || now[Math.min(place, now.length - 1)];
+      if (!same) {
+        fallback()?.focus();
+        return;
+      }
+      const choices = controls(same);
+      const wanted = choices[button];
+      // A button that is put away, such as a project's when another is chosen, can't have it.
+      (wanted && !wanted.closest("[hidden]") ? wanted : choices[0]).focus();
+    };
+  }
+  return () => {};
+}
+
 /** The list of projects. Returns the ID of the one to open, or nothing. */
 export function chooseProject(current) {
   return dialog("My projects", (close) => {
@@ -43,6 +82,7 @@ export function chooseProject(current) {
     };
     const fill = async () => {
       const [projects, deleted] = await Promise.all([get("/api/projects"), get("/api/trash")]);
+      const putBack = keepFocus([list, gone], () => newProject);
       list.replaceChildren(...projects.map(({ id, name, changed, start_with_pi: starts }) =>
         make("li", { "data-id": id },
           make("button", {
@@ -98,6 +138,7 @@ export function chooseProject(current) {
             await ask("DELETE", `/api/trash/${id}`);
             await fill();
           })))));
+      putBack();
     };
     const gone = make("ul", { class: "list" });
     const empty = button("Empty deleted projects", trying(problem, async () => {
@@ -108,13 +149,14 @@ export function chooseProject(current) {
       await fill();
     }));
     const trash = make("details", { hidden: true }, make("summary", {}, "Deleted projects"), gone, empty);
+    const newProject = button("New project", trying(problem, async () => {
+      const name = await askFor("Name your project", { value: "My project", done: "Make it" });
+      if (name) close((await post("/api/projects", { name })).id);
+    }), "z-stop");
     trying(problem, fill)();
     return [
       make("div", { class: "row" },
-        button("New project", trying(problem, async () => {
-          const name = await askFor("Name your project", { value: "My project", done: "Make it" });
-          if (name) close((await post("/api/projects", { name })).id);
-        }), "z-stop"),
+        newProject,
         current ? button("Back to my blocks", () => close()) : null),
       problem, list, trash,
     ];
@@ -198,6 +240,7 @@ export function chooseStarts() {
     };
     const fill = async () => {
       const [starts, projects] = await Promise.all([get("/api/starts"), get("/api/projects")]);
+      const putBack = keepFocus([list, others], () => closer);
       order = starts.map(({ id }) => id);
       if (!order.includes(chosen)) chosen = order[0] ?? null;
       list.replaceChildren(...starts.map(({ id, name, problem: why }, at) =>
@@ -224,6 +267,7 @@ export function chooseStarts() {
             await switchStart(id, true);
             await fill();
           })))));
+      putBack();
     };
     const at = () => order.indexOf(chosen);
     const up = arrow("Move up", "M9 3l6 7h-4v5H7v-5H3z", trying(problem, () => move(at(), at() - 1)));
@@ -242,12 +286,13 @@ export function chooseStarts() {
       down.disabled = at() < 0 || at() >= order.length - 1;
       off.disabled = at() < 0;
     };
+    const closer = button("Close", () => close(), "z-stop");
     trying(problem, fill)();
     return [
       make("p", {}, "These projects start by themselves when the Pi turns on, from the top down. If two use the same socket, the higher one gets it. Pick one and move it with the arrows, or drag it by its handle."),
       make("div", { class: "row starts-tools" }, up, down, off),
       problem, list, othersPart,
-      make("div", { class: "row" }, button("Close", () => close(), "z-stop")),
+      make("div", { class: "row" }, closer),
     ];
   });
 }

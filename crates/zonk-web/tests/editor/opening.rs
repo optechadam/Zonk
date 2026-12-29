@@ -681,6 +681,132 @@ fn deleted_projects_are_deleted_for_good_one_or_all_only_after_asking() {
     }
 }
 
+/// Where the keyboard focus is: the name on its row in the open list, or `null` outside a row;
+/// the button, as its words or `item` for the row's own button; and whether it is in the list.
+fn focused(browser: &Browser) -> Json {
+    browser.run(
+        "const focused = document.activeElement ?? document.body;
+         const row = focused.closest('dialog[open] li');
+         const name = row ? (row.querySelector('strong') ?? row.querySelector('.item')).textContent : null;
+         const button = focused.classList.contains('item') ? 'item' : focused.textContent.trim();
+         return [name, button, !!document.querySelector('dialog[open]')?.contains(focused)];",
+    )
+}
+
+/// The names in the open list of projects, from the top.
+fn projects_shown(browser: &Browser) -> Vec<String> {
+    let names = browser.run(
+        "return [...document.querySelectorAll('dialog[open] li[data-id] strong')]
+             .map((name) => name.textContent);",
+    );
+    serde_json::from_value(names).unwrap()
+}
+
+/// Presses a button in the row with this name the way a keyboard does: the button has the focus
+/// first. `item` is the row's own button.
+fn press_in_row(browser: &Browser, row: &str, words: &str) {
+    let found = browser.run(&format!(
+        "const row = [...document.querySelectorAll('dialog[open] li')]
+             .find((li) => (li.querySelector('strong') ?? li.querySelector('.item'))?.textContent === {});
+         const found = [...(row?.querySelectorAll('button') ?? [])]
+             .find((button) => {} === 'item' ? button.classList.contains('item') : button.textContent === {});
+         found?.focus();
+         found?.click();
+         return !!found;",
+        json!(row),
+        json!(words),
+        json!(words)
+    ));
+    assert_eq!(found, true, "{words} in {row}");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn after_a_change_in_my_projects_the_focus_stays_on_its_row() {
+    let browser = Browser::logged_in();
+    for name in ["Alarm", "Bell", "Counter"] {
+        browser.store.create(name, "{}").unwrap();
+    }
+    browser.press("Pick a project");
+    browser.wait_for("return document.querySelectorAll('dialog[open] li[data-id]').length === 3");
+    // A rename keeps the focus on the button that was pressed, on the renamed row.
+    press_in_row(&browser, "Bell", "item");
+    press_in_row(&browser, "Bell", "Rename");
+    browser.type_in("#answer", "Buzzer\u{e007}");
+    browser.wait_for("return document.querySelectorAll('dialog').length === 1");
+    browser.wait_for("return [...document.querySelectorAll('dialog[open] li[data-id] strong')].some((name) => name.textContent === 'Buzzer')");
+    assert_eq!(focused(&browser), json!(["Buzzer", "Rename", true]));
+    // So does making a copy.
+    press_in_row(&browser, "Buzzer", "Duplicate");
+    browser.type_in("#answer", "\u{e007}");
+    browser.wait_for("return document.querySelectorAll('dialog[open] li[data-id]').length === 4");
+    assert_eq!(focused(&browser), json!(["Buzzer", "Duplicate", true]));
+    // Deleting one moves the focus to the row that took its place.
+    let shown = projects_shown(&browser);
+    let place = shown.iter().position(|name| name == "Buzzer").unwrap();
+    press_in_row(&browser, "Buzzer", "Delete");
+    browser.press("Delete it");
+    browser.wait_for("return document.querySelectorAll('dialog[open] li[data-id]').length === 3");
+    let left = projects_shown(&browser);
+    assert!(!left.contains(&"Buzzer".to_owned()));
+    let next = &left[place.min(left.len() - 1)];
+    assert_eq!(focused(&browser), json!([next, "item", true]));
+    // Deleting the last row moves the focus up to the row above it.
+    let last = left.last().unwrap().clone();
+    press_in_row(&browser, &last, "item");
+    press_in_row(&browser, &last, "Delete");
+    browser.press("Delete it");
+    browser.wait_for("return document.querySelectorAll('dialog[open] li[data-id]').length === 2");
+    let left = projects_shown(&browser);
+    assert_eq!(focused(&browser), json!([left[1], "item", true]));
+    // Deleting the only one left moves it to New project.
+    for count in [1, 0] {
+        let first = projects_shown(&browser)[0].clone();
+        press_in_row(&browser, &first, "item");
+        press_in_row(&browser, &first, "Delete");
+        browser.press("Delete it");
+        browser.wait_for(&format!(
+            "return document.querySelectorAll('dialog[open] li[data-id]').length === {count}"
+        ));
+    }
+    browser.wait_for_words("No projects yet.");
+    assert_eq!(focused(&browser), json!([null, "New project", true]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn after_a_deleted_project_comes_back_or_goes_for_good_the_focus_stays_in_the_list() {
+    let browser = Browser::logged_in();
+    let ids = ["Alarm", "Bell", "Counter", "Kept"]
+        .map(|name| browser.store.create(name, "{}").unwrap().id);
+    for id in &ids[..3] {
+        browser.store.delete(id).unwrap();
+    }
+    browser.press("Pick a project");
+    browser.wait_for(
+        "const summary = document.querySelector('dialog[open] summary');
+         return !!summary?.checkVisibility() && summary.getBoundingClientRect().height > 0;",
+    );
+    browser.click("dialog[open] summary");
+    assert_eq!(deleted_shown(&browser), json!(["Counter", "Bell", "Alarm"]));
+    // The one that took its place gets the focus, on the same button.
+    press_in_row(&browser, "Bell", "Get it back");
+    browser.wait_for("return document.querySelectorAll('dialog[open] details .item').length === 2");
+    assert_eq!(deleted_shown(&browser), json!(["Counter", "Alarm"]));
+    assert_eq!(focused(&browser), json!(["Alarm", "Get it back", true]));
+    press_in_row(&browser, "Counter", "Delete for good");
+    browser.wait_for_words("Delete Counter for good?");
+    browser.press("Delete for good");
+    browser.wait_for("return document.querySelectorAll('dialog').length === 1");
+    browser.wait_for("return document.querySelectorAll('dialog[open] details .item').length === 1");
+    assert_eq!(focused(&browser), json!(["Alarm", "Delete for good", true]));
+    // When none are left, the part is hidden and the focus stays in the dialog, not the page
+    // behind it.
+    press_in_row(&browser, "Alarm", "Get it back");
+    browser.wait_for("return document.querySelector('dialog[open] details').hidden;");
+    assert_eq!(focused(&browser), json!([null, "New project", true]));
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_project_is_saved_to_a_file_from_the_list() {
