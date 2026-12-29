@@ -29,14 +29,74 @@ const LONGEST_WAIT: Duration = Duration::from_secs(60);
 const MOST_GUESSERS: usize = 1_000;
 
 /// Who may use the editor, out of everyone who can reach it.
-#[derive(Clone, PartialEq, Eq)]
+///
+/// Two can't be compared, because that would compare their codes letter by letter:
+///
+/// ```compile_fail
+/// use zonk_web::Access;
+/// let same = Access::Code("rocket".into()) == Access::Code("rocket".into());
+/// ```
+#[derive(Debug, Clone)]
 pub enum Access {
     /// Everyone. There is no class code.
     Open,
     /// Only people who type this class code.
-    Code(String),
+    Code(Code),
     /// Nobody, because the settings that say it can't be read.
     Locked,
+}
+
+impl Access {
+    /// Whether nobody may use the editor, because its settings couldn't be read.
+    #[must_use]
+    pub const fn is_locked(&self) -> bool {
+        matches!(self, Self::Locked)
+    }
+
+    /// Whether this asks for the code `text`, tidied the same way. Only for tests, which have no
+    /// other way to look inside a code.
+    #[cfg(any(test, feature = "test-fixtures"))]
+    #[must_use]
+    pub fn is_code(&self, text: &str) -> bool {
+        matches!(self, Self::Code(code) if code.0 == tidy(text))
+    }
+}
+
+/// A class code, without its capitals and spaces. It can't be printed or compared, so a log line
+/// can't show it and a check can't give away how much of a guess was right. The only thing done
+/// with one is signing it, to check a login or a cookie.
+///
+/// ```compile_fail
+/// use zonk_web::Code;
+/// let same = Code::new("rocket") == Code::new("rocket");
+/// ```
+#[derive(Clone)]
+pub struct Code(String);
+
+impl Code {
+    /// The code in `text`. Capitals and spaces don't matter, because codes are read from a board
+    /// and typed by hand.
+    #[must_use]
+    pub fn new(text: &str) -> Self {
+        Self(tidy(text))
+    }
+
+    /// An empty code counts as none.
+    const fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl From<&str> for Code {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+impl fmt::Debug for Code {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("Code(hidden)")
+    }
 }
 
 /// Checks class codes and the cookies that a right one earns.
@@ -63,8 +123,7 @@ impl ClassCode {
     #[must_use]
     pub fn new(access: Access, secret: [u8; 64]) -> Self {
         let access = match access {
-            Access::Code(code) if tidy(&code).is_empty() => Access::Open,
-            Access::Code(code) => Access::Code(tidy(&code)),
+            Access::Code(code) if code.is_empty() => Access::Open,
             other => other,
         };
         Self {
@@ -102,7 +161,7 @@ impl ClassCode {
         }
         // Comparing the two signatures takes the same time however much of the guess is right.
         if self
-            .sign(&tidy(guess))
+            .sign(&Code::new(guess))
             .verify_slice(&self.sign(code).finalize().into_bytes())
             .is_ok()
         {
@@ -144,15 +203,15 @@ impl ClassCode {
         token.is_some_and(|token| self.sign(code).verify_slice(&token).is_ok())
     }
 
-    fn sign(&self, code: &str) -> Hmac<Sha256> {
+    fn sign(&self, code: &Code) -> Hmac<Sha256> {
         // The key is exactly as long as the signer works with, so it is used as it is.
         let mut signer = Hmac::<Sha256>::new(&self.secret.into());
-        signer.update(code.as_bytes());
+        signer.update(code.0.as_bytes());
         signer
     }
 }
 
-/// Capitals and spaces don't matter, because codes are read from a board and typed by hand.
+/// Takes out capitals and spaces.
 fn tidy(code: &str) -> String {
     let letters = code.chars().filter(|letter| !letter.is_whitespace());
     letters.flat_map(char::to_lowercase).collect()
@@ -316,6 +375,30 @@ mod tests {
         let right = code("rocket").log_in(HERE, "rocket").unwrap();
         assert!(!class.allows(cookie(&right)));
         assert_eq!(format!("{:?}", code("rocket")), "ClassCode(hidden)");
+    }
+
+    #[test]
+    fn a_code_is_never_printed() {
+        let code = Code::new("Blue Rocket");
+        let access = Access::Code(code.clone());
+        let printed = format!("{code:?} {code:#?} {access:?} {access:#?}");
+        let printed = printed.to_lowercase();
+        assert!(
+            !printed.contains("blue") && !printed.contains("rocket"),
+            "{printed}"
+        );
+        assert_eq!(format!("{code:?}"), "Code(hidden)");
+        assert_eq!(format!("{access:?}"), "Code(Code(hidden))");
+    }
+
+    #[test]
+    fn a_code_drops_capitals_and_spaces() {
+        let access = Access::Code(" Blue\tROCKET ".into());
+        assert!(access.is_code("bluerocket") && access.is_code("blue rocket"));
+        assert!(!access.is_code("red rocket"));
+        assert!(!Access::Open.is_code("") && !Access::Locked.is_code(""));
+        assert!(Access::Locked.is_locked());
+        assert!(!Access::Open.is_locked() && !access.is_locked());
     }
 
     #[test]

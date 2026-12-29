@@ -17,7 +17,7 @@ mod stored;
 pub mod testing;
 mod vault;
 
-pub use class_code::Access;
+pub use class_code::{Access, Code};
 pub use error::WebError;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::every_error;
