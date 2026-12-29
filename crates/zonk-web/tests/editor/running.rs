@@ -988,6 +988,64 @@ fn the_start_order_can_be_changed_in_its_own_list() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_handle_keeps_the_focus_so_the_arrow_keys_move_a_project_again() {
+    let browser = Browser::logged_in();
+    browser.open_project("Night light", &started(&[light("light", "on")]));
+    for name in ["Alarm", "Bell", "Counter"] {
+        let id = browser.store.create(name, "{}").unwrap().id;
+        browser.store.set_start_with_pi(&id, true).unwrap();
+    }
+    let names = || -> Vec<String> {
+        browser
+            .store
+            .starting_with_pi()
+            .into_iter()
+            .map(|project| project.name)
+            .collect()
+    };
+    browser.click("#starts");
+    browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 3");
+    browser.run("document.querySelectorAll('dialog .starts .handle')[0].focus()");
+    browser.keys("\u{e015}");
+    browser.until("Alarm moved down one", || {
+        names() == ["Bell", "Alarm", "Counter"]
+    });
+    browser.wait_for(
+        "return document.querySelectorAll('dialog .starts .item strong')[1].textContent === '2. Alarm'",
+    );
+    // The second press needs no Tab back to the handle: it still has the focus.
+    browser.keys("\u{e015}");
+    browser.until("Alarm moved down two", || {
+        names() == ["Bell", "Counter", "Alarm"]
+    });
+    browser.wait_for(
+        "return document.querySelectorAll('dialog .starts .item strong')[2].textContent === '3. Alarm'",
+    );
+    assert_eq!(
+        browser.run(
+            "const focused = document.activeElement;
+             return [focused.classList.contains('handle'),
+                     focused.closest('li')?.querySelector('.item strong').textContent];"
+        ),
+        json!([true, "3. Alarm"])
+    );
+    // At the bottom, a press down leaves it there, with the focus still on its handle.
+    browser.keys("\u{e015}");
+    browser.run("await new Promise((done) => setTimeout(done, 300))");
+    assert_eq!(names(), ["Bell", "Counter", "Alarm"]);
+    // Up works the same way.
+    browser.keys("\u{e013}");
+    browser.until("Alarm moved up one", || {
+        names() == ["Bell", "Alarm", "Counter"]
+    });
+    browser.wait_for(
+        "return document.activeElement.closest('li')?.querySelector('.item strong').textContent === '2. Alarm'
+             && document.activeElement.classList.contains('handle')",
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_switch_follows_a_change_made_in_the_start_order() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Night light", &started(&[light("light", "on")]));
