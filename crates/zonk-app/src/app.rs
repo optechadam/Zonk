@@ -11,7 +11,7 @@ use std::{
 use serde_json::value::RawValue;
 use zonk_errors::ZonkError;
 use zonk_runner::{
-    Broke, Caller, Edited, Refused, Request, RunError, Runner, StartedBy, StoppedBy, clash,
+    Broke, Caller, Edited, Refused, Request, RunError, RunOf, Runner, StartedBy, StoppedBy, clash,
 };
 use zonk_store::{Checkpoint, Entry, EntryKind, Kind, Project, ProjectId, Stamp, Store, Summary};
 use zonk_util::sync::{Changes, Watch, lock};
@@ -36,8 +36,6 @@ pub struct Watching {
 /// A page pings every 3 seconds. One that hasn't been heard from for this long is gone: its
 /// connection closes, and it no longer holds its project.
 pub const PAGE_GONE: Duration = Duration::from_secs(10);
-/// A tune that someone tries out runs as a project with a name like this.
-const TUNE_PROJECT: &str = "tune:";
 /// The most lines of a project's log that a page or a saved file gets, the newest ones.
 const MOST_LOG_LINES: usize = 1_000;
 /// The name of a checkpoint that someone asked for without naming it.
@@ -226,7 +224,7 @@ impl App {
         self.check_editor(id, page)?;
         self.store.rename(id, name)?;
         if let Some(kept) = self.store.summary(id) {
-            self.runner.renamed(id.as_str(), &kept.name);
+            self.runner.renamed(&RunOf::Project(id.clone()), &kept.name);
         }
         Ok(())
     }
@@ -258,7 +256,8 @@ impl App {
     /// say it is the newest version.
     fn ran_or_stopped(&self, id: &ProjectId, page: &PageId, workspace: &str, revision: u64) {
         let by = Caller::Page(page.clone());
-        if self.runner.stop_if_changed(id.as_str(), workspace, &by) == Edited::Same {
+        let of = RunOf::Project(id.clone());
+        if self.runner.stop_if_changed(&of, workspace, &by) == Edited::Same {
             self.pages().ran.insert(id.clone(), revision);
             self.changes.changed();
         }
@@ -396,7 +395,7 @@ impl App {
         let ran = self.in_turn(id, || {
             let ran = self.store.last_run(id)?;
             self.start(
-                id.as_str(),
+                &RunOf::Project(id.clone()),
                 &ran.name,
                 ran.workspace.get(),
                 StartedBy::Pi,
@@ -602,7 +601,8 @@ impl App {
             #[cfg(test)]
             self.held_up(Between::ReadAndStart);
             let workspace = project.workspace.get();
-            let run = self.start(id.as_str(), &project.name, workspace, by, caller, watching)?;
+            let of = RunOf::Project(id.clone());
+            let run = self.start(&of, &project.name, workspace, by, caller, watching)?;
             Ok::<_, Refused>((project, run))
         })?;
         self.pages().ran.insert(id.clone(), project.revision);
@@ -645,24 +645,24 @@ impl App {
             ] },
             "zonk_tunes": [{ "id": "tune", "name": "this tune", "notes": notes }],
         });
-        let project = format!("{TUNE_PROJECT}{page}");
+        let of = RunOf::Tune(page.clone());
         let workspace = workspace.to_string();
         let none = Watching::default();
         let caller = Caller::Page(page.clone());
         let by = StartedBy::Zonk;
-        self.start(&project, "A tune", &workspace, by, &caller, &none)
+        self.start(&of, "A tune", &workspace, by, &caller, &none)
     }
 
     /// Stops the tune that this page is trying out.
     pub fn stop_tune(&self, page: &PageId) -> Result<(), ZonkError> {
-        let project = format!("{TUNE_PROJECT}{page}");
+        let of = RunOf::Tune(page.clone());
         let caller = Caller::Page(page.clone());
-        self.runner.stop_project(&project, StoppedBy::Stop, &caller)
+        self.runner.stop_project(&of, StoppedBy::Stop, &caller)
     }
 
     fn start(
         &self,
-        project: &str,
+        of: &RunOf,
         name: &str,
         workspace: &str,
         by: StartedBy,
@@ -679,7 +679,7 @@ impl App {
             }
         })?;
         self.runner.start(Request {
-            project,
+            of,
             name,
             workspace,
             by,
@@ -696,8 +696,8 @@ impl App {
         self.check_editor(id, page)?;
         let caller = Caller::Page(page.clone());
         self.in_turn(id, || {
-            self.runner
-                .stop_project(id.as_str(), StoppedBy::Deleted, &caller)?;
+            let of = RunOf::Project(id.clone());
+            self.runner.stop_project(&of, StoppedBy::Deleted, &caller)?;
             #[cfg(test)]
             self.held_up(Between::StopAndTrash);
             self.store.delete(id)
@@ -737,7 +737,7 @@ impl App {
                 start_with_pi: summary.start_with_pi,
                 editor: self.editor(id, page),
                 ran_revision: self.pages().ran.get(id).copied(),
-                live: self.runner.live(id.as_str()),
+                live: self.runner.live(&RunOf::Project(id.clone())),
                 log_lines: self.store.lines_added(id),
                 id: summary.id.as_str().to_owned(),
             })
@@ -774,15 +774,14 @@ impl App {
 
     /// A way to wait until what a page sees of one project's run may have changed. Another
     /// project's run doesn't wake whoever waits here.
-    pub fn run_changes(&self, project: &str) -> Watch {
-        self.runner.changes_of(project)
+    pub fn run_changes(&self, id: &ProjectId) -> Watch {
+        self.runner.changes_of(&RunOf::Project(id.clone()))
     }
 
     /// A way to wait until one project's log has had another line, which only its own pages
-    /// show. Nothing to wait for if this isn't a project's ID.
-    pub fn log_changes(&self, project: &str) -> Option<Watch> {
-        let id: ProjectId = project.parse().ok()?;
-        Some(self.store.log_changes(&id))
+    /// show.
+    pub fn log_changes(&self, id: &ProjectId) -> Watch {
+        self.store.log_changes(id)
     }
 
     fn pages(&self) -> MutexGuard<'_, Pages> {
@@ -1297,5 +1296,85 @@ mod tests {
         let warning = Warning::from(Some(other.clone()));
         assert!(!warning.clash);
         assert_eq!(warning.words, Some(other.message()));
+    }
+
+    /// A long note on a buzzer, so the tune is still playing while a test looks.
+    fn try_a_tune(app: &App, on: &str, socket: &str) -> Result<RunId, Refused> {
+        app.try_tune(&page(on), "mod:buzzer:play_tune", socket, "A4:8", 60.0)
+    }
+
+    /// The runs every page is told of, as the page gets them.
+    fn running_as_sent(app: &App) -> String {
+        serde_json::to_string(&app.seen(&page("other"), None).running).unwrap()
+    }
+
+    /// Waits until a run is no longer listed.
+    fn wait_until_gone(app: &App, run: RunId) {
+        let until = Instant::now() + TOO_LONG;
+        while app.runner().running().iter().any(|one| one.run == run) {
+            assert!(Instant::now() < until, "{run} didn't end");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn pages_are_told_of_a_project_and_a_tune_as_they_always_were() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let (project, _) = run_it(&app, &id).unwrap();
+        let until = Instant::now() + TOO_LONG;
+        while !running_as_sent(&app).contains("keeping_on") {
+            assert!(Instant::now() < until, "{}", running_as_sent(&app));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let tune = try_a_tune(&app, "mine", "D5").unwrap();
+        assert_eq!(
+            running_as_sent(&app),
+            format!(
+                "[{{\"run\":{project},\"project\":\"{id}\",\"name\":\"Lights\",\
+                 \"phase\":\"keeping_on\",\"uses\":[{{\"socket\":\"D16\",\"module\":\"LED button\"}}]}},\
+                 {{\"run\":{tune},\"project\":\"tune:mine\",\"name\":\"A tune\",\
+                 \"phase\":\"running\",\"uses\":[{{\"socket\":\"D5\",\"module\":\"buzzer\"}}]}}]"
+            )
+        );
+    }
+
+    #[test]
+    fn a_tune_keeps_its_buzzer_from_a_project_with_the_usual_words() {
+        let (app, _recorder, _folder) = app();
+        let tune = try_a_tune(&app, "mine", "D5").unwrap();
+        let wants_the_buzzer = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top",
+            "next":{"block":{"type":"mod:buzzer:start_tone","id":"tone",
+            "fields":{"SOCKET":"D5"},"inputs":{"HZ":{"block":{"type":"zonk_number","id":"n",
+            "fields":{"NUM":440}}}}}}}]}}"#;
+        let id = app.create("Bell", Some(wants_the_buzzer)).unwrap().id;
+        let refused = run_it(&app, &id).unwrap_err();
+        assert_eq!(refused.holder, Some(tune));
+        let leased = RunError::SocketLeased {
+            project: "A tune".into(),
+            module: "buzzer".into(),
+            socket: "D5".into(),
+        };
+        assert_eq!(refused.problem.error, leased.into());
+        // Once the tune is stopped, the project gets the buzzer.
+        app.stop_tune(&page("mine")).unwrap();
+        run_it(&app, &id).unwrap();
+    }
+
+    #[test]
+    fn stopping_one_page_s_tune_leaves_another_page_s_tune_playing() {
+        let (app, _recorder, _folder) = app();
+        let first = try_a_tune(&app, "first", "D5").unwrap();
+        let second = try_a_tune(&app, "second", "D16").unwrap();
+        app.stop_tune(&page("first")).unwrap();
+        wait_until_gone(&app, first);
+        let runs: Vec<RunId> = app.runner().running().iter().map(|one| one.run).collect();
+        assert_eq!(runs, [second]);
+        // A page that tries no tune stops nothing.
+        app.stop_tune(&page("third")).unwrap();
+        let runs: Vec<RunId> = app.runner().running().iter().map(|one| one.run).collect();
+        assert_eq!(runs, [second]);
+        app.stop_tune(&page("second")).unwrap();
+        wait_until_gone(&app, second);
     }
 }

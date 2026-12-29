@@ -22,7 +22,7 @@ async fn a_project_with_a_message_runs() {
     assert_eq!(ran.code(), "ok", "{}", ran.json());
     runner(&bench.app)
         .stop_project(
-            &id,
+            &zonk_runner::RunOf::Project(id.parse().unwrap()),
             zonk_runner::StoppedBy::Stop,
             &zonk_runner::Caller::Unnamed,
         )
@@ -54,7 +54,7 @@ async fn zonk_runs_the_saved_blocks_and_stop_stops_them() {
     assert_eq!(bench.post(&path, json!({})).await.code(), "ok");
     runner(&bench.app)
         .stop_project(
-            &id,
+            &zonk_runner::RunOf::Project(id.parse().unwrap()),
             zonk_runner::StoppedBy::Stop,
             &zonk_runner::Caller::Unnamed,
         )

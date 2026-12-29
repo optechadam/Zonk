@@ -345,7 +345,7 @@ async fn a_new_kind_of_part_needs_only_its_driver_and_a_module_file() {
         .await;
     runner(&bench.app)
         .stop_project(
-            &id,
+            &zonk_runner::RunOf::Project(id.parse().unwrap()),
             zonk_runner::StoppedBy::Stop,
             &zonk_runner::Caller::Unnamed,
         )
@@ -555,7 +555,7 @@ async fn a_new_part_can_bring_a_unit_no_built_in_part_has() {
         .await;
     runner(&bench.app)
         .stop_project(
-            &id,
+            &zonk_runner::RunOf::Project(id.parse().unwrap()),
             zonk_runner::StoppedBy::Stop,
             &zonk_runner::Caller::Unnamed,
         )

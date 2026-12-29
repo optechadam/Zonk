@@ -15,6 +15,7 @@ use crate::{
     error::{Broke, RunError, panic_words},
     event::{Ask, Caller, Event, EventKind, StoppedBy},
     live::{inside_now, shown},
+    run_of::RunOf,
 };
 
 /// How often pages can see something new.
@@ -54,7 +55,8 @@ impl Clock {
 
 /// One project, ready to run.
 pub(crate) struct Job<D> {
-    pub(crate) project: String,
+    /// What it is a run of.
+    pub(crate) of: RunOf,
     pub(crate) run: Run,
     pub(crate) parts: Vec<Device>,
     /// The name of each part's module.
@@ -139,7 +141,7 @@ impl<D: Devices> Job<D> {
             let kind = std::mem::discriminant(&next);
             if was != Some(kind) {
                 was = Some(kind);
-                tracing::debug!(project = %self.project, at = ?began.elapsed(), ?next, "a run goes on");
+                tracing::debug!(project = %self.of, at = ?began.elapsed(), ?next, "a run goes on");
             }
             for report in self.run.reports() {
                 self.pass_on(began, audience, report);
@@ -174,7 +176,7 @@ impl<D: Devices> Job<D> {
                 match self.asked.recv_timeout(wake.saturating_sub(now)) {
                     Ok(Ask::Stop(by, caller)) => return Some((by, caller)),
                     Ok(ask) => {
-                        tracing::debug!(project = %self.project, at = ?began.elapsed(), ?ask, "a run was asked");
+                        tracing::debug!(project = %self.of, at = ?began.elapsed(), ?ask, "a run was asked");
                         match ask {
                             Ask::Pause => self.run.pause(),
                             Ask::Step => self.run.step(),
@@ -324,7 +326,7 @@ impl<D: Devices> Job<D> {
 
     fn event(&self, began: Instant, kind: EventKind, text: String) -> Event {
         Event {
-            project: self.project.clone(),
+            of: self.of.clone(),
             seconds: (began.elapsed().as_secs_f64() * 100.0).round() / 100.0,
             when: SystemTime::now(),
             kind,
@@ -398,7 +400,7 @@ mod tests {
             {"type":"zonk_forever","id":"loop"}}}]}}"#;
         let parts = if buggy { 1 } else { 0 };
         Job {
-            project: "a".into(),
+            of: RunOf::Terminal,
             run: Run::new(Program::read(text, &Catalog::new()).unwrap(), 1),
             parts: vec![
                 Device {
