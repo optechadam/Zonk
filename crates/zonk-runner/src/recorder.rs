@@ -15,7 +15,7 @@ use zonk_errors::ZonkError;
 use zonk_store::{Entry, EntryKind, Stamp, Store};
 use zonk_util::sync::lock;
 
-use crate::{Broke, Event, EventKind, RunError};
+use crate::{Event, EventKind, RunError};
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);
@@ -75,11 +75,11 @@ pub fn record(
     thread.map(Recorder).map_err(no_thread)
 }
 
-/// The error when the thread that writes the logs can't start. It is a run's error, as when a
-/// project's own thread can't start, because the SD card has nothing to do with it.
+/// The error when the thread that writes the logs can't start. It has nothing to do with the SD
+/// card, and as it happens while Zonk starts, no project was stopped.
 fn no_thread(error: io::Error) -> ZonkError {
-    let why = Broke::NoLogThread(error.to_string());
-    RunError::RunBroke { why }.into()
+    let detail = format!("the thread that writes logs couldn't start: {error}");
+    RunError::LogWriterBroke { detail }.into()
 }
 
 fn write_all(events: &Receiver<Event>, store: &Store, logged: &NotSafeLogged) {
@@ -192,14 +192,26 @@ mod tests {
     }
 
     #[test]
-    fn a_log_thread_that_can_t_start_is_not_blamed_on_the_sd_card() {
+    fn a_log_thread_that_can_t_start_is_its_own_error_and_not_blamed_on_the_sd_card() {
         let error = no_thread(io::Error::other("no memory"));
-        assert_eq!(error.code(), "run_broke");
+        assert_eq!(error.code(), "log_writer_broke");
         assert_eq!(
             error.to_string(),
-            "run_broke why=[the thread that writes logs couldn't start: no memory]"
+            r#"log_writer_broke detail="the thread that writes logs couldn't start: no memory""#
         );
-        assert!(!error.message().contains("SD card"), "{}", error.message());
+        assert_eq!(
+            error.downcast_ref(),
+            Some(&RunError::LogWriterBroke {
+                detail: "the thread that writes logs couldn't start: no memory".into()
+            })
+        );
+        // It happens as Zonk starts, before any project runs: none was stopped, and there is
+        // no ZONK! to press.
+        let words = error.message();
+        for wrong in ["SD card", "stopped", "project", "ZONK!"] {
+            assert!(!words.contains(wrong), "{wrong} in: {words}");
+        }
+        assert!(words.contains("couldn't start"), "{words}");
     }
 
     #[test]

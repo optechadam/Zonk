@@ -176,9 +176,9 @@ mod tests {
         ]
         .concat();
         check_every(&errors, &chosen);
-        // Shared 6, hardware 15, modules 1, blocks 52, storage 13, running 3, app 5, web 10,
+        // Shared 7, hardware 15, modules 1, blocks 52, storage 13, running 4, app 5, web 10,
         // pathways 4, program 6.
-        assert_eq!(errors.len(), 115);
+        assert_eq!(errors.len(), 117);
         // What each driver's blocks say before anything is sent shares one of those codes, and
         // has its own words.
         for error in shared(zonk_modules::driver_errors()) {
