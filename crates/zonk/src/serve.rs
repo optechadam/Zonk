@@ -5,6 +5,7 @@ use std::{
     path::Path,
     process,
     sync::Arc,
+    time::Duration,
 };
 
 use tokio::sync::oneshot;
@@ -12,7 +13,7 @@ use zonk_board::{Board, Sockets};
 use zonk_errors::{ZonkError, words};
 use zonk_hat::Hat;
 use zonk_modules::Modules;
-use zonk_runner::{Recorder, Runner, record};
+use zonk_runner::{NotSafeLogged, Recorder, Runner, record};
 use zonk_store::Store;
 use zonk_web::{Access, Setup, Site, WebError};
 
@@ -30,6 +31,9 @@ use crate::{
 /// The web server's threads. Pages ask for little, and each running project has a thread of its
 /// own, so two leave the Pi 4's other cores to the projects.
 const WEB_THREADS: usize = 2;
+/// How long Zonk waits for the log to have a line that says an output may still be on. It ends
+/// after this either way, so that the output is turned off.
+const LOG_LIMIT: Duration = Duration::from_secs(2);
 
 /// Serves the editor. Ctrl+C or systemd stops it.
 pub fn run(options: Options) -> Result<(), ZonkError> {
@@ -163,11 +167,10 @@ fn app(
     for problem in &problems {
         tracing::warn!(%problem, "found while starting");
     }
-    let runner = Runner::new(board, Modules::read(&files, &sockets), &sockets);
-    let recorder = record(runner.listen(), Arc::clone(&store), || {
-        tracing::error!("an output may still be on, so Zonk is ending to turn it off");
-        process::exit(1);
-    })?;
+    let logged = NotSafeLogged::default();
+    let not_safe = when_not_safe(logged.clone(), LOG_LIMIT, || process::exit(1));
+    let runner = Runner::new(board, Modules::read(&files, &sockets), &sockets, not_safe);
+    let recorder = record(runner.listen(), Arc::clone(&store), logged)?;
     let setup = Setup {
         name: teacher.name(),
         access,
@@ -182,12 +185,30 @@ fn app(
     Ok((Arc::new(Site::new(setup, folder)?), recorder))
 }
 
+/// What to do when an output may still be on: give the log up to `limit` to have the line that
+/// says so, then `end` Zonk, so that systemd turns the output off. A log that is behind or a card
+/// that is slow can't keep the output on for longer.
+fn when_not_safe(
+    logged: NotSafeLogged,
+    limit: Duration,
+    end: impl Fn() + Send + Sync + 'static,
+) -> impl Fn() + Send + Sync + 'static {
+    move || {
+        if !logged.wait(limit) {
+            tracing::error!("the log didn't take the line that an output may still be on in time");
+        }
+        tracing::error!("an output may still be on, so Zonk is ending to turn it off");
+        end();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::net::UnixDatagram, sync::mpsc, thread, time::Duration};
+    use std::{fs, os::unix::net::UnixDatagram, sync::mpsc, thread, time::Instant};
 
     use zonk_board::{HardwareError, MemoryBoard};
-    use zonk_store::StoreError;
+    use zonk_runner::Event;
+    use zonk_store::{Entry, EntryKind, Stamp, StoreError};
 
     use super::*;
 
@@ -344,6 +365,51 @@ mod tests {
         assert!(serve_once(&machine).is_empty());
         let log = store.log(&project.id).unwrap().newest(1).unwrap();
         assert!(log[0].text.contains("Night light"), "{log:?}");
+    }
+
+    #[test]
+    fn an_output_left_on_ends_zonk_after_a_short_wait_for_the_log() {
+        let logged = NotSafeLogged::default();
+        let (ended, was_ended) = mpsc::channel();
+        let limit = Duration::from_millis(100);
+        let not_safe = when_not_safe(logged, limit, move || ended.send(Instant::now()).unwrap());
+        // The log never has the line, as when it is behind or the card hangs.
+        let began = Instant::now();
+        not_safe();
+        assert!(was_ended.try_recv().unwrap() >= began + limit);
+    }
+
+    #[test]
+    fn an_output_left_on_ends_zonk_as_soon_as_the_log_has_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        let id = store.create("Night light", "{}").unwrap().id;
+        let logged = NotSafeLogged::default();
+        let (events, heard) = mpsc::channel();
+        let recorder = record(heard, Arc::clone(&store), logged.clone()).unwrap();
+        events
+            .send(Event {
+                project: id.as_str().into(),
+                entry: Entry {
+                    seconds: 1.0,
+                    when: Stamp::now(),
+                    kind: EntryKind::NotSafe,
+                    text: "The light may still be on.".into(),
+                    detail: None,
+                    block: None,
+                },
+            })
+            .unwrap();
+        let (ended, was_ended) = mpsc::channel();
+        // Only a hang would take this long.
+        let limit = Duration::from_secs(600);
+        let not_safe = when_not_safe(logged, limit, move || ended.send(()).unwrap());
+        not_safe();
+        was_ended.try_recv().unwrap();
+        let log = store.log(&id).unwrap().newest(1).unwrap();
+        assert_eq!(log[0].kind, EntryKind::NotSafe);
+        drop(events);
+        recorder.finish();
     }
 
     #[test]

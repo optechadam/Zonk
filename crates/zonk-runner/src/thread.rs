@@ -71,6 +71,9 @@ pub(crate) trait Audience {
     fn show(&self, change: &mut dyn FnMut(&mut Live) -> bool);
     /// Adds to the log.
     fn tell(&self, event: Event);
+    /// Says that an output may still be on, once the run has told how it ended. It doesn't go
+    /// through the log, which may be behind or waiting for the card.
+    fn not_safe(&self);
 }
 
 impl<D: Devices> Job<D> {
@@ -103,6 +106,7 @@ impl<D: Devices> Job<D> {
             Err(RunError::RunBroke { why }.into())
         });
         // The line that says how it ended comes last, so whoever watches knows it is over.
+        let stuck = safe.is_err();
         if let Err(error) = safe {
             self.problem(began, audience, EntryKind::NotSafe, &error, None);
         }
@@ -117,6 +121,9 @@ impl<D: Devices> Job<D> {
             live.readings.clear();
             true
         });
+        if stuck {
+            audience.not_safe();
+        }
         phase
     }
 
@@ -382,6 +389,10 @@ mod tests {
             let mut heard = self.0.lock().unwrap();
             heard.1.push(event.entry.kind);
             heard.2.push(event.entry.detail);
+        }
+
+        fn not_safe(&self) {
+            panic!("no test here leaves an output on");
         }
     }
 

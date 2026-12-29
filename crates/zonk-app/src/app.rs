@@ -752,7 +752,7 @@ fn as_text(entry: &Entry) -> String {
 mod tests {
     use zonk_board::{Board, MemoryBoard};
     use zonk_modules::Modules;
-    use zonk_runner::{Recorder, record};
+    use zonk_runner::{NotSafeLogged, Recorder, record};
 
     use super::*;
 
@@ -767,8 +767,13 @@ mod tests {
         let board = MemoryBoard::new();
         let sockets = board.sockets();
         let modules = Modules::read(&[], &sockets);
-        let runner = Runner::new(Ok(Arc::new(board)), modules, &sockets);
-        let recorder = record(runner.listen(), Arc::clone(&store), || {}).unwrap();
+        let runner = Runner::new(Ok(Arc::new(board)), modules, &sockets, || {});
+        let recorder = record(
+            runner.listen(),
+            Arc::clone(&store),
+            NotSafeLogged::default(),
+        );
+        let recorder = recorder.unwrap();
         let setup = Setup {
             store,
             runner,
