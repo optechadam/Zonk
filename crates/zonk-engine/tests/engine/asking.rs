@@ -5,11 +5,13 @@ use std::collections::BTreeSet;
 use zonk_errors::Problem as _;
 
 use zonk_engine::{
-    BlockError, Doing, Next, Program, Question,
+    BlockError, Doing, Next, Program, Question, Report,
     testing::{
         Bench, block, block_error, catalog, number, project, slot, when_started_as, with_next,
     },
 };
+
+use crate::blocks::{around, print};
 
 fn text(words: &str) -> String {
     block("zonk_text", "t", &format!(r#""TEXT":{words:?}"#), "")
@@ -152,6 +154,90 @@ fn a_long_question_or_answer_is_cut_to_one_console_line() {
     let lengths: Vec<usize> = bench.console().iter().map(|line| line.len()).collect();
     assert_eq!(lengths, [200, 200]);
     assert_eq!(bench.lines()[0].len(), 200);
+}
+
+/// A stack that prints as fast as it can, so the console's prints for each second run out in
+/// its first half.
+fn noisy() -> String {
+    when_started_as(
+        "noisy",
+        &[around("zonk_forever", &[print("x"), wait(0.01)])],
+    )
+}
+
+fn skipped(bench: &Bench, before: u128) -> usize {
+    let reports = bench.reports.iter();
+    reports
+        .filter(|(at, report)| *at < before && *report == Report::PrintsSkipped)
+        .count()
+}
+
+#[test]
+fn a_question_is_printed_even_when_the_seconds_prints_are_used_up() {
+    let asks = when_started_as("top", &[wait(0.7), log(&ask("a", "Name?"))]);
+    let mut bench = Bench::new(&[noisy(), asks]);
+    bench.until(900);
+    assert_eq!(
+        skipped(&bench, 700),
+        1,
+        "the prints ran out before the question"
+    );
+    assert_eq!(bench.printed().last(), Some(&"Name?"));
+    let inside = bench.run.inside();
+    assert_eq!(inside.asking, question("Name?", false));
+    let top = inside
+        .stacks
+        .iter()
+        .find(|stack| stack.block.as_deref() == Some("a"));
+    assert_eq!(top.map(|stack| stack.doing), Some(Doing::Asking));
+
+    bench.answer_at(900, "Sam");
+    bench.until(1_100);
+    assert!(bench.lines().contains(&"Sam"));
+}
+
+#[test]
+fn a_question_printed_past_the_seconds_prints_is_still_cut_to_one_console_line() {
+    let long = "a".repeat(250);
+    let asks = when_started_as("top", &[wait(0.7), log(&ask("a", &long))]);
+    let mut bench = Bench::new(&[noisy(), asks]);
+    bench.until(900);
+    let last = bench.printed().last().map(|line| line.len());
+    assert_eq!(last, Some(200));
+    assert_eq!(bench.run.inside().asking, question(&"a".repeat(200), false));
+}
+
+#[test]
+fn prints_after_a_question_in_the_same_second_are_still_left_out() {
+    let asks = when_started_as("top", &[wait(0.7), log(&ask("a", "Name?"))]);
+    let mut bench = Bench::new(&[noisy(), asks]);
+    bench.until(999);
+    let printed = bench.printed();
+    assert_eq!(printed.len(), 51, "50 prints and the question");
+    assert_eq!(printed.last(), Some(&"Name?"));
+    assert_eq!(
+        skipped(&bench, 1_000),
+        1,
+        "said once that some were left out"
+    );
+    // The next second prints again.
+    bench.until(1_100);
+    assert_eq!(bench.printed().last(), Some(&"x"));
+}
+
+#[test]
+fn the_nudge_for_a_number_is_printed_even_when_the_seconds_prints_are_used_up() {
+    let asks = when_started_as(
+        "top",
+        &[wait(0.7), log(&plus_one(&ask_number("a", "Age?")))],
+    );
+    let mut bench = Bench::new(&[noisy(), asks]);
+    bench.until(800);
+    bench.answer_at(800, "ten");
+    bench.until(900);
+    let nudge = BlockError::AnswerNotANumber { text: "ten".into() }.message();
+    assert_eq!(bench.printed().last(), Some(&nudge.as_str()));
+    assert_eq!(bench.run.inside().asking, question("Age?", true));
 }
 
 #[test]

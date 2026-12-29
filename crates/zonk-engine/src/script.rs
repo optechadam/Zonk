@@ -750,7 +750,7 @@ impl ScriptRun {
                     .chars()
                     .take(LONGEST_LINE)
                     .collect();
-                world.print(&question);
+                world.prompt(&question);
                 self.waiting = Waiting::Answer {
                     order: world.ask(),
                     question,
@@ -956,7 +956,7 @@ impl ScriptRun {
                     let error = BlockError::AnswerNotANumber {
                         text: crate::value::start_of(&text),
                     };
-                    world.print(&error.message());
+                    world.prompt(&error.message());
                     return false;
                 }
             }
@@ -984,9 +984,11 @@ impl ScriptRun {
 
     /// Goes into a function, with its inputs. `TooDeep` if too many are running inside each other.
     fn call(&mut self, program: &Program, function: usize) -> Result<(), ZonkError> {
-        let Some(found) = program.functions.get(function) else {
-            return Ok(());
-        };
+        // The compiler only calls functions the program has.
+        let found = program
+            .functions
+            .get(function)
+            .ok_or_else(|| internal(format!("a call to function {function}, which isn't there")))?;
         if self.frames.len() >= DEEPEST {
             return Err(BlockError::TooDeep { most: DEEPEST }.into());
         }
@@ -1378,6 +1380,19 @@ mod tests {
             waiting,
             ..ScriptRun::default()
         }
+    }
+
+    #[test]
+    fn a_call_to_a_function_that_isnt_there_is_a_mistake_inside_zonk() {
+        let mut run = waiting(Waiting::No);
+        let error = run.call(&Program::default(), 3).unwrap_err();
+        match error.downcast_ref() {
+            Some(Internal { detail }) => {
+                assert!(detail.contains("function 3"), "{detail}");
+            }
+            _ => panic!("{error:?}"),
+        }
+        assert!(run.frames.is_empty());
     }
 
     #[test]

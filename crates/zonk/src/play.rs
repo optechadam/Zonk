@@ -78,7 +78,8 @@ fn play(
 ) -> Result<(), ZonkError> {
     let sockets = board.sockets();
     let modules = Modules::read(&[], &sockets);
-    let runner = Runner::new(Ok(board), modules, &sockets);
+    // The terminal hears of an output that may still be on, and `zonk run` fails then.
+    let runner = Runner::new(Ok(board), modules, &sockets, || {});
     let events = runner.listen();
     let request = Request {
         project: PROJECT,

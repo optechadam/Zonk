@@ -228,6 +228,139 @@ fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
     browser.wait_for_words("Stopped.");
 }
 
+/// A stack with a "wait" block and a light, each a breakpoint.
+fn two_breakpoints(dark: bool) -> Browser {
+    let browser = Browser::logged_in_with(dark);
+    browser.open_project(
+        "Signs",
+        &started(&[wait("wait", 1.0), light("first", "on")]),
+    );
+    browser.run(
+        "const blocks = document.querySelector('#blocks').zonkBlocks;
+         blocks.toggleBreakpoint('wait');
+         blocks.toggleBreakpoint('first');",
+    );
+    browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 2;");
+    browser.run("await Blockly.renderManagement.finishQueuedRenders();");
+    browser
+}
+
+/// A block's breakpoint sign, in the window: the box that takes presses, the drawn sign's box
+/// and the size the block gives it, each as left, top, width and height.
+fn sign_boxes(browser: &Browser, id: &str) -> Json {
+    browser.run(&format!(
+        "const box = (element) => {{
+             const {{ left, top, width, height }} = element.getBoundingClientRect();
+             return [left, top, width, height].map(Math.round);
+         }};
+         const block = Blockly.getMainWorkspace().getBlockById({});
+         const sign = block.getSvgRoot().querySelector(':scope > .zonk-breakpoint-sign');
+         const icon = block.getIcons().find((icon) => icon.svgRoot === sign);
+         return {{ presses: box(sign), drawn: box(sign.querySelector('.zonk-sign-back')),
+                  size: [icon.getSize().width, icon.getSize().height] }};",
+        json!(id)
+    ))
+}
+
+/// A spot in the window, as a number from a box.
+fn at(boxed: &Json, index: usize) -> i64 {
+    boxed[index].as_i64().unwrap()
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_breakpoint_sign_is_a_big_enough_target_and_looks_the_same() {
+    for dark in [false, true] {
+        let browser = two_breakpoints(dark);
+        browser.take_picture(if dark {
+            "breakpoint-signs-dark"
+        } else {
+            "breakpoint-signs"
+        });
+        for id in ["wait", "first"] {
+            let boxes = sign_boxes(&browser, id);
+            let (presses, drawn) = (&boxes["presses"], &boxes["drawn"]);
+            assert!(
+                at(presses, 2) >= 44 && at(presses, 3) >= 44,
+                "{id}: {boxes}"
+            );
+            // The sign is drawn as small as before, and the block doesn't get bigger.
+            assert_eq!(
+                (&drawn[2], &drawn[3], &boxes["size"]),
+                (&json!(22), &json!(22), &json!([22, 22])),
+                "{id}"
+            );
+            // The target stays clear of the block's words, so they are pressed as before.
+            let words = browser.run(&format!(
+                "const block = Blockly.getMainWorkspace().getBlockById({});
+                 return Math.round(block.inputList[0].fieldRow[0].getSvgRoot().getBoundingClientRect().left);",
+                json!(id)
+            ));
+            assert!(
+                at(presses, 0) + at(presses, 2) <= words.as_i64().unwrap(),
+                "{id}: {boxes}, words at {words}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_press_just_outside_the_drawn_sign_removes_the_breakpoint() {
+    let browser = two_breakpoints(false);
+    // 15 pixels to the left of the sign, half way down it.
+    let drawn = &sign_boxes(&browser, "wait")["drawn"];
+    browser.click_at((at(drawn, 0) - 15, at(drawn, 1) + at(drawn, 3) / 2));
+    browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 1;");
+    assert_eq!(
+        browser.run("return [...document.querySelector('#blocks').zonkBlocks.breakpoints];"),
+        json!(["first"])
+    );
+    // 9 pixels above the sign, half way across it.
+    let drawn = &sign_boxes(&browser, "first")["drawn"];
+    browser.click_at((at(drawn, 0) + at(drawn, 2) / 2, at(drawn, 1) - 9));
+    browser.wait_for("return document.querySelectorAll('.zonk-breakpoint-sign').length === 0;");
+    assert_eq!(
+        browser.run("return [...document.querySelector('#blocks').zonkBlocks.breakpoints];"),
+        json!([])
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_block_with_a_breakpoint_still_has_its_number_and_dropdown_pressed() {
+    let browser = two_breakpoints(false);
+    // The number in "wait", pressed at its left end, nearest the sign.
+    let number = browser.run(
+        "const box = Blockly.getMainWorkspace().getBlockById('wait-seconds').pathObject.svgPath
+             .getBoundingClientRect();
+         return [Math.round(box.left + 4), Math.round(box.top + box.height / 2)];",
+    );
+    browser.click_at((at(&number, 0), at(&number, 1)));
+    browser.wait_for("return !!document.activeElement?.classList.contains('blocklyHtmlInput');");
+    browser.keys("\u{e009}a");
+    browser.keys("5");
+    browser.keys("\u{e007}");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('wait-seconds').getFieldValue('NUM') === 5;",
+    );
+    // The light's first dropdown, the socket, pressed at its left end.
+    let socket = browser.run(
+        "const box = Blockly.getMainWorkspace().getBlockById('first').getField('SOCKET').getSvgRoot()
+             .getBoundingClientRect();
+         return [Math.round(box.left + 4), Math.round(box.top + box.height / 2)];",
+    );
+    browser.click_at((at(&socket, 0), at(&socket, 1)));
+    browser.wait_for("return !!document.querySelector('.blocklyDropDownDiv .blocklyMenuItem')?.checkVisibility();");
+    browser.keys("\u{e015}");
+    browser.keys("\u{e007}");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('first').getFieldValue('SOCKET') !== 'D16';",
+    );
+    // Both breakpoints are still there.
+    assert_eq!(signs(&browser), 2);
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn an_event_block_or_a_value_block_can_be_a_breakpoint() {

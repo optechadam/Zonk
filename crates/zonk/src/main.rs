@@ -24,7 +24,7 @@ use std::{
 use zonk_errors::{CommandError, ZonkError, words};
 use zonk_hat::Hat;
 
-use crate::options::Options;
+use crate::{error::Failure, options::Options, settings::Machine};
 
 /// Something that can follow `zonk`. The help is made from these, so the two can't drift apart.
 struct Command {
@@ -34,7 +34,7 @@ struct Command {
     about: &'static str,
     /// The options it takes, shown under it.
     options: &'static [options::Flag],
-    run: fn(&[&str]) -> Result<(), ZonkError>,
+    run: fn(&[&str]) -> Result<(), Failure>,
 }
 
 /// Every command, in the order the help lists them. The first is `zonk` by itself.
@@ -43,36 +43,40 @@ const COMMANDS: [Command; 9] = [
         usage: "",
         about: words::HELP_ABOUT,
         options: &[],
-        run: |_| say(&about()),
+        run: |_| Ok(say(&about())?),
     },
     Command {
         usage: "serve",
         about: words::HELP_SERVE,
         options: &options::FLAGS,
-        run: |options| serve::run(Options::read(options)?),
+        run: |options| {
+            let options = Options::read(options).map_err(Failure::Settings)?;
+            let machine = Machine::read(options.config.as_deref()).map_err(Failure::Settings)?;
+            Ok(serve::run(options, machine)?)
+        },
     },
     Command {
         usage: "run <project file>",
         about: words::HELP_RUN,
         options: &[],
         run: |words| match words {
-            [file] => play::run(file),
-            _ => Err(bad_command()),
+            [file] => Ok(play::run(file)?),
+            _ => Err(bad_command().into()),
         },
     },
     Command {
         usage: "test",
         about: words::HELP_TEST,
         options: &[],
-        run: hardware_test::run,
+        run: |words| Ok(hardware_test::run(words)?),
     },
     Command {
         usage: "all-off",
         about: words::HELP_ALL_OFF,
         options: &[],
         run: |words| match words {
-            [] => Ok(Hat::open()?.all_off()?),
-            _ => Err(bad_command()),
+            [] => Ok(all_off()?),
+            _ => Err(bad_command().into()),
         },
     },
     Command {
@@ -80,8 +84,8 @@ const COMMANDS: [Command; 9] = [
         about: words::HELP_SET_NAME,
         options: &[],
         run: |words| match words {
-            [] => name::run(),
-            _ => Err(bad_command()),
+            [] => Ok(name::run()?),
+            _ => Err(bad_command().into()),
         },
     },
     Command {
@@ -89,21 +93,21 @@ const COMMANDS: [Command; 9] = [
         about: words::HELP_STRIP_HELPER,
         options: &[],
         run: |words| match words {
-            [] => strip_helper::run(),
-            _ => Err(bad_command()),
+            [] => Ok(strip_helper::run()?),
+            _ => Err(bad_command().into()),
         },
     },
     Command {
         usage: "lessons check <pathway>",
         about: words::HELP_LESSONS_CHECK,
         options: &lessons::FLAGS,
-        run: lessons::run,
+        run: |words| Ok(lessons::run(words)?),
     },
     Command {
         usage: "help",
         about: words::HELP_HELP,
         options: &[],
-        run: |_| say(&help()),
+        run: |_| Ok(say(&help())?),
     },
 ];
 
@@ -127,22 +131,25 @@ fn help() -> String {
 }
 
 fn main() -> ExitCode {
-    let done = read_words(env::args_os().skip(1)).and_then(|words| {
-        let words: Vec<&str> = words.iter().map(String::as_str).collect();
-        run(&words)
-    });
+    let done = read_words(env::args_os().skip(1))
+        .map_err(Failure::from)
+        .and_then(|words| {
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            run(&words)
+        });
     match done {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+        Err(failure) => {
+            let error = failure.error();
             eprintln!("{}\n  {error}", error.message());
-            ExitCode::FAILURE
+            failure.exit_code()
         }
     }
 }
 
-fn run(words: &[&str]) -> Result<(), ZonkError> {
+fn run(words: &[&str]) -> Result<(), Failure> {
     if let [.., "-h" | "--help"] = words {
-        return say(&help());
+        return Ok(say(&help())?);
     }
     let (name, rest) = words
         .split_first()
@@ -150,7 +157,12 @@ fn run(words: &[&str]) -> Result<(), ZonkError> {
     let command = COMMANDS
         .iter()
         .find(|command| command.usage.split(' ').next() == Some(name));
-    command.map_or_else(|| Err(bad_command()), |command| (command.run)(rest))
+    command.map_or_else(|| Err(bad_command().into()), |command| (command.run)(rest))
+}
+
+/// Turns off everything that is plugged in.
+fn all_off() -> Result<(), ZonkError> {
+    Ok(Hat::open()?.all_off()?)
 }
 
 fn bad_command() -> ZonkError {
@@ -196,6 +208,8 @@ pub(crate) fn say(text: &str) -> Result<(), ZonkError> {
 mod tests {
     use zonk_errors::ProjectError;
 
+    use crate::error::ProgramError;
+
     use super::*;
 
     #[test]
@@ -231,11 +245,32 @@ mod tests {
     fn a_missing_project_file_is_unreadable() {
         let result = run(&["run", "no-such-project.json"]);
         assert!(matches!(
-            result
-                .as_ref()
-                .map_err(ZonkError::downcast_ref::<ProjectError>),
-            Err(Some(ProjectError::Unreadable { .. }))
+            &result,
+            Err(Failure::Other(error)) if matches!(
+                error.downcast_ref(),
+                Some(ProjectError::Unreadable { .. })
+            )
         ));
+    }
+
+    /// systemd doesn't start Zonk again after these, because the same mistake would end it again.
+    #[test]
+    fn settings_and_options_that_cant_be_used_are_their_own_failure() {
+        let failure = run(&["serve", "--config", "no-such-settings.toml"]).unwrap_err();
+        assert!(matches!(
+            &failure,
+            Failure::Settings(error) if matches!(
+                error.downcast_ref(),
+                Some(ProgramError::BadSettings { file, .. }) if file == "no-such-settings.toml"
+            )
+        ));
+        for words in [&["serve", "--listen", "nowhere"][..], &["serve", "extra"]] {
+            let failure = run(words).unwrap_err();
+            assert!(matches!(&failure, Failure::Settings(_)), "{words:?}");
+        }
+        // Any other mistake is not about the settings.
+        let failure = run(&["lessons", "check", "no-such-pathway.zip"]).unwrap_err();
+        assert!(matches!(&failure, Failure::Other(_)), "{failure:?}");
     }
 
     #[test]
@@ -259,14 +294,17 @@ mod tests {
     fn unknown_commands_explain_themselves() {
         assert_eq!(
             run(&["dance"]),
-            Err(ZonkError::from(CommandError::BadCommand {
+            Err(Failure::Other(ZonkError::from(CommandError::BadCommand {
                 hint: "Try: zonk help".into()
-            }))
+            })))
         );
-        let error = run(&["serve", "--port", "80"]).unwrap_err();
+        let failure = run(&["serve", "--port", "80"]).unwrap_err();
         assert!(matches!(
-            error.downcast_ref(),
-            Some(CommandError::BadCommand { .. })
+            &failure,
+            Failure::Settings(error) if matches!(
+                error.downcast_ref(),
+                Some(CommandError::BadCommand { .. })
+            )
         ));
     }
 
@@ -281,7 +319,7 @@ mod tests {
             &["lessons"],
             &["lessons", "look", "week.zip"],
         ] {
-            assert_eq!(run(words), Err(bad_command()), "{words:?}");
+            assert_eq!(run(words), Err(Failure::Other(bad_command())), "{words:?}");
         }
     }
 

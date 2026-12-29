@@ -52,7 +52,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
    address = "0.0.0.0"
    ```
 
-   Then run `sudo systemctl restart zonk`.
+   Then run `sudo systemctl restart zonk`. If the file has a mistake in it, Zonk stops and the editor doesn't open. `systemctl status zonk` then says `failed`, and its last lines say what is wrong. Fix the file and run `sudo systemctl restart zonk` again.
 4. **Decide on a class code.** Without one, anyone on your network can open, change and delete the projects on that Pi. To ask for a code, use this line in `zonk/settings.toml` on the SD card:
 
    ```toml
