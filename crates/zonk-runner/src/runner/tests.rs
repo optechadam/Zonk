@@ -312,6 +312,54 @@ fn a_clash_names_the_project_that_has_the_socket() {
 }
 
 #[test]
+fn a_clash_names_a_running_project_by_its_new_name() {
+    let bench = bench();
+    bench.start("a", &started(&light("D16"))).unwrap();
+    bench.runner.renamed("a", "Doorbell");
+    let refused = bench.start("b", &started(&light("D16"))).unwrap_err();
+    assert_eq!(
+        refused.problem.error.message(),
+        "Doorbell is using the LED button on D16. Stop it first, or use another socket."
+    );
+}
+
+#[test]
+fn a_renamed_run_is_listed_by_its_new_name_and_wakes_every_page() {
+    let bench = bench();
+    bench.start("a", &started(&light("D16"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
+    let mut changes = bench.runner.changes();
+    changes.mark_unchanged();
+    bench.runner.renamed("a", "Doorbell");
+    assert!(heard(&mut changes, Duration::from_secs(5)));
+    let names: Vec<String> = bench
+        .runner
+        .running()
+        .into_iter()
+        .map(|run| run.name)
+        .collect();
+    assert_eq!(names, ["Doorbell"]);
+}
+
+#[test]
+fn renaming_a_project_that_is_not_running_changes_nothing() {
+    let bench = bench();
+    bench.start("a", &started(&light("D16"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
+    let mut changes = bench.runner.changes();
+    changes.mark_unchanged();
+    bench.runner.renamed("b", "Doorbell");
+    assert!(!heard(&mut changes, Duration::from_millis(50)));
+    let names: Vec<String> = bench
+        .runner
+        .running()
+        .into_iter()
+        .map(|run| run.name)
+        .collect();
+    assert_eq!(names, ["Project a"]);
+}
+
+#[test]
 fn zonk_again_replaces_the_run_and_keeps_its_sockets() {
     let bench = bench();
     let first = bench.start("a", &started(&light("D16"))).unwrap();

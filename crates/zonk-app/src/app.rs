@@ -195,10 +195,15 @@ impl App {
         Ok((project.name, text))
     }
 
-    /// Gives a project a new name, if this page may change it.
+    /// Gives a project a new name, if this page may change it. A run of it goes on under the new
+    /// name.
     pub fn rename(&self, id: &ProjectId, page: &PageId, name: &str) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
-        self.store.rename(id, name)
+        self.store.rename(id, name)?;
+        if let Some(kept) = self.store.summary(id) {
+            self.runner.renamed(id.as_str(), &kept.name);
+        }
+        Ok(())
     }
 
     /// A project's checkpoints.
@@ -826,6 +831,40 @@ mod tests {
         // A page that nobody holds the project against may change it too.
         app.close(&id, &page("mine"));
         assert_eq!(app.rename(&id, &page("other"), "Theirs"), Ok(()));
+    }
+
+    /// A project that turns a light on and keeps it on.
+    const KEEPS_A_LIGHT_ON: &str = r#"{"blocks":{"blocks":[{"type":"zonk_when_started","id":"top",
+        "next":{"block":{"type":"mod:led_button:set_light","id":"light",
+        "fields":{"SOCKET":"D16","STATE":"on"}}}}]}}"#;
+
+    fn running_names(app: &App) -> Vec<String> {
+        let seen = app.seen(&page("mine"), None);
+        seen.running.into_iter().map(|run| run.name).collect()
+    }
+
+    #[test]
+    fn a_running_project_goes_on_under_its_new_name() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let watching = Watching::default();
+        app.run(&id, StartedBy::Zonk, &Caller::Unnamed, &watching)
+            .unwrap();
+        assert_eq!(running_names(&app), ["Lights"]);
+        app.rename(&id, &page("mine"), "  Porch light ").unwrap();
+        assert_eq!(running_names(&app), ["Porch light"]);
+    }
+
+    #[test]
+    fn a_rename_that_fails_leaves_the_running_name_alone() {
+        let (app, _recorder, _folder) = app();
+        app.create("Taken", None).unwrap();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let watching = Watching::default();
+        app.run(&id, StartedBy::Zonk, &Caller::Unnamed, &watching)
+            .unwrap();
+        assert!(app.rename(&id, &page("mine"), "Taken").is_err());
+        assert_eq!(running_names(&app), ["Lights"]);
     }
 
     #[test]
