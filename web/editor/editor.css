@@ -298,7 +298,6 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox{min-width:140px;height:calc(100% - var(--keep-open))!important}
 #keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:var(--keep-open);border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:var(--on-bright)!important}
 .zonk-part{fill:var(--on-deep)}
 .zonk-part.is-bright{fill:var(--on-bright)}
 .zonk-part mask{mask-type:alpha}
@@ -313,7 +312,8 @@ small{font-size:15px;color:var(--ink-muted)}
 .zonk-grow .zonk-grow-words{fill:var(--grow)}
 .zonk-socket > .blocklyFieldRect{fill:var(--socket);stroke:var(--night)}
 :is(#blocks,.lesson-blocks-drawn) .zonk-socket text{fill:var(--night)!important;font-family:var(--font-code);font-weight:500}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
+/* The words and pictures on bright blocks are in zonkBlockTextCss, made from the brand's tokens. */
+.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}
 .is-bright .blocklyToolboxSelected .blocklyToolboxCategoryLabel,.is-bright.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-bright)!important}
 .blocklyFlyoutButton .blocklyFlyoutButtonBackground{fill:var(--ink)!important;rx:12px;ry:12px}

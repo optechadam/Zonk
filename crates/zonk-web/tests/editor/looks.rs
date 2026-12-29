@@ -381,3 +381,56 @@ fn colors_from_the_brand_are_drawn_the_same_in_light_and_dark() {
         ));
     }
 }
+
+/// For each block style, the light block drawn in it: its own words, the words of its list, and
+/// the filter on its picture.
+const EVERY_STYLE: &str = "
+    const workspace = Blockly.getMainWorkspace();
+    const block = workspace.getBlockById('light');
+    const group = block.getSvgRoot();
+    const look = (element) => element ? getComputedStyle(element) : null;
+    const drawn = Object.keys(workspace.getTheme().blockStyles).map((style) => {
+        block.setStyle(style);
+        const words = group.querySelector(':scope > g > text.blocklyText:not(.blocklyDropdownText)');
+        const list = block.getField('STATE').getSvgRoot().querySelector('text');
+        // The socket's badge is white on every block, so its arrow is always turned dark.
+        const picture = group.querySelector(':scope > g:not(.zonk-socket) > image');
+        return [style, look(words)?.fill, look(list).fill, look(picture)?.filter ?? null];
+    });
+    block.setStyle('lights_blocks');
+    return drawn;";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_words_of_a_list_and_the_pictures_on_a_block_go_with_the_block_s_own_words() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Colors", &started(&[light("light", "on")]));
+        let (night, white) = ("rgb(20, 22, 31)", "rgb(255, 255, 255)");
+        let drawn = browser.run(EVERY_STYLE);
+        let drawn = drawn.as_array().unwrap();
+        let mut seen = Vec::new();
+        for style in drawn {
+            let [name, words, list, picture] = style.as_array().unwrap().as_slice() else {
+                panic!("{style}");
+            };
+            // Bright blocks have night words, and deep ones white, the list's words with them.
+            assert!(words == night || words == white, "{style}");
+            assert_eq!(list, words, "dark: {dark}, {name}: the list's words");
+            // A picture is drawn white, so it is turned dark where the words are.
+            if !picture.is_null() {
+                let turned = if words == night { "invert(1)" } else { "none" };
+                assert_eq!(picture, turned, "dark: {dark}, {name}: the picture");
+            }
+            seen.push(words.clone());
+        }
+        assert!(
+            seen.contains(&json!(night)) && seen.contains(&json!(white)),
+            "{drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|style| !style[3].is_null()),
+            "a block with a picture"
+        );
+    }
+}
