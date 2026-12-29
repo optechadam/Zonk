@@ -31,6 +31,13 @@ pub enum RunError {
         #[source]
         why: Broke,
     },
+    /// The thread that writes the logs couldn't start. It happens as Zonk starts, before any
+    /// project runs.
+    #[error("log_writer_broke detail={detail:?}")]
+    LogWriterBroke {
+        /// What the system said.
+        detail: String,
+    },
 }
 
 /// What broke inside Zonk, so a project couldn't go on.
@@ -42,9 +49,6 @@ pub enum Broke {
     /// A thread for the project couldn't start, with what the system said.
     #[error("the project's thread couldn't start: {0}")]
     NoThread(String),
-    /// The thread that writes the logs couldn't start, with what the system said.
-    #[error("the thread that writes logs couldn't start: {0}")]
-    NoLogThread(String),
     /// There were no random numbers for the project, with what the system said.
     #[error("there were no random numbers: {0}")]
     NoRandom(String),
@@ -59,6 +63,7 @@ impl Problem for RunError {
             Self::SocketLeased { .. } => "socket_leased",
             Self::TooManyRunning { .. } => "too_many_running",
             Self::RunBroke { .. } => "run_broke",
+            Self::LogWriterBroke { .. } => "log_writer_broke",
         }
     }
 
@@ -78,13 +83,17 @@ impl Problem for RunError {
                 "Something inside me broke, so I stopped this project. Press ZONK! to try again."
                     .into()
             }
+            Self::LogWriterBroke { .. } => {
+                "Something inside me went wrong, so I couldn't start. Restart the Pi. If it keeps happening, tell your teacher."
+                    .into()
+            }
         }
     }
 
     fn kind(&self) -> Kind {
         match self {
             Self::SocketLeased { .. } | Self::TooManyRunning { .. } => Kind::Clash,
-            Self::RunBroke { .. } => Kind::PiFailed,
+            Self::RunBroke { .. } | Self::LogWriterBroke { .. } => Kind::PiFailed,
         }
     }
 }
@@ -112,6 +121,9 @@ pub fn every_error() -> Vec<RunError> {
         RunBroke {
             why: Broke::Panicked("oops".into()),
         },
+        LogWriterBroke {
+            detail: "no memory".into(),
+        },
     ]
 }
 
@@ -132,9 +144,12 @@ mod tests {
     }
 
     #[test]
-    fn leases_are_clashes_and_a_broken_run_is_a_failure_on_the_pi() {
+    fn leases_are_clashes_and_a_broken_run_or_log_writer_is_a_failure_on_the_pi() {
         let kinds: Vec<Kind> = every_error().iter().map(Problem::kind).collect();
-        assert_eq!(kinds, [Kind::Clash, Kind::Clash, Kind::PiFailed]);
+        assert_eq!(
+            kinds,
+            [Kind::Clash, Kind::Clash, Kind::PiFailed, Kind::PiFailed]
+        );
     }
 
     #[test]
@@ -156,10 +171,6 @@ mod tests {
             (
                 Broke::NoThread("no memory".into()),
                 "the project's thread couldn't start: no memory",
-            ),
-            (
-                Broke::NoLogThread("no memory".into()),
-                "the thread that writes logs couldn't start: no memory",
             ),
             (
                 Broke::NoRandom("no device".into()),

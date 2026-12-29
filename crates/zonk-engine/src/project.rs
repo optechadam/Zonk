@@ -4,7 +4,7 @@ use std::{any::Any, collections::BTreeMap, thread};
 
 use serde::{Deserialize, de::Error as _};
 use serde_json::{Deserializer, Map, Value as Json};
-use zonk_errors::{Internal, MOST_PROJECT_BYTES, ProjectError, ZonkError};
+use zonk_errors::{MOST_PROJECT_BYTES, ProjectError, ZonkError};
 
 use crate::{BlockError, value::Type};
 
@@ -178,7 +178,8 @@ impl Project {
 }
 
 /// Does some work on a thread with enough memory for deeply nested blocks. If the thread can't
-/// start, or the work panics, that is Zonk's fault, not the project's: an [`Internal`] error.
+/// start, or the work panics, that is Zonk's fault, not the project's: a
+/// [`ProjectError::ReaderBroke`], never the error for a damaged file.
 pub(crate) fn with_room<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, ZonkError> {
     thread::scope(|scope| {
         thread::Builder::new()
@@ -192,7 +193,7 @@ pub(crate) fn with_room<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, Z
 }
 
 fn reader_failed(detail: String) -> ZonkError {
-    Internal { detail }.into()
+    ProjectError::ReaderBroke { detail }.into()
 }
 
 /// What a panic said, if it said it in words.
@@ -607,25 +608,32 @@ mod tests {
         }
     }
 
-    fn internal_detail(result: Result<u8, ZonkError>) -> String {
+    /// The detail of a crash in the reader, after checking its words are about reading, not
+    /// about a block or ZONK!.
+    fn reader_detail(result: Result<u8, ZonkError>) -> String {
         let error = result.unwrap_err();
+        assert_eq!(error.code(), "project_reader_broke", "{error:?}");
+        let words = error.message();
+        assert!(words.contains("reading this project"), "{words}");
+        assert!(!words.contains("block"), "{words}");
+        assert!(!words.contains("ZONK!"), "{words}");
         match error.downcast_ref() {
-            Some(Internal { detail }) => detail.clone(),
+            Some(ProjectError::ReaderBroke { detail }) => detail.clone(),
             _ => panic!("{error:?}"),
         }
     }
 
     #[test]
-    fn a_reader_that_crashes_is_a_mistake_inside_zonk_with_its_words_in_the_log() {
-        let detail = internal_detail(with_room(|| -> u8 { panic!("a slot was empty") }));
+    fn a_reader_that_crashes_is_its_own_error_with_its_words_in_the_log() {
+        let detail = reader_detail(with_room(|| -> u8 { panic!("a slot was empty") }));
         assert!(detail.contains("a slot was empty"), "{detail}");
-        let detail = internal_detail(with_room(|| -> u8 { panic!("block {} broke", 7) }));
+        let detail = reader_detail(with_room(|| -> u8 { panic!("block {} broke", 7) }));
         assert!(detail.contains("block 7 broke"), "{detail}");
     }
 
     #[test]
-    fn a_reader_that_crashes_without_words_is_still_a_mistake_inside_zonk() {
-        let detail = internal_detail(with_room(|| -> u8 { std::panic::panic_any(5_u8) }));
+    fn a_reader_that_crashes_without_words_is_still_its_own_error() {
+        let detail = reader_detail(with_room(|| -> u8 { std::panic::panic_any(5_u8) }));
         assert_eq!(detail, "the reader crashed: no words");
     }
 

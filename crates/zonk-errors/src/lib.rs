@@ -125,8 +125,8 @@ impl ZonkError {
     }
 }
 
-/// A project file that can't be used. Both the store, which reads projects, and the engine,
-/// which reads what a page sends, find these.
+/// A project file that can't be used, or that Zonk couldn't read. Both the store, which reads
+/// projects, and the engine, which reads what a page sends, find these.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ProjectError {
     /// A saved project is damaged.
@@ -141,6 +141,13 @@ pub enum ProjectError {
         /// The limit it passed.
         detail: String,
     },
+    /// The thread that reads a project's blocks crashed or couldn't start. Zonk's fault, not
+    /// the project's: the file may be fine.
+    #[error("project_reader_broke detail={detail:?}")]
+    ReaderBroke {
+        /// What the crash or the system said, for whoever fixes Zonk.
+        detail: String,
+    },
 }
 
 impl Problem for ProjectError {
@@ -148,6 +155,7 @@ impl Problem for ProjectError {
         match self {
             Self::Unreadable { .. } => "project_unreadable",
             Self::TooBig { .. } => "project_too_big",
+            Self::ReaderBroke { .. } => "project_reader_broke",
         }
     }
 
@@ -159,12 +167,20 @@ impl Problem for ProjectError {
             Self::TooBig { .. } => {
                 "This project is too big for me. Try splitting it into two projects.".into()
             }
+            Self::ReaderBroke { .. } => {
+                "Something inside me went wrong while reading this project. Try that again. If it keeps happening, tell your teacher."
+                    .into()
+            }
         }
     }
 
-    /// What a page sends can cause these: the project needs changing.
+    /// What a page sends can cause a damaged or too big project: the project needs changing. A
+    /// reader that broke is Zonk itself failing.
     fn kind(&self) -> Kind {
-        Kind::Mistake
+        match self {
+            Self::Unreadable { .. } | Self::TooBig { .. } => Kind::Mistake,
+            Self::ReaderBroke { .. } => Kind::PiFailed,
+        }
     }
 }
 
@@ -200,6 +216,7 @@ pub fn every_error() -> Vec<ZonkError> {
     let projects = crate::every![ProjectError:
         Unreadable { detail: detail() },
         TooBig { detail: detail() },
+        ReaderBroke { detail: detail() },
     ];
     let mut errors: Vec<ZonkError> = projects.into_iter().map(ZonkError::from).collect();
     errors.push(Internal { detail: detail() }.into());
@@ -348,6 +365,12 @@ mod tests {
                     detail: "not JSON".into(),
                 }),
                 Kind::Mistake,
+            ),
+            (
+                ZonkError::from(ProjectError::ReaderBroke {
+                    detail: "the reader crashed: a bug".into(),
+                }),
+                Kind::PiFailed,
             ),
             (ZonkError::from(OtherFailed), Kind::Mistake),
         ] {
