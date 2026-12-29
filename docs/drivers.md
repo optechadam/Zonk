@@ -32,36 +32,57 @@ Nobody using Zonk sees a change.
 
 ### A driver
 
-A driver is one kind of part, in one Rust file. It says, as data, everything the other crates need to know, and it holds the code that talks to the board.
+A driver is one kind of part, in one Rust file. It says, as data, everything the other crates need to know, and it holds the code that talks to the board. These are short forms of the types in `crates/zonk-modules/src/drivers.rs`; the code has the rest.
 
 ```rust
 pub struct Driver {
-    /// The `type` in a module file, such as "analog".
+    /// The `type` of its signals in a module file, such as `analog`.
     pub kind: Cow<'static, str>,
     /// The kind of socket it goes in.
     pub socket: SocketKind,
-    /// Its settings in a module file besides `pin`, such as `leds` or `pull`.
-    pub settings: Cow<'static, [Setting]>,
-    /// What it reads, in order. A driver that reads nothing isn't a sensor.
+    /// What its parts read, in the order `Part::read` gives them. A part that reads nothing has none.
     pub readings: Cow<'static, [Field]>,
-    /// What it can be told to do.
+    /// What its parts can be told, by `Part::act`.
     pub commands: Cow<'static, [Command]>,
-    /// What a block can `use` it for.
+    /// What a block can `use` it for. See "Block patterns" below.
     pub actions: Cow<'static, [Action]>,
-    /// Connects it to the board, with the settings its module file gave.
-    pub connect: fn(&dyn Board, &Place, &Settings) -> Result<Box<dyn Part>, HardwareError>,
+    /// The blocks a module file gets with `standard = ["signal"]`.
+    pub standard: Cow<'static, [StandardBlock]>,
+    /// Reads a signal's settings from its module file.
+    pub read: ReadSettings,
+}
+
+/// Reads a signal's settings, as its module file gives them without `type`, with the signal's
+/// name for faults.
+pub type ReadSettings = fn(&str, toml::Table) -> Result<Box<dyn Signal>, Fault>;
+
+/// One signal of a module, read from its file and ready to connect.
+pub trait Signal: fmt::Debug + Send + Sync {
+    /// The wire of the socket it uses.
+    fn wire(&self) -> Wire;
+    /// Whether its settings let it do this action. Yes, unless the driver says otherwise.
+    fn can(&self, action: &str) -> bool;
+    /// Connects it to the board, at this place, called `socket` in messages.
+    fn connect(&self, board: &dyn Board, place: &Place, socket: String)
+        -> Result<Box<dyn Part>, HardwareError>;
 }
 
 /// A connected part. Each driver has its own, holding what it keeps, such as a strip's colors.
 pub trait Part: Send {
-    /// Does one of its commands, with the values the block gave.
-    fn act(&mut self, command: CommandId, values: &[Value]) -> Result<(), ZonkError>;
-    /// Its latest readings, in the order of `readings`, or `None` if none is ready yet.
-    fn read(&mut self) -> Result<Option<Vec<Value>>, ZonkError>;
-    /// Turns it off, or makes it limp or quiet, when the run ends.
+    /// Its socket, for messages.
+    fn socket(&self) -> &str;
+    /// Does one of its driver's commands, with the values the engine checked.
+    fn act(&mut self, act: Act) -> Result<(), ZonkError>;
+    /// Its latest reading. A part that reads nothing keeps the default, which is an error.
+    fn read(&mut self) -> Result<Reading, ZonkError>;
+    /// Whether it reads the world, as a button does. No, unless the part says so.
+    fn is_sensor(&self) -> bool;
+    /// Turns it off, makes it quiet or lets it go limp, as a run ends. Nothing, by default.
     fn make_safe(&mut self) -> Result<(), HardwareError>;
 }
 ```
+
+`Act` and `Reading` are in `crates/zonk-engine/src/world.rs`. An `Act` is a command's name, such as `turn`, and its values, each already checked against the type and range the command takes. A `Reading` is `NotReady` before the part has answered for the first time, or `Ready` with one value for each of the driver's `readings`, in their order.
 
 A command has a name, the types of the values it takes, and the command that undoes it, if any. Undoing is what the engine sends when a note ends or a run stops using the part:
 
@@ -78,7 +99,9 @@ Readings work the same way: `digital_in` and `digital_out` read `on` (boolean), 
 
 Every name and list a driver declares is a `Cow<'static, …>`: borrowed or owned. A driver that comes with Zonk is a constant, so it writes each one as `Borrowed("turn")` or `Borrowed(&[…])`. A driver made while Zonk runs, such as one for a part that a file describes, owns its `String`s and `Vec`s instead. `Modules::read_with` takes either and keeps its own copy, so a driver need not outlive the modules read with it. A test in `crates/zonk-modules/src/file.rs`, `a_driver_made_while_zonk_runs_reads_module_files_and_runs_its_part`, builds one that way. What a block says before anything was sent is owned too; every part shares one code for it, `not_sent_yet`, since an error's code is fixed.
 
-All the drivers are listed in one table, `DRIVERS`, in `crates/zonk-modules/src/drivers.rs`, with one file for each beside it. When Zonk reads a module file, the `type` picks the driver, and the driver reads its own settings. The runner connects each part with `driver.connect` and keeps the `Part`. `Kind`, `Signal` and `SignalFile` are gone.
+All the drivers are listed in one table, `DRIVERS`, in `crates/zonk-modules/src/drivers.rs`, with one file for each in `crates/zonk-modules/src/drivers/`. When Zonk reads a module file, a signal's `type` picks the driver, and the driver's `read` reads the rest of its settings into a `Signal`, refusing a setting it doesn't know. A part whose only setting is its pin uses `one_pin` as its `read`, with the function that connects it. A signal can turn down an action its driver offers, as a screen without a backlight turns down `color`.
+
+When a project runs, the runner, `Connected::new` in `crates/zonk-runner/src/connect.rs`, finds each signal the project uses, places it at its socket and the signal's wire, connects it with `Signal::connect`, and keeps the `Part` with its driver's `readings`. A block that sends a command calls `Part::act`. A value block reads its part with `Part::read` when it runs, and the engine reads the part of every "when" block each tick; `NotReady` makes a value block wait for the next tick. The live view shows the readings of each part whose `is_sensor` says yes. When the run ends, every part is made safe with `make_safe`. The old `Kind` and `SignalFile` are gone, and `Signal` is now the trait above.
 
 ### Block patterns
 
@@ -89,22 +112,29 @@ What a block *does* stays the engine's job, because that's where the timing, the
 | Give | Gives one reading as a value, rounded, in the unit picked in the block's units slot if it has one | `is_on`, `distance`, `level`, `temperature`, `humidity` |
 | Remembered | Gives the last value this run sent with a command | servo `angle` |
 | When | Starts a script when a reading turns true, or goes above or below a limit | `turned_on`, `closer_than`, `passes` |
-| Do | Sends a command now. It stays in effect until the part is undone | `set`, `start`, `stop`, `show`, `clear`, `color`, `turn`, `set_led`, `set_all`, `off` |
+| Do | Sends a command now. It stays in effect until the part is undone | `set`, `start`, `stop`, `show`, `clear`, `color`, `turn`, `set_led`, `set_all`, `off`, `dim` |
 | For a time | Sends a command, waits the seconds given, then undoes it | `play` |
 | Tune | Plays a tune with a command that takes a pitch | `tune` |
 | Morse | Sends Morse code with a command for "on" | buzzer and light `morse` |
 
+An action is a name, a pattern and the slots its words must have. It is a tuple in `crates/zonk-modules/src/drivers.rs`, and `Pattern` and `Slot` are in `crates/zonk-engine/src/catalog.rs`:
+
 ```rust
-pub struct Action {
-    /// The part after the dot in `use`, such as "level".
-    pub name: Cow<'static, str>,
-    pub pattern: Pattern,
-    /// The slots its words must have, in order: what fills the command's values.
-    pub inputs: Cow<'static, [Input]>,
-}
+/// One thing a block can `use` a part for: the name after the dot, what it does, and the slots
+/// its words must have.
+pub type Action = (Cow<'static, str>, Pattern, Cow<'static, [Slot]>);
+
+// The servo's "turn", in crates/zonk-modules/src/drivers/servo.rs.
+(
+    Borrowed("turn"),
+    Pattern::Do(Do { command: Borrowed("turn") }),
+    Borrowed(&[Slot::Socket, DEGREES]),
+)
 ```
 
-The shape of the block comes from the pattern: Give and Remembered give a value of the reading's type, When is an event, and the rest are steps. So the typed checks the compiler makes on a project now work for any driver: a "turn servo" block still only takes a number, because `turn` takes a number.
+Each pattern holds what it needs from the driver. Give and When name a reading by its place in `readings`, counted from 0. Do, For a time, Tune and Morse name the command they send, and Remembered the command whose last value it gives. The slots that give a value, the driver's inputs and a note, fill the command's values in order, so `DEGREES`, an input, fills the one number `turn` takes.
+
+The shape of the block comes from the pattern: Give gives a value of its reading's type and Remembered one of the type its command takes, When is an event, and the rest are steps. So the typed checks the compiler makes on a project now work for any driver: a "turn servo" block still only takes a number, because `turn` takes a number.
 
 A new kind of part uses the patterns that exist. Only a part that needs truly new behavior, such as playing a sound file, adds a pattern, and that's a change to the language, which should be rare and deliberate.
 
@@ -173,7 +203,7 @@ Today, forgetting a case is a compile error. With tables, these checks take its 
 Each is one pull request with its own tests, in the "Device capabilities" milestone, tracked in #38. Checks 2 and 3 come first, so every later step proves that nothing changed.
 
 1. **Store the blocks and what they do, before changing them** (#288, `tests-tooling`, S). Checks 2 and 3 above.
-2. **A module file's type names a driver** (#47, L). The `Driver` table and the `Part` trait, one file for each of the nine kinds, with their tests moved from `connect.rs`. `Kind`, `Signal` and `SignalFile` are gone. Actions still map to the old `Action` enum for now. Check 1, as far as it applies. Depends on #288.
+2. **A module file's type names a driver** (#47, L). The `Driver` table and the `Part` trait, one file for each of the nine kinds there were then (`pwm_out`, the tenth, came later), with their tests moved from `connect.rs`. `Kind` and `SignalFile` are gone, and so is the old `Signal`, whose name the trait for a read signal now has. Actions still map to the old `Action` enum for now. Check 1, as far as it applies. Depends on #288.
 3. **Value blocks give a reading** (#289, M). The Give and Remembered patterns. `Reading` becomes the driver's declared readings. Depends on #47.
 4. **Event blocks wait for a reading** (#290, M). The When pattern. The engine's sensor triggers work on any number or boolean reading. Depends on #289.
 5. **Step blocks send a command** (#291, L). The Do pattern, and `Act` becomes a command with values. The engine undoes a part with the command its driver declares. Ranges move to the drivers' inputs. Depends on #47.
