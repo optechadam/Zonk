@@ -9,7 +9,7 @@ use std::{
 use zonk_board::{Board, HardwareError, MemoryBoard, Sockets};
 use zonk_engine::fixtures::started;
 use zonk_errors::Problem;
-use zonk_store::{ProjectId, Store};
+use zonk_store::{EntryKind, ProjectId, Store};
 
 use super::*;
 use crate::{NotSafeLogged, record};
@@ -112,11 +112,9 @@ impl Bench {
         }
     }
 
-    fn kinds(&self) -> Vec<(String, EntryKind)> {
+    fn kinds(&self) -> Vec<(String, EventKind)> {
         let events = self.events.try_iter();
-        events
-            .map(|event| (event.project, event.entry.kind))
-            .collect()
+        events.map(|event| (event.project, event.kind)).collect()
     }
 }
 
@@ -247,10 +245,7 @@ fn a_project_runs_to_its_end_and_frees_everything() {
     assert_eq!((live.run, live.lines.len()), (run, 1));
     assert!(bench.runner.running().is_empty());
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let words: Vec<&str> = events
-        .iter()
-        .map(|event| event.entry.text.as_str())
-        .collect();
+    let words: Vec<&str> = events.iter().map(|event| event.text.as_str()).collect();
     assert_eq!(words, ["Started with ZONK!", "hi", "Finished."]);
 }
 
@@ -388,10 +383,10 @@ fn zonk_again_replaces_the_run_and_keeps_its_sockets() {
     let second = bench.start("a", &started(&light("D16"))).unwrap();
     assert_ne!(first, second);
     assert_eq!(bench.runner.running().len(), 1);
-    let kinds: Vec<EntryKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
+    let kinds: Vec<EventKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(
         kinds,
-        [EntryKind::Started, EntryKind::Stopped, EntryKind::Started]
+        [EventKind::Started, EventKind::Stopped, EventKind::Started]
     );
 }
 
@@ -439,11 +434,7 @@ fn changing_what_a_running_project_does_stops_it() {
         live.ended.as_deref(),
         Some("Stopped, because the blocks changed.")
     );
-    let words: Vec<String> = bench
-        .events
-        .try_iter()
-        .map(|event| event.entry.text)
-        .collect();
+    let words: Vec<String> = bench.events.try_iter().map(|event| event.text).collect();
     assert_eq!(
         words,
         ["Started with ZONK!", "Stopped, because the blocks changed."]
@@ -599,15 +590,13 @@ fn pages_see_busy_blocks_readings_and_problems() {
     bench.board.set_distance("D22", Ok(Some(10.0)));
     bench.wait_for("a", |live| live.lines.contains(&"10".to_owned()));
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let problem = events
-        .iter()
-        .find(|event| event.entry.kind == EntryKind::Problem);
-    assert_eq!(problem.unwrap().entry.detail, Some(lost.to_string()));
+    let problem = events.iter().find(|event| event.kind == EventKind::Problem);
+    assert_eq!(problem.unwrap().detail, Some(lost.to_string()));
     let back = events
         .iter()
-        .find(|event| event.entry.kind == EntryKind::SensorBack);
+        .find(|event| event.kind == EventKind::SensorBack);
     assert_eq!(
-        back.unwrap().entry.text,
+        back.unwrap().text,
         "The distance sensor on D22 answers again."
     );
 }
@@ -624,10 +613,10 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert_eq!(live.problems.len(), 1);
     // The line that says how it ended comes last, after the output that stayed on.
-    let kinds: Vec<EntryKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
+    let kinds: Vec<EventKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(
         kinds[kinds.len() - 2..],
-        [EntryKind::NotSafe, EntryKind::Stopped]
+        [EventKind::NotSafe, EventKind::Stopped]
     );
     // Zonk is told too, once, so it can end and have the output turned off.
     bench.not_safe.recv_timeout(PATIENCE).unwrap();
@@ -874,7 +863,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
     bench.runner.pause(run);
     bench.runner.set_breakpoints(run, BTreeSet::new());
     let first = bench.events.try_iter().next().unwrap();
-    assert_eq!(first.entry.text, "Started, one step at a time.");
+    assert_eq!(first.text, "Started, one step at a time.");
 }
 
 #[test]
@@ -1138,11 +1127,9 @@ fn of_several_starts_racing_for_one_socket_exactly_one_wins() {
     }
 }
 
-fn entries(events: &Receiver<Event>) -> Vec<(EntryKind, String)> {
+fn entries(events: &Receiver<Event>) -> Vec<(EventKind, String)> {
     let events = events.try_iter();
-    events
-        .map(|event| (event.entry.kind, event.entry.text))
-        .collect()
+    events.map(|event| (event.kind, event.text)).collect()
 }
 
 #[test]
@@ -1153,9 +1140,9 @@ fn every_listener_hears_every_event_of_a_run_in_order() {
     bench.wait_for("a", |live| live.phase == Phase::Finished);
     bench.runner.shut_down().unwrap();
     let first = entries(&bench.events);
-    let kinds: Vec<EntryKind> = first.iter().map(|(kind, _)| *kind).collect();
-    assert_eq!(kinds.first(), Some(&EntryKind::Started), "{first:?}");
-    assert_eq!(kinds.last(), Some(&EntryKind::Finished), "{first:?}");
+    let kinds: Vec<EventKind> = first.iter().map(|(kind, _)| *kind).collect();
+    assert_eq!(kinds.first(), Some(&EventKind::Started), "{first:?}");
+    assert_eq!(kinds.last(), Some(&EventKind::Finished), "{first:?}");
     assert!(first.iter().any(|(_, text)| text == "hi"), "{first:?}");
     assert_eq!(entries(&second), first);
 }
@@ -1182,21 +1169,19 @@ fn a_listener_that_went_away_is_forgotten() {
     bench.start("a", &started(&log(TEXT))).unwrap();
     bench.wait_for("a", |live| live.phase == Phase::Finished);
     assert_eq!(lock(&bench.runner.shared.listeners).len(), 1);
-    assert_eq!(bench.kinds().first().unwrap().1, EntryKind::Started);
+    assert_eq!(bench.kinds().first().unwrap().1, EventKind::Started);
 }
 
 #[test]
 fn what_a_listener_misses_is_counted_in_the_log() {
     let event = Event {
         project: "a".into(),
-        entry: Entry {
-            seconds: 0.0,
-            when: Stamp::now(),
-            kind: EntryKind::Started,
-            text: "Started.".into(),
-            detail: None,
-            block: None,
-        },
+        seconds: 0.0,
+        when: SystemTime::now(),
+        kind: EventKind::Started,
+        text: "Started.".into(),
+        detail: None,
+        block: None,
     };
     let (events, heard) = sync_channel(1);
     let mut listener = Listener { events, missed: 0 };
@@ -1259,14 +1244,14 @@ fn the_log_says_who_started_and_who_stopped_a_run() {
     bench.runner.shut_down().unwrap();
     assert_eq!(bench.runner.run_of("a"), None, "{again:?}");
     let events: Vec<Event> = bench.events.try_iter().collect();
-    let said = |kind: EntryKind| -> Vec<String> {
-        let of_kind = events.iter().filter(|event| event.entry.kind == kind);
+    let said = |kind: EventKind| -> Vec<String> {
+        let of_kind = events.iter().filter(|event| event.kind == kind);
         of_kind
-            .map(|event| event.entry.detail.clone().unwrap_or_default())
+            .map(|event| event.detail.clone().unwrap_or_default())
             .collect()
     };
     assert_eq!(
-        said(EntryKind::Started),
+        said(EventKind::Started),
         [
             "started by page tab-1",
             "started by Zonk itself",
@@ -1274,7 +1259,7 @@ fn the_log_says_who_started_and_who_stopped_a_run() {
         ]
     );
     assert_eq!(
-        said(EntryKind::Stopped),
+        said(EventKind::Stopped),
         [
             "stopped by a request that named no page",
             "stopped by the terminal",
@@ -1284,8 +1269,8 @@ fn the_log_says_who_started_and_who_stopped_a_run() {
     // The words a student reads say how, not who.
     let words: Vec<&str> = events
         .iter()
-        .filter(|event| event.entry.kind == EntryKind::Started)
-        .map(|event| event.entry.text.as_str())
+        .filter(|event| event.kind == EventKind::Started)
+        .map(|event| event.text.as_str())
         .collect();
     assert!(
         words.iter().all(|words| !words.contains("tab-1")),

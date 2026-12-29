@@ -204,11 +204,17 @@ fn when_not_safe(
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, os::unix::net::UnixDatagram, sync::mpsc, thread, time::Instant};
+    use std::{
+        fs,
+        os::unix::net::UnixDatagram,
+        sync::mpsc,
+        thread,
+        time::{Instant, SystemTime},
+    };
 
     use zonk_board::{HardwareError, MemoryBoard};
-    use zonk_runner::Event;
-    use zonk_store::{Entry, EntryKind, Stamp, StoreError};
+    use zonk_runner::{Event, EventKind};
+    use zonk_store::{EntryKind, StoreError};
 
     use super::*;
 
@@ -390,14 +396,12 @@ mod tests {
         events
             .send(Event {
                 project: id.as_str().into(),
-                entry: Entry {
-                    seconds: 1.0,
-                    when: Stamp::now(),
-                    kind: EntryKind::NotSafe,
-                    text: "The light may still be on.".into(),
-                    detail: None,
-                    block: None,
-                },
+                seconds: 1.0,
+                when: SystemTime::now(),
+                kind: EventKind::NotSafe,
+                text: "The light may still be on.".into(),
+                detail: None,
+                block: None,
             })
             .unwrap();
         let (ended, was_ended) = mpsc::channel();

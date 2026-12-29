@@ -53,9 +53,6 @@ pub enum EntryKind {
     Wrote,
     /// Lines were left out.
     LinesSkipped,
-    /// A line printed in the console. It is for whoever is watching the run, and is never kept
-    /// in a log.
-    Printed,
 }
 
 impl EntryKind {
@@ -71,7 +68,6 @@ impl EntryKind {
             Self::SensorBack => "sensor_back",
             Self::Wrote => "wrote",
             Self::LinesSkipped => "lines_skipped",
-            Self::Printed => "printed",
         }
     }
 }
@@ -214,6 +210,31 @@ mod tests {
         for (line, name) in written.iter().zip(names) {
             assert!(line.contains(&format!(r#""kind":"{name}""#)), "{line}");
         }
+    }
+
+    /// Every kind a log can hold keeps the name it was written with, now that printed lines,
+    /// which no log ever held, are no kind of log line.
+    #[test]
+    fn every_kind_in_a_log_written_before_keeps_its_name() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("log.jsonl"), format!("{SAVED}\n")).unwrap();
+        let entries = Log::in_folder(folder.path().to_path_buf())
+            .newest(20)
+            .unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.kind.name()).collect();
+        assert_eq!(
+            names,
+            [
+                "started",
+                "wrote",
+                "problem",
+                "sensor_back",
+                "lines_skipped",
+                "not_safe",
+                "stopped",
+                "finished",
+            ]
+        );
     }
 
     /// A file that counts how much is read from it.

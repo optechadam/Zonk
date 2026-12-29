@@ -1,18 +1,55 @@
 //! What happens to running projects, for their logs.
 
-use std::{collections::BTreeSet, time::Duration};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, SystemTime},
+};
 
 use zonk_errors::words;
-use zonk_store::Entry;
 use zonk_wire::api::PageId;
 
-/// Something that happened to a running project: the line for its log.
+/// Something that happened to a running project, for whoever follows the runs: the log, or a
+/// terminal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     /// The project's ID.
     pub project: String,
+    /// Seconds since the project started.
+    pub seconds: f64,
+    /// When it happened. The log may write it down seconds later, while the card is busy.
+    pub when: SystemTime,
     /// What happened.
-    pub entry: Entry,
+    pub kind: EventKind,
+    /// The words to show.
+    pub text: String,
+    /// For a problem: its code and technical detail. For a start or a stop: who asked.
+    pub detail: Option<String>,
+    /// The block it is about.
+    pub block: Option<String>,
+}
+
+/// What sort of thing happened to a running project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EventKind {
+    /// It started.
+    Started,
+    /// Someone stopped it.
+    Stopped,
+    /// It had nothing left to do.
+    Finished,
+    /// A script stopped.
+    Problem,
+    /// An output may still be on. Only ending the program can make it safe.
+    NotSafe,
+    /// A lost sensor answers again.
+    SensorBack,
+    /// A "write in the log" block.
+    Wrote,
+    /// Lines were left out.
+    LinesSkipped,
+    /// A line printed in the console. It is for whoever is watching the run, and is never kept
+    /// in a log.
+    Printed,
 }
 
 /// Who asked for something: to start a project or to stop one. It goes in the detail of the
