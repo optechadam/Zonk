@@ -771,6 +771,7 @@ impl<'a> Compiler<'a> {
             ValueBlock::Split => (Does::Binary(BinaryOp::Split), None),
             ValueBlock::ListToString => {
                 self.list(block, "LIST")?;
+                self.value(block, "WITH", Type::String)?;
                 (Does::Binary(BinaryOp::ListToString), None)
             }
             ValueBlock::Letters => (Does::Unary(UnaryOp::Letters), None),
@@ -796,9 +797,13 @@ impl<'a> Compiler<'a> {
                 (Does::Unary(UnaryOp::Reverse), Some(Type::List(item)))
             }
             ValueBlock::ListPosition => {
+                // The item first, as the block shows it, and its type is checked once the list's
+                // is known.
+                let inside = self.inside_slot(block, "ITEM")?;
+                let found = self.expression(inside)?;
                 let (item, named) = self.list(block, "LIST")?;
                 let name = self.name_of(named);
-                self.item(block, "ITEM", item, &name)?;
+                fits_list(inside, found, item, &name)?;
                 (Does::PositionOf(named), None)
             }
             ValueBlock::ListLast => {
@@ -853,10 +858,13 @@ impl<'a> Compiler<'a> {
     fn fill(&mut self, block: &'a Block, built_in: BuiltIn) -> Outcome {
         for &(slot, takes) in built_in.slots() {
             match takes {
+                // The block's own code reads a list, so it also reads every slot after one, to
+                // keep the slots in order, left to right.
+                Takes::List => break,
                 Takes::Value(wanted) => self.value(block, slot, wanted)?,
                 Takes::Condition => self.truth(block, slot)?,
                 // The block's own code reads these, because their types follow its list.
-                Takes::AnyValue | Takes::Stack | Takes::List | Takes::Item | Takes::Variable => {}
+                Takes::AnyValue | Takes::Stack | Takes::Item | Takes::Variable => {}
             }
         }
         Ok(())
@@ -1091,12 +1099,7 @@ impl<'a> Compiler<'a> {
     fn item(&mut self, block: &'a Block, slot: &str, item: Item, list: &str) -> Outcome {
         let inside = self.inside_slot(block, slot)?;
         let found = self.expression(inside)?;
-        if found == item.kind() {
-            return Ok(());
-        }
-        let found = typed_in(inside).unwrap_or_else(|| format!("a {found}"));
-        let list = list.to_owned();
-        Err(at(inside, BlockError::ListCantHold { list, item, found }))
+        fits_list(inside, found, item, list)
     }
 
     /// A slot that must hold a value of any type. Returns the type.
@@ -1448,6 +1451,16 @@ fn switch_stacks(block: &Block) -> Vec<Option<usize>> {
 fn number_of(known: &mut BTreeMap<String, usize>, id: &str) -> usize {
     let next = known.len();
     *known.entry(id.to_owned()).or_insert(next)
+}
+
+/// Whether a block that gives `found` can go in a list of `item`s called `list`.
+fn fits_list(inside: &Block, found: Type, item: Item, list: &str) -> Outcome {
+    if found == item.kind() {
+        return Ok(());
+    }
+    let found = typed_in(inside).unwrap_or_else(|| format!("a {found}"));
+    let list = list.to_owned();
+    Err(at(inside, BlockError::ListCantHold { list, item, found }))
 }
 
 fn at(block: &Block, error: impl Into<ZonkError>) -> Problem {

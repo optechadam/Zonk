@@ -219,3 +219,52 @@ fn the_question_must_be_a_string_and_the_answer_has_its_type() {
         Err(BlockError::EmptySlot)
     );
 }
+
+/// A block that splits what another block gives at each comma.
+fn split_at_commas(text: &str) -> String {
+    let comma = block("zonk_text", "comma", r#""TEXT":",""#, "");
+    let inputs = format!("{},{}", slot("TEXT", text), slot("BY", &comma));
+    block("zonk_split", "split", "", &inputs)
+}
+
+/// Runs a stack that logs what `value` gives, answering each question in turn, and gives back
+/// the console and the log.
+fn answered_in_turn(value: &str, answers: &[&str]) -> (Vec<String>, Vec<String>) {
+    let mut bench = Bench::new(&[when_started_as("top", &[log(value)])]);
+    let mut millis = 0;
+    for answer in answers {
+        millis += 100;
+        assert_eq!(bench.until(millis), Next::Asking);
+        bench.answer_at(millis, answer);
+    }
+    assert_eq!(bench.until(millis + 100), Next::Finished);
+    let owned = |lines: Vec<&str>| lines.into_iter().map(str::to_owned).collect();
+    (owned(bench.console()), owned(bench.lines()))
+}
+
+#[test]
+fn position_of_works_out_its_item_before_its_list() {
+    let inputs = format!(
+        "{},{}",
+        slot("ITEM", &ask("item", "Which?")),
+        slot("LIST", &split_at_commas(&ask("list", "Which list?")))
+    );
+    let position = block("zonk_list_position", "position", "", &inputs);
+    let (console, lines) = answered_in_turn(&position, &["b", "a,b,c"]);
+    assert_eq!(console, ["Which?", "b", "Which list?", "a,b,c"]);
+    // Positions count from 0.
+    assert_eq!(lines, ["1"]);
+}
+
+#[test]
+fn join_with_works_out_its_list_before_its_string() {
+    let inputs = format!(
+        "{},{}",
+        slot("LIST", &split_at_commas(&ask("list", "Which list?"))),
+        slot("WITH", &ask("with", "Between them?"))
+    );
+    let joined = block("zonk_list_to_string", "joined", "", &inputs);
+    let (console, lines) = answered_in_turn(&joined, &["a,b", " and "]);
+    assert_eq!(console, ["Which list?", "a,b", "Between them?", " and "]);
+    assert_eq!(lines, ["a and b"]);
+}
