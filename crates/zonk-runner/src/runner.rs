@@ -362,6 +362,20 @@ impl Runner {
         Edited::Stopped
     }
 
+    /// Gives a running project its new name, so a clash over a socket and the list of runs say
+    /// the name the project has now. Does nothing if it isn't running.
+    pub fn renamed(&self, project: &str, name: &str) {
+        {
+            let mut state = self.shared.state();
+            let mut runs = state.runs.values_mut();
+            let Some(active) = runs.find(|active| active.project == project) else {
+                return;
+            };
+            name.clone_into(&mut active.name);
+        }
+        self.shared.changed(project, Wakes::Everyone);
+    }
+
     /// Asks every project to stop.
     pub fn stop_everything(&self, by: StoppedBy, caller: &Caller) {
         for active in self.shared.state().runs.values() {
