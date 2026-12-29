@@ -671,7 +671,7 @@ On Raspberry Pi's kernel a pin keeps its level after a program exits, so a kille
 A bad project or setting must never need a terminal to fix.
 
 - systemd always restarts Zonk.
-- After two failures within a minute, Zonk starts without any startup projects. The status page says so and names them.
+- After two failures within a minute, or three within half an hour, Zonk starts without any startup projects. They start again once half an hour has gone by with no failure. The status page says so and names them.
 - A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
 - With a missing or broken settings file, Zonk uses the last good settings and shows what is wrong.
 
