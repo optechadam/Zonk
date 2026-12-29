@@ -2,7 +2,8 @@
 //! the firmware's mailbox. Only the strip helper, running as root, gets this far.
 //!
 //! This is the only file that touches them. It can't run anywhere but a Pi, so `just coverage`
-//! leaves it out; what is written to the registers, and when, is tested in `pwm_dma.rs`.
+//! leaves it out; what is written to the registers, and when, is tested in `pwm_dma.rs`, and so is
+//! the check of where the firmware put the DMA's memory.
 
 #![expect(
     unsafe_code,
@@ -18,11 +19,10 @@ use std::{
 };
 
 use super::{
-    pwm_dma::{Block, Hardware, MEMORY_BYTES, Opener, Register},
+    pwm_dma::{Block, Hardware, MEMORY_BYTES, Opener, PAGE, Register, dma_memory_start},
     signal::Chip,
 };
 
-const PAGE: usize = 4096;
 /// `_IOWR(100, 0, char *)`: a message for the firmware's mailbox.
 const MAILBOX: libc::c_ulong = 0xC008_6400;
 /// What the firmware answers when a message worked.
@@ -31,8 +31,6 @@ const ALLOCATE: u32 = 0x0003_000C;
 const LOCK: u32 = 0x0003_000D;
 const UNLOCK: u32 = 0x0003_000E;
 const RELEASE: u32 = 0x0003_000F;
-/// The top two bits of a bus address say how the processor's caches see it.
-const BUS_TO_PHYSICAL: u32 = !0xC000_0000;
 
 /// Opens the hardware of the Pi this runs on.
 #[derive(Debug, Default)]
@@ -220,12 +218,12 @@ impl DmaMemory {
             error
         };
         let bus = ask(&mailbox, LOCK, &[handle]).map_err(given_back)?;
-        let mapped = Mapped::new(memory, u64::from(bus & BUS_TO_PHYSICAL), MEMORY_BYTES).map_err(
-            |error| {
-                drop(ask(&mailbox, UNLOCK, &[handle]));
-                given_back(error)
-            },
-        )?;
+        let unlocked = |error: io::Error| {
+            drop(ask(&mailbox, UNLOCK, &[handle]));
+            given_back(error)
+        };
+        let start = dma_memory_start(bus).map_err(|error| unlocked(io::Error::other(error)))?;
+        let mapped = Mapped::new(memory, start, MEMORY_BYTES).map_err(unlocked)?;
         Ok(Self {
             mapped,
             mailbox,
