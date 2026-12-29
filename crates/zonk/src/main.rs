@@ -14,14 +14,13 @@ mod starts;
 mod strip_helper;
 mod systemd;
 
-use std::{
-    env,
-    ffi::OsString,
-    io::{self, Write},
-    process::ExitCode,
-};
+use std::{env, io, process::ExitCode};
 
-use zonk_errors::{CommandError, ZonkError, words};
+use zonk_errors::{
+    ZonkError,
+    command::{self, about, help_line, last_words, read_words, wrong},
+    words,
+};
 use zonk_hat::Hat;
 
 use crate::{error::Failure, options::Options, settings::Machine};
@@ -43,7 +42,7 @@ const COMMANDS: [Command; 9] = [
         usage: "",
         about: words::HELP_ABOUT,
         options: &[],
-        run: |_| Ok(say(&about())?),
+        run: |_| Ok(say(&about("zonk"))?),
     },
     Command {
         usage: "serve",
@@ -119,10 +118,10 @@ fn help() -> String {
     let mut lines = Vec::new();
     for command in &COMMANDS {
         let typed = format!("zonk {}", command.usage);
-        lines.push(format!("{:ABOUT_AT$}{}", typed.trim_end(), command.about));
+        lines.push(help_line(&typed, command.about, ABOUT_AT));
         for flag in command.options {
             let typed = format!("  {}, {} {}", flag.short, flag.long, flag.value);
-            lines.push(format!("{:ABOUT_AT$}{}", typed.trim_end(), flag.about));
+            lines.push(help_line(&typed, flag.about, ABOUT_AT));
         }
     }
     lines.push(String::new());
@@ -131,7 +130,7 @@ fn help() -> String {
 }
 
 fn main() -> ExitCode {
-    let done = read_words(env::args_os().skip(1))
+    let done = read_words(env::args_os().skip(1), words::WORD_NOT_TEXT)
         .map_err(Failure::from)
         .and_then(|words| {
             let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -140,8 +139,7 @@ fn main() -> ExitCode {
     match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
-            let error = failure.error();
-            eprintln!("{}\n  {error}", error.message());
+            eprintln!("{}", last_words(failure.error()));
             failure.exit_code()
         }
     }
@@ -166,47 +164,17 @@ fn all_off() -> Result<(), ZonkError> {
 }
 
 fn bad_command() -> ZonkError {
-    ZonkError::from(CommandError::BadCommand {
-        hint: words::TRY_HELP.into(),
-    })
-}
-
-/// The words typed after `zonk`. A word that isn't UTF-8, which a Linux file name can be, is a
-/// mistake like any other.
-fn read_words(words: impl Iterator<Item = OsString>) -> Result<Vec<String>, ZonkError> {
-    words
-        .map(|word| {
-            word.into_string().map_err(|_not_text| {
-                ZonkError::from(CommandError::BadCommand {
-                    hint: words::WORD_NOT_TEXT.into(),
-                })
-            })
-        })
-        .collect()
-}
-
-/// Version, license and source address of the running program.
-fn about() -> String {
-    format!(
-        "zonk {}\nLicense: {}\nSource: {}",
-        env!("CARGO_PKG_VERSION"),
-        env!("CARGO_PKG_LICENSE"),
-        env!("CARGO_PKG_REPOSITORY"),
-    )
+    wrong(words::TRY_HELP)
 }
 
 /// Prints a line.
 pub(crate) fn say(text: &str) -> Result<(), ZonkError> {
-    writeln!(io::stdout(), "{text}").map_err(|error| {
-        ZonkError::from(CommandError::PrintFailed {
-            detail: error.to_string(),
-        })
-    })
+    command::say(&mut io::stdout(), text)
 }
 
 #[cfg(test)]
 mod tests {
-    use zonk_errors::ProjectError;
+    use zonk_errors::{CommandError, ProjectError};
 
     use crate::error::ProgramError;
 
@@ -236,7 +204,7 @@ mod tests {
 
     #[test]
     fn about_names_the_license_and_source() {
-        let text = about();
+        let text = about("zonk");
         assert!(text.contains("AGPL-3.0-or-later"));
         assert!(text.contains("https://github.com/optechadam/Zonk"));
     }
@@ -271,23 +239,6 @@ mod tests {
         // Any other mistake is not about the settings.
         let failure = run(&["lessons", "check", "no-such-pathway.zip"]).unwrap_err();
         assert!(matches!(&failure, Failure::Other(_)), "{failure:?}");
-    }
-
-    #[test]
-    fn words_are_read_unless_one_isnt_text() {
-        use std::os::unix::ffi::OsStringExt;
-
-        let typed = ["run", "project.json"].map(OsString::from);
-        assert_eq!(
-            read_words(typed.into_iter()),
-            Ok(vec!["run".to_owned(), "project.json".to_owned()])
-        );
-        let broken = [OsString::from("run"), OsString::from_vec(vec![0xff])];
-        let error = read_words(broken.into_iter()).unwrap_err();
-        assert!(matches!(
-            error.downcast_ref(),
-            Some(CommandError::BadCommand { .. })
-        ));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 mod answer;
 mod api;
+mod check;
 mod class_code;
 mod error;
 mod files;
@@ -18,6 +19,7 @@ mod stored;
 pub mod testing;
 mod vault;
 
+pub use check::{CheckWords, check_typed};
 pub use class_code::{Access, Code};
 pub use error::WebError;
 #[cfg(any(test, feature = "test-fixtures"))]

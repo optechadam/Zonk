@@ -61,7 +61,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-app` | What Zonk does with projects for whoever is using it: open, save, run, stop, checkpoints, the trash, editing by one page at a time, and what starts with the Pi | GPIO, the web: no axum and no server of its own |
 | `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO, the engine outside its tests: it runs projects through `zonk-app` |
 | `zonk` | Startup, settings, command line | |
-| `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
+| `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi: both call the same check in `zonk-web`, so they take the same options and say the same lines. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
 | `zonk-pi-test` | A program for another computer that checks a build on a real Pi: it runs each check in `checks/` through the same requests as the editor, compares what Zonk printed and showed, asks a person what the part did, and removes its own projects. Not in the Pi's package | Every Zonk crate but `zonk-errors` and `zonk-wire`, outside its tests |
 | `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
 
@@ -117,7 +117,7 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 | Web | `WebError` | `zonk-web` | 14: logging in, the class code, requests the editor would never send, a request whose code crashed, the editor's port, and pathways that can't be read or have no such picture or starter project |
 | Program | `ProgramError` | `zonk` | 5: settings, the Pi's name, Ctrl+C, asking for a password, an output left on after `zonk run` |
 | Pi test | `PiTestError` | `zonk-pi-test` | 11: checks that can't be read, a Pi that can't be reached, isn't Zonk, is locked or says no, a class code that can't be asked for, Ctrl+C, and checks that didn't pass |
-| Shared | `ProjectError`, `Internal` and `CommandError` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, a mistake in Zonk itself, and what `zonk` and `zonk-lessons` share: a command typed wrong, a terminal that can't be written to, and a pathway with problems |
+| Shared | `ProjectError`, `Internal` and `CommandError` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, a mistake in Zonk itself, and what `zonk`, `zonk-lessons` and `zonk-pi-test` share: a command typed wrong, a terminal that can't be written to, and a pathway with problems. The small pieces those three programs share sit beside it, in `zonk_errors::command` |
 
 **Which type a function returns.** A function returns its own area's error when nothing else can fail in it: the compiler returns `BlockError`, checkpoints and the log `StoreError`, and the board traits `HardwareError`. It returns `ZonkError` when it passes on failures from several areas: a running script, the runner, the web server, the command line, the store's calls that also read projects, and `Screen::show`, which can also find a mistake inside Zonk in the line it is given.
 

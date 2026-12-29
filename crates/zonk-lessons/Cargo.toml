@@ -13,7 +13,6 @@ workspace = true
 [dependencies]
 zonk-board.workspace = true
 zonk-errors.workspace = true
-zonk-modules.workspace = true
 zonk-web.workspace = true
 
 [dev-dependencies]
