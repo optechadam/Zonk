@@ -737,6 +737,106 @@ fn a_checkpoint_brings_old_blocks_back() {
     assert_eq!(browser.store.checkpoints(&id).unwrap().len(), 2);
 }
 
+/// Lets the page hold back what the Pi says, from when `window.holding` is set until
+/// `window.release()`. The live socket is found when the page next sends on it.
+fn hold_live_messages(browser: &Browser) {
+    browser.run(
+        "const send = WebSocket.prototype.send;
+         window.holding = false;
+         WebSocket.prototype.send = function (data) {
+             if (!window.release) {
+                 const socket = this;
+                 const hear = socket.onmessage;
+                 const held = [];
+                 socket.onmessage = (event) => (window.holding ? held.push(event) : hear.call(socket, event));
+                 window.release = () => {
+                     window.holding = false;
+                     for (const event of held.splice(0)) hear.call(socket, event);
+                 };
+             }
+             return send.call(this, data);
+         };",
+    );
+    browser.wait_for("return !!window.release");
+}
+
+/// Saves a checkpoint of the blocks as they are, named `name`.
+fn save_checkpoint(browser: &Browser, name: &str) {
+    // While ZONK! is still pressed, the other buttons wait.
+    browser.wait_for("return !document.querySelector('#run').classList.contains('is-starting')");
+    browser.press("Checkpoints");
+    browser.press("Save a checkpoint");
+    browser.type_in("#answer", &format!("{name}\u{e007}"));
+    browser.wait_for_words(name);
+    browser.press("Close");
+}
+
+/// Goes back to the newest checkpoint, and waits until the page has opened the project again:
+/// the block `marked` is drawn anew then.
+fn go_back_to_it(browser: &Browser, marked: &str) {
+    let block = format!("Blockly.getMainWorkspace().getBlockById({})", json!(marked));
+    browser.run(&format!("{block}.markedBefore = true"));
+    browser.press("Checkpoints");
+    browser.press("Go back to this");
+    browser.wait_for(&format!("return {block} && !{block}.markedBefore"));
+    // The rest of opening it is done in the same turn, or a moment after.
+    browser.run("await new Promise((done) => setTimeout(done, 300))");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn stop_stops_the_run_just_after_the_project_is_opened_again() {
+    let browser = Browser::logged_in();
+    browser.open_project(
+        "Again",
+        &started(&[light("light", "on"), wait("wait", 600.0)]),
+    );
+    hold_live_messages(&browser);
+    browser.click("#run");
+    browser.wait_for(RUNNING);
+    save_checkpoint(&browser, "same");
+    // The same blocks come back, so the run goes on, and the page opens the project again.
+    browser.run("window.holding = true");
+    go_back_to_it(&browser, "light");
+    assert_eq!(zonk_button(&browser)["look"], "stop");
+    // Pressed before the Pi says anything new about the project.
+    browser.press("Stop");
+    let went_wrong = || {
+        browser
+            .run("return document.body.innerText.includes('Something went wrong')")
+            .as_bool()
+            .unwrap_or_default()
+    };
+    browser.until(
+        "the run stops, or the page says something went wrong",
+        || browser.board.taken().is_empty() || went_wrong(),
+    );
+    assert!(!went_wrong(), "the page says something went wrong");
+    browser.run("window.release()");
+    browser.wait_for("return document.querySelector('#state').textContent === 'Stopped.'");
+    assert!(!went_wrong());
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_problem_shows_again_after_the_project_is_opened_again() {
+    let browser = Browser::logged_in();
+    let sum = json!({
+        "type": "zonk_log", "id": "write", "inputs": { "TEXT": { "block": {
+            "type": "zonk_math", "id": "sum", "fields": { "OP": "divide" },
+            "inputs": { "A": number("a", 1.0), "B": number("b", 0.0) },
+        } } },
+    });
+    browser.open_project("Divide again", &started(&[sum]));
+    browser.click("#run");
+    browser.wait_for_words("I can't divide by zero.");
+    browser.wait_for("return !!document.querySelector('.zonk-problem')");
+    save_checkpoint(&browser, "same");
+    go_back_to_it(&browser, "write");
+    browser.wait_for_words("I can't divide by zero.");
+    browser.wait_for("return !!document.querySelector('.zonk-problem')");
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_status_page_stops_everything() {
