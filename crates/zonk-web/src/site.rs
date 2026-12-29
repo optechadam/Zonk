@@ -103,7 +103,7 @@ impl Site {
 
     /// Whether nobody may use the editor, because its settings couldn't be read.
     pub(crate) fn is_locked(&self) -> bool {
-        *self.class_code.access() == Access::Locked
+        self.class_code.access().is_locked()
     }
 
     /// Whether the editor asks for a class code.

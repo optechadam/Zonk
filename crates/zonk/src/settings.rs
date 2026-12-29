@@ -14,7 +14,7 @@ use zonk_modules::ModuleError;
 
 use crate::error::ProgramError;
 use zonk_util::files::{Readers, write_whole};
-use zonk_web::Access;
+use zonk_web::{Access, Code};
 
 const MACHINE_FILE: &str = "/etc/zonk/zonk.toml";
 const HOSTNAME_FILE: &str = "/etc/hostname";
@@ -124,7 +124,8 @@ impl Teacher {
     }
 
     fn access(&self) -> Access {
-        self.class_code.clone().map_or(Access::Open, Access::Code)
+        let code = self.class_code.as_deref().map(Code::new);
+        code.map_or(Access::Open, Access::Code)
     }
 
     /// The name that the settings ask for, if any. Only reads, because it is for `zonk set-name`:
@@ -231,14 +232,13 @@ mod tests {
         let (_folder, machine) = machine();
         let file = machine.teacher_folder.join("settings.toml");
         fs::write(&file, "name = \"zonk-07\"\nclass_code = \"rocket\"\n").unwrap();
-        let rocket = Access::Code("rocket".into());
         let (good, access, problem) = Teacher::read(&machine);
         assert_eq!((good.name().as_str(), problem), ("zonk-07", None));
-        assert!(access == rocket);
+        assert!(access.is_code("rocket"));
         fs::write(&file, "class_code = rocket").unwrap();
         let (last, access, problem) = Teacher::read(&machine);
         assert_eq!(last.name(), "zonk-07");
-        assert!(access == rocket);
+        assert!(access.is_code("rocket"));
         assert!(matches!(
             problem.as_ref().and_then(ZonkError::downcast_ref),
             Some(ProgramError::BadSettings { .. })
@@ -246,11 +246,11 @@ mod tests {
         // A card that can't be read for once doesn't take the class code away either.
         fs::remove_file(&file).unwrap();
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == rocket && problem.is_some());
+        assert!(access.is_code("rocket") && problem.is_some());
         // Taking the line out does.
         fs::write(&file, "name = \"zonk-07\"").unwrap();
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == Access::Open && problem.is_none());
+        assert!(matches!(access, Access::Open) && problem.is_none());
     }
 
     /// A save that was cut short on the card leaves a file with nothing in it.
@@ -259,13 +259,12 @@ mod tests {
         let (_folder, machine) = machine();
         let file = machine.teacher_folder.join("settings.toml");
         fs::write(&file, "class_code = \"rocket\"\n").unwrap();
-        let rocket = Access::Code("rocket".into());
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == rocket && problem.is_none());
+        assert!(access.is_code("rocket") && problem.is_none());
         for empty in ["", " \n\t\r\n"] {
             fs::write(&file, empty).unwrap();
             let (_, access, problem) = Teacher::read(&machine);
-            assert!(access == rocket, "{empty:?}");
+            assert!(access.is_code("rocket"), "{empty:?}");
             assert!(matches!(
                 problem.as_ref().and_then(ZonkError::downcast_ref),
                 Some(ProgramError::BadSettings { .. })
@@ -277,7 +276,7 @@ mod tests {
         // The file as the package installs it has only notes in it, and that isn't empty.
         fs::write(&file, include_str!("../../../packaging/settings.toml")).unwrap();
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == Access::Open && problem.is_none());
+        assert!(matches!(access, Access::Open) && problem.is_none());
     }
 
     #[test]
@@ -285,7 +284,7 @@ mod tests {
         let (_folder, machine) = machine();
         fs::write(machine.teacher_folder.join("settings.toml"), "").unwrap();
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == Access::Locked && problem.is_some());
+        assert!(access.is_locked() && problem.is_some());
     }
 
     #[test]
@@ -312,7 +311,7 @@ mod tests {
     fn without_settings_there_is_no_class_code() {
         let (_folder, machine) = machine();
         let (teacher, access, problem) = Teacher::read(&machine);
-        assert!(teacher == Teacher::default() && access == Access::Open);
+        assert!(teacher == Teacher::default() && matches!(access, Access::Open));
         assert_eq!(problem, None);
     }
 
@@ -322,11 +321,11 @@ mod tests {
         let file = machine.teacher_folder.join("settings.toml");
         fs::write(&file, "class_code = rocket").unwrap();
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == Access::Locked && problem.is_some());
+        assert!(access.is_locked() && problem.is_some());
         fs::remove_file(&file).unwrap();
         fs::write(machine.data_folder.join(COPY), "not = [toml").unwrap();
         let (_, access, problem) = Teacher::read(&machine);
-        assert!(access == Access::Locked && problem.is_some());
+        assert!(access.is_locked() && problem.is_some());
     }
 
     /// The files that the package installs, as they are and with every example switched on.
@@ -351,7 +350,7 @@ mod tests {
         assert!(toml::from_str::<Teacher>(text).unwrap() == Teacher::default());
         let teacher: Teacher = toml::from_str(&examples(text)).unwrap();
         assert_eq!(teacher.checked_name(), Ok(Some("zonk-07".into())));
-        assert!(teacher.access() == Access::Code("rocket".into()));
+        assert!(teacher.access().is_code("rocket"));
     }
 
     #[test]

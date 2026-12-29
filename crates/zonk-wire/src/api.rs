@@ -90,11 +90,18 @@ impl std::fmt::Display for PageId {
     }
 }
 
-/// Asks to be let in, at `/api/login`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// Asks to be let in, at `/api/login`. Printing one leaves the code out, so a log line can't
+/// show it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Login {
     /// The class code that was typed.
     pub code: String,
+}
+
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Login { code: hidden }")
+    }
 }
 
 /// Asks for a new project.
@@ -452,6 +459,19 @@ mod tests {
             code: "1234".into(),
         };
         pin(&login, json!({ "code": "1234" }));
+    }
+
+    #[test]
+    fn a_login_never_prints_the_code() {
+        let login = Login {
+            code: "Blue Rocket".into(),
+        };
+        let printed = format!("{login:?} {login:#?}");
+        assert!(
+            !printed.contains("Blue") && !printed.contains("Rocket"),
+            "{printed}"
+        );
+        assert!(printed.contains("Login"), "{printed}");
     }
 
     #[test]

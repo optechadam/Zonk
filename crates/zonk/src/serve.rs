@@ -15,7 +15,7 @@ use zonk_hat::Hat;
 use zonk_modules::Modules;
 use zonk_runner::{NotSafeLogged, Recorder, Runner, record};
 use zonk_store::Store;
-use zonk_web::{Access, Setup, Site, WebError};
+use zonk_web::{Access, Code, Setup, Site, WebError};
 
 use crate::{
     error::ProgramError,
@@ -154,6 +154,7 @@ fn app(
     store: Arc<Store>,
 ) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let (teacher, access, settings_problem) = Teacher::read(machine);
+    let password = password.as_deref().map(Code::new);
     let access = password.map_or(access, Access::Code);
     let (files, unreadable) = module_files(machine);
     let mut problems: Vec<ZonkError> = unreadable.into_iter().map(ZonkError::from).collect();
@@ -161,7 +162,7 @@ fn app(
     let (pathways, unreadable) = pathway_files(machine);
     problems.extend(unreadable);
     let on_network = !machine.address.is_loopback();
-    if on_network && access == Access::Open {
+    if on_network && matches!(access, Access::Open) {
         tracing::warn!("anyone on the network can use the editor, because there is no class code");
     }
     for problem in &problems {
