@@ -59,7 +59,9 @@ impl Count {
     #[must_use]
     pub(crate) fn get(&self, place: usize) -> Option<f64> {
         (place < self.numbers).then(|| {
-            let steps = u32::try_from(place).map_or(f64::MAX, f64::from);
+            // A place up to 2^53 is exact as an `f64`. Past that the nearest one is as close as a
+            // number can be anyway.
+            let steps = place as f64;
             Value::number(self.from + steps * self.by).as_number()
         })
     }
@@ -181,5 +183,30 @@ mod tests {
         assert_eq!(huge.list(), Err(Full));
         let far = Count::new(0.0, 5_000.0, None).unwrap();
         assert_eq!((far.len(), far.get(5_000)), (5_001, Some(5_000.0)));
+    }
+
+    #[test]
+    fn a_count_keeps_going_past_the_biggest_u32() {
+        let up = Count::new(0.0, 1e10, None).unwrap();
+        assert_eq!(up.get(4_294_967_295), Some(4_294_967_295.0));
+        assert_eq!(up.get(4_294_967_296), Some(4_294_967_296.0));
+        assert_eq!(up.get(5_000_000_000), Some(5_000_000_000.0));
+        let down = Count::new(0.0, -1e10, None).unwrap();
+        assert_eq!(down.get(4_294_967_296), Some(-4_294_967_296.0));
+        assert_eq!(down.get(5_000_000_000), Some(-5_000_000_000.0));
+        let halves = Count::new(0.0, 1e10, Some(0.5)).unwrap();
+        assert_eq!(halves.get(4_294_967_296), Some(2_147_483_648.0));
+        assert_eq!(halves.get(5_000_000_001), Some(2_500_000_000.5));
+        let halves_down = Count::new(1.0, -1e10, Some(-0.5)).unwrap();
+        assert_eq!(halves_down.get(5_000_000_001), Some(-2_499_999_999.5));
+    }
+
+    #[test]
+    fn a_count_past_the_exact_numbers_stays_close() {
+        let place = (1_usize << 53) + 1;
+        let far = Count::new(0.0, f64::MAX, None).unwrap();
+        let number = far.get(place).unwrap();
+        assert!((number - 9_007_199_254_740_992.0).abs() <= 2.0, "{number}");
+        assert!(far.get(place.saturating_mul(4)).unwrap() > number);
     }
 }
