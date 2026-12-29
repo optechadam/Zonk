@@ -1,6 +1,6 @@
 // Projects saved before Zonk had types still open. Before Blockly sees one, its variables become
 // numbers, and a block that doesn't fit its space any more is moved out beside it with a note.
-// Nothing else changes.
+// A "when" block's limit past the range of its unit moves inside. Nothing else changes.
 
 import { everyBlock } from "./opening.js";
 import { BOOLEAN, NUMBER, SHADOWS, STRING, inOrder, nameOf, namesOf } from "./type-list.js";
@@ -75,6 +75,18 @@ export function upgrade(saved, definitions) {
       misfits.push({ parent: block, place: "B", block: right.slot.block, needs: null, found: right.type });
     } else if (left.real) {
       shadowsToMatch.push({ slot: right.slot, type: left.type });
+    }
+  });
+
+  // A "when" block's limit saved before the page kept it inside its unit's range, such as 300
+  // inches on a sensor that reads to about 137.8, moves to the nearest end, which is what runs.
+  // Its block would move it as it opens, and the project would look damaged.
+  everyBlock(project, (block) => {
+    const limits = known.get(block.type)?.zonk_limits;
+    const range = limits?.ranges[block.fields?.[limits.field]];
+    const limit = block.fields?.LIMIT;
+    if (range && typeof limit === "number") {
+      block.fields.LIMIT = Math.min(Math.max(limit, range.min), range.max);
     }
   });
 

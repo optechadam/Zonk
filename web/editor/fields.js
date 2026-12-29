@@ -253,15 +253,45 @@ Blockly.fieldRegistry.register("field_zonk_tune", FieldTune);
 Blockly.fieldRegistry.register("field_zonk_message", FieldMessage);
 Blockly.fieldRegistry.register("field_zonk_morse", FieldMorse);
 
+/**
+ * Keeps a "when" block's limit inside its reading's range in the unit picked on the block, as
+ * the Pi sends it for each unit. A number now outside moves to the nearest end, so the block
+ * shows what will run. A saved number past the end is moved before the block opens, in
+ * `upgrade`, so the project doesn't look damaged.
+ */
+function followUnit(block, { field, ranges }) {
+  const unit = block.getField(field);
+  const limit = block.getField("LIMIT");
+  if (!unit || !limit) return;
+  const fit = (picked) => {
+    const range = ranges[picked];
+    if (range) limit.setConstraints(range.min, range.max, limit.getPrecision());
+  };
+  fit(unit.getValue());
+  unit.setValidator((picked) => {
+    fit(picked);
+    return undefined;
+  });
+}
+
 /** Makes blocks from the Pi's list. */
 export function defineBlocks(definitions) {
-  Blockly.defineBlocksWithJsonArray(definitions.map(({ zonk_icon, ...definition }) => definition));
-  for (const { type, args0 = [], output, zonk_icon } of definitions) {
+  Blockly.defineBlocksWithJsonArray(
+    definitions.map(({ zonk_icon, zonk_limits, ...definition }) => definition),
+  );
+  for (const { type, args0 = [], output, zonk_icon, zonk_limits } of definitions) {
     if (zonk_icon) {
       const { init } = Blockly.Blocks[type];
       Blockly.Blocks[type].init = function () {
         init.call(this);
         this.inputList[0].insertFieldAt(0, new FieldPart(zonk_icon));
+      };
+    }
+    if (zonk_limits) {
+      const { init } = Blockly.Blocks[type];
+      Blockly.Blocks[type].init = function () {
+        init.call(this);
+        followUnit(this, zonk_limits);
       };
     }
     const slots = args0.filter((slot) => slot.type?.startsWith("input_") && slot.name);

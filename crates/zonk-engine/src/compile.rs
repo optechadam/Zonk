@@ -1936,10 +1936,15 @@ mod tests {
     #[test]
     fn a_distance_event_is_kept_in_centimeters_and_in_range() {
         for (limit, unit, expected) in [
-            (20, "cm", below(20.0, 22.0)),
-            (10, "in", below(25.4, 27.4)),
-            (999, "in", below(350.0, 350.0)),
-            (-5, "cm", below(0.0, 2.0)),
+            (20.0, "cm", below(20.0, 22.0)),
+            (10.0, "in", below(25.4, 27.4)),
+            (999.0, "in", below(350.0, 350.0)),
+            (-5.0, "cm", below(0.0, 2.0)),
+            // Saved before the page kept the number inside the range in inches.
+            (300.0, "in", below(350.0, 350.0)),
+            // The page's end for inches, rounded to a tenth, is a hair past 350 cm.
+            (137.8, "in", below(350.0, 350.0)),
+            (300.0, "cm", below(300.0, 302.0)),
         ] {
             let fields = format!(r#""SOCKET":"D22","LIMIT":{limit},"UNIT":"{unit}""#);
             let program = read(&[block("mod:ranger:when_closer", "c", &fields, "")]).unwrap();

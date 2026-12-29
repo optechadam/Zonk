@@ -221,6 +221,76 @@ fn morse_code_has_buttons_and_shows_what_it_spells() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_when_block_s_limit_stays_inside_the_range_of_the_unit_picked() {
+    let browser = Browser::logged_in();
+    let closer = |unit: &str, y: u32| {
+        json!({
+            "type": "mod:distance:when_closer", "id": unit, "x": 40, "y": y,
+            "fields": { "SOCKET": "D22", "LIMIT": 300, "UNIT": unit },
+        })
+    };
+    let workspace = json!({ "blocks": { "languageVersion": 0, "blocks": [
+        closer("cm", 40),
+        closer("in", 200),
+    ] } });
+    let id = browser.open_project("Parking", &workspace);
+    let limit = |id: &str| {
+        browser.run(&format!(
+            "return Blockly.getMainWorkspace().getBlockById('{id}').getField('LIMIT').getValue()"
+        ))
+    };
+    assert_eq!(limit("cm"), 300, "300 cm is inside the range");
+    assert_eq!(limit("in"), 137.8, "a saved block shows what will run");
+    assert_eq!(
+        browser.run("return document.body.innerText.includes('damaged')"),
+        false,
+        "moving a saved number inside doesn't make the project look damaged"
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('cm').getField('UNIT').showEditor()");
+    browser.press("inches");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('cm').getField('UNIT').getValue() === 'in'",
+    );
+    assert_eq!(limit("cm"), 137.8, "350 cm is about 137.8 inches");
+    browser.run("Blockly.getMainWorkspace().getBlockById('cm').getField('LIMIT').setValue(300)");
+    assert_eq!(
+        limit("cm"),
+        137.8,
+        "a number past the end in inches moves to it"
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('cm').getField('UNIT').showEditor()");
+    browser.press("cm");
+    browser.wait_for(
+        "return Blockly.getMainWorkspace().getBlockById('cm').getField('UNIT').getValue() === 'cm'",
+    );
+    assert_eq!(
+        limit("cm"),
+        137.8,
+        "a number inside the range stays as it is"
+    );
+    browser.run("Blockly.getMainWorkspace().getBlockById('cm').getField('LIMIT').setValue(300)");
+    assert_eq!(limit("cm"), 300, "300 fits in cm again");
+    browser.run("Blockly.getMainWorkspace().getBlockById('cm').getField('LIMIT').setValue(400)");
+    assert_eq!(limit("cm"), 350, "the sensor reads only to 350 cm");
+    browser.until("the limits are saved", || {
+        let saved = browser.saved(&id);
+        let blocks = saved["blocks"]["blocks"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let fields = |id: &str| {
+            blocks
+                .iter()
+                .find(|block| block["id"] == id)
+                .map(|block| block["fields"].clone())
+        };
+        fields("cm") == Some(json!({ "SOCKET": "D22", "LIMIT": 350, "UNIT": "cm" }))
+            && fields("in").is_some_and(|fields| fields["LIMIT"] == 137.8)
+    });
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_drawer_can_be_kept_open() {
     const OPEN: &str = "return Blockly.getMainWorkspace().getFlyout().isVisible()";
     const COVERED: &str = "

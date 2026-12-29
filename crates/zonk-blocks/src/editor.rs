@@ -426,6 +426,44 @@ fn limit(block: &BlockText) -> Json {
     Json::Object(limit)
 }
 
+/// A limit's range in each unit its block can pick, so the page keeps the number inside the
+/// range of the unit picked: 350 cm is about 137.8 inches. Each end is rounded to the nearest
+/// tenth, which is as close as a kid needs; the engine keeps the limit inside the range anyway.
+/// `None` for a block with no limit, no unit to pick, or no range.
+fn limits(block: &BlockText) -> Option<Json> {
+    const TENTHS: f64 = 10.0;
+    let Pattern::When(When {
+        field,
+        watch: Watch::Passes { .. },
+    }) = block.pattern
+    else {
+        return None;
+    };
+    let range = block.readings.get(field).and_then(|found| found.range)?;
+    if !block.slots.contains(&Slot::Limit) {
+        return None;
+    }
+    let units = block.slots.iter().find_map(|slot| match slot {
+        Slot::Units(units) => Some(units),
+        _ => None,
+    })?;
+    let ranges: Map<String, Json> = units
+        .units
+        .iter()
+        .map(|unit| {
+            let [least, most] = [range.least, range.most].map(|end| {
+                let end = f64::from(end);
+                let changed = unit.change.map_or(end, |change| change.of(end));
+                (changed * TENTHS).round() / TENTHS
+            });
+            // A change can turn the numbers around.
+            let (min, max) = (least.min(most), least.max(most));
+            (unit.id.to_string(), json!({ "min": min, "max": max }))
+        })
+        .collect();
+    Some(json!({ "field": units.field, "ranges": ranges }))
+}
+
 /// A module's block, from the words in its file.
 fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer {
     let shape = Shape::from(block.pattern.shape());
@@ -513,6 +551,9 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         |icon| format!("/brand/icons/parts/{icon}.svg"),
     );
     set(&mut made.definition, "zonk_icon", json!(icon));
+    if let Some(limits) = limits(block) {
+        set(&mut made.definition, "zonk_limits", limits);
+    }
     set(&mut made.start, "fields", Json::Object(fields));
     with_strings(with_numbers(made, &numbers), &strings)
 }
@@ -1782,6 +1823,48 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_carries_its_range_in_each_unit_its_block_can_pick() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(_, made)| made["type"] == kind).unwrap();
+        let (_, closer) = find("mod:distance:when_closer");
+        let limits = &closer["zonk_limits"];
+        assert_eq!(limits["field"], "UNIT");
+        assert_eq!(limits["ranges"]["cm"], json!({ "min": 0.0, "max": 350.0 }));
+        let inches = &limits["ranges"]["in"];
+        assert_eq!(inches["min"], 0.0);
+        let most = inches["max"].as_f64().unwrap();
+        assert!(
+            (most - 137.8).abs() < 1e-9,
+            "350 cm is about 137.8 inches, not {most}"
+        );
+        assert_eq!(
+            limits["ranges"].as_object().unwrap().len(),
+            2,
+            "one range for each unit"
+        );
+        assert_eq!(closer["args0"][1]["min"], 0, "a new block starts in cm");
+        assert_eq!(closer["args0"][1]["max"], 350);
+    }
+
+    #[test]
+    fn a_limit_with_no_unit_to_pick_keeps_its_range_alone() {
+        let (_, blocks) = everything();
+        let all = dragged_out(&blocks);
+        let find = |kind: &str| all.iter().find(|(_, made)| made["type"] == kind).unwrap();
+        let (_, level) = find("mod:light_sensor:when_level");
+        assert_eq!(level["args0"][2]["min"], 0);
+        assert_eq!(level["args0"][2]["max"], 100);
+        assert_eq!(level["zonk_limits"], Json::Null, "it has no unit to follow");
+        let (_, distance) = find("mod:distance:distance");
+        assert_eq!(
+            distance["zonk_limits"],
+            Json::Null,
+            "a unit with no limit has nothing to follow it"
+        );
+    }
+
+    #[test]
     fn a_limit_starts_where_its_block_says_inside_the_range_of_its_reading() {
         use std::borrow::Cow::Borrowed;
 
@@ -1829,6 +1912,91 @@ mod tests {
                 command: Borrowed("set")
             }))),
             json!({ "type": "field_number", "name": "LIMIT", "value": 0 })
+        );
+    }
+
+    #[test]
+    fn a_limit_s_range_follows_each_unit_s_change_even_one_that_turns_it_around() {
+        use std::borrow::Cow::Borrowed;
+
+        use zonk_engine::{Change, Compare, Field, Span, Unit, Units};
+
+        const READINGS: &[Field] = &[Field {
+            name: Borrowed("celsius"),
+            kind: Type::Number,
+            shown: Borrowed(&[]),
+            range: Some(Span {
+                least: 0,
+                most: 50,
+                rearm: 1,
+            }),
+        }];
+        const UNITS: &[Unit] = &[
+            Unit {
+                id: Borrowed("c"),
+                shown: Borrowed("°C"),
+                change: None,
+            },
+            Unit {
+                id: Borrowed("f"),
+                shown: Borrowed("°F"),
+                change: Some(Change {
+                    times: 9.0,
+                    over: 5.0,
+                    plus: 32.0,
+                }),
+            },
+            Unit {
+                id: Borrowed("below"),
+                shown: Borrowed("below 50"),
+                change: Some(Change {
+                    times: -1.0,
+                    over: 1.0,
+                    plus: 50.0,
+                }),
+            },
+        ];
+        let unit = Slot::Units(Units {
+            name: Borrowed("unit"),
+            field: Borrowed("UNIT"),
+            units: Borrowed(UNITS),
+        });
+        let hot = When {
+            field: 0,
+            watch: Watch::Passes {
+                compare: Some(Compare::Above),
+                start: 30,
+            },
+        };
+        let text = |pattern, slots: Vec<Slot>| BlockText {
+            kind: "mod:thermometer:when_hot".into(),
+            drawer: Drawer::Events,
+            parts: Vec::new(),
+            signal: "celsius".into(),
+            pattern,
+            readings: Borrowed(READINGS),
+            commands: Borrowed(&[]),
+            slots: slots.into(),
+        };
+        let slots = vec![Slot::Socket, Slot::Limit, unit.clone()];
+        assert_eq!(
+            limits(&text(Pattern::When(hot), slots.clone())),
+            Some(json!({ "field": "UNIT", "ranges": {
+                "c": { "min": 0.0, "max": 50.0 },
+                "f": { "min": 32.0, "max": 122.0 },
+                "below": { "min": 0.0, "max": 50.0 },
+            } }))
+        );
+        let elsewhere = When { field: 1, ..hot };
+        assert_eq!(
+            limits(&text(Pattern::When(elsewhere), slots)),
+            None,
+            "a reading it hasn't has no range to follow"
+        );
+        assert_eq!(
+            limits(&text(Pattern::When(hot), vec![Slot::Socket, unit])),
+            None,
+            "a block with no limit has nothing to keep in range"
         );
     }
 

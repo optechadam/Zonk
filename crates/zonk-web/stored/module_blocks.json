@@ -717,7 +717,20 @@
       "style": "hat_blocks",
       "tooltip": "For the distance sensor.",
       "type": "mod:distance:when_closer",
-      "zonk_icon": "/brand/icons/parts/distance.svg"
+      "zonk_icon": "/brand/icons/parts/distance.svg",
+      "zonk_limits": {
+        "field": "UNIT",
+        "ranges": {
+          "cm": {
+            "max": 350.0,
+            "min": 0.0
+          },
+          "in": {
+            "max": 137.8,
+            "min": 0.0
+          }
+        }
+      }
     },
     {
       "args0": [
