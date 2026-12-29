@@ -2,7 +2,7 @@
 
 What Zonk takes from Scratch, what it leaves out, and why. The survey covers every block in the default palettes of Scratch 3 and TurboWarp, plus Scratch's Music extension, read from their source code in December 2026. TurboWarp's default palette adds only `while` and an `online?` block that Scratch's newer editor also has.
 
-Status: second draft, revised after an adversarial review.
+Status: built. Every block here is in the editor, apart from those under [Later, without sprites](#later-without-sprites) and the thermal camera.
 
 ## First version
 
@@ -135,7 +135,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 
 ## More parts
 
-Each comes with Zonk as a module file. They work in the tests. Only the light sensor, moisture sensor, relay and temperature and humidity sensor have been tried on a Pi so far. The servo turned on the Pi from its block.
+Each comes with Zonk as a module file. They work in the tests. A person has tried these on a Pi from their blocks: the LED, the relay, the servo, an LCD screen, the light, moisture and knob sensors, and the temperature and humidity sensor. The others haven't been tried on a Pi yet. [Tried on a Pi](architecture.md#tried-on-a-pi) has the details.
 
 | Drawer | Block | Part |
 |---|---|---|
