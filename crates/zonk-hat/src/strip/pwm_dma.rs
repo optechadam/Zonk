@@ -27,7 +27,12 @@ use super::{
     signal::{self, Chip},
 };
 
-/// The DMA channel. Linux leaves it for programs like this one.
+/// The DMA channel. Linux can give it to one of its own drivers too: on a Pi 4 with Raspberry Pi
+/// OS, the device tree's `brcm,dma-channel-mask` is `0x7f5`, which gives Linux channels 0, 2 and 4
+/// to 10. The two outside that, 1 and 3, belong to the GPU's firmware, so they are worse. Linux
+/// gives out its channels lowest first, and only one of them was in use, so 10 is the last a driver
+/// would get. It is the channel `rpi_ws281x` uses for the same reason. Taking the hardware refuses
+/// it while something else is using it, but can't keep Linux from giving it out afterwards.
 pub(crate) const DMA_CHANNEL: usize = 10;
 /// The bytes of memory the DMA reads: its orders, then the colors.
 pub(crate) const MEMORY_BYTES: usize = 4096;
