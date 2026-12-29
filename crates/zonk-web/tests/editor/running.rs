@@ -1,5 +1,7 @@
 //! ZONK!, which is Stop while a project runs, and seeing what happens.
 
+use std::{thread, time::Duration};
+
 use serde_json::{Value as Json, json};
 
 use crate::{browser::Browser, light, number, started, wait};
@@ -659,6 +661,65 @@ fn the_status_page_stops_everything() {
     browser.press("Stop everything");
     browser.wait_for_words("Nothing is running.");
     assert!(browser.board.taken().is_empty());
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_status_page_says_when_it_cant_load_and_tries_again() {
+    let browser = Browser::logged_in();
+    browser.open_cut_off("/status", "/api/status");
+    browser.wait_for_words(
+        "I can't reach the Pi. Is it on, and is this computer on the same network?",
+    );
+    browser.take_picture("status-cut-off");
+    // The live connection still works, so the running list fills, and the message stays.
+    browser.wait_for_words("Nothing is running.");
+    assert_eq!(
+        browser.run("return document.querySelector('#version').textContent"),
+        ""
+    );
+    assert_eq!(
+        browser.run("return document.querySelector('#pi').textContent"),
+        "zonk-07"
+    );
+    browser.reach_again();
+    browser.press("Try again");
+    browser.wait_for_words("Only this computer can open Zonk");
+    browser.wait_for("return document.querySelector('#lost').textContent === ''");
+    assert_ne!(
+        browser.run("return document.querySelector('#version').textContent"),
+        ""
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_stop_the_pi_refuses_on_the_status_page_says_why() {
+    let browser = Browser::logged_in();
+    browser.open_project("Alarm", &started(&[light("light", "on")]));
+    browser.click("#run");
+    browser.wait_for_words("Keeping things on");
+    browser.go("/status");
+    browser.wait_for_words("LED button on D16");
+    // The Pi says no to each stop, in its own words.
+    browser.run(
+        "const real = window.fetch;
+         window.refusal = 'The Pi is busy. Try stopping it again.';
+         window.fetch = (asked, ...rest) => String(asked).includes('stop')
+             ? Promise.resolve(new Response(
+                 JSON.stringify({ code: 'busy', message: window.refusal }), { status: 409 }))
+             : real(asked, ...rest);",
+    );
+    browser.click("#running .z-stop");
+    browser.wait_for_words("The Pi is busy. Try stopping it again.");
+    browser.take_picture("status-stop-refused");
+    browser.run("window.refusal = 'The Pi is still busy. Try stopping everything again.';");
+    browser.press("Stop everything");
+    browser.wait_for_words("The Pi is still busy. Try stopping everything again.");
+    // The message stays while the Pi keeps saying what runs, at least every 3 seconds.
+    thread::sleep(Duration::from_secs(4));
+    browser.wait_for_words("The Pi is still busy. Try stopping everything again.");
+    assert!(!browser.board.taken().is_empty());
 }
 
 #[test]
