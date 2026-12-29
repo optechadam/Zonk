@@ -42,6 +42,9 @@ pub enum Broke {
     /// A thread for the project couldn't start, with what the system said.
     #[error("the project's thread couldn't start: {0}")]
     NoThread(String),
+    /// The thread that writes the logs couldn't start, with what the system said.
+    #[error("the thread that writes logs couldn't start: {0}")]
+    NoLogThread(String),
     /// There were no random numbers for the project, with what the system said.
     #[error("there were no random numbers: {0}")]
     NoRandom(String),
@@ -153,6 +156,10 @@ mod tests {
             (
                 Broke::NoThread("no memory".into()),
                 "the project's thread couldn't start: no memory",
+            ),
+            (
+                Broke::NoLogThread("no memory".into()),
+                "the thread that writes logs couldn't start: no memory",
             ),
             (
                 Broke::NoRandom("no device".into()),

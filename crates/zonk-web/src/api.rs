@@ -1,6 +1,6 @@
 //! What pages can ask for.
 
-use std::{io, net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use axum::{
     Router,
@@ -84,7 +84,9 @@ async fn work<T: Send + 'static, F: Into<Failure> + Send + 'static>(
     let done = tokio::task::spawn_blocking(move || work(app.app())).await;
     done.map_err(|error| {
         tracing::error!(%error, "a request broke");
-        ZonkError::from(StoreError::failed("a request", io::Error::other(error)))
+        WebError::RequestBroke {
+            detail: error.to_string(),
+        }
     })?
     .map_err(Into::into)
 }
@@ -492,7 +494,33 @@ fn done() -> Answer {
 
 #[cfg(test)]
 mod tests {
+    use axum::http::StatusCode;
+    use zonk_board::MemoryBoard;
+    use zonk_store::Store;
+
     use super::*;
+    use crate::{Access, testing::app_on};
+
+    #[test]
+    fn a_request_whose_code_crashed_is_not_blamed_on_the_sd_card() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        let board = MemoryBoard::new();
+        let (app, _recorder) = app_on(&board, &store, folder.path(), Access::Open, &[]).unwrap();
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let crashed = runtime.block_on(work(app, |_app| -> Result<(), ZonkError> {
+            panic!("a mistake in Zonk")
+        }));
+        let response = crashed.unwrap_err().into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let body = runtime
+            .block_on(axum::body::to_bytes(response.into_body(), usize::MAX))
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "request_broke", "{body}");
+        let message = body["message"].as_str().unwrap();
+        assert!(!message.contains("SD card"), "{message}");
+    }
 
     #[test]
     fn a_project_s_file_is_named_after_it_in_letters_any_computer_keeps() {

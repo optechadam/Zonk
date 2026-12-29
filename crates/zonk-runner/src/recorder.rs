@@ -2,6 +2,7 @@
 //! SD card never holds up a project.
 
 use std::{
+    io,
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         mpsc::{Receiver, RecvTimeoutError},
@@ -11,10 +12,10 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_store::{EntryKind, Store, StoreError};
+use zonk_store::{EntryKind, Store};
 use zonk_util::sync::lock;
 
-use crate::Event;
+use crate::{Broke, Event, RunError};
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);
@@ -71,9 +72,14 @@ pub fn record(
     let thread = thread::Builder::new()
         .name("logs".into())
         .spawn(move || write_all(&events, &store, &logged));
-    thread
-        .map(Recorder)
-        .map_err(|error| StoreError::failed("the thread that writes logs", error).into())
+    thread.map(Recorder).map_err(no_thread)
+}
+
+/// The error when the thread that writes the logs can't start. It is a run's error, as when a
+/// project's own thread can't start, because the SD card has nothing to do with it.
+fn no_thread(error: io::Error) -> ZonkError {
+    let why = Broke::NoLogThread(error.to_string());
+    RunError::RunBroke { why }.into()
 }
 
 fn write_all(events: &Receiver<Event>, store: &Store, logged: &NotSafeLogged) {
@@ -155,6 +161,17 @@ mod tests {
                 block: None,
             },
         }
+    }
+
+    #[test]
+    fn a_log_thread_that_can_t_start_is_not_blamed_on_the_sd_card() {
+        let error = no_thread(io::Error::other("no memory"));
+        assert_eq!(error.code(), "run_broke");
+        assert_eq!(
+            error.to_string(),
+            "run_broke why=[the thread that writes logs couldn't start: no memory]"
+        );
+        assert!(!error.message().contains("SD card"), "{}", error.message());
     }
 
     #[test]

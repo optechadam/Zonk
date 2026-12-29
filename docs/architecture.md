@@ -112,9 +112,9 @@ Its `Display` text stays the log text, `code key=value …`, and `source()` give
 | Hardware | `HardwareError` | `zonk-board` | 15: sockets, pins, sensors, the bus, the screen, PWM, a socket of the wrong kind, a strip of LEDs and an LED it doesn't have |
 | Modules | `ModuleError` | `zonk-modules` | A module file that can't be read, with what is wrong as typed values, not text |
 | Blocks | `BlockError` | `zonk-engine` | 28: empty slots, types, functions, tunes, dividing by zero. It holds the engine's own `Type` |
-| Storage | `StoreError` | `zonk-store` | 12: missing projects and checkpoints, names, a full or failing card, with the `io::Error` as its cause |
+| Storage | `StoreError` | `zonk-store` | 13: missing projects and checkpoints, names, a full or failing card, with the `io::Error` as its cause, and no random numbers for a new project's ID or the login secret |
 | Running | `RunError` | `zonk-runner` | 3: leased sockets, too many running, a run that broke, with why as its cause |
-| Web | `WebError` | `zonk-web` | 17: logging in, the class code, requests the editor would never send, the editor's port, one page at a time, starting with the Pi, and pathways that can't be read |
+| Web | `WebError` | `zonk-web` | 14: logging in, the class code, requests the editor would never send, a request whose code crashed, the editor's port, and pathways that can't be read or have no such picture or starter project |
 | Program | `ProgramError` | `zonk` | 5: settings, the Pi's name, Ctrl+C, asking for a password, an output left on after `zonk run` |
 | Pi test | `PiTestError` | `zonk-pi-test` | 11: checks that can't be read, a Pi that can't be reached, isn't Zonk, is locked or says no, a class code that can't be asked for, Ctrl+C, and checks that didn't pass |
 | Shared | `ProjectError`, `Internal` and `CommandError` | `zonk-errors` | A project file that can't be read or is too big, which the store and the engine both find, a mistake in Zonk itself, and what `zonk` and `zonk-lessons` share: a command typed wrong, a terminal that can't be written to, and a pathway with problems |

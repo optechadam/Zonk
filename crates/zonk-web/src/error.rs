@@ -92,6 +92,12 @@ pub enum WebError {
         /// What it asked for.
         id: String,
     },
+    /// The code answering a request crashed, because of a mistake in Zonk.
+    #[error("request_broke detail={detail:?}")]
+    RequestBroke {
+        /// What the system reported.
+        detail: String,
+    },
 }
 
 /// Words that end a message, with a full stop if they haven't one. Their first letter stays as
@@ -117,6 +123,7 @@ impl Problem for WebError {
             Self::NoPathway { .. } => "no_pathway",
             Self::NoPicture { .. } => "no_picture",
             Self::NoStarter { .. } => "no_starter",
+            Self::RequestBroke { .. } => "request_broke",
         }
     }
 
@@ -161,6 +168,10 @@ impl Problem for WebError {
                     "This Pi has no pathway called {id}. Refresh the page to see the ones it has."
                 )
             }
+            Self::RequestBroke { .. } => {
+                "Something inside me went wrong. Try that again. If it keeps happening, tell your teacher."
+                    .into()
+            }
         }
     }
 
@@ -169,7 +180,9 @@ impl Problem for WebError {
             Self::NotLoggedIn | Self::WrongCode => Kind::LoginNeeded,
             Self::ClassCodeUnknown => Kind::Locked,
             Self::TooManyGuesses { .. } => Kind::TooManyTries,
-            Self::WebUnavailable { .. } | Self::PathwaysUnreadable { .. } => Kind::PiFailed,
+            Self::WebUnavailable { .. }
+            | Self::PathwaysUnreadable { .. }
+            | Self::RequestBroke { .. } => Kind::PiFailed,
             Self::BadRequest { .. } | Self::PathwayUnreadable { .. } | Self::PathwayNote { .. } => {
                 Kind::Mistake
             }
@@ -227,6 +240,9 @@ pub fn every_error() -> Vec<WebError> {
         NoStarter {
             pathway: "Club week".into(),
             project: "Doorbell.json".into(),
+        },
+        RequestBroke {
+            detail: "task 12 panicked with message \"oops\"".into(),
         },
     ]
 }
@@ -309,6 +325,12 @@ mod tests {
                     project: "a.json".into(),
                 },
                 Kind::Missing,
+            ),
+            (
+                WebError::RequestBroke {
+                    detail: "panicked".into(),
+                },
+                Kind::PiFailed,
             ),
         ] {
             assert_eq!(error.kind(), kind, "{error}");
