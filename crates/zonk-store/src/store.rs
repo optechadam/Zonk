@@ -1544,13 +1544,15 @@ mod tests {
     fn a_project_whose_folder_cant_be_moved_stays_in_the_trash() {
         let (folder, store) = store();
         let id = deleted_alarm(&store);
+        // A folder with something in it is in the way on every system.
         let in_the_way = store.folder_of(&id);
-        fs::write(&in_the_way, "not a folder").unwrap();
+        fs::create_dir(&in_the_way).unwrap();
+        fs::write(in_the_way.join("other"), "something").unwrap();
         assert!(store.undelete(&id).is_err());
         // Its new settings were written in the trash, where they are safe: switched off, and a
         // name that is free.
         still_in_the_trash(folder.path(), &store, &id, "Alarm 2");
-        fs::remove_file(&in_the_way).unwrap();
+        fs::remove_dir_all(&in_the_way).unwrap();
         assert_eq!(store.undelete(&id).unwrap().name, "Alarm 2");
     }
 
