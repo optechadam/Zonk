@@ -360,6 +360,33 @@ fn the_size_is_remembered_and_the_drawer_keeps_its_own() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_size_changed_just_before_a_scroll_is_remembered_too() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Size", &started(&[wait("wait", 1.0)]));
+    // Blockly tells the page about a zoom and a scroll right after it together, as one change
+    // that starts and ends at the new size, as a quick pinch and then a swipe make.
+    browser.run(
+        "const workspace = Blockly.getMainWorkspace();
+         workspace.addChangeListener((event) => {
+             if (event.type === Blockly.Events.VIEWPORT_CHANGE) window.toldOfZoom = true;
+         });
+         workspace.setScale(1.5);
+         workspace.scroll(workspace.scrollX, workspace.scrollY - 40);",
+    );
+    browser.wait_for("return window.toldOfZoom === true");
+    assert_eq!(
+        browser.run("return localStorage.getItem('zonk:size')"),
+        "1.5"
+    );
+    browser.reopen(&id);
+    assert_eq!(
+        browser.run("return Blockly.getMainWorkspace().getScale()"),
+        1.5
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_center_button_fits_every_block_on_the_screen() {
     // Whether every block is wholly inside the part of the page that shows the blocks.
     const ALL_IN_VIEW: &str = "
@@ -522,6 +549,10 @@ fn ctrl_and_the_wheel_zoom_the_blocks_around_the_pointer_and_not_the_page() {
     assert_eq!(then["drawer"], 1);
     assert_eq!(then["page"], before["page"]);
     // The size is kept for the next time.
+    browser.wait_for(&format!(
+        "return localStorage.getItem('zonk:size') === '{}'",
+        still["blocks"]
+    ));
     browser.reopen(&id);
     assert_eq!(browser.run(NOW)["blocks"], still["blocks"]);
 }

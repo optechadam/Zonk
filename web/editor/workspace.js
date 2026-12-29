@@ -528,8 +528,12 @@ export class Blocks {
   #rememberSize() {
     const size = Number(kept.get(SIZE));
     if (size >= SMALLEST && size <= LARGEST) this.#workspace.setScale(size);
+    // Blockly reports a zoom and a scroll soon after it as one change, whose old size is already
+    // the new one. So each change is compared with the last size seen, not its own old size.
+    let seen = this.#workspace.getScale();
     this.#workspace.addChangeListener((event) => {
-      if (event.type === Blockly.Events.VIEWPORT_CHANGE && event.scale !== event.oldScale) {
+      if (event.type === Blockly.Events.VIEWPORT_CHANGE && event.scale !== seen) {
+        seen = event.scale;
         kept.set(SIZE, event.scale);
       }
     });
