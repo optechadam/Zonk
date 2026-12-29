@@ -62,6 +62,14 @@ function keepFocus(lists, fallback) {
   return () => {};
 }
 
+/**
+ * Moves the keyboard focus to `fallback` if it is in `leaving`, which is about to be disabled or
+ * hidden. The focus would otherwise fall to the page behind the dialog.
+ */
+function moveFocusFrom(leaving, fallback) {
+  if (leaving.contains(document.activeElement)) fallback.focus();
+}
+
 /** The list of projects. Returns the ID of the one to open, or nothing. */
 export function chooseProject(current) {
   return dialog("My projects", (close) => {
@@ -124,6 +132,7 @@ export function chooseProject(current) {
             }))))));
       choose(chosen);
       if (projects.length === 0) list.append(make("li", {}, "No projects yet."));
+      if (deleted.length === 0) moveFocusFrom(trash, newProject);
       trash.hidden = deleted.length === 0;
       gone.replaceChildren(...deleted.map(({ id, name }) =>
         make("li", {}, make("span", { class: "item" }, name),
@@ -282,9 +291,13 @@ export function chooseStarts() {
       for (const item of list.querySelectorAll(".item[data-id]")) {
         item.setAttribute("aria-pressed", String(item.dataset.id === id));
       }
-      up.disabled = at() <= 0;
-      down.disabled = at() < 0 || at() >= order.length - 1;
-      off.disabled = at() < 0;
+      const can = new Map([[up, at() > 0], [down, at() >= 0 && at() < order.length - 1], [off, at() >= 0]]);
+      // A button that can't be pressed now hands the focus to the first one that can, or Close.
+      const next = [...can].find(([, on]) => on)?.[0] ?? closer;
+      for (const [tool, on] of can) {
+        if (!on) moveFocusFrom(tool, next);
+      }
+      for (const [tool, on] of can) tool.disabled = !on;
     };
     const closer = button("Close", () => close(), "z-stop");
     trying(problem, fill)();

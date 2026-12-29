@@ -1046,6 +1046,101 @@ fn a_handle_keeps_the_focus_so_the_arrow_keys_move_a_project_again() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn turning_off_the_last_start_leaves_the_focus_on_close() {
+    let browser = Browser::logged_in();
+    browser.open_project("Night light", &started(&[light("light", "on")]));
+    let id = browser.store.create("Alarm", "{}").unwrap().id;
+    browser.store.set_start_with_pi(&id, true).unwrap();
+    browser.click("#starts");
+    browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 1");
+    // The keyboard gives "Don't start" the focus before it is pressed. With nothing left to turn
+    // off, the button can't be pressed again, so the focus moves on to Close.
+    browser.run(
+        "document.querySelector('dialog .starts .item').click();
+         const off = [...document.querySelectorAll('dialog .starts-tools button')]
+             .find((button) => button.textContent === \"Don't start\");
+         off.focus();
+         off.click();",
+    );
+    browser.until("Alarm is off", || {
+        !browser.store.summary(&id).unwrap().start_with_pi
+    });
+    browser.wait_for_words("No projects start with the Pi yet.");
+    assert_eq!(
+        browser.run(
+            "const focused = document.activeElement;
+             return [focused?.textContent, !!document.querySelector('dialog[open]')?.contains(focused)];"
+        ),
+        json!(["Close", true])
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn an_arrow_that_reaches_the_end_hands_the_focus_to_the_other_arrow() {
+    let browser = Browser::logged_in();
+    browser.open_project("Night light", &started(&[light("light", "on")]));
+    for name in ["Alarm", "Bell", "Counter"] {
+        let id = browser.store.create(name, "{}").unwrap().id;
+        browser.store.set_start_with_pi(&id, true).unwrap();
+    }
+    let names = || -> Vec<String> {
+        browser
+            .store
+            .starting_with_pi()
+            .into_iter()
+            .map(|project| project.name)
+            .collect()
+    };
+    // Presses an arrow the way the keyboard does: it has the focus first.
+    let press_arrow = |label: &str| {
+        browser.run(&format!(
+            "const arrow = document.querySelector('dialog .starts-tools [aria-label={}]');
+             arrow.focus();
+             arrow.click();",
+            json!(label)
+        ));
+    };
+    let focused = || {
+        browser.run(
+            "const focused = document.activeElement;
+             return [focused?.getAttribute('aria-label'),
+                     !!document.querySelector('dialog[open]')?.contains(focused)];",
+        )
+    };
+    browser.click("#starts");
+    browser.wait_for("return document.querySelectorAll('dialog .starts .item').length === 3");
+    browser.run("document.querySelectorAll('dialog .starts .item')[1].click()");
+    // Bell goes to the top, where Move up can't be pressed again, so Move down gets the focus.
+    press_arrow("Move up");
+    browser.until("Bell is at the top", || {
+        names() == ["Bell", "Alarm", "Counter"]
+    });
+    browser.wait_for(
+        "return document.querySelector('dialog .starts .item strong').textContent === '1. Bell'",
+    );
+    assert_eq!(focused(), json!(["Move down", true]));
+    // Down to the bottom, where Move down can't be pressed again, so Move up gets the focus.
+    press_arrow("Move down");
+    browser.until("Bell is in the middle", || {
+        names() == ["Alarm", "Bell", "Counter"]
+    });
+    browser.wait_for(
+        "return document.querySelectorAll('dialog .starts .item strong')[1].textContent === '2. Bell'",
+    );
+    assert_eq!(focused(), json!(["Move down", true]));
+    press_arrow("Move down");
+    browser.until("Bell is at the bottom", || {
+        names() == ["Alarm", "Counter", "Bell"]
+    });
+    browser.wait_for(
+        "return document.querySelectorAll('dialog .starts .item strong')[2].textContent === '3. Bell'",
+    );
+    assert_eq!(focused(), json!(["Move up", true]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn the_switch_follows_a_change_made_in_the_start_order() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Night light", &started(&[light("light", "on")]));
