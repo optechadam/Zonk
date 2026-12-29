@@ -20,7 +20,7 @@ use ureq::Agent;
 use zonk_errors::{CommandError, ZonkError};
 use zonk_wire::{
     RunId,
-    api::{Done, Hello, HowToRun, Login, NewProject, Page, PageId, Started, Status},
+    api::{Done, Hello, HowToRun, Login, NewProject, Page, PageId, Refusal, Started, Status},
     messages::{FromPage, FromPi, Seen},
 };
 
@@ -53,13 +53,6 @@ impl Method {
             Self::Delete => "DELETE",
         }
     }
-}
-
-/// Why Zonk said no, as it sends it. Zonk has no type of its own for this.
-#[derive(Deserialize)]
-struct Refusal {
-    code: String,
-    message: String,
 }
 
 /// A project that was made. The rest of what Zonk says about it isn't needed.
