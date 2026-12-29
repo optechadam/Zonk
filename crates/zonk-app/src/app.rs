@@ -106,9 +106,15 @@ pub struct Setup {
 }
 
 /// What Zonk does for whoever is using it.
+///
+/// Lock order: a project's turn, then the store's and the runner's locks, then `pages`. `turns`
+/// is held only for a moment, with no other lock.
 pub struct App {
     store: Arc<Store>,
     runner: Runner,
+    /// Each project's turn to start or to be deleted, for the projects that someone is starting
+    /// or deleting now. They take turns, so a project that is deleted is never left running.
+    turns: Mutex<BTreeMap<ProjectId, Arc<Mutex<()>>>>,
     /// What went wrong while starting.
     problems: Mutex<Vec<ZonkError>>,
     pages: Mutex<Pages>,
@@ -117,7 +123,23 @@ pub struct App {
     /// How many times pages have looked at what they see.
     #[cfg(any(test, feature = "test-fixtures"))]
     looks: std::sync::atomic::AtomicU64,
+    /// What a test does at a point where a start or a delete could be held up.
+    #[cfg(test)]
+    hold_up: Mutex<Option<HoldUp>>,
 }
+
+/// Where a test may hold up a start or a delete, to see what else waits for it.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Between {
+    /// A run has read the project and not yet started it.
+    ReadAndStart,
+    /// A delete has stopped the project and not yet moved it to the trash.
+    StopAndTrash,
+}
+
+#[cfg(test)]
+type HoldUp = Arc<dyn Fn(Between) + Send + Sync>;
 
 #[derive(Default)]
 struct Pages {
@@ -140,11 +162,14 @@ impl App {
         Self {
             store: setup.store,
             runner: setup.runner,
+            turns: Mutex::default(),
             problems: Mutex::new(problems),
             pages: Mutex::default(),
             changes: Changes::new(),
             #[cfg(any(test, feature = "test-fixtures"))]
             looks: std::sync::atomic::AtomicU64::new(0),
+            #[cfg(test)]
+            hold_up: Mutex::default(),
         }
     }
 
@@ -368,16 +393,19 @@ impl App {
     }
 
     fn start_last_run(&self, id: &ProjectId) -> Result<(), ZonkError> {
-        let ran = self.store.last_run(id)?;
-        self.start(
-            id.as_str(),
-            &ran.name,
-            ran.workspace.get(),
-            StartedBy::Pi,
-            &Caller::Pi,
-            &Watching::default(),
-        )
-        .map_err(|refused| refused.problem.error)?;
+        let ran = self.in_turn(id, || {
+            let ran = self.store.last_run(id)?;
+            self.start(
+                id.as_str(),
+                &ran.name,
+                ran.workspace.get(),
+                StartedBy::Pi,
+                &Caller::Pi,
+                &Watching::default(),
+            )
+            .map_err(|refused| refused.problem.error)?;
+            Ok::<_, ZonkError>(ran)
+        })?;
         // Pages say so if the blocks have changed since.
         if self.store.get(id)?.workspace.get() == ran.workspace.get() {
             self.pages().ran.insert(id.clone(), ran.revision);
@@ -553,9 +581,14 @@ impl App {
         caller: &Caller,
         watching: &Watching,
     ) -> Result<(RunId, Warning), Refused> {
-        let project = self.store.get(id)?;
-        let workspace = project.workspace.get();
-        let run = self.start(id.as_str(), &project.name, workspace, by, caller, watching)?;
+        let (project, run) = self.in_turn(id, || {
+            let project = self.store.get(id)?;
+            #[cfg(test)]
+            self.held_up(Between::ReadAndStart);
+            let workspace = project.workspace.get();
+            let run = self.start(id.as_str(), &project.name, workspace, by, caller, watching)?;
+            Ok::<_, Refused>((project, run))
+        })?;
         self.pages().ran.insert(id.clone(), project.revision);
         self.changes.changed();
         if by == StartedBy::Step {
@@ -641,13 +674,35 @@ impl App {
         })
     }
 
-    /// Stops a project if it is running, then moves it to the trash.
+    /// Stops a project if it is running, then moves it to the trash. A run of it that someone
+    /// starts meanwhile waits, and then finds no project.
     pub fn delete(&self, id: &ProjectId, page: &PageId) -> Result<(), ZonkError> {
         self.check_editor(id, page)?;
         let caller = Caller::Page(page.clone());
-        self.runner
-            .stop_project(id.as_str(), StoppedBy::Deleted, &caller)?;
-        self.store.delete(id)
+        self.in_turn(id, || {
+            self.runner
+                .stop_project(id.as_str(), StoppedBy::Deleted, &caller)?;
+            #[cfg(test)]
+            self.held_up(Between::StopAndTrash);
+            self.store.delete(id)
+        })
+    }
+
+    /// Does something in a project's turn, after any start or delete of the project that came
+    /// first. Other projects don't wait.
+    fn in_turn<T>(&self, id: &ProjectId, work: impl FnOnce() -> T) -> T {
+        let turn = Arc::clone(lock(&self.turns).entry(id.clone()).or_default());
+        let done = {
+            let _turn = lock(&turn);
+            work()
+        };
+        let mut turns = lock(&self.turns);
+        // Only the map and this copy are left when nobody else is waiting for a turn, because
+        // each copy is taken with the map held.
+        if Arc::strong_count(&turn) == 2 {
+            turns.remove(id);
+        }
+        done
     }
 
     /// What one page should see now.
@@ -718,6 +773,15 @@ impl App {
         lock(&self.pages)
     }
 
+    /// Does what a test asked for at this point, if anything.
+    #[cfg(test)]
+    fn held_up(&self, at: Between) {
+        let hold_up = lock(&self.hold_up).clone();
+        if let Some(hold_up) = hold_up {
+            hold_up(at);
+        }
+    }
+
     /// The projects, for tests.
     #[cfg(any(test, feature = "test-fixtures"))]
     pub fn store(&self) -> &Arc<Store> {
@@ -750,6 +814,11 @@ fn as_text(entry: &Entry) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    };
+
     use zonk_board::{Board, MemoryBoard};
     use zonk_modules::Modules;
     use zonk_runner::{Recorder, record};
@@ -918,6 +987,140 @@ mod tests {
         app.empty_trash().unwrap();
         assert_eq!(app.deleted().unwrap(), []);
         assert_eq!(app.empty_trash(), Ok(()));
+    }
+
+    /// Long enough for anything that isn't waiting to have happened.
+    const A_WHILE: Duration = Duration::from_millis(300);
+    /// Far longer than a start takes on a busy machine.
+    const TOO_LONG: Duration = Duration::from_secs(10);
+
+    /// Holds up the first start or delete that gets to `at`. The receiver hears when it does,
+    /// and a message on the sender lets it go on, as does dropping the sender when a test fails.
+    fn hold_up_at(app: &App, at: Between) -> (Receiver<()>, Sender<()>) {
+        let (reached, heard) = mpsc::channel();
+        let (go, told) = mpsc::channel::<()>();
+        let first = Mutex::new(Some((reached, told)));
+        let hold_up: HoldUp = Arc::new(move |here| {
+            if here != at {
+                return;
+            }
+            let Some((reached, told)) = lock(&first).take() else {
+                return;
+            };
+            reached.send(()).unwrap();
+            told.recv().unwrap_or_default();
+        });
+        *lock(&app.hold_up) = Some(hold_up);
+        (heard, go)
+    }
+
+    fn still_waiting<T>(done: &Receiver<T>) -> bool {
+        matches!(done.recv_timeout(A_WHILE), Err(RecvTimeoutError::Timeout))
+    }
+
+    fn runs_of(app: &App, id: &ProjectId) -> usize {
+        let running = app.runner().running().into_iter();
+        running.filter(|run| run.project == id.as_str()).count()
+    }
+
+    fn run_it(app: &App, id: &ProjectId) -> Result<(RunId, Warning), Refused> {
+        app.run(id, StartedBy::Zonk, &Caller::Unnamed, &Watching::default())
+    }
+
+    #[test]
+    fn a_run_waits_for_a_delete_of_its_project_and_then_finds_it_missing() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let (app, id) = (&app, &id);
+        let (reached, go) = hold_up_at(app, Between::StopAndTrash);
+        std::thread::scope(|scope| {
+            let deleting = scope.spawn(move || app.delete(id, &page("mine")));
+            reached.recv_timeout(TOO_LONG).unwrap();
+            let (done, ran) = mpsc::channel();
+            scope.spawn(move || done.send(run_it(app, id)).unwrap());
+            assert!(still_waiting(&ran), "the run didn't wait for the delete");
+            go.send(()).unwrap();
+            assert_eq!(deleting.join().unwrap(), Ok(()));
+            let refused = ran.recv_timeout(TOO_LONG).unwrap().err().unwrap();
+            assert_eq!(
+                refused.problem.error,
+                zonk_store::StoreError::ProjectMissing.into()
+            );
+        });
+        assert_eq!(runs_of(app, id), 0);
+        assert_eq!(app.deleted().unwrap()[0].id, *id);
+    }
+
+    #[test]
+    fn a_delete_waits_for_a_run_of_its_project_and_then_stops_it() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let (app, id) = (&app, &id);
+        let (reached, go) = hold_up_at(app, Between::ReadAndStart);
+        std::thread::scope(|scope| {
+            let running = scope.spawn(move || run_it(app, id).is_ok());
+            reached.recv_timeout(TOO_LONG).unwrap();
+            let (done, deleted) = mpsc::channel();
+            scope.spawn(move || done.send(app.delete(id, &page("mine"))).unwrap());
+            assert!(
+                still_waiting(&deleted),
+                "the delete didn't wait for the run"
+            );
+            go.send(()).unwrap();
+            assert!(running.join().unwrap(), "the run didn't start");
+            assert_eq!(deleted.recv_timeout(TOO_LONG).unwrap(), Ok(()));
+        });
+        assert_eq!(runs_of(app, id), 0);
+        assert_eq!(app.deleted().unwrap()[0].id, *id);
+    }
+
+    #[test]
+    fn deleting_one_project_does_not_hold_up_a_run_of_another() {
+        let (app, _recorder, _folder) = app();
+        let bell = app.create("Bell", None).unwrap().id;
+        let lights = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let (app, bell, lights) = (&app, &bell, &lights);
+        let (reached, go) = hold_up_at(app, Between::StopAndTrash);
+        std::thread::scope(|scope| {
+            let deleting = scope.spawn(move || app.delete(bell, &page("mine")));
+            reached.recv_timeout(TOO_LONG).unwrap();
+            let (done, ran) = mpsc::channel();
+            scope.spawn(move || done.send(run_it(app, lights).is_ok()).unwrap());
+            // While the delete is still held up.
+            assert_eq!(ran.recv_timeout(TOO_LONG), Ok(true));
+            go.send(()).unwrap();
+            assert_eq!(deleting.join().unwrap(), Ok(()));
+        });
+        assert_eq!(runs_of(app, lights), 1);
+    }
+
+    #[test]
+    fn after_many_deletes_and_runs_from_two_threads_nothing_runs_and_the_project_is_trashed() {
+        const ROUNDS: usize = 10;
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", Some(KEEPS_A_LIGHT_ON)).unwrap().id;
+        let (app, id) = (&app, &id);
+        let deleted = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut started = 0_usize;
+                while !deleted.load(Ordering::Relaxed) {
+                    started += usize::from(run_it(app, id).is_ok());
+                }
+                started
+            });
+            for _ in 0..ROUNDS {
+                app.delete(id, &page("mine")).unwrap();
+                app.restore(id).unwrap();
+            }
+            app.delete(id, &page("mine")).unwrap();
+            // The runs go on until after the last delete.
+            std::thread::sleep(A_WHILE);
+            deleted.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(runs_of(app, id), 0);
+        assert_eq!(app.projects(), []);
+        assert_eq!(app.deleted().unwrap()[0].id, *id);
     }
 
     fn entry(seconds: f64, text: &str, detail: Option<&str>) -> Entry {
