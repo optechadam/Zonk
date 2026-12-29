@@ -174,6 +174,7 @@ fn app(
     let recorder = record(runner.listen(), Arc::clone(&store), logged)?;
     let setup = Setup {
         name: teacher.name(),
+        names: machine.names.clone(),
         access,
         on_network,
         runner,
@@ -228,6 +229,7 @@ mod tests {
         let machine = Machine {
             port: 0,
             address: IpAddr::from([127, 0, 0, 1]),
+            names: vec!["zonk-07.lan".into()],
             data_folder: folder.path().join("data"),
             teacher_folder: card,
         };
@@ -258,6 +260,13 @@ mod tests {
             .unwrap();
         let hello = hello.into_body().read_to_string().unwrap();
         assert!(hello.contains("\"logged_in\":false"), "{hello}");
+        // Another name from the settings lets a page in, and a name that isn't there doesn't.
+        let at = |host: &str| {
+            let asked = ureq::get(format!("http://{address}/api/hello")).header("host", host);
+            asked.call().map(|reply| reply.status().as_u16())
+        };
+        assert_eq!(at("zonk-07.lan").ok(), Some(200));
+        assert!(at("zonk-08.lan").is_err());
         let log_in = |code: &str| {
             ureq::post(format!("http://{address}/api/login"))
                 .header("origin", format!("http://{address}"))

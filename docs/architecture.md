@@ -777,7 +777,7 @@ Who can open the editor is two separate choices:
 - If the teacher's settings can't be read, the last good ones are used. If there never were good ones, the Pi is locked and the page says what to fix, because the unreadable file may ask for a class code. A settings file with nothing in it counts as one that can't be read: a save that was cut short leaves one, and it may have lost a class code.
 - `Host` and `Origin` are checked with or without a class code, so another website open in the same browser can't reach Zonk.
 - The cookie is `HttpOnly` and `SameSite=Strict`.
-- `Host` must be an IP address, the Pi's name, or that name with a number the network added. `Origin` must match `Host`, for WebSockets too. The referrer policy is `same-origin`: `no-referrer` would also hide the origin of a closing page's goodbye, which would then be refused.
+- `Host` must be an IP address, the Pi's name, that name with a number the network added, or one of the other names in `names` in `/etc/zonk/zonk.toml`, exactly as written there. An ending that isn't in the list is never let in, because a website controls every name under its own: `zonk-07.lan.evil.example` stays refused. `Origin` must match `Host`, for WebSockets too. The referrer policy is `same-origin`: `no-referrer` would also hide the origin of a closing page's goodbye, which would then be refused.
 - Content security policy: everything from this Pi only; scripts limited to our files plus a hash for the import map; inline styles allowed, because Blockly needs them.
 - Names, messages and log text are always inserted as text, never as HTML.
 - The service runs as its own user with access to GPIO, I2C and its data folder only.
@@ -796,9 +796,9 @@ Who can open the editor is two separate choices:
 
 ## Setup and settings
 
-- Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`, or the Pi's IP address if the school blocks such names.
+- Each Pi needs its own name, such as `zonk-07`, so students don't open each other's. Kids then visit `http://zonk-07.local`. If the school blocks such names, they visit a name the school's network gives the Pi, such as `http://zonk-07.lan`, listed in `names` in `/etc/zonk/zonk.toml`, or else the Pi's IP address.
 - `zonk/settings.toml` on the boot partition holds the Pi's name and, if wanted, a class code, so a teacher can set or recover them by putting the SD card in any computer.
-- `/etc/zonk/zonk.toml` holds everything else: port, network address, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
+- `/etc/zonk/zonk.toml` holds everything else: port, network address, other names the network gives the Pi, data folder, log size and limits. It's for whoever looks after the Pi. No setting is in both files.
 - Only the Pi itself can open the editor until `address` is changed. Students on other computers need `address = "0.0.0.0"`.
 - The editor is on port 80, so the address needs no number. The service gets only the permission to use low ports, not root. The port can be changed in `/etc/zonk/zonk.toml`.
 - `zonk serve` takes `--config` (`-c`) with another file to use in place of `/etc/zonk/zonk.toml`, `--listen` (`-l`) with an address, a port or both, and `--password` (`-p`), which asks for a password twice without showing it. They count for that run only, and the last two come before both files. The service uses none of them. A password typed as part of the command is refused, because it would stay in the terminal's history and show in the list of running programs.

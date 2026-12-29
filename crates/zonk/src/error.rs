@@ -60,6 +60,12 @@ pub enum ProgramError {
         /// The name.
         name: String,
     },
+    /// One of the other names for the Pi in the machine's settings is one no network could give it.
+    #[error("bad_host_name name={name:?}")]
+    BadHostName {
+        /// The name, as the settings have it.
+        name: String,
+    },
     /// Ctrl+C couldn't be set up to stop Zonk safely.
     #[error("ctrl_c_unavailable detail={detail:?}")]
     CtrlCUnavailable {
@@ -83,6 +89,7 @@ impl Problem for ProgramError {
         match self {
             Self::BadSettings { .. } => "bad_settings",
             Self::BadPiName { .. } => "bad_pi_name",
+            Self::BadHostName { .. } => "bad_host_name",
             Self::CtrlCUnavailable { .. } => "ctrl_c_unavailable",
             Self::NoPasswordPrompt { .. } => "no_password_prompt",
             Self::LeftOn => "left_on",
@@ -96,6 +103,9 @@ impl Problem for ProgramError {
             }
             Self::BadPiName { name } => format!(
                 "I can't use {name} as this Pi's name. Try letters, numbers and dashes, like zonk-07."
+            ),
+            Self::BadHostName { name } => format!(
+                "I can't use \"{name}\" as another name for this Pi. Try letters, numbers, dashes and dots, like zonk-07.lan."
             ),
             Self::CtrlCUnavailable { .. } => {
                 "I couldn't set up Ctrl+C to stop me safely. Try the command again.".into()
@@ -128,6 +138,9 @@ mod tests {
             },
             BadPiName {
                 name: "Ms. Lee's Pi".into(),
+            },
+            BadHostName {
+                name: "zonk 07.lan".into(),
             },
             CtrlCUnavailable { detail: detail() },
             NoPasswordPrompt { detail: detail() },
@@ -163,8 +176,8 @@ mod tests {
         .concat();
         check_every(&errors, &chosen);
         // Shared 6, hardware 15, modules 1, blocks 52, storage 13, running 3, app 5, web 14,
-        // program 5.
-        assert_eq!(errors.len(), 114);
+        // program 6.
+        assert_eq!(errors.len(), 115);
         // What each driver's blocks say before anything is sent shares one of those codes, and
         // has its own words.
         for error in shared(zonk_modules::driver_errors()) {

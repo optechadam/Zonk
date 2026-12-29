@@ -18,8 +18,10 @@ use zonk_web::{Access, Code};
 
 const MACHINE_FILE: &str = "/etc/zonk/zonk.toml";
 const HOSTNAME_FILE: &str = "/etc/hostname";
-/// The most letters a name can have on a network.
+/// The most letters a name, or one part of a longer name, can have on a network.
 const LONGEST_PI_NAME: usize = 63;
+/// The most letters a whole name with parts can have on a network, such as `zonk-07.home.arpa`.
+const LONGEST_HOST_NAME: usize = 253;
 /// The last teacher's settings that worked, kept with the projects.
 const COPY: &str = "last-settings.toml";
 
@@ -32,6 +34,9 @@ pub struct Machine {
     /// The network address it listens on. Only this Pi can open the editor unless this is changed,
     /// to `0.0.0.0` for every network it is on.
     pub address: IpAddr,
+    /// Other names the network gives this Pi, such as `zonk-07.lan`, that the editor can be
+    /// opened at. Its own name and that name with `.local` always work.
+    pub names: Vec<String>,
     /// Where projects are kept.
     pub data_folder: PathBuf,
     /// The teacher's folder: its `settings.toml`, module files in `modules`, and pathways in
@@ -44,6 +49,7 @@ impl Default for Machine {
         Self {
             port: 80,
             address: IpAddr::V4(Ipv4Addr::LOCALHOST),
+            names: Vec::new(),
             data_folder: "/var/lib/zonk".into(),
             teacher_folder: "/boot/firmware/zonk".into(),
         }
@@ -62,15 +68,20 @@ pub struct Teacher {
 
 impl Machine {
     /// Reads the settings from a file, or from the usual place. Only the usual file may be
-    /// missing.
+    /// missing. One of the other names that no network could give the Pi is named in the error.
     pub fn read(file: Option<&Path>) -> Result<Self, ZonkError> {
         let path = file.unwrap_or(Path::new(MACHINE_FILE));
-        match fs::read_to_string(path) {
-            Ok(text) => toml::from_str(&text).map_err(|error| bad(path, &error)),
-            Err(error) if error.kind() == ErrorKind::NotFound && file.is_none() => {
-                Ok(Self::default())
-            }
-            Err(error) => Err(bad(path, &error)),
+        let machine: Self = match fs::read_to_string(path) {
+            Ok(text) => toml::from_str(&text).map_err(|error| bad(path, &error))?,
+            Err(error) if error.kind() == ErrorKind::NotFound && file.is_none() => Self::default(),
+            Err(error) => return Err(bad(path, &error)),
+        };
+        let wrong = machine.names.iter().find(|name| !is_host_name(name));
+        match wrong {
+            Some(name) => Err(ZonkError::from(ProgramError::BadHostName {
+                name: name.clone(),
+            })),
+            None => Ok(machine),
         }
     }
 }
@@ -148,13 +159,7 @@ impl Teacher {
         let Some(name) = name.filter(|name| !name.is_empty()) else {
             return Ok(None);
         };
-        let fits = name.len() <= LONGEST_PI_NAME
-            && !name.starts_with('-')
-            && !name.ends_with('-')
-            && name
-                .chars()
-                .all(|letter| letter.is_ascii_alphanumeric() || letter == '-');
-        if fits {
+        if is_name_part(name) {
             Ok(Some(name.to_owned()))
         } else {
             Err(ZonkError::from(ProgramError::BadPiName {
@@ -170,6 +175,24 @@ impl Teacher {
         let name = name.trim();
         if name.is_empty() { "zonk" } else { name }.to_owned()
     }
+}
+
+/// Whether a network could give a computer this name: parts made of letters, numbers and dashes,
+/// with dots between them and perhaps one at the end, like `zonk-07.lan.`.
+fn is_host_name(name: &str) -> bool {
+    let name = name.strip_suffix('.').unwrap_or(name);
+    name.len() <= LONGEST_HOST_NAME && name.split('.').all(is_name_part)
+}
+
+/// Whether a network can use this as a name, or as one part of a longer name.
+fn is_name_part(part: &str) -> bool {
+    !part.is_empty()
+        && part.len() <= LONGEST_PI_NAME
+        && !part.starts_with('-')
+        && !part.ends_with('-')
+        && part
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || letter == '-')
 }
 
 /// The teacher's module files, as name and contents, and the ones that can't be read.
@@ -225,6 +248,76 @@ mod tests {
             );
         }
         assert!(Machine::read(Some(Path::new("no-such-file.toml"))).is_err());
+    }
+
+    #[test]
+    fn other_names_for_the_pi_are_read_from_the_machine_settings() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("zonk.toml");
+        assert_eq!(Machine::default().names, Vec::<String>::new());
+        let names = r#"names = ["zonk-07.lan", "Zonk-07.Home.Arpa.", "zonk-07", "192.0.2.7"]"#;
+        fs::write(&file, names).unwrap();
+        let machine = Machine::read(Some(&file)).unwrap();
+        let wanted = ["zonk-07.lan", "Zonk-07.Home.Arpa.", "zonk-07", "192.0.2.7"];
+        assert_eq!(machine.names, wanted);
+        fs::write(&file, "names = []").unwrap();
+        assert_eq!(Machine::read(Some(&file)).unwrap(), Machine::default());
+    }
+
+    #[test]
+    fn another_name_that_no_network_can_give_is_named_in_the_message() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("zonk.toml");
+        let long_part = format!("{}.lan", "x".repeat(64));
+        let long = ["zonk"; 51].join(".");
+        let bad = [
+            "",
+            " ",
+            ".",
+            " zonk-07.lan",
+            "zonk 07.lan",
+            "zonk_07.lan",
+            "zonk-07..lan",
+            ".zonk-07.lan",
+            "-zonk.lan",
+            "zonk-.lan",
+            "zonk.-lan",
+            "zönk.lan",
+            "http://zonk-07.lan",
+            "zonk-07.lan:8080",
+            "zonk-07.lan/",
+            "*.lan",
+            &long_part,
+            &long,
+        ];
+        for bad in bad {
+            let text = format!("names = [\"zonk-07.lan\", {bad:?}]");
+            fs::write(&file, &text).unwrap();
+            let error = Machine::read(Some(&file)).unwrap_err();
+            let wanted = ProgramError::BadHostName { name: bad.into() };
+            assert_eq!(error, ZonkError::from(wanted), "{text}");
+            assert!(error.message().contains(&format!("\"{bad}\"")), "{error}");
+        }
+        // The longest a network allows.
+        let longest = [
+            "x".repeat(63),
+            "y".repeat(63),
+            "z".repeat(63),
+            "w".repeat(61),
+        ]
+        .join(".");
+        assert_eq!(longest.len(), 253);
+        for good in [longest.as_str(), "zonk-07.lan.", "a", "x-1.y-2.z"] {
+            let text = format!("names = [{good:?}]");
+            fs::write(&file, &text).unwrap();
+            assert!(Machine::read(Some(&file)).is_ok(), "{text}");
+        }
+        fs::write(&file, "names = \"zonk-07.lan\"").unwrap();
+        let error = Machine::read(Some(&file)).unwrap_err();
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(ProgramError::BadSettings { .. })
+        ));
     }
 
     #[test]
@@ -342,6 +435,7 @@ mod tests {
         assert_eq!(toml::from_str::<Machine>(text).unwrap(), Machine::default());
         let on_network = Machine {
             address: IpAddr::from([0, 0, 0, 0]),
+            names: vec!["zonk-07.lan".into()],
             ..Machine::default()
         };
         let machine: Machine = toml::from_str(&examples(text)).unwrap();

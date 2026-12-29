@@ -2,10 +2,15 @@
 
 use std::sync::Arc;
 
-use axum::http::{Method, StatusCode};
+use axum::{
+    Router,
+    http::{Method, StatusCode},
+};
 use serde_json::json;
 use tower::ServiceExt;
-use zonk_web::{Access, router};
+use zonk_board::MemoryBoard;
+use zonk_store::Store;
+use zonk_web::{Access, router, testing::app_with_names};
 
 use crate::bench::{Bench, HOST, app, bench, request};
 
@@ -105,6 +110,8 @@ async fn pages_from_other_places_are_refused() {
         "zonk-08.local",
         "zonk-07x.local",
         "zonk-07-.local",
+        // Only a Pi whose settings give it this name answers to it.
+        "zonk-07.lan",
         "",
     ] {
         assert_eq!(try_host(host, None, Method::GET).await, 400, "{host}");
@@ -126,6 +133,65 @@ async fn pages_from_other_places_are_refused() {
             "{origin:?}"
         );
     }
+}
+
+/// Asks the Pi for `path` as a page at `host` would, with `origin` as where it says it is from.
+async fn ask_as(router: &Router, host: &str, origin: &str, method: Method, path: &str) -> u16 {
+    let mut asked = request(method, path, "{}".into());
+    asked.headers_mut().insert("host", host.parse().unwrap());
+    asked
+        .headers_mut()
+        .insert("origin", origin.parse().unwrap());
+    let reply = router.clone().oneshot(asked).await.unwrap();
+    reply.status().as_u16()
+}
+
+#[tokio::test]
+async fn other_names_in_the_settings_let_pages_in_just_as_they_are_written() {
+    let folder = tempfile::tempdir().unwrap();
+    let board = MemoryBoard::new();
+    let store = Arc::new(Store::open(folder.path()).unwrap());
+    let names = ["zonk-07.lan", "Zonk-07.Home.Arpa."];
+    let (app, _recorder) =
+        app_with_names(&board, &store, folder.path(), Access::Open, &names).unwrap();
+    let router = router(app);
+    let get = async |host: &str| ask_as(&router, host, "null", Method::GET, "/api/hello").await;
+    let hosts = [
+        "zonk-07.lan",
+        "ZONK-07.LAN",
+        "zonk-07.lan.",
+        "zonk-07.lan:8080",
+        "zonk-07.home.arpa",
+        "zonk-07.home.arpa.:80",
+        // The Pi's own names still work.
+        "zonk-07.local",
+        "zonk-07-2",
+        "localhost",
+        "[::1]:80",
+    ];
+    for host in hosts {
+        assert_eq!(get(host).await, 200, "{host}");
+    }
+    for host in [
+        "zonk-07.lan.evil.example",
+        "evil-zonk-07.lan",
+        "zonk-08.lan",
+        "zonk-07-2.lan",
+        "zonk-07.lan.local",
+        "zonk-07.lan:http",
+        "lan",
+        "",
+    ] {
+        assert_eq!(get(host).await, 400, "{host}");
+    }
+    // A page at that name can change things too, but only its own.
+    let host = "zonk-07.lan";
+    let stop = async |origin: &str| {
+        ask_as(&router, host, origin, Method::POST, "/api/stop-everything").await
+    };
+    assert_eq!(stop("http://zonk-07.lan").await, 200);
+    assert_eq!(stop("http://evil.example").await, 400);
+    assert_eq!(stop("http://zonk-07.local").await, 400);
 }
 
 #[tokio::test]
