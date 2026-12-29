@@ -534,8 +534,9 @@ impl Store {
         Ok(found.ok_or(StoreError::ProjectMissing)?)
     }
 
-    /// The project's log. `ProjectMissing` if there is no such project.
-    pub fn log(&self, id: &ProjectId) -> Result<Log, ZonkError> {
+    /// The project's log. `ProjectMissing` if there is no such project. Only the store writes
+    /// it, while it holds the log file's lock.
+    pub(crate) fn log(&self, id: &ProjectId) -> Result<Log, ZonkError> {
         check_known(&self.known(), id)?;
         Ok(Log::in_folder(self.folder_of(id)))
     }
@@ -579,6 +580,22 @@ impl Store {
             }
         }
         failed
+    }
+
+    /// Adds one line to a project's log and saves it at once. `ProjectMissing` if there is no
+    /// such project.
+    pub fn write_line(&self, id: &ProjectId, entry: Entry) -> Result<(), ZonkError> {
+        let log = self.log(id)?;
+        let file = self.log_file(id);
+        let writing = lock(&file);
+        log.add(&[entry])?;
+        // Counted before the file is let go, so a page that reads the line knows it is new.
+        *self.unsaved().added.entry(id.to_owned()).or_default() += 1;
+        drop(writing);
+        if let Some(changes) = lock(&self.log_changes).get(id) {
+            changes.changed();
+        }
+        Ok(())
     }
 
     /// The lock on a project's log file.
@@ -929,7 +946,7 @@ mod tests {
 
     use zonk_util::log::logged;
 
-    use crate::EntryKind;
+    use crate::{EntryKind, log::MOST_BYTES};
 
     use super::*;
 
@@ -1268,6 +1285,108 @@ mod tests {
         assert_eq!(failed.len(), 1);
         assert_eq!(failed[0].0, broken.id);
         assert!(store.newest_lines(&broken.id, 10).is_err());
+    }
+
+    #[test]
+    fn a_line_written_at_once_is_counted_and_its_pages_hear_of_it() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let other = store.create("Alarm", EMPTY).unwrap().id;
+        let mut lines = store.log_changes(&id);
+        let other_lines = store.log_changes(&other);
+        store.write_line(&id, line("ring")).unwrap();
+        assert_eq!(store.lines_added(&id), 1);
+        assert_eq!(store.lines_added(&other), 0);
+        assert!(lines.has_changed().unwrap(), "a log line");
+        assert!(
+            !other_lines.has_changed().unwrap(),
+            "another project's line"
+        );
+        lines.mark_unchanged();
+        store.hold(&id, line("held"));
+        store.write_line(&id, line("again")).unwrap();
+        assert_eq!(store.lines_added(&id), 3);
+        assert!(lines.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_line_written_at_once_is_in_the_log_once_with_the_held_ones() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        store.hold(&id, line("one"));
+        store.write_line(&id, line("two")).unwrap();
+        store.hold(&id, line("three"));
+        // Lines in the file come first, then the ones still held, as they will be saved.
+        assert_eq!(
+            texts(&store.newest_lines(&id, 10).unwrap()),
+            ["two", "one", "three"]
+        );
+        assert_eq!(texts(&store.log(&id).unwrap().newest(10).unwrap()), ["two"]);
+        assert_eq!(store.save_held(), []);
+        assert_eq!(
+            texts(&store.newest_lines(&id, 10).unwrap()),
+            ["two", "one", "three"]
+        );
+    }
+
+    #[test]
+    fn lines_written_at_once_and_held_lines_saved_at_the_same_time_keep_the_older_log() {
+        const ROUNDS: usize = 10;
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let folder = store.folder_of(&id);
+        let (old, newest) = (folder.join("log.old.jsonl"), folder.join("log.jsonl"));
+        // One line that fills the log to its limit, so the next line moves the file aside.
+        let mut full = b"\n".to_vec();
+        serde_json::to_writer(
+            &mut full,
+            &line(&"x".repeat(usize::try_from(MOST_BYTES).unwrap())),
+        )
+        .unwrap();
+        full.push(b'\n');
+        for round in 0..ROUNDS {
+            fs::write(&newest, &full).unwrap();
+            let (written, held) = (format!("written {round}"), format!("held {round}"));
+            store.hold(&id, line(&held));
+            let both = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    both.wait();
+                    store.write_line(&id, line(&written)).unwrap();
+                });
+                both.wait();
+                assert_eq!(store.save_held(), []);
+            });
+            let mut found = store.newest_lines(&id, 2).unwrap();
+            found.sort_by(|a, b| a.text.cmp(&b.text));
+            assert_eq!(texts(&found), [&held, &written], "round {round}");
+            assert!(
+                fs::read(&old).unwrap() == full,
+                "round {round}: the older log"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_for_a_project_that_is_gone_is_refused_and_makes_no_file() {
+        let (_folder, store) = store();
+        assert_eq!(
+            store.write_line(&nobody(), line("lost")),
+            Err(StoreError::ProjectMissing.into())
+        );
+        assert!(!store.folder_of(&nobody()).exists());
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        store.delete(&id).unwrap();
+        assert_eq!(
+            store.write_line(&id, line("lost")),
+            Err(StoreError::ProjectMissing.into())
+        );
+        assert!(!store.folder_of(&id).exists());
+        let in_trash = store
+            .trash()
+            .join(names_in(&store.trash()).unwrap().remove(0));
+        assert!(!in_trash.join("log.jsonl").exists());
+        assert_eq!(store.lines_added(&id), 0);
     }
 
     #[test]

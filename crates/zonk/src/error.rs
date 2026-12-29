@@ -1,8 +1,47 @@
 //! What can go wrong in the program itself: Ctrl+C, asking for a password and the settings.
 //! A command typed wrong is a [`zonk_errors::CommandError`].
 
+use std::process::ExitCode;
+
 use thiserror::Error;
-use zonk_errors::{Kind, Problem};
+use zonk_errors::{Kind, Problem, ZonkError};
+
+/// The exit code for settings that can't be used, as in `sysexits.h`. systemd doesn't start Zonk
+/// again after it, because the same mistake would only end it again.
+const SETTINGS_UNUSABLE: u8 = 78;
+
+/// Why a command ended badly. It decides the exit code that systemd sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// The options or the machine's settings can't be used. Starting again can't help until
+    /// someone changes them.
+    Settings(ZonkError),
+    /// Anything else, which starting again may cure.
+    Other(ZonkError),
+}
+
+impl Failure {
+    /// What went wrong.
+    pub const fn error(&self) -> &ZonkError {
+        match self {
+            Self::Settings(error) | Self::Other(error) => error,
+        }
+    }
+
+    /// The code the program exits with.
+    pub fn exit_code(&self) -> ExitCode {
+        match self {
+            Self::Settings(_) => ExitCode::from(SETTINGS_UNUSABLE),
+            Self::Other(_) => ExitCode::FAILURE,
+        }
+    }
+}
+
+impl From<ZonkError> for Failure {
+    fn from(error: ZonkError) -> Self {
+        Self::Other(error)
+    }
+}
 
 /// Why the program couldn't do what it was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -164,6 +203,18 @@ mod tests {
     fn every_error_has_its_own_code_and_a_short_plain_message() {
         let errors: Vec<ZonkError> = every_error().into_iter().map(ZonkError::from).collect();
         check_every(&errors, &[]);
+    }
+
+    #[test]
+    fn only_unusable_settings_exit_with_their_own_code() {
+        let error = ZonkError::from(ProgramError::LeftOn);
+        let settings = Failure::Settings(error.clone());
+        assert_eq!(settings.exit_code(), ExitCode::from(78));
+        assert_eq!(settings.error(), &error);
+        let other = Failure::from(error.clone());
+        assert_eq!(other, Failure::Other(error.clone()));
+        assert_eq!(other.exit_code(), ExitCode::FAILURE);
+        assert_eq!(other.error(), &error);
     }
 
     #[test]

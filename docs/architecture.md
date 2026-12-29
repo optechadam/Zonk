@@ -59,7 +59,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-wire` | What a running project is doing now, and what the API takes and sends, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
 | `zonk-blocks` | Every block and drawer in the form the editor reads, and the reader of blocks written as text, as the guides and lessons write them | GPIO, the web, the runner |
 | `zonk-app` | What Zonk does with projects for whoever is using it: open, save, run, stop, checkpoints, the trash, editing by one page at a time, and what starts with the Pi | GPIO, the web: no axum and no server of its own |
-| `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO |
+| `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO, the engine outside its tests: it runs projects through `zonk-app` |
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
 | `zonk-pi-test` | A program for another computer that checks a build on a real Pi: it runs each check in `checks/` through the same requests as the editor, compares what Zonk printed and showed, asks a person what the part did, and removes its own projects. Not in the Pi's package | Every Zonk crate but `zonk-errors` and `zonk-wire`, outside its tests |
@@ -636,7 +636,7 @@ A strip, stick or ring of WS2813 LEDs goes in the PWM socket. Its colors cross a
 | Module | `modules/led_strip.toml` | Three blocks: set one LED, set all, off. `leds = 255`, so one module works for any length; an LED past the end of a shorter strip lights nothing, as on the hardware | Module tests |
 | Driver | `zonk-modules/src/drivers/led_strip.rs` | Keeps the color of every LED for the run, changes the ones a block sets, and sends the whole list each time. An LED number that isn't a whole number from 0 to `leds` − 1 is an error a kid can read. Stop, an error or the end of a run sends all dark | The in-memory board |
 | Board trait | `zonk-board`: `Strip::show` | Shows a list of colors in place of what was there, and returns once they are lit | The in-memory board |
-| Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends | A helper on a test socket |
+| Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends. If the connection is lost, as when the helper restarts, the next colors connect again and send the whole strip, every LED past them dark; if that fails too, the block says `strip_unavailable` and the next one tries again. A sentence from the helper is passed on without connecting again | A helper on a test socket, and one that stops and starts again |
 | Messages | `zonk-hat/src/strip/message.rs` | Colors out: the number of LEDs, then red, green and blue bytes. Answer back: one byte for shown, or failed with a sentence for the log | Round trips, and damaged or cut-off messages |
 | Helper | `zonk-hat/src/strip/helper.rs` and `zonk/src/strip_helper.rs` | Listens on the socket, serves one project at a time, and makes another wait a second before it is told the strip is busy. Takes the PWM with the first colors and gives it back, dark, when the project hangs up | A fake `Lights` |
 | Signal | `zonk-hat/src/strip/signal.rs` | Turns colors into the PWM's words: 3 PWM bits for each LED bit (100 for 0, 110 for 1), green, red, blue, highest bit first, then 320 µs low so they show | Exact bit patterns |
@@ -670,10 +670,11 @@ On Raspberry Pi's kernel a pin keeps its level after a program exits, so a kille
 
 A bad project or setting must never need a terminal to fix.
 
-- systemd always restarts Zonk.
+- systemd restarts Zonk whenever it ends: after 1 second at first, and when it keeps ending, as when another program has the port, after longer each time, up to 30 seconds. The wait goes back to 1 second only when the Pi starts or someone starts Zonk by hand, because systemd counts restarts since then.
+- The one exception is a `/etc/zonk/zonk.toml`, or options after `zonk serve`, that can't be used. Zonk exits with code 78, and the service ends as failed with the message last in its log, because starting again would only end the same way. That file is changed in a terminal anyway, and `sudo systemctl restart zonk` starts Zonk again. Every other failure exits with code 1.
 - After two failures within a minute, or three within half an hour, Zonk starts without any startup projects. They start again once half an hour has gone by with no failure. The status page says so and names them.
-- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
-- With a missing or broken settings file, Zonk uses the last good settings and shows what is wrong.
+- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder, and a failure when it starts again, so systemd's wait counts towards the time between failures. With waits of up to 30 seconds, a project that keeps ending Zonk is held back at the same start as with waits of 1 second, or at most one start later once the waits are at their longest. Tests in `starts.rs` work this out from the waits in `zonk.service`. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
+- With a missing or broken `settings.toml`, Zonk uses the last good settings and shows what is wrong.
 
 ## Web
 

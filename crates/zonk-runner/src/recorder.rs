@@ -179,8 +179,12 @@ mod tests {
         assert!(logged.wait(PATIENCE));
         // "Not safe" is written before it is marked, so the log has it already, with the line
         // held before it. That it is written at once is shown by this, not by how soon it came.
-        let log = store.log(&id).unwrap();
-        assert_eq!(log.newest(10).unwrap().len(), 2);
+        // The same folder opened again has only what is on the card, not the lines held.
+        let saved = || {
+            let again = Store::open(folder.path()).unwrap();
+            again.newest_lines(&id, 10).unwrap()
+        };
+        assert_eq!(saved().len(), 2);
         sender.send(event(id.as_str(), EntryKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
@@ -188,12 +192,7 @@ mod tests {
         assert!(logged.clone().wait(Duration::ZERO));
         drop(sender);
         recorder.finish();
-        let kinds: Vec<EntryKind> = log
-            .newest(10)
-            .unwrap()
-            .into_iter()
-            .map(|e| e.kind)
-            .collect();
+        let kinds: Vec<EntryKind> = saved().into_iter().map(|e| e.kind).collect();
         assert_eq!(
             kinds,
             [EntryKind::Started, EntryKind::NotSafe, EntryKind::Wrote]

@@ -123,10 +123,74 @@ fn serve_says_that_only_this_computer_can_open_the_editor() {
     assert!(found.unwrap().starts_with("Only this computer"));
 }
 
+/// The exit code for settings that can't be used. systemd doesn't start Zonk again after it.
+const SETTINGS_UNUSABLE: i32 = 78;
+
 #[test]
 fn serve_explains_settings_it_cannot_read() {
     let output = zonk(&["serve", "--config", "no-such-settings.toml"]).unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(SETTINGS_UNUSABLE));
     let text = String::from_utf8(output.stderr).unwrap();
     assert!(text.contains("no-such-settings.toml"), "{text}");
+}
+
+/// A mistake in the settings, or in what was typed after `zonk serve`, ends it with a code of its
+/// own, and says what is wrong as before.
+#[test]
+fn serve_settings_and_options_it_cannot_use_have_their_own_exit_code() {
+    let folder = tempfile::tempdir().unwrap();
+    let broken = folder.path().join("zonk.toml");
+    fs::write(&broken, "port = \"eighty\"\n").unwrap();
+    let unknown = folder.path().join("unknown.toml");
+    fs::write(&unknown, "colour = \"blue\"\n").unwrap();
+    let broken = broken.to_str().unwrap();
+    let unknown = unknown.to_str().unwrap();
+    let read_it = |file: &str| format!("I can't read the settings in {file}. Ask your teacher");
+    for (words, message) in [
+        (vec!["serve", "--config", broken], read_it(broken)),
+        (vec!["serve", "--config", unknown], read_it(unknown)),
+        (
+            vec!["serve", "--config", folder.path().to_str().unwrap()],
+            read_it(folder.path().to_str().unwrap()),
+        ),
+        (
+            vec!["serve", "--listen", "nowhere"],
+            "I don't understand that.".into(),
+        ),
+        (vec!["serve", "--colour"], "I don't understand that.".into()),
+        (vec!["serve", "--config"], "I don't understand that.".into()),
+        (
+            vec!["serve", "zonk.toml"],
+            "I don't understand that.".into(),
+        ),
+    ] {
+        let output = zonk(&words).unwrap();
+        assert_eq!(output.status.code(), Some(SETTINGS_UNUSABLE), "{words:?}");
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.starts_with(&message), "{words:?}: {text}");
+        // The second line has the details, for the log.
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(output.stdout.is_empty());
+    }
+}
+
+/// Another program on the port may be gone soon, so this is a failure like any other, and
+/// systemd tries again.
+#[test]
+fn serve_on_a_port_that_is_taken_fails_as_usual() {
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let folder = tempfile::tempdir().unwrap();
+    let settings = folder.path().join("zonk.toml");
+    let text = format!(
+        "port = {port}\naddress = \"127.0.0.1\"\ndata_folder = {0:?}\nteacher_folder = {0:?}\n",
+        folder.path()
+    );
+    fs::write(&settings, text).unwrap();
+    let output = zonk(&["serve", "--config", settings.to_str().unwrap()]).unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let text = String::from_utf8(output.stderr).unwrap();
+    let message = format!("I can't put the editor on port {port}. Something else may be using it.");
+    assert!(text.starts_with(&message), "{text}");
+    drop(taken);
 }

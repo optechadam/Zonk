@@ -35,10 +35,10 @@ const WEB_THREADS: usize = 2;
 /// after this either way, so that the output is turned off.
 const LOG_LIMIT: Duration = Duration::from_secs(2);
 
-/// Serves the editor. Ctrl+C or systemd stops it.
-pub fn run(options: Options) -> Result<(), ZonkError> {
+/// Serves the editor with the machine's settings, changed by the options. Ctrl+C or systemd stops
+/// it.
+pub fn run(options: Options, mut machine: Machine) -> Result<(), ZonkError> {
     logging::set_up(Notes::All);
-    let mut machine = Machine::read(options.config.as_deref())?;
     machine.address = options.address.unwrap_or(machine.address);
     machine.port = options.port.unwrap_or(machine.port);
     let password = options
@@ -363,7 +363,7 @@ mod tests {
             Start::begin(&machine.data_folder, &Moment::now());
         }
         assert!(serve_once(&machine).is_empty());
-        let log = store.log(&project.id).unwrap().newest(1).unwrap();
+        let log = store.newest_lines(&project.id, 1).unwrap();
         assert!(log[0].text.contains("Night light"), "{log:?}");
     }
 
@@ -406,7 +406,9 @@ mod tests {
         let not_safe = when_not_safe(logged, limit, move || ended.send(()).unwrap());
         not_safe();
         was_ended.try_recv().unwrap();
-        let log = store.log(&id).unwrap().newest(1).unwrap();
+        // Another store on the same folder holds no lines, so it sees only what is in the file.
+        let on_card = Store::open(folder.path()).unwrap();
+        let log = on_card.newest_lines(&id, 1).unwrap();
         assert_eq!(log[0].kind, EntryKind::NotSafe);
         drop(events);
         recorder.finish();
