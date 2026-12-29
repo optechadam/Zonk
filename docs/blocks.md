@@ -264,7 +264,7 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Tempo | 20 to 500 beats per minute |
 | Morse dot | 0.05 to 1 second |
 | Morse text | 200 characters |
-| Distance to compare with | 0 to 350 cm, or the same in inches |
+| Distance to compare with | 0 to 350 cm, or 0 to 137.8 inches. The number box follows the unit picked on the block, so picking inches moves a bigger number down to 137.8 |
 | Log text and printed text | 200 characters a line |
 | Decimal places in "format" | 0 to 10 |
 

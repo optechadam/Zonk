@@ -154,7 +154,7 @@ const INCHES: Change = Change { times: 1.0, over: 2.54, plus: 0.0 };
 - `name` is what a module file writes between braces, `{unit}`, and `field` is the name of the list in a saved project.
 - Each unit has the `id` a saved project keeps, the words `shown` in the list, and its `change`. The first unit is the one a new block starts with. The part's own unit has no change.
 - A `Change` is the reading times `times`, over `over`, plus `plus`. Degrees Fahrenheit are `times: 1.8, over: 1.0, plus: 32.0`. It has a number to divide by so that a change is written with the number people know, 2.54 centimeters in an inch, and comes out exactly.
-- A Give block gives its reading in the unit picked. A When block that waits for a number to pass a limit reads its limit in that unit, and changes it back into the part's own before it compares.
+- A Give block gives its reading in the unit picked. A When block that waits for a number to pass a limit reads its limit in that unit, and changes it back into the part's own before it compares. The editor is sent the reading's range changed into each unit, rounded to a tenth, and keeps the limit's number box inside the range of the unit picked.
 - Only those two kinds of block may have a units slot, and only one. The driver check refuses a slot named like one of the engine's, a slot with no units, two units with the same `id`, and a change that can't be undone, such as one that multiplies by 0.
 
 The engine names no unit of its own. The distance blocks keep their `UNIT` field with `cm` and `in`, and the temperature blocks their `SCALE` field with `C` and `F`, so saved projects read as they did. How a reading is shown live is separate: each `Shown` of a reading names its own change, if any.
