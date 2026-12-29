@@ -46,6 +46,8 @@ export class Saver {
   #timer = null;
   #sending = null;
   #onWay = null;
+  /** Blocks that were sent with no answer back, so the Pi may or may not have them. */
+  #unsure = null;
   #closed = false;
 
   /**
@@ -67,7 +69,7 @@ export class Saver {
   }
 
   get waiting() {
-    return this.#latest !== null || this.#sending !== null;
+    return this.#latest !== null || this.#unsure !== null || this.#sending !== null;
   }
 
   /** The blocks changed. */
@@ -109,12 +111,16 @@ export class Saver {
   }
 
   async #sendLatest() {
-    const workspace = this.#latest;
-    this.#latest = null;
+    // A save with no answer may have arrived. It goes again just as it was, before any change made
+    // since: the Pi answers blocks it already has with the revision it is at now. A newer change
+    // sent from the old revision would be refused, as if another page had changed the project.
+    const workspace = this.#unsure ?? this.#latest;
+    if (this.#unsure === null) this.#latest = null;
     this.#onWay = workspace;
     try {
       this.#revision = await this.#send(this.#revision, workspace);
       this.#onWay = null;
+      this.#unsure = null;
     } catch (error) {
       if (this.#closed) throw error;
       const refused = ["project_changed", "open_elsewhere", "project_missing", "project_newer"];
@@ -125,7 +131,7 @@ export class Saver {
         this.#lost(error);
         throw error;
       }
-      this.#latest ??= workspace;
+      this.#unsure = workspace;
       this.#show(error.code === "offline" ? "offline" : "failed", error);
       this.#later(TRY_AGAIN_AFTER);
       throw error;
