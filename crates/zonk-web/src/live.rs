@@ -11,6 +11,7 @@ use axum::{
 };
 use serde::Deserialize;
 use tokio::time::{Instant, MissedTickBehavior, interval, sleep_until};
+use zonk_store::ProjectId;
 use zonk_util::sync::Watch;
 use zonk_wire::{
     api::PageId,
@@ -69,8 +70,10 @@ async fn talk(app: Arc<Site>, page: PageId, mut socket: WebSocket) {
                         if project != watched {
                             project = watched;
                             // Before the look, so nothing the run does in between is missed.
-                            run = project.as_deref().map(|id| app.app().run_changes(id));
-                            log = project.as_deref().and_then(|id| app.app().log_changes(id));
+                            // Only a saved project has a run and a log for its pages.
+                            let id = project.as_deref().and_then(|id| id.parse::<ProjectId>().ok());
+                            run = id.as_ref().map(|id| app.app().run_changes(id));
+                            log = id.as_ref().map(|id| app.app().log_changes(id));
                             due = true;
                         }
                     }

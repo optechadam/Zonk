@@ -18,16 +18,13 @@ use zonk_engine::Problem;
 use zonk_errors::{ProjectError, ZonkError, words};
 use zonk_hat::Hat;
 use zonk_modules::Modules;
-use zonk_runner::{Caller, Request, Runner, StartedBy, StoppedBy, watch};
+use zonk_runner::{Caller, Request, RunOf, Runner, StartedBy, StoppedBy, watch};
 
 use crate::{
     error::ProgramError,
     logging::{self, Notes},
     say,
 };
-
-/// The runner knows a project by an ID. A file run from the terminal has none, and runs alone.
-const PROJECT: &str = "terminal";
 
 /// What the person at the terminal did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -82,7 +79,8 @@ fn play(
     let runner = Runner::new(Ok(board), modules, &sockets, || {});
     let events = runner.listen();
     let request = Request {
-        project: PROJECT,
+        // A file run from the terminal is no saved project, and runs alone.
+        of: &RunOf::Terminal,
         name: "This project",
         workspace: text,
         by: StartedBy::Terminal,
@@ -110,7 +108,7 @@ fn play(
             }
         }
         // Nobody is left to answer, so it would wait for ever.
-        let live = runner.live(PROJECT);
+        let live = runner.live(&RunOf::Terminal);
         let asking = live
             .and_then(|live| live.inside)
             .and_then(|inside| inside.asking);
@@ -119,7 +117,7 @@ fn play(
         }
     };
     let watched = show(words::RUNNING_IN_THE_TERMINAL)
-        .and_then(|()| watch(&events, PROJECT, show, &mut look));
+        .and_then(|()| watch(&events, &RunOf::Terminal, show, &mut look));
     // Outputs are made safe even if showing something failed.
     runner.shut_down()?;
     if watched?.not_safe {

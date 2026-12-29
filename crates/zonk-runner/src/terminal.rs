@@ -8,7 +8,7 @@ use std::{
 
 use zonk_errors::ZonkError;
 
-use crate::{Event, EventKind};
+use crate::{Event, EventKind, RunOf};
 
 /// How often `watch` lets its caller look around while nothing happens.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
@@ -49,7 +49,7 @@ pub struct Watched {
 /// can't be heard any more counts as stopped.
 pub fn watch(
     events: &Receiver<Event>,
-    project: &str,
+    of: &RunOf,
     show: &mut dyn FnMut(&str) -> Result<(), ZonkError>,
     look: &mut dyn FnMut(),
 ) -> Result<Watched, ZonkError> {
@@ -70,7 +70,7 @@ pub fn watch(
                 });
             }
         };
-        if event.project != project {
+        if event.of != *of {
             continue;
         }
         if let Some(line) = terminal_line(&event) {
@@ -112,7 +112,7 @@ mod tests {
 
     fn event(kind: EventKind, text: &str) -> Event {
         Event {
-            project: "mine".into(),
+            of: RunOf::Terminal,
             seconds: 0.0,
             when: SystemTime::UNIX_EPOCH,
             kind,
@@ -161,10 +161,10 @@ mod tests {
         (runner, events)
     }
 
-    fn start(runner: &Runner, project: &str, workspace: &str) {
+    fn start(runner: &Runner, of: &RunOf, workspace: &str) {
         runner
             .start(Request {
-                project,
+                of,
                 name: "Project",
                 workspace,
                 by: StartedBy::Zonk,
@@ -190,12 +190,16 @@ mod tests {
         let board = MemoryBoard::new();
         let (runner, events) = runner(&board);
         // Another project's lines aren't shown.
-        start(&runner, "other", &started(PRINT));
-        start(&runner, "mine", &started(PRINT));
+        start(
+            &runner,
+            &RunOf::Tune("other".parse().unwrap()),
+            &started(PRINT),
+        );
+        start(&runner, &RunOf::Terminal, &started(PRINT));
         let mut lines = Vec::new();
         let watched = watch(
             &events,
-            "mine",
+            &RunOf::Terminal,
             &mut |line| {
                 lines.push(line.to_owned());
                 Ok(())
@@ -227,12 +231,12 @@ mod tests {
         let forever = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
             {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
             {"type":"zonk_number","id":"n","fields":{"NUM":1}}}}}}}}"#;
-        start(&runner, "mine", &started(forever));
+        start(&runner, &RunOf::Terminal, &started(forever));
         let mut lines = Vec::new();
         let mut looked = 0;
         let watched = watch(
             &events,
-            "mine",
+            &RunOf::Terminal,
             &mut |line| {
                 lines.push(line.to_owned());
                 Ok(())
@@ -240,7 +244,7 @@ mod tests {
             &mut || {
                 looked += 1;
                 runner
-                    .stop_project("mine", StoppedBy::Stop, &Caller::Terminal)
+                    .stop_project(&RunOf::Terminal, StoppedBy::Stop, &Caller::Terminal)
                     .unwrap();
             },
         );
@@ -260,14 +264,14 @@ mod tests {
         let mut lines = Vec::new();
         let watched = watch(
             events,
-            "mine",
+            &RunOf::Terminal,
             &mut |line| {
                 lines.push(line.to_owned());
                 Ok(())
             },
             &mut || {
                 runner
-                    .stop_project("mine", StoppedBy::Stop, &Caller::Terminal)
+                    .stop_project(&RunOf::Terminal, StoppedBy::Stop, &Caller::Terminal)
                     .unwrap()
             },
         );
@@ -281,7 +285,7 @@ mod tests {
         let chatty = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
             {"type":"zonk_print","id":"print","inputs":{"TEXT":{"shadow":
             {"type":"zonk_text","id":"t","fields":{"TEXT":"again"}}}}}}}}"#;
-        start(&runner, "mine", &started(chatty));
+        start(&runner, &RunOf::Terminal, &started(chatty));
         let (watched, lines) = stopped_at_once(&runner, &events);
         assert!(!watched.finished);
         assert_eq!(lines.first().map(String::as_str), Some("again"));
@@ -297,7 +301,7 @@ mod tests {
             {"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
             {"type":"zonk_wait","id":"wait","inputs":{"SECONDS":{"shadow":
             {"type":"zonk_number","id":"n","fields":{"NUM":1}}}}}}}}}}"#;
-        start(&runner, "mine", &started(light));
+        start(&runner, &RunOf::Terminal, &started(light));
         while board.told().is_empty() {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -346,7 +350,7 @@ mod tests {
             );
             Ok(())
         };
-        let watched = watch(&events, "mine", &mut show, &mut || {}).unwrap();
+        let watched = watch(&events, &RunOf::Terminal, &mut show, &mut || {}).unwrap();
         assert_eq!(
             watched,
             Watched {
@@ -369,18 +373,23 @@ mod tests {
     fn a_line_that_cant_be_shown_ends_the_watch_and_nobody_left_counts_as_stopped() {
         let board = MemoryBoard::new();
         let (runner, events) = runner(&board);
-        start(&runner, "mine", &started(PRINT));
+        start(&runner, &RunOf::Terminal, &started(PRINT));
         let broken = || {
             ZonkError::from(zonk_errors::Internal {
                 detail: "closed".into(),
             })
         };
-        let watched = watch(&events, "mine", &mut |_| Err(broken()), &mut || {});
+        let watched = watch(
+            &events,
+            &RunOf::Terminal,
+            &mut |_| Err(broken()),
+            &mut || {},
+        );
         assert_eq!(watched, Err(broken()));
         drop(runner);
         let (sender, gone) = channel::<Event>();
         drop(sender);
-        let watched = watch(&gone, "mine", &mut |_| Ok(()), &mut || {});
+        let watched = watch(&gone, &RunOf::Terminal, &mut |_| Ok(()), &mut || {});
         assert_eq!(
             watched,
             Ok(Watched {

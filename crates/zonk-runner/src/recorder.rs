@@ -103,8 +103,9 @@ fn write_all(events: &Receiver<Event>, store: &Store, logged: &NotSafeLogged) {
                         | EventKind::Stopped
                         | EventKind::Finished
                 );
-                // A tune being tried out isn't a project, so it has no log.
-                if let Ok(project) = event.project.parse()
+                // Only a saved project has a log: a tune being tried out, or a file run from a
+                // terminal, has none.
+                if let Some(project) = event.of.project().cloned()
                     && let Some(entry) = log_line(event)
                 {
                     store.hold(&project, entry);
@@ -172,14 +173,15 @@ mod tests {
     use zonk_store::ProjectId;
 
     use super::*;
+    use crate::RunOf;
 
     /// How long a test waits for the log thread before it gives up. Only a thread that hangs takes
     /// this long; a busy disk can take seconds to write a log.
     const PATIENCE: Duration = Duration::from_secs(60);
 
-    fn event(project: &str, kind: EventKind) -> Event {
+    fn event(of: &RunOf, kind: EventKind) -> Event {
         Event {
-            project: project.into(),
+            of: of.clone(),
             seconds: 1.0,
             when: SystemTime::now(),
             kind,
@@ -215,7 +217,7 @@ mod tests {
         ];
         for (kind, name) in kinds {
             let happened = Event {
-                project: "alarm".into(),
+                of: RunOf::Terminal,
                 seconds: 2.5,
                 when,
                 kind,
@@ -239,10 +241,10 @@ mod tests {
             assert_eq!(line.when.time, 1_800_000_000);
         }
         // Without a detail or a block, the line has none either.
-        let bare = log_line(event("alarm", EventKind::Started)).unwrap();
+        let bare = log_line(event(&RunOf::Terminal, EventKind::Started)).unwrap();
         assert_eq!((bare.detail, bare.block), (None, None));
         assert_eq!(bare.text, "Started");
-        assert_eq!(log_line(event("alarm", EventKind::Printed)), None);
+        assert_eq!(log_line(event(&RunOf::Terminal, EventKind::Printed)), None);
     }
 
     #[test]
@@ -250,20 +252,21 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(folder.path()).unwrap());
         let id = store.create("Alarm", "{}").unwrap().id;
+        let alarm = RunOf::Project(id.clone());
         let (sender, events) = channel();
         let logged = NotSafeLogged::default();
         let recorder = record(events, Arc::clone(&store), logged.clone());
-        sender.send(event(id.as_str(), EventKind::Started)).unwrap();
+        sender.send(event(&alarm, EventKind::Started)).unwrap();
         // Printed lines are only for whoever watches, so they never reach the log.
-        sender.send(event(id.as_str(), EventKind::Printed)).unwrap();
+        sender.send(event(&alarm, EventKind::Printed)).unwrap();
         // Lines for a project that is gone, or for a tune being tried out, are dropped.
-        sender.send(event("deleted", EventKind::Wrote)).unwrap();
-        sender.send(event("tune:page", EventKind::Wrote)).unwrap();
-        let gone = ProjectId::random().unwrap();
-        sender.send(event(gone.as_str(), EventKind::Wrote)).unwrap();
+        let tune = RunOf::Tune("page".parse().unwrap());
+        sender.send(event(&tune, EventKind::Wrote)).unwrap();
+        let gone = RunOf::Project(ProjectId::random().unwrap());
+        sender.send(event(&gone, EventKind::Wrote)).unwrap();
         // Nothing has said an output may be on, so whoever waits for it gives up.
         assert!(!logged.wait(Duration::from_millis(50)));
-        sender.send(event(id.as_str(), EventKind::NotSafe)).unwrap();
+        sender.send(event(&alarm, EventKind::NotSafe)).unwrap();
         assert!(logged.wait(PATIENCE));
         // "Not safe" is written before it is marked, so the log has it already, with the line
         // held before it. That it is written at once is shown by this, not by how soon it came.
@@ -273,7 +276,7 @@ mod tests {
             again.newest_lines(&id, 10).unwrap()
         };
         assert_eq!(saved().len(), 2);
-        sender.send(event(id.as_str(), EventKind::Wrote)).unwrap();
+        sender.send(event(&alarm, EventKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
         // It stays marked, for every clone.
@@ -285,5 +288,45 @@ mod tests {
             kinds,
             [EntryKind::Started, EntryKind::NotSafe, EntryKind::Wrote]
         );
+    }
+
+    #[test]
+    fn only_a_project_s_events_go_in_a_log_and_a_tune_s_and_the_terminal_s_never_do() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(folder.path()).unwrap());
+        let id = store.create("Alarm", "{}").unwrap().id;
+        let (sender, events) = channel();
+        let recorder = record(events, Arc::clone(&store), NotSafeLogged::default()).unwrap();
+        // A page may have any name, even one that is a project's ID. Its tune is still a tune.
+        let tunes = [
+            RunOf::Tune("page".parse().unwrap()),
+            RunOf::Tune(id.as_str().parse().unwrap()),
+        ];
+        let kinds = [EventKind::Started, EventKind::Wrote, EventKind::Stopped];
+        for of in tunes.iter().chain([&RunOf::Terminal]) {
+            for kind in kinds {
+                sender.send(event(of, kind)).unwrap();
+            }
+        }
+        for kind in kinds {
+            sender
+                .send(event(&RunOf::Project(id.clone()), kind))
+                .unwrap();
+        }
+        drop(sender);
+        recorder.finish();
+        let again = Store::open(folder.path()).unwrap();
+        let lines = again.newest_lines(&id, 10).unwrap();
+        let kinds: Vec<EntryKind> = lines.into_iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            [EntryKind::Started, EntryKind::Wrote, EntryKind::Stopped]
+        );
+        // Nothing else was made for them on the card.
+        let folders = std::fs::read_dir(folder.path().join("projects")).unwrap();
+        let names: Vec<String> = folders
+            .map(|found| found.unwrap().file_name().into_string().unwrap())
+            .collect();
+        assert_eq!(names, [id.as_str()]);
     }
 }

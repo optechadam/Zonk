@@ -8,12 +8,14 @@ use std::{
 use zonk_errors::words;
 use zonk_wire::api::PageId;
 
+use crate::RunOf;
+
 /// Something that happened to a running project, for whoever follows the runs: the log, or a
 /// terminal.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
-    /// The project's ID.
-    pub project: String,
+    /// What the run is of.
+    pub of: RunOf,
     /// Seconds since the project started.
     pub seconds: f64,
     /// When it happened. The log may write it down seconds later, while the card is busy.

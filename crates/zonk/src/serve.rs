@@ -215,7 +215,7 @@ mod tests {
     };
 
     use zonk_board::{HardwareError, MemoryBoard};
-    use zonk_runner::{Event, EventKind};
+    use zonk_runner::{Event, EventKind, RunOf};
     use zonk_store::{EntryKind, StoreError};
 
     use super::*;
@@ -405,7 +405,7 @@ mod tests {
         let recorder = record(heard, Arc::clone(&store), logged.clone()).unwrap();
         events
             .send(Event {
-                project: id.as_str().into(),
+                of: RunOf::Project(id.clone()),
                 seconds: 1.0,
                 when: SystemTime::now(),
                 kind: EventKind::NotSafe,

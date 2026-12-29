@@ -47,7 +47,7 @@ async fn a_running_projects_lines_are_in_the_log_at_once_and_pages_hear_of_them(
     assert_eq!(heard(), 2, "started, then hello");
     runner(&bench.app)
         .stop_project(
-            &id,
+            &zonk_runner::RunOf::Project(id.parse().unwrap()),
             zonk_runner::StoppedBy::Stop,
             &zonk_runner::Caller::Unnamed,
         )

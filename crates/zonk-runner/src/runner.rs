@@ -22,6 +22,7 @@ use crate::{
     connect::Connected,
     error::{Broke, RunError},
     event::{Ask, Caller, Event, EventKind, StartedBy, StoppedBy},
+    run_of::RunOf,
     thread::{Audience, Job},
 };
 
@@ -49,8 +50,8 @@ pub struct Runner {
 /// A project to run.
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
-    /// The project's ID.
-    pub project: &'a str,
+    /// What it is a run of. A new run of the same thing takes the place of the one going on.
+    pub of: &'a RunOf,
     /// Its name, for messages about its leases.
     pub name: &'a str,
     /// What Blockly saved.
@@ -98,7 +99,7 @@ struct Shared {
     changes: Changes,
     /// Counts changes to what the pages of one project see of its run, for each project that
     /// has someone waiting.
-    shows: Mutex<BTreeMap<String, Changes>>,
+    shows: Mutex<BTreeMap<RunOf, Changes>>,
     /// Told when a run ends with an output that may still be on.
     not_safe: Box<dyn Fn() + Send + Sync>,
 }
@@ -114,12 +115,12 @@ struct Listener {
 struct State {
     runs: BTreeMap<RunId, Active>,
     /// The end of each project's last run.
-    last: BTreeMap<String, Live>,
+    last: BTreeMap<RunOf, Live>,
     newest: RunId,
 }
 
 struct Active {
-    project: String,
+    of: RunOf,
     name: String,
     uses: Vec<Lease>,
     ask: Sender<Ask>,
@@ -203,7 +204,7 @@ impl Runner {
             .map(|device| self.name_of(&device.module))
             .collect();
         let uses = self.leases(&program);
-        let before = self.check_leases(request.project, &uses)?;
+        let before = self.check_leases(request.of, &uses)?;
         if let Some(before) = before {
             self.stop(before, StoppedBy::Restart, request.caller);
             self.wait_for_end(Some(before)).map_err(refused)?;
@@ -215,11 +216,11 @@ impl Runner {
             let mut state = self.shared.state();
             state.newest = state.newest.next();
             let id = state.newest;
-            state.last.remove(request.project);
+            state.last.remove(request.of);
             state.runs.insert(
                 id,
                 Active {
-                    project: request.project.to_owned(),
+                    of: request.of.clone(),
                     name: request.name.to_owned(),
                     uses,
                     ask,
@@ -230,9 +231,9 @@ impl Runner {
             );
             id
         };
-        self.shared.changed(request.project, Wakes::Everyone);
+        self.shared.changed(request.of, Wakes::Everyone);
         self.shared.tell(Event {
-            project: request.project.to_owned(),
+            of: request.of.clone(),
             seconds: 0.0,
             when: SystemTime::now(),
             kind: EventKind::Started,
@@ -247,7 +248,7 @@ impl Runner {
             run.pause();
         }
         let mut job = Job {
-            project: request.project.to_owned(),
+            of: request.of.clone(),
             run,
             parts,
             names,
@@ -348,11 +349,11 @@ impl Runner {
     /// Stops a project's run if its blocks no longer do what it runs. Blocks that can't run at all
     /// stop it too. Moving a stack, or anything else that changes nothing that runs, leaves it.
     #[must_use]
-    pub fn stop_if_changed(&self, project: &str, workspace: &str, caller: &Caller) -> Edited {
+    pub fn stop_if_changed(&self, of: &RunOf, workspace: &str, caller: &Caller) -> Edited {
         let now = Program::read(workspace, &self.catalog).ok();
         let state = self.shared.state();
         let mut runs = state.runs.values();
-        let Some(active) = runs.find(|active| active.project == project) else {
+        let Some(active) = runs.find(|active| active.of == *of) else {
             return Edited::NotRunning;
         };
         if now.as_ref() == Some(&active.program) {
@@ -367,16 +368,16 @@ impl Runner {
 
     /// Gives a running project its new name, so a clash over a socket and the list of runs say
     /// the name the project has now. Does nothing if it isn't running.
-    pub fn renamed(&self, project: &str, name: &str) {
+    pub fn renamed(&self, of: &RunOf, name: &str) {
         {
             let mut state = self.shared.state();
             let mut runs = state.runs.values_mut();
-            let Some(active) = runs.find(|active| active.project == project) else {
+            let Some(active) = runs.find(|active| active.of == *of) else {
                 return;
             };
             name.clone_into(&mut active.name);
         }
-        self.shared.changed(project, Wakes::Everyone);
+        self.shared.changed(of, Wakes::Everyone);
     }
 
     /// Asks every project to stop.
@@ -390,11 +391,11 @@ impl Runner {
     /// Stops a project if it is running, and waits until it has.
     pub fn stop_project(
         &self,
-        project: &str,
+        of: &RunOf,
         by: StoppedBy,
         caller: &Caller,
     ) -> Result<(), ZonkError> {
-        let Some(run) = self.run_of(project) else {
+        let Some(run) = self.run_of(of) else {
             return Ok(());
         };
         self.stop(run, by, caller);
@@ -437,11 +438,11 @@ impl Runner {
     /// A way to wait until what [`Runner::live`] says of one project changes. What another
     /// project prints or shows doesn't wake whoever waits here.
     #[must_use]
-    pub fn changes_of(&self, project: &str) -> watch::Receiver<u64> {
+    pub fn changes_of(&self, of: &RunOf) -> watch::Receiver<u64> {
         let mut shows = lock(&self.shared.shows);
         // Whoever stopped waiting for another project is forgotten here.
         shows.retain(|_, changes| changes.is_watched());
-        shows.entry(project.to_owned()).or_default().watch()
+        shows.entry(of.clone()).or_default().watch()
     }
 
     /// Every project that is running, the first one started first.
@@ -457,7 +458,8 @@ impl Runner {
             .filter(|(_, active)| active.live.phase.active());
         let running = going.map(|(run, active)| Running {
             run: *run,
-            project: active.project.clone(),
+            // Pages get what it is of as Zonk's own log names it.
+            project: active.of.to_string(),
             name: active.name.clone(),
             phase: active.live.phase,
             uses: active.uses.clone(),
@@ -467,13 +469,13 @@ impl Runner {
 
     /// What a project is doing, or how its last run ended. `None` if it hasn't run.
     #[must_use]
-    pub fn live(&self, project: &str) -> Option<Live> {
+    pub fn live(&self, of: &RunOf) -> Option<Live> {
         let state = self.shared.state();
         let mut active = state.runs.values();
-        let active = active.find(|active| active.project == project);
+        let active = active.find(|active| active.of == *of);
         active
             .map(|active| &active.live)
-            .or_else(|| state.last.get(project))
+            .or_else(|| state.last.get(of))
             .cloned()
     }
 
@@ -506,20 +508,20 @@ impl Runner {
         found.map_or_else(|| module.to_owned(), |found| found.name().to_owned())
     }
 
-    fn run_of(&self, project: &str) -> Option<RunId> {
+    fn run_of(&self, of: &RunOf) -> Option<RunId> {
         let state = self.shared.state();
         let mut runs = state.runs.iter();
-        runs.find(|(_, active)| active.project == project)
+        runs.find(|(_, active)| active.of == *of)
             .map(|(run, _)| *run)
     }
 
     /// Checks that other projects leave enough free. Returns this project's own run, if any.
-    fn check_leases(&self, project: &str, uses: &[Lease]) -> Result<Option<RunId>, Refused> {
+    fn check_leases(&self, of: &RunOf, uses: &[Lease]) -> Result<Option<RunId>, Refused> {
         let state = self.shared.state();
         let mut own = None;
         let mut others = 0_usize;
         for (run, active) in &state.runs {
-            if active.project == project {
+            if active.of == *of {
                 own = Some(*run);
                 continue;
             }
@@ -590,12 +592,12 @@ impl Shared {
     fn end(&self, run: RunId) {
         let mut state = self.state();
         let ended = state.runs.remove(&run).map(|active| {
-            state.last.insert(active.project.clone(), active.live);
-            active.project
+            state.last.insert(active.of.clone(), active.live);
+            active.of
         });
         drop(state);
         match ended {
-            Some(project) => self.changed(&project, Wakes::Everyone),
+            Some(of) => self.changed(&of, Wakes::Everyone),
             None => self.changes.changed(),
         }
         self.ended.notify_all();
@@ -603,8 +605,8 @@ impl Shared {
 
     /// Wakes whoever waits for a change to one project's run, and with [`Wakes::Everyone`],
     /// whoever waits for a change to the list of runs.
-    fn changed(&self, project: &str, wakes: Wakes) {
-        if let Some(changes) = lock(&self.shows).get(project) {
+    fn changed(&self, of: &RunOf, wakes: Wakes) {
+        if let Some(changes) = lock(&self.shows).get(of) {
             changes.changed();
         }
         if wakes == Wakes::Everyone {
@@ -645,9 +647,9 @@ impl Audience for ToPages<'_> {
         if !changed && wakes == Wakes::ItsPages {
             return;
         }
-        let project = active.project.clone();
+        let of = active.of.clone();
         drop(state);
-        self.shared.changed(&project, wakes);
+        self.shared.changed(&of, wakes);
     }
 
     fn tell(&self, event: Event) {

@@ -34,6 +34,13 @@ const TEXT: &str = r#"{"type":"zonk_text","id":"t","fields":{"TEXT":"hi"}}"#;
 const DISTANCE: &str =
     r#"{"type":"mod:distance:distance","id":"d","fields":{"SOCKET":"D22","UNIT":"cm"}}"#;
 
+/// The run of a project that a test names by a short name, such as `a`. Each name of up to 16
+/// letters has an ID of its own.
+fn named(name: &str) -> RunOf {
+    let digits: String = name.bytes().map(|byte| format!("{byte:02x}")).collect();
+    RunOf::Project(format!("{digits:0>32}").parse().unwrap())
+}
+
 /// How long a test waits for something that only a hang would hold up for longer. A busy disk
 /// can take seconds to write a log.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -72,9 +79,13 @@ fn bench_with(limit: usize, first: impl Fn() + Send + Sync + 'static) -> Bench {
 
 impl Bench {
     fn start(&self, project: &str, workspace: &str) -> Result<RunId, Refused> {
+        self.start_of(&named(project), &format!("Project {project}"), workspace)
+    }
+
+    fn start_of(&self, of: &RunOf, name: &str, workspace: &str) -> Result<RunId, Refused> {
         self.runner.start(Request {
-            project,
-            name: &format!("Project {project}"),
+            of,
+            name,
             workspace,
             by: StartedBy::Zonk,
             caller: &Caller::Unnamed,
@@ -88,7 +99,7 @@ impl Bench {
     fn start_stepping(&self, project: &str, workspace: &str) -> RunId {
         self.runner
             .start(Request {
-                project,
+                of: &named(project),
                 name: "Project",
                 workspace,
                 by: StartedBy::Step,
@@ -101,9 +112,13 @@ impl Bench {
     }
 
     fn wait_for(&self, project: &str, wanted: impl Fn(&Live) -> bool) -> Live {
+        self.wait_for_of(&named(project), wanted)
+    }
+
+    fn wait_for_of(&self, of: &RunOf, wanted: impl Fn(&Live) -> bool) -> Live {
         let began = Instant::now();
         loop {
-            let live = self.runner.live(project).unwrap();
+            let live = self.runner.live(of).unwrap();
             if wanted(&live) {
                 return live;
             }
@@ -112,9 +127,9 @@ impl Bench {
         }
     }
 
-    fn kinds(&self) -> Vec<(String, EventKind)> {
+    fn kinds(&self) -> Vec<(RunOf, EventKind)> {
         let events = self.events.try_iter();
-        events.map(|event| (event.project, event.kind)).collect()
+        events.map(|event| (event.of, event.kind)).collect()
     }
 }
 
@@ -176,8 +191,8 @@ fn settle(changes: &mut watch::Receiver<u64>) {
 fn what_one_project_prints_wakes_its_own_pages_only() {
     let bench = bench();
     let mut everyone = bench.runner.changes();
-    let mut quiet = bench.runner.changes_of("quiet");
-    let mut chatty = bench.runner.changes_of("chatty");
+    let mut quiet = bench.runner.changes_of(&named("quiet"));
+    let mut chatty = bench.runner.changes_of(&named("chatty"));
     bench.start_stepping("quiet", &started(FOREVER));
     bench.wait_for("quiet", is_paused);
     assert!(heard(&mut quiet, Duration::from_secs(5)), "its own start");
@@ -190,7 +205,7 @@ fn what_one_project_prints_wakes_its_own_pages_only() {
     assert!(heard(&mut chatty, Duration::from_secs(5)));
     assert!(!heard(&mut quiet, Duration::from_millis(500)));
     assert!(!heard(&mut everyone, Duration::from_millis(500)));
-    let live = bench.runner.live("chatty").unwrap();
+    let live = bench.runner.live(&named("chatty")).unwrap();
     assert!(live.printed > printed + 20, "it printed {}", live.printed);
     // Its end changes the list of runs, which every page shows, and nothing of the other run.
     bench.runner.stop(run, StoppedBy::Stop, &Caller::Unnamed);
@@ -204,19 +219,19 @@ fn what_one_project_prints_wakes_its_own_pages_only() {
 fn whoever_stops_waiting_for_a_project_is_forgotten() {
     let bench = bench();
     let waiting = || lock(&bench.runner.shared.shows).len();
-    let first = bench.runner.changes_of("a");
-    let second = bench.runner.changes_of("a");
-    let other = bench.runner.changes_of("b");
+    let first = bench.runner.changes_of(&named("a"));
+    let second = bench.runner.changes_of(&named("a"));
+    let other = bench.runner.changes_of(&named("b"));
     assert_eq!(waiting(), 2);
     drop((first, other));
-    let mut third = bench.runner.changes_of("c");
+    let mut third = bench.runner.changes_of(&named("c"));
     assert_eq!(waiting(), 2, "a and c");
     drop(second);
     // A project nobody waits for runs without anyone being counted for it.
     bench.start("a", &started(&log(TEXT))).unwrap();
     bench.wait_for("a", |live| live.phase == Phase::Finished);
     assert!(!heard(&mut third, Duration::from_millis(100)));
-    let again = bench.runner.changes_of("c");
+    let again = bench.runner.changes_of(&named("c"));
     assert_eq!(waiting(), 1);
     drop((third, again));
 }
@@ -225,7 +240,7 @@ fn whoever_stops_waiting_for_a_project_is_forgotten() {
 fn a_paused_project_wakes_nobody_until_something_changes() {
     let bench = bench();
     // A step shows other blocks, which only the project's own pages show.
-    let mut changes = bench.runner.changes_of("a");
+    let mut changes = bench.runner.changes_of(&named("a"));
     let run = bench.start_stepping("a", &started(FOREVER));
     bench.wait_for("a", is_paused);
     // It still looks at itself ten times a second, but nothing it shows is new.
@@ -262,7 +277,7 @@ fn a_run_that_has_ended_is_not_listed_as_running_while_its_thread_lets_go() {
         let mut state = bench.runner.shared.state();
         state.runs.get_mut(&first).unwrap().live.phase = ended;
         drop(state);
-        assert_eq!(bench.runner.live("a").unwrap().phase, ended);
+        assert_eq!(bench.runner.live(&named("a")).unwrap().phase, ended);
         let running = bench.runner.running();
         assert_eq!(running.len(), 1, "{ended:?}");
         assert_eq!(running[0].run, second);
@@ -303,7 +318,7 @@ fn a_part_that_panics_as_it_is_given_back_still_ends_its_run_and_lease() {
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     bench
         .runner
-        .stop_project("a", StoppedBy::Stop, &Caller::Unnamed)
+        .stop_project(&named("a"), StoppedBy::Stop, &Caller::Unnamed)
         .unwrap();
     assert!(bench.runner.running().is_empty());
     assert!(bench.start("b", &started(&light("D16"))).is_ok());
@@ -320,10 +335,10 @@ fn a_clash_names_the_project_that_has_the_socket() {
         refused.problem.error.message(),
         "Project a is using the LED button on D16. Stop it first, or use another socket."
     );
-    assert!(bench.runner.live("b").is_none());
+    assert!(bench.runner.live(&named("b")).is_none());
     bench
         .runner
-        .stop_project("a", StoppedBy::Stop, &Caller::Unnamed)
+        .stop_project(&named("a"), StoppedBy::Stop, &Caller::Unnamed)
         .unwrap();
     assert!(bench.start("b", &started(&light("D16"))).is_ok());
 }
@@ -332,7 +347,7 @@ fn a_clash_names_the_project_that_has_the_socket() {
 fn a_clash_names_a_running_project_by_its_new_name() {
     let bench = bench();
     bench.start("a", &started(&light("D16"))).unwrap();
-    bench.runner.renamed("a", "Doorbell");
+    bench.runner.renamed(&named("a"), "Doorbell");
     let refused = bench.start("b", &started(&light("D16"))).unwrap_err();
     assert_eq!(
         refused.problem.error.message(),
@@ -347,7 +362,7 @@ fn a_renamed_run_is_listed_by_its_new_name_and_wakes_every_page() {
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     let mut changes = bench.runner.changes();
     changes.mark_unchanged();
-    bench.runner.renamed("a", "Doorbell");
+    bench.runner.renamed(&named("a"), "Doorbell");
     assert!(heard(&mut changes, Duration::from_secs(5)));
     let names: Vec<String> = bench
         .runner
@@ -365,7 +380,7 @@ fn renaming_a_project_that_is_not_running_changes_nothing() {
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     let mut changes = bench.runner.changes();
     changes.mark_unchanged();
-    bench.runner.renamed("b", "Doorbell");
+    bench.runner.renamed(&named("b"), "Doorbell");
     assert!(!heard(&mut changes, Duration::from_millis(50)));
     let names: Vec<String> = bench
         .runner
@@ -414,18 +429,24 @@ fn changing_what_a_running_project_does_stops_it() {
     let moved = blocks.replacen(r#""id":"top","#, r#""id":"top","x":40,"y":80,"#, 1);
     assert_ne!(moved, blocks);
     assert_eq!(
-        bench.runner.stop_if_changed("a", &moved, &Caller::Unnamed),
+        bench
+            .runner
+            .stop_if_changed(&named("a"), &moved, &Caller::Unnamed),
         Edited::Same
     );
     assert_eq!(
-        bench.runner.stop_if_changed("b", &moved, &Caller::Unnamed),
+        bench
+            .runner
+            .stop_if_changed(&named("b"), &moved, &Caller::Unnamed),
         Edited::NotRunning
     );
     assert_eq!(bench.runner.running()[0].run, run);
     // A longer wait does something else.
     let longer = blocks.replace("0.01", "0.02");
     assert_eq!(
-        bench.runner.stop_if_changed("a", &longer, &Caller::Unnamed),
+        bench
+            .runner
+            .stop_if_changed(&named("a"), &longer, &Caller::Unnamed),
         Edited::Stopped
     );
     let live = bench.wait_for("a", |live| live.phase == Phase::Stopped);
@@ -440,7 +461,9 @@ fn changing_what_a_running_project_does_stops_it() {
         ["Started with ZONK!", "Stopped, because the blocks changed."]
     );
     assert_eq!(
-        bench.runner.stop_if_changed("a", &longer, &Caller::Unnamed),
+        bench
+            .runner
+            .stop_if_changed(&named("a"), &longer, &Caller::Unnamed),
         Edited::NotRunning
     );
 }
@@ -452,7 +475,9 @@ fn blocks_that_cant_run_stop_a_running_project_too() {
     bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     let broken = started(r#"{"type":"zonk_wait","id":"w"}"#);
     assert_eq!(
-        bench.runner.stop_if_changed("a", &broken, &Caller::Unnamed),
+        bench
+            .runner
+            .stop_if_changed(&named("a"), &broken, &Caller::Unnamed),
         Edited::Stopped
     );
     bench.wait_for("a", |live| live.phase == Phase::Stopped);
@@ -467,7 +492,7 @@ fn a_run_that_ended_says_how() {
     assert_eq!(live.ended.as_deref(), Some("Finished."));
     let run = bench.start("b", &started(FOREVER)).unwrap();
     assert_eq!(
-        bench.runner.live("b").unwrap().ended,
+        bench.runner.live(&named("b")).unwrap().ended,
         None,
         "not while it runs"
     );
@@ -625,9 +650,11 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
 }
 
 /// Starts a light on D16, then breaks it and stops the project, so the light may still be on.
-fn leave_a_light_on(bench: &Bench, project: &str) {
-    bench.start(project, &started(&light("D16"))).unwrap();
-    bench.wait_for(project, |live| live.phase == Phase::KeepingOn);
+fn leave_a_light_on(bench: &Bench, of: &RunOf) {
+    bench
+        .start_of(of, "Night light", &started(&light("D16")))
+        .unwrap();
+    bench.wait_for_of(of, |live| live.phase == Phase::KeepingOn);
     bench.board.break_socket("D16");
     bench
         .runner
@@ -638,7 +665,7 @@ fn leave_a_light_on(bench: &Bench, project: &str) {
 fn an_output_left_on_is_told_even_when_every_listener_is_behind() {
     // A listener that may not fall behind at all, and is never read, misses every event.
     let bench = bench_with(0, || {});
-    leave_a_light_on(&bench, "a");
+    leave_a_light_on(&bench, &named("a"));
     bench.wait_for("a", |live| live.phase == Phase::Stopped);
     assert!(bench.events.try_recv().is_err(), "it heard something");
     bench.not_safe.recv_timeout(PATIENCE).unwrap();
@@ -678,7 +705,7 @@ fn an_output_left_on_is_told_while_the_log_waits_for_the_card() {
     let bench = bench();
     let logged = NotSafeLogged::default();
     let recorder = record(bench.runner.listen(), Arc::clone(&store), logged.clone()).unwrap();
-    leave_a_light_on(&bench, id.as_str());
+    leave_a_light_on(&bench, &RunOf::Project(id.clone()));
     // Nothing has read the pipe, so the log can't have been written yet.
     bench.not_safe.recv_timeout(PATIENCE).unwrap();
     assert!(!logged.wait(Duration::ZERO));
@@ -703,7 +730,7 @@ fn the_not_safe_line_is_in_the_log_by_the_time_zonk_has_waited_for_it() {
         let _logged: bool = waits.wait(PATIENCE);
     });
     let recorder = record(bench.runner.listen(), Arc::clone(&store), logged).unwrap();
-    leave_a_light_on(&bench, id.as_str());
+    leave_a_light_on(&bench, &RunOf::Project(id.clone()));
     bench.not_safe.recv_timeout(PATIENCE).unwrap();
     // Another store on the same folder holds no lines, so it sees only what is in the file.
     let on_card = Store::open(folder.path()).unwrap();
@@ -747,7 +774,7 @@ fn without_a_board_starting_says_why() {
     let modules = Modules::read(&[], &sockets);
     let runner = Runner::new(Err(missing.clone()), modules, &sockets, || {});
     let refused = runner.start(Request {
-        project: "a",
+        of: &named("a"),
         name: "a",
         workspace: &started(&light("D16")),
         by: StartedBy::Pi,
@@ -760,7 +787,7 @@ fn without_a_board_starting_says_why() {
     assert_eq!(runner.board_problem(), Some(&missing));
     assert!(
         runner
-            .stop_project("a", StoppedBy::Deleted, &Caller::Unnamed)
+            .stop_project(&named("a"), StoppedBy::Deleted, &Caller::Unnamed)
             .is_ok()
     );
 }
@@ -825,7 +852,7 @@ fn a_project_goes_step_by_step_until_told_to_keep_going() {
     let run = bench
         .runner
         .start(Request {
-            project: "a",
+            of: &named("a"),
             name: "Project a",
             workspace: &blocks,
             by: StartedBy::Step,
@@ -885,7 +912,7 @@ fn step_over_and_step_out_run_functions_whole_and_pages_see_the_call_stack() {
     let run = bench
         .runner
         .start(Request {
-            project: "a",
+            of: &named("a"),
             name: "Project a",
             workspace,
             by: StartedBy::Step,
@@ -953,7 +980,7 @@ fn a_breakpoint_pauses_a_run_and_pages_see_its_variables_and_stacks() {
     let run = bench
         .runner
         .start(Request {
-            project: "a",
+            of: &named("a"),
             name: "Project a",
             workspace,
             by: StartedBy::Zonk,
@@ -1005,7 +1032,7 @@ fn one_step_from_a_breakpoint_does_one_block_and_stays_paused_before_the_next() 
     let run = bench
         .runner
         .start(Request {
-            project: "a",
+            of: &named("a"),
             name: "Project a",
             workspace: &blocks,
             by: StartedBy::Zonk,
@@ -1023,7 +1050,7 @@ fn one_step_from_a_breakpoint_does_one_block_and_stays_paused_before_the_next() 
     bench.wait_for("a", paused_before("second"));
     // A paused run looks again every few milliseconds, and no look goes on by itself.
     thread::sleep(Duration::from_millis(300));
-    let live = bench.runner.live("a").unwrap();
+    let live = bench.runner.live(&named("a")).unwrap();
     assert_eq!(live.phase, Phase::Running);
     assert!(paused_before("second")(&live), "{live:?}");
     assert_eq!(bench.board.told(), ["D16 on"]);
@@ -1040,7 +1067,7 @@ fn slow_motion_holds_each_block_and_can_be_turned_off_while_it_runs() {
     let run = bench
         .runner
         .start(Request {
-            project: "a",
+            of: &named("a"),
             name: "Project a",
             workspace: &workspace,
             by: StartedBy::Zonk,
@@ -1075,7 +1102,7 @@ fn race(runner: &Runner, racers: usize, round: usize) -> Vec<(String, Result<Run
                     let breakpoints = BTreeSet::new();
                     ready.wait();
                     let result = runner.start(Request {
-                        project: &project,
+                        of: &named(&project),
                         name: &name,
                         workspace,
                         by: StartedBy::Zonk,
@@ -1122,7 +1149,7 @@ fn of_several_starts_racing_for_one_socket_exactly_one_wins() {
         assert_eq!(bench.board.taken(), ["D16"]);
         bench
             .runner
-            .stop_project(winner, StoppedBy::Stop, &Caller::Unnamed)
+            .stop_project(&named(winner), StoppedBy::Stop, &Caller::Unnamed)
             .unwrap();
     }
 }
@@ -1175,7 +1202,7 @@ fn a_listener_that_went_away_is_forgotten() {
 #[test]
 fn what_a_listener_misses_is_counted_in_the_log() {
     let event = Event {
-        project: "a".into(),
+        of: named("a"),
         seconds: 0.0,
         when: SystemTime::now(),
         kind: EventKind::Started,
@@ -1224,9 +1251,9 @@ fn two_projects_clash_over_the_first_socket_both_want() {
 fn the_log_says_who_started_and_who_stopped_a_run() {
     let bench = bench();
     let page = Caller::Page("tab-1".parse().unwrap());
-    let (workspace, none) = (started(FOREVER), BTreeSet::new());
+    let (workspace, none, a) = (started(FOREVER), BTreeSet::new(), named("a"));
     let request = |caller| Request {
-        project: "a",
+        of: &a,
         name: "A",
         workspace: &workspace,
         by: StartedBy::Zonk,
@@ -1242,7 +1269,7 @@ fn the_log_says_who_started_and_who_stopped_a_run() {
     bench.runner.start(request(&Caller::Pi)).unwrap();
     let again = bench.runner.start(request(&Caller::Terminal)).unwrap();
     bench.runner.shut_down().unwrap();
-    assert_eq!(bench.runner.run_of("a"), None, "{again:?}");
+    assert_eq!(bench.runner.run_of(&named("a")), None, "{again:?}");
     let events: Vec<Event> = bench.events.try_iter().collect();
     let said = |kind: EventKind| -> Vec<String> {
         let of_kind = events.iter().filter(|event| event.kind == kind);
