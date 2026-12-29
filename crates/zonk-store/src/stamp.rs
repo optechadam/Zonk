@@ -23,7 +23,14 @@ impl Stamp {
     /// The time now.
     #[must_use]
     pub fn now() -> Self {
-        Self::from_clock(SystemTime::now(), Path::new(CLOCK_SET))
+        Self::at(SystemTime::now())
+    }
+
+    /// A time the system clock said, such as when something happened that is written down only
+    /// now. It is sure if the clock is known to be right now.
+    #[must_use]
+    pub fn at(time: SystemTime) -> Self {
+        Self::from_clock(time, Path::new(CLOCK_SET))
     }
 
     /// The time a clock says, sure if the file the system makes once the clock is set is there.
@@ -63,6 +70,13 @@ mod tests {
         );
         std::fs::write(&mark, "").unwrap();
         assert!(Stamp::from_clock(time, &mark).sure);
+    }
+
+    #[test]
+    fn a_time_from_before_keeps_its_seconds() {
+        let earlier = UNIX_EPOCH + Duration::from_millis(1_800_000_000_900);
+        assert_eq!(Stamp::at(earlier).time, 1_800_000_000);
+        assert_eq!(Stamp::at(earlier).sure, Stamp::now().sure);
     }
 
     #[test]

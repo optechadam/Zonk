@@ -7,7 +7,7 @@ use std::{
         mpsc::{Receiver, Sender, SyncSender, TrySendError, channel, sync_channel},
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use tokio::sync::watch;
@@ -15,14 +15,13 @@ use zonk_board::{Board, Sockets};
 use zonk_engine::{Catalog, Problem, Program, Run};
 use zonk_errors::ZonkError;
 use zonk_modules::Modules;
-use zonk_store::{Entry, EntryKind, Stamp};
 use zonk_util::sync::{Changes, lock};
 use zonk_wire::{Lease, Live, RunId, Running};
 
 use crate::{
     connect::Connected,
     error::{Broke, RunError},
-    event::{Ask, Caller, Event, StartedBy, StoppedBy},
+    event::{Ask, Caller, Event, EventKind, StartedBy, StoppedBy},
     thread::{Audience, Job},
 };
 
@@ -234,14 +233,12 @@ impl Runner {
         self.shared.changed(request.project, Wakes::Everyone);
         self.shared.tell(Event {
             project: request.project.to_owned(),
-            entry: Entry {
-                seconds: 0.0,
-                when: Stamp::now(),
-                kind: EntryKind::Started,
-                text: request.by.words().into(),
-                detail: Some(format!("started by {}", request.caller)),
-                block: None,
-            },
+            seconds: 0.0,
+            when: SystemTime::now(),
+            kind: EventKind::Started,
+            text: request.by.words().into(),
+            detail: Some(format!("started by {}", request.caller)),
+            block: None,
         });
         let mut run = Run::new(program, request.seed);
         run.set_breakpoints(request.breakpoints.clone());

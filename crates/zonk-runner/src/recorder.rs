@@ -12,10 +12,10 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_store::{EntryKind, Store};
+use zonk_store::{Entry, EntryKind, Stamp, Store};
 use zonk_util::sync::lock;
 
-use crate::{Broke, Event, RunError};
+use crate::{Broke, Event, EventKind, RunError};
 
 /// Lines wait this long at most, to spare the SD card. Problems and endings are written at once.
 const WRITE_EVERY: Duration = Duration::from_secs(5);
@@ -95,20 +95,19 @@ fn write_all(events: &Receiver<Event>, store: &Store, logged: &NotSafeLogged) {
         );
         let (now, stuck) = match event {
             Ok(event) => {
-                let stuck = event.entry.kind == EntryKind::NotSafe;
+                let stuck = event.kind == EventKind::NotSafe;
                 let now = matches!(
-                    event.entry.kind,
-                    EntryKind::NotSafe
-                        | EntryKind::Problem
-                        | EntryKind::Stopped
-                        | EntryKind::Finished
+                    event.kind,
+                    EventKind::NotSafe
+                        | EventKind::Problem
+                        | EventKind::Stopped
+                        | EventKind::Finished
                 );
-                // What is printed is for whoever watches, never for the log. A tune being tried
-                // out isn't a project, so it has no log.
-                if event.entry.kind != EntryKind::Printed
-                    && let Ok(project) = event.project.parse()
+                // A tune being tried out isn't a project, so it has no log.
+                if let Ok(project) = event.project.parse()
+                    && let Some(entry) = log_line(event)
                 {
-                    store.hold(&project, event.entry);
+                    store.hold(&project, entry);
                 }
                 (now, stuck)
             }
@@ -131,6 +130,32 @@ fn write_all(events: &Receiver<Event>, store: &Store, logged: &NotSafeLogged) {
     }
 }
 
+/// The line an event becomes in its project's log, or `None` for one that is never kept. The
+/// names of the kinds of line are what log files hold, so each event keeps the kind it has always
+/// had.
+fn log_line(event: Event) -> Option<Entry> {
+    let kind = match event.kind {
+        EventKind::Started => EntryKind::Started,
+        EventKind::Stopped => EntryKind::Stopped,
+        EventKind::Finished => EntryKind::Finished,
+        EventKind::Problem => EntryKind::Problem,
+        EventKind::NotSafe => EntryKind::NotSafe,
+        EventKind::SensorBack => EntryKind::SensorBack,
+        EventKind::Wrote => EntryKind::Wrote,
+        EventKind::LinesSkipped => EntryKind::LinesSkipped,
+        // What is printed is for whoever watches, never for the log.
+        EventKind::Printed => return None,
+    };
+    Some(Entry {
+        seconds: event.seconds,
+        when: Stamp::at(event.when),
+        kind,
+        text: event.text,
+        detail: event.detail,
+        block: event.block,
+    })
+}
+
 fn write(store: &Store) {
     for (project, error) in store.save_held() {
         tracing::error!(%error, %project, "a log couldn't be written");
@@ -139,9 +164,12 @@ fn write(store: &Store) {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::channel;
+    use std::{
+        sync::mpsc::channel,
+        time::{SystemTime, UNIX_EPOCH},
+    };
 
-    use zonk_store::{Entry, ProjectId, Stamp};
+    use zonk_store::ProjectId;
 
     use super::*;
 
@@ -149,17 +177,15 @@ mod tests {
     /// this long; a busy disk can take seconds to write a log.
     const PATIENCE: Duration = Duration::from_secs(60);
 
-    fn event(project: &str, kind: EntryKind) -> Event {
+    fn event(project: &str, kind: EventKind) -> Event {
         Event {
             project: project.into(),
-            entry: Entry {
-                seconds: 1.0,
-                when: Stamp::now(),
-                kind,
-                text: kind.name().into(),
-                detail: None,
-                block: None,
-            },
+            seconds: 1.0,
+            when: SystemTime::now(),
+            kind,
+            text: format!("{kind:?}"),
+            detail: None,
+            block: None,
         }
     }
 
@@ -175,6 +201,51 @@ mod tests {
     }
 
     #[test]
+    fn each_event_becomes_the_log_line_it_always_was_and_a_printed_line_none() {
+        let when = UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        let kinds = [
+            (EventKind::Started, "started"),
+            (EventKind::Stopped, "stopped"),
+            (EventKind::Finished, "finished"),
+            (EventKind::Problem, "problem"),
+            (EventKind::NotSafe, "not_safe"),
+            (EventKind::SensorBack, "sensor_back"),
+            (EventKind::Wrote, "wrote"),
+            (EventKind::LinesSkipped, "lines_skipped"),
+        ];
+        for (kind, name) in kinds {
+            let happened = Event {
+                project: "alarm".into(),
+                seconds: 2.5,
+                when,
+                kind,
+                text: "I can't divide by zero.".into(),
+                detail: Some("divided_by_zero".into()),
+                block: Some("sum".into()),
+            };
+            let line = log_line(happened).unwrap();
+            assert_eq!(line.kind.name(), name);
+            assert_eq!(
+                line,
+                Entry {
+                    seconds: 2.5,
+                    when: Stamp::at(when),
+                    kind: line.kind,
+                    text: "I can't divide by zero.".into(),
+                    detail: Some("divided_by_zero".into()),
+                    block: Some("sum".into()),
+                }
+            );
+            assert_eq!(line.when.time, 1_800_000_000);
+        }
+        // Without a detail or a block, the line has none either.
+        let bare = log_line(event("alarm", EventKind::Started)).unwrap();
+        assert_eq!((bare.detail, bare.block), (None, None));
+        assert_eq!(bare.text, "Started");
+        assert_eq!(log_line(event("alarm", EventKind::Printed)), None);
+    }
+
+    #[test]
     fn problems_are_written_at_once_and_the_rest_by_the_end() {
         let folder = tempfile::tempdir().unwrap();
         let store = Arc::new(Store::open(folder.path()).unwrap());
@@ -182,17 +253,17 @@ mod tests {
         let (sender, events) = channel();
         let logged = NotSafeLogged::default();
         let recorder = record(events, Arc::clone(&store), logged.clone());
-        sender.send(event(id.as_str(), EntryKind::Started)).unwrap();
+        sender.send(event(id.as_str(), EventKind::Started)).unwrap();
         // Printed lines are only for whoever watches, so they never reach the log.
-        sender.send(event(id.as_str(), EntryKind::Printed)).unwrap();
+        sender.send(event(id.as_str(), EventKind::Printed)).unwrap();
         // Lines for a project that is gone, or for a tune being tried out, are dropped.
-        sender.send(event("deleted", EntryKind::Wrote)).unwrap();
-        sender.send(event("tune:page", EntryKind::Wrote)).unwrap();
+        sender.send(event("deleted", EventKind::Wrote)).unwrap();
+        sender.send(event("tune:page", EventKind::Wrote)).unwrap();
         let gone = ProjectId::random().unwrap();
-        sender.send(event(gone.as_str(), EntryKind::Wrote)).unwrap();
+        sender.send(event(gone.as_str(), EventKind::Wrote)).unwrap();
         // Nothing has said an output may be on, so whoever waits for it gives up.
         assert!(!logged.wait(Duration::from_millis(50)));
-        sender.send(event(id.as_str(), EntryKind::NotSafe)).unwrap();
+        sender.send(event(id.as_str(), EventKind::NotSafe)).unwrap();
         assert!(logged.wait(PATIENCE));
         // "Not safe" is written before it is marked, so the log has it already, with the line
         // held before it. That it is written at once is shown by this, not by how soon it came.
@@ -202,7 +273,7 @@ mod tests {
             again.newest_lines(&id, 10).unwrap()
         };
         assert_eq!(saved().len(), 2);
-        sender.send(event(id.as_str(), EntryKind::Wrote)).unwrap();
+        sender.send(event(id.as_str(), EventKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
         // It stays marked, for every clone.

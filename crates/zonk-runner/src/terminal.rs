@@ -7,31 +7,30 @@ use std::{
 };
 
 use zonk_errors::ZonkError;
-use zonk_store::{Entry, EntryKind};
 
-use crate::Event;
+use crate::{Event, EventKind};
 
 /// How often `watch` lets its caller look around while nothing happens.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
 
-/// The line a terminal shows for a log entry, or `None` for one it doesn't show.
+/// The line a terminal shows for an event, or `None` for one it doesn't show.
 #[must_use]
-pub fn terminal_line(entry: &Entry) -> Option<String> {
-    match entry.kind {
+pub fn terminal_line(event: &Event) -> Option<String> {
+    match event.kind {
         // Whoever started it says that it runs, and how to stop it.
-        EntryKind::Started => None,
-        EntryKind::Printed
-        | EntryKind::LinesSkipped
-        | EntryKind::SensorBack
-        | EntryKind::Stopped
-        | EntryKind::Finished => Some(entry.text.clone()),
+        EventKind::Started => None,
+        EventKind::Printed
+        | EventKind::LinesSkipped
+        | EventKind::SensorBack
+        | EventKind::Stopped
+        | EventKind::Finished => Some(event.text.clone()),
         // Lines for the log are set in a little, apart from the project's own output.
-        EntryKind::Wrote => Some(format!("  {}", entry.text)),
+        EventKind::Wrote => Some(format!("  {}", event.text)),
         // The block and the details, for whoever is looking for the cause.
-        EntryKind::Problem | EntryKind::NotSafe => {
-            let block = entry.block.as_deref().unwrap_or("none");
-            let detail = entry.detail.as_deref().unwrap_or_default();
-            Some(format!("{}\n  block={block} {detail}", entry.text))
+        EventKind::Problem | EventKind::NotSafe => {
+            let block = event.block.as_deref().unwrap_or("none");
+            let detail = event.detail.as_deref().unwrap_or_default();
+            Some(format!("{}\n  block={block} {detail}", event.text))
         }
     }
 }
@@ -74,24 +73,24 @@ pub fn watch(
         if event.project != project {
             continue;
         }
-        if let Some(line) = terminal_line(&event.entry) {
+        if let Some(line) = terminal_line(&event) {
             show(&line)?;
         }
-        match event.entry.kind {
-            EntryKind::NotSafe => not_safe = true,
-            EntryKind::Finished | EntryKind::Stopped => {
+        match event.kind {
+            EventKind::NotSafe => not_safe = true,
+            EventKind::Finished | EventKind::Stopped => {
                 return Ok(Watched {
-                    finished: event.entry.kind == EntryKind::Finished,
+                    finished: event.kind == EventKind::Finished,
                     not_safe,
                 });
             }
             // These are only lines to show. Each kind is named, so a new one must be placed.
-            EntryKind::Started
-            | EntryKind::Problem
-            | EntryKind::SensorBack
-            | EntryKind::Wrote
-            | EntryKind::LinesSkipped
-            | EntryKind::Printed => {}
+            EventKind::Started
+            | EventKind::Problem
+            | EventKind::SensorBack
+            | EventKind::Wrote
+            | EventKind::LinesSkipped
+            | EventKind::Printed => {}
         }
     }
 }
@@ -101,20 +100,21 @@ mod tests {
     use std::{
         collections::BTreeSet,
         sync::{Arc, mpsc::channel},
+        time::SystemTime,
     };
 
     use zonk_board::{Board, MemoryBoard};
     use zonk_engine::fixtures::started;
     use zonk_modules::Modules;
-    use zonk_store::Stamp;
 
     use super::*;
     use crate::{Caller, Request, Runner, StartedBy, StoppedBy};
 
-    fn entry(kind: EntryKind, text: &str) -> Entry {
-        Entry {
+    fn event(kind: EventKind, text: &str) -> Event {
+        Event {
+            project: "mine".into(),
             seconds: 0.0,
-            when: Stamp::default(),
+            when: SystemTime::UNIX_EPOCH,
             kind,
             text: text.into(),
             detail: None,
@@ -123,29 +123,29 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_of_entry_has_its_line() {
-        let line = |kind, text| terminal_line(&entry(kind, text));
-        assert_eq!(line(EntryKind::Started, "Started with ZONK!"), None);
+    fn each_kind_of_event_has_its_line() {
+        let line = |kind, text| terminal_line(&event(kind, text));
+        assert_eq!(line(EventKind::Started, "Started with ZONK!"), None);
         for kind in [
-            EntryKind::Printed,
-            EntryKind::LinesSkipped,
-            EntryKind::SensorBack,
-            EntryKind::Stopped,
-            EntryKind::Finished,
+            EventKind::Printed,
+            EventKind::LinesSkipped,
+            EventKind::SensorBack,
+            EventKind::Stopped,
+            EventKind::Finished,
         ] {
             assert_eq!(line(kind, "words"), Some("words".into()), "{kind:?}");
         }
-        assert_eq!(line(EntryKind::Wrote, "note"), Some("  note".into()));
-        let problem = Entry {
+        assert_eq!(line(EventKind::Wrote, "note"), Some("  note".into()));
+        let problem = Event {
             detail: Some("divided_by_zero".into()),
             block: Some("sum".into()),
-            ..entry(EntryKind::Problem, "I can't divide by zero.")
+            ..event(EventKind::Problem, "I can't divide by zero.")
         };
         assert_eq!(
             terminal_line(&problem).as_deref(),
             Some("I can't divide by zero.\n  block=sum divided_by_zero")
         );
-        let stuck = entry(EntryKind::NotSafe, "The light may still be on.");
+        let stuck = event(EventKind::NotSafe, "The light may still be on.");
         assert_eq!(
             terminal_line(&stuck).as_deref(),
             Some("The light may still be on.\n  block=none ")
@@ -323,22 +323,18 @@ mod tests {
     fn only_the_end_of_a_run_ends_the_watch_whatever_kinds_of_line_come_first() {
         let (sender, events) = channel::<Event>();
         let kinds = [
-            EntryKind::Started,
-            EntryKind::Problem,
-            EntryKind::SensorBack,
-            EntryKind::Wrote,
-            EntryKind::LinesSkipped,
-            EntryKind::Printed,
-            EntryKind::Finished,
+            (EventKind::Started, "started"),
+            (EventKind::Problem, "problem"),
+            (EventKind::SensorBack, "sensor_back"),
+            (EventKind::Wrote, "wrote"),
+            (EventKind::LinesSkipped, "lines_skipped"),
+            (EventKind::Printed, "printed"),
+            (EventKind::Finished, "finished"),
             // The watch has ended by now, so this one is never shown.
-            EntryKind::Printed,
+            (EventKind::Printed, "printed"),
         ];
-        for kind in kinds {
-            let event = Event {
-                project: "mine".into(),
-                entry: entry(kind, kind.name()),
-            };
-            sender.send(event).unwrap();
+        for (kind, text) in kinds {
+            sender.send(event(kind, text)).unwrap();
         }
         let mut lines = Vec::new();
         let mut show = |line: &str| {
