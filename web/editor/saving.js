@@ -7,7 +7,7 @@ const TRY_AGAIN_AFTER = 3000;
 /** The longest wait between tries while the Pi keeps failing to save. */
 const LONGEST_WAIT = 60000;
 /** What the Pi says of blocks that it won't take until they change, so trying again can't help. */
-const NEEDS_CHANGE = ["project_too_big"];
+export const NEEDS_CHANGE = ["project_too_big"];
 const key = (id) => `unsent:${id}`;
 
 /** Changes that a page couldn't send before it closed. `null` if there are none. */

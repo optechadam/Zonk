@@ -10,7 +10,7 @@ import { logHeard, showLog } from "./log.js";
 import { button, make } from "./page.js";
 import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
 import { LESSON_CHANNEL, Pointer } from "./pointer.js";
-import { Saver, forget, leftToSend, unsent } from "./saving.js";
+import { NEEDS_CHANGE, Saver, forget, leftToSend, unsent } from "./saving.js";
 import { Side } from "./side.js";
 import { editTune, useNotes } from "./tunes.js";
 
@@ -140,6 +140,7 @@ async function readProject(id, takeOver) {
   let { revision } = about;
   let saved = workspace;
   let changed = null;
+  let refused = null;
   const mine = editor === "you";
   const left = mine && !about.read_only ? unsent(id) : null;
   const send = left && leftToSend(left, revision, workspace);
@@ -150,16 +151,21 @@ async function readProject(id, takeOver) {
       saved = send.workspace;
       forget(id);
     } catch (error) {
-      if (error.code !== "project_changed") {
+      if (error.code === "project_changed") {
+        forget(id);
+        changed = error.message;
+      } else if (NEEDS_CHANGE.includes(error.code)) {
+        // Sending them again on every open can't help, and would keep the project shut.
+        forget(id);
+        refused = error.message;
+      } else {
         // This page won't show it after all, so it doesn't keep it from another page.
         if (open?.id !== id) post(project(id, "/close"), { page }).catch(() => {});
         throw error;
       }
-      forget(id);
-      changed = error.message;
     }
   }
-  return { about, mine, revision, saved, changed };
+  return { about, mine, revision, saved, changed, refused };
 }
 
 async function openProject(id, takeOver = false) {
@@ -178,7 +184,7 @@ async function openProject(id, takeOver = false) {
     throw error;
   }
   opening = false;
-  const { about, mine, revision, saved, changed } = read;
+  const { about, mine, revision, saved, changed, refused } = read;
   saver?.close();
   saver = null;
   if (open && open.id !== id) post(project(open.id, "/close"), { page }).catch(() => {});
@@ -242,6 +248,8 @@ async function openProject(id, takeOver = false) {
       },
     });
   }
+  // After the Saver, which hides this notice when it starts.
+  if (refused) notice("not-saved", `I couldn't save your last changes. ${refused}`, { error: true });
   live.watch(id);
   consolePanel.watch(id, { canAnswer: open.canChange });
   debuggerPanel.watch(id);
