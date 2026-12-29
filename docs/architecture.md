@@ -318,7 +318,7 @@ A copy identical to the last one is skipped. The newest 20 automatic checkpoints
 
 **Power cuts.** Each save writes a new file, flushes it, then renames it. At worst, the last few seconds are missing on the Pi, and the browser still has them. The copy of the teacher's settings, the login secret and the Pi's name are written the same way, by one writer in `zonk-util`.
 
-**Damaged projects.** A project file that is missing, or isn't a project, comes back from the newest checkpoint. The damaged file is kept beside it, and is never written over. The checkpoint doesn't say whether the project started with the Pi, so its "Run when the Pi turns on" switch is off until it's switched on again. A file that can't be read for any other reason, such as a card that fails for a moment, is left as it is. The status page names it, and it comes back at the first restart where it can be read.
+**Damaged projects.** A project file that is missing, or isn't a project, comes back from the newest checkpoint. Lost blocks come from the newest checkpoint of the project's own, not from blocks another page tried to save and was turned down with, unless those are all there is. The damaged file is kept beside it, and is never written over. The checkpoint doesn't say whether the project started with the Pi, so its "Run when the Pi turns on" switch is off until it's switched on again. A file that can't be read for any other reason, such as a card that fails for a moment, is left as it is. The status page names it, and it comes back at the first restart where it can be read.
 
 **Low space.** The oldest automatic checkpoints go first. Saving the current blocks always takes priority. The checkpoint each project starts with when the Pi turns on is never removed, and neither is the one ZONK! has just made while it is being named as the new one to start with; if no room is left, the Pi keeps starting with the version from before.
 
@@ -365,7 +365,7 @@ Autosave must never save a damaged copy. Tested in Blockly 13.5.1: one unknown b
 
 - Nothing is in both files, and each is written whole, so a stop between two writes leaves a project that opens.
 - In format 1 a project was one file, `project.json`. It still opens, and is written as two files the first time it changes: the blocks, then the settings, then the old file is removed. Until the settings are written, the old file is the one that is read.
-- If one file is damaged or gone, the other is kept and the newest checkpoint stands in: for the blocks, or for the name. The damaged file is kept beside it as `settings.damaged.json` or `blocks.damaged.json`.
+- If one file is damaged or gone, the other is kept and a checkpoint stands in: for the blocks, the newest one that isn't kept from another page (if there is one), and for the name, the newest of any kind. The damaged file is kept beside it as `settings.damaged.json` or `blocks.damaged.json`.
 - `workspace` is exactly what Blockly saved.
 - A file with a newer `format` opens read-only with "This project was made with a newer Zonk."
 - Names are unique, ignoring capitals.

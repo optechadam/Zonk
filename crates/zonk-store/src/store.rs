@@ -787,18 +787,21 @@ impl Store {
     }
 
     /// Brings a damaged project back. Whichever of its two files can still be read is kept, and
-    /// its newest checkpoint stands in for the other: blocks from the checkpoint keep the
-    /// project's name and its switch, and settings from it keep the newest blocks. The
-    /// checkpoint doesn't say whether the project started with the Pi, so with its settings
+    /// a checkpoint stands in for the other: blocks from the checkpoint keep the project's name
+    /// and its switch, and settings from it keep the newest blocks. Lost blocks come from the
+    /// newest checkpoint of the project's own, not blocks another page was turned down with,
+    /// unless there is nothing else; lost settings come from the newest checkpoint of any kind.
+    /// The checkpoint doesn't say whether the project started with the Pi, so with its settings
     /// lost it doesn't, until it is switched on again.
     fn rescue(&self, id: &ProjectId, error: ZonkError) -> Result<Project, ZonkError> {
-        let Some((number, saved)) = self.checkpoints_of(id).newest()? else {
-            return Err(error);
-        };
         let folder = self.folder_of(id);
         let settings = read_part::<Settings>(&folder, SETTINGS_FILE)
             .filter(|settings| settings.id == *id && settings.format <= FORMAT);
         let blocks = read_part::<Blocks>(&folder, BLOCKS_FILE);
+        let checkpoints = self.checkpoints_of(id);
+        let Some((number, saved)) = checkpoints.to_rescue_from(blocks.is_none())? else {
+            return Err(error);
+        };
         // What can't be used is kept for someone to look at, so it is never written over. It
         // may also not be there.
         let unused = [
@@ -2486,6 +2489,79 @@ mod tests {
         let aside = store.folder_of(&id).join("settings.damaged.json");
         assert_eq!(fs::read_to_string(aside).unwrap(), "{\"form");
         assert!(!store.folder_of(&id).join("blocks.damaged.json").exists());
+    }
+
+    /// Blocks that a second page tried to save, and that were turned down, kept as a checkpoint.
+    fn turned_down(store: &Store, id: &ProjectId, workspace: &str) {
+        store.keep_aside(id, workspace).unwrap();
+        assert_eq!(store.checkpoints(id).unwrap()[0].kind, Kind::OtherPage);
+    }
+
+    #[test]
+    fn damaged_blocks_come_back_from_the_project_s_own_checkpoint_not_another_page_s() {
+        for damage in [Some("{\"revi"), None] {
+            let (folder, store) = store();
+            let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+            store.checkpoint(&id, Kind::Run, None).unwrap();
+            turned_down(&store, &id, r#"{"v":9}"#);
+            let file = store.folder_of(&id).join(BLOCKS_FILE);
+            match damage {
+                Some(text) => fs::write(&file, text).unwrap(),
+                None => fs::remove_file(&file).unwrap(),
+            }
+            let again = Store::open(folder.path()).unwrap();
+            assert!(again.problems().is_empty(), "{:?}", again.problems());
+            let found = again.get(&id).unwrap();
+            assert_eq!((found.revision, found.workspace.get()), (1, r#"{"v":1}"#));
+            assert_eq!(found.name, "Alarm");
+        }
+    }
+
+    #[test]
+    fn damaged_blocks_come_back_from_another_page_s_checkpoint_if_there_is_no_other() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        turned_down(&store, &id, r#"{"v":9}"#);
+        assert_eq!(store.checkpoints(&id).unwrap().len(), 1);
+        fs::write(store.folder_of(&id).join(BLOCKS_FILE), "{\"revi").unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        let found = again.get(&id).unwrap();
+        assert_eq!(
+            (found.name.as_str(), found.workspace.get()),
+            ("Alarm", r#"{"v":9}"#)
+        );
+    }
+
+    #[test]
+    fn damaged_settings_take_the_name_from_the_newest_checkpoint_of_any_kind() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Run, None).unwrap();
+        store.rename(&id, "Doorbell").unwrap();
+        turned_down(&store, &id, r#"{"v":9}"#);
+        fs::write(store.folder_of(&id).join(SETTINGS_FILE), "{\"form").unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        let found = again.get(&id).unwrap();
+        assert_eq!((found.revision, found.workspace.get()), (1, r#"{"v":1}"#));
+        assert_eq!(found.name, "Doorbell");
+    }
+
+    #[test]
+    fn a_newer_checkpoint_that_cant_be_read_is_passed_over_in_a_rescue() {
+        let (folder, store) = store();
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.checkpoint(&id, Kind::Run, None).unwrap();
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        let damaged = store.checkpoint(&id, Kind::Asked, None).unwrap();
+        turned_down(&store, &id, r#"{"v":9}"#);
+        let checkpoints = store.checkpoints_of(&id);
+        fs::write(checkpoints.path(damaged).unwrap(), "{").unwrap();
+        fs::remove_file(store.folder_of(&id).join(BLOCKS_FILE)).unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        assert!(again.problems().is_empty(), "{:?}", again.problems());
+        assert_eq!(again.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
     }
 
     #[test]

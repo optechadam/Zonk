@@ -342,10 +342,25 @@ impl Checkpoints {
         })
     }
 
-    /// The newest checkpoint that can be read.
-    pub(crate) fn newest(&self) -> Result<Option<(u64, Saved)>, StoreError> {
-        let mut entries = self.entries()?.into_iter().rev();
-        Ok(entries.find_map(|Entry { number, .. }| Some((number, self.readable(number)?))))
+    /// The checkpoint to bring a damaged project back from: the newest that can be read. When
+    /// its blocks are needed, one kept from another page is passed over for the newest of the
+    /// project's own, because those blocks were turned down and the project never had them. Only
+    /// with no other is one from another page taken, since some blocks are better than none.
+    pub(crate) fn to_rescue_from(
+        &self,
+        blocks_lost: bool,
+    ) -> Result<Option<(u64, Saved)>, StoreError> {
+        let entries = self.entries()?.into_iter().rev();
+        let mut readable =
+            entries.filter_map(|Entry { number, .. }| Some((number, self.readable(number)?)));
+        let Some(newest) = readable.next() else {
+            return Ok(None);
+        };
+        if !blocks_lost || newest.1.kind != Kind::OtherPage {
+            return Ok(Some(newest));
+        }
+        let own = readable.find(|(_, saved)| saved.kind != Kind::OtherPage);
+        Ok(Some(own.unwrap_or(newest)))
     }
 
     /// Keeps a copy and returns its number. A copy that is the same as the newest one isn't kept
@@ -613,7 +628,7 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert!(notes.contains("a checkpoint is damaged"), "{notes}");
         assert!(notes.contains("00000002-auto.json"), "{notes}");
-        assert_eq!(checkpoints.newest().unwrap().unwrap().0, 1);
+        assert_eq!(checkpoints.to_rescue_from(true).unwrap().unwrap().0, 1);
         assert_eq!(
             checkpoints.get(2).err(),
             Some(StoreError::CheckpointMissing)
@@ -644,9 +659,54 @@ mod tests {
             checkpoints.get(2),
             Err(StoreError::StorageFailed { .. })
         ));
-        let (newest, notes) = logged(|| checkpoints.newest().unwrap());
+        let (newest, notes) = logged(|| checkpoints.to_rescue_from(true).unwrap());
         assert_eq!(newest.unwrap().0, 1);
         assert!(notes.contains("a checkpoint was left out"), "{notes}");
+    }
+
+    fn from_other_page(blocks: u64) -> Saved {
+        Saved {
+            kind: Kind::OtherPage,
+            ..copy(blocks, None)
+        }
+    }
+
+    /// The number of the checkpoint a rescue takes, with the blocks lost or not.
+    fn rescued_from(checkpoints: &Checkpoints) -> [Option<u64>; 2] {
+        [true, false].map(|lost| {
+            let found = checkpoints.to_rescue_from(lost).unwrap();
+            found.map(|(number, _)| number)
+        })
+    }
+
+    #[test]
+    fn lost_blocks_come_from_the_newest_of_the_project_s_own_and_settings_from_any() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        assert_eq!(rescued_from(&checkpoints), [None, None]);
+        checkpoints.add(from_other_page(1), None).unwrap();
+        checkpoints.add(from_other_page(2), None).unwrap();
+        // With nothing of its own, the newest from another page is better than nothing.
+        assert_eq!(rescued_from(&checkpoints), [Some(2), Some(2)]);
+        checkpoints.add(copy(3, None), None).unwrap();
+        checkpoints.add(from_other_page(4), None).unwrap();
+        checkpoints.add(from_other_page(5), None).unwrap();
+        assert_eq!(rescued_from(&checkpoints), [Some(3), Some(5)]);
+        checkpoints.add(copy(6, None), None).unwrap();
+        assert_eq!(rescued_from(&checkpoints), [Some(6), Some(6)]);
+    }
+
+    #[test]
+    fn a_rescue_passes_over_the_project_s_own_checkpoint_if_it_cant_be_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let checkpoints = Checkpoints::of(folder.path());
+        checkpoints.add(copy(1, None), None).unwrap();
+        checkpoints.add(copy(2, None), None).unwrap();
+        checkpoints.add(from_other_page(3), None).unwrap();
+        fs::write(checkpoints.path(2).unwrap(), "{").unwrap();
+        assert_eq!(rescued_from(&checkpoints), [Some(1), Some(3)]);
+        fs::write(checkpoints.path(1).unwrap(), "{").unwrap();
+        assert_eq!(rescued_from(&checkpoints), [Some(3), Some(3)]);
     }
 
     /// The checkpoints' file names, oldest first.
