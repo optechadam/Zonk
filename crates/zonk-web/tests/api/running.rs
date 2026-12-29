@@ -120,6 +120,58 @@ async fn changing_a_running_projects_blocks_stops_it_but_moving_them_doesnt() {
 }
 
 #[tokio::test]
+async fn going_back_to_blocks_that_do_something_else_stops_the_run() {
+    let bench = bench().await;
+    let moved = light().replacen(r#""id":"top""#, r#""id":"top","x":50,"y":20"#, 1);
+    let off = light().replace(r#""STATE":"on""#, r#""STATE":"off""#);
+    let id = bench.project("Alarm", &off).await;
+    let path = format!("/api/projects/{id}");
+    let checkpoint = async || {
+        let made = bench
+            .post(&format!("{path}/checkpoints"), json!({ "name": "kept" }))
+            .await;
+        made.json()["number"].clone()
+    };
+    let turned_off = checkpoint().await;
+    assert_eq!(bench.save(&id, "a", 1, &moved).await.json()["revision"], 2);
+    let only_moved = checkpoint().await;
+    assert_eq!(
+        bench.save(&id, "a", 2, &light()).await.json()["revision"],
+        3
+    );
+    bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await;
+    let run = bench.post(&format!("{path}/run"), json!({})).await.json()["run"].clone();
+    let seen = || seen(&bench.app, "a", Some(&id)).unwrap()["project"].take();
+    let wait_for = async |ready: &dyn Fn(&Json) -> bool| {
+        bench.wait_for_seen(&id, ready).await;
+    };
+    wait_for(&|project| project["live"]["phase"] == "keeping_on").await;
+    let go_back = async |number: &Json| {
+        let back = format!("{path}/checkpoints/{number}/go-back");
+        bench.post(&back, json!({ "page": "a" })).await.code()
+    };
+    // Blocks that were only moved still do what runs, so it goes on as the newest version.
+    assert_eq!(go_back(&only_moved).await, "ok");
+    let project = seen();
+    assert_eq!(project["live"]["run"], run);
+    assert_eq!(project["live"]["phase"], "keeping_on");
+    assert_eq!(project["ran_revision"], 4);
+    // The old blocks turn the light off, so the Pi no longer runs what the blocks say.
+    assert_eq!(go_back(&turned_off).await, "ok");
+    wait_for(&|project| project["live"]["phase"] == "stopped").await;
+    let project = seen();
+    assert_eq!(
+        project["live"]["ended"],
+        "Stopped, because the blocks changed."
+    );
+    assert_eq!(project["ran_revision"], 4, "the version that ran");
+    assert_eq!(bench.board.told(), ["D16 on", "D16 off"]);
+    bench.app.app().shut_down().unwrap();
+}
+
+#[tokio::test]
 async fn an_answer_typed_in_the_console_goes_to_the_question() {
     let bench = bench().await;
     let asks = json!({ "blocks": { "blocks": [{

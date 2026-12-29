@@ -309,7 +309,7 @@ There is no unsaved state for a kid to lose. Autosave keeps the latest blocks; c
 - when the kid presses "Save a checkpoint", with an optional name
 - before anything that replaces or removes blocks: going back, taking over or deleting
 
-A copy identical to the last one is skipped. The newest 20 automatic checkpoints and up to 20 named ones are kept. Going back makes a checkpoint first, so it can be undone.
+A copy identical to the last one is skipped. The newest 20 automatic checkpoints and up to 20 named ones are kept. Going back makes a checkpoint first, so it can be undone. If the project is running and the old blocks do something else, the run stops, as it does for any change to the blocks.
 
 **Two pages, one project.** The first page edits. Another sees "This project is open somewhere else" and can look or take over. If both changed it while disconnected, the older edit becomes a checkpoint, so neither is lost.
 
