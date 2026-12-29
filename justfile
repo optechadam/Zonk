@@ -47,11 +47,12 @@ build-pi:
 package: build-pi
     packaging/build.sh target/aarch64-unknown-linux-gnu/release/zonk "$(cargo pkgid -p zonk | sed 's/.*[#@]//')" arm64 target/package
 
-# Checks the package and the service without installing them, and the check for release tags.
-# Needs Debian or Ubuntu
+# Checks the package and the service without installing them, the check for release tags and the
+# coverage check for each crate. Needs Debian or Ubuntu, with jq
 test-package:
     packaging/test.sh
     packaging/test-release.sh
+    packaging/test-coverage.sh
 
 deny:
     cargo deny --locked check
@@ -60,7 +61,13 @@ deny:
 tokens:
     cargo run -q -p zonk-brand
 
-# Fails under 90% of lines. Leaves out the code that only works with a real Pi: the pin and I2C
-# calls, and `zonk test`
+# The code that only works with a real Pi: the pin and I2C calls, the LED strip's registers, and
+# `zonk test`
+coverage_left_out := 'zonk-hat/src/hardware\.rs|zonk-hat/src/strip/pi\.rs|zonk/src/hardware_test\.rs'
+
+# Fails under 90% of lines, in all and in any one crate. Runs the tests once, then prints a line
+# for each crate from the same run.
 coverage:
-    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex 'zonk-hat/src/hardware\.rs|zonk-hat/src/strip/pi\.rs|zonk/src/hardware_test\.rs'
+    cargo llvm-cov nextest --locked --profile ci --workspace --no-tests=pass --fail-under-lines 90 --ignore-filename-regex '{{ coverage_left_out }}'
+    cargo llvm-cov report --json --summary-only --ignore-filename-regex '{{ coverage_left_out }}' --output-path target/coverage.json
+    packaging/coverage-by-crate.sh target/coverage.json
