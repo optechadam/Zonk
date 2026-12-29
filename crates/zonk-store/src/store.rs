@@ -623,10 +623,12 @@ impl Store {
         // The blocks go first. Until its settings are written too, a project that was one file
         // is still read from that file, so a crash between the two loses nothing.
         if part != Part::Settings {
-            self.write_file(known, &folder.join(BLOCKS_FILE), &project.blocks())?;
+            let file = folder.join(BLOCKS_FILE);
+            self.write_file(known, project, &file, &project.blocks())?;
         }
         if part != Part::Blocks {
-            self.write_file(known, &folder.join(SETTINGS_FILE), &project.settings())?;
+            let file = folder.join(SETTINGS_FILE);
+            self.write_file(known, project, &file, &project.settings())?;
         }
         if was_one_file {
             // The settings file is the one that is read from now on. Left behind, the old file
@@ -647,22 +649,31 @@ impl Store {
     fn write_file(
         &self,
         known: &Known,
+        project: &Project,
         file: &Path,
         holds: &impl Serialize,
     ) -> Result<(), ZonkError> {
         let text = serde_json::to_string(holds).map_err(|error| failed(file, error.into()))?;
         loop {
-            match write_text(file, &text) {
-                Err(StoreError::StorageFull { .. }) if self.make_room(known)? => {}
+            #[cfg(test)]
+            let written = tests::pretend_full(file).map_or_else(|| write_text(file, &text), Err);
+            #[cfg(not(test))]
+            let written = write_text(file, &text);
+            match written {
+                Err(StoreError::StorageFull { .. }) if self.make_room(known, project)? => {}
                 done => return Ok(done?),
             }
         }
     }
 
-    /// Removes one old automatic checkpoint. Returns whether there was one.
-    fn make_room(&self, known: &Known) -> Result<bool, ZonkError> {
+    /// Removes one old automatic checkpoint. Returns whether there was one. The checkpoint each
+    /// project's settings name as its last run is kept, and so is the one `writing` is about to
+    /// name: a run being marked names its new checkpoint only once its settings are written.
+    fn make_room(&self, known: &Known, writing: &Project) -> Result<bool, ZonkError> {
         for (id, summary) in &known.projects {
-            if self.checkpoints_of(id).remove_oldest(summary.last_run)? {
+            let next = writing.last_run.filter(|_| *id == writing.id);
+            let keep: Vec<u64> = summary.last_run.into_iter().chain(next).collect();
+            if self.checkpoints_of(id).remove_oldest(&keep)? {
                 return Ok(true);
             }
         }
@@ -882,6 +893,35 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path()).unwrap();
         (folder, store)
+    }
+
+    thread_local! {
+        /// How many more of a project's files this thread's writes find the card full for.
+        static FULL_FOR: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Makes the card look full to the next `writes` writes of a project's files on this thread.
+    fn fill_card(writes: u32) {
+        FULL_FOR.set(writes);
+    }
+
+    /// The error a full card gives, while the card looks full.
+    pub(super) fn pretend_full(file: &Path) -> Option<StoreError> {
+        let left = FULL_FOR.get();
+        FULL_FOR.set(left.saturating_sub(1));
+        (left > 0).then(|| failed(file, ErrorKind::StorageFull.into()))
+    }
+
+    fn is_full(result: &Result<u64, ZonkError>) -> bool {
+        matches!(
+            result.as_ref().err().and_then(ZonkError::downcast_ref),
+            Some(StoreError::StorageFull { .. })
+        )
+    }
+
+    fn numbers(store: &Store, id: &ProjectId) -> Vec<u64> {
+        let all = store.checkpoints(id).unwrap();
+        all.iter().map(|checkpoint| checkpoint.number).collect()
     }
 
     // Named pipes make a read or a write wait, as Linux, which runs the store on the Pi, does
@@ -1760,10 +1800,68 @@ mod tests {
         store.save(&id, 1, r#"{"v":2}"#).unwrap();
         store.checkpoint(&id, Kind::Time, None).unwrap();
         let known = store.known();
-        assert_eq!(store.make_room(&known), Ok(true));
-        assert_eq!(store.make_room(&known), Ok(false));
+        assert_eq!(store.make_room(&known, &project), Ok(true));
+        assert_eq!(store.make_room(&known, &project), Ok(false));
         drop(known);
         assert_eq!(store.checkpoints(&id).unwrap()[0].kind, Kind::Run);
+    }
+
+    #[test]
+    fn a_full_card_keeps_the_run_being_marked_and_the_one_before() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        fill_card(1);
+        let marked = store.mark_run(&store.get(&id).unwrap());
+        assert!(is_full(&marked), "{marked:?}");
+        assert_eq!(numbers(&store, &id), [2, 1]);
+        assert_eq!(store.last_run(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert_eq!(store.summary(&id).unwrap().last_run, Some(1));
+    }
+
+    #[test]
+    fn a_full_card_keeps_the_first_run_being_marked() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        fill_card(1);
+        let marked = store.mark_run(&project);
+        assert!(is_full(&marked), "{marked:?}");
+        assert_eq!(numbers(&store, &id), [1]);
+        assert_eq!(store.last_run(&id).err(), Some(StoreError::NeverRun.into()));
+    }
+
+    #[test]
+    fn a_full_card_keeps_a_checkpoint_a_run_reuses() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        assert_eq!(store.checkpoint(&id, Kind::Time, None), Ok(2));
+        fill_card(1);
+        let marked = store.mark_run(&store.get(&id).unwrap());
+        assert!(is_full(&marked), "{marked:?}");
+        assert_eq!(numbers(&store, &id), [2, 1]);
+        assert_eq!(store.last_run(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+    }
+
+    #[test]
+    fn a_full_card_makes_room_from_other_checkpoints_to_mark_a_run() {
+        let (_folder, store) = store();
+        let other = store.create("Other", r#"{"v":0}"#).unwrap();
+        assert_eq!(store.checkpoint(&other.id, Kind::Time, None), Ok(1));
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        fill_card(1);
+        assert_eq!(store.mark_run(&store.get(&id).unwrap()), Ok(2));
+        assert!(numbers(&store, &other.id).is_empty());
+        assert_eq!(numbers(&store, &id), [2, 1]);
+        assert_eq!(store.last_run(&id).unwrap().workspace.get(), r#"{"v":2}"#);
     }
 
     #[test]
