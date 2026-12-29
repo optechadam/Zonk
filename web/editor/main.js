@@ -128,16 +128,17 @@ const once = (action) => async () => {
 
 // Opening projects
 
-async function openProject(id, takeOver = false) {
-  // A change made a moment ago is kept in the browser before this project is left.
-  blocks?.noticeChange();
-  saver?.close();
-  saver = null;
+/** Whether a project is being asked for, while the page still shows the one before it. */
+let opening = false;
+/** What to do about a project that could no longer be saved while another was asked for. */
+let lostMeanwhile = null;
+
+/** Asks the Pi for a project, and sends it what a closed page left unsent. */
+async function readProject(id, takeOver) {
   const { project: about, editor, workspace } = await post(project(id, "/open"), { page, take_over: takeOver });
-  if (open && open.id !== id) post(project(open.id, "/close"), { page }).catch(() => {});
-  hideAll();
   let { revision } = about;
   let saved = workspace;
+  let changed = null;
   const mine = editor === "you";
   const left = mine && !about.read_only ? unsent(id) : null;
   const send = left && leftToSend(left, revision, workspace);
@@ -148,11 +149,40 @@ async function openProject(id, takeOver = false) {
       saved = send.workspace;
       forget(id);
     } catch (error) {
-      if (error.code !== "project_changed") throw error;
+      if (error.code !== "project_changed") {
+        // This page won't show it after all, so it doesn't keep it from another page.
+        if (open?.id !== id) post(project(id, "/close"), { page }).catch(() => {});
+        throw error;
+      }
       forget(id);
-      notice("changed", error.message);
+      changed = error.message;
     }
   }
+  return { about, mine, revision, saved, changed };
+}
+
+async function openProject(id, takeOver = false) {
+  // A change made a moment ago is kept in the browser before this project is left.
+  blocks?.noticeChange();
+  // Until the Pi has answered, the page still shows the project before, and goes on saving it.
+  // If this one can't be opened, that one is still there with nothing lost.
+  opening = true;
+  lostMeanwhile = null;
+  let read;
+  try {
+    read = await readProject(id, takeOver);
+  } catch (error) {
+    opening = false;
+    lostMeanwhile?.();
+    throw error;
+  }
+  opening = false;
+  const { about, mine, revision, saved, changed } = read;
+  saver?.close();
+  saver = null;
+  if (open && open.id !== id) post(project(open.id, "/close"), { page }).catch(() => {});
+  hideAll();
+  if (changed) notice("changed", changed);
   const { damaged, missing, long, moved } = await blocks.load(saved);
   const canChange = mine && !about.read_only && !damaged;
   open = { id, name: about.name, revision, canChange, elsewhere: !mine };
@@ -198,8 +228,13 @@ async function openProject(id, takeOver = false) {
         at("saved").classList.toggle("problem", state === "offline" || state === "failed");
       },
       lost: (error) => {
-        if (error.code === "project_missing") leave("This project was deleted on another page.");
-        else reopen(error.message);
+        const act = () => {
+          if (error.code === "project_missing") leave("This project was deleted on another page.");
+          else reopen(error.message);
+        };
+        // While another project is asked for, that one takes this one's place if it opens.
+        if (opening) lostMeanwhile = act;
+        else act();
       },
     });
   }
