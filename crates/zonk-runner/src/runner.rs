@@ -100,6 +100,8 @@ struct Shared {
     /// Counts changes to what the pages of one project see of its run, for each project that
     /// has someone waiting.
     shows: Mutex<BTreeMap<String, Changes>>,
+    /// Told when a run ends with an output that may still be on.
+    not_safe: Box<dyn Fn() + Send + Sync>,
 }
 
 /// Someone who follows what runs do.
@@ -142,11 +144,14 @@ pub enum Edited {
 
 impl Runner {
     /// Gets ready to run projects. Without a board, starting one says what is wrong with it.
+    /// `not_safe` is called, on the run's thread and with nothing locked, when a run ends with an
+    /// output that may still be on. It is called even if every listener is behind.
     #[must_use]
     pub fn new(
         board: Result<Arc<dyn Board>, ZonkError>,
         modules: Modules,
         sockets: &Sockets,
+        not_safe: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         Self {
             board,
@@ -158,6 +163,7 @@ impl Runner {
                 listeners: Mutex::default(),
                 changes: Changes::new(),
                 shows: Mutex::default(),
+                not_safe: Box::new(not_safe),
             }),
             starting: Mutex::new(()),
             threads: Mutex::default(),
@@ -649,6 +655,10 @@ impl Audience for ToPages<'_> {
 
     fn tell(&self, event: Event) {
         self.shared.tell(event);
+    }
+
+    fn not_safe(&self) {
+        (self.shared.not_safe)();
     }
 }
 

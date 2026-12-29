@@ -344,39 +344,54 @@ function askFunction(workspace, found = null) {
     const problem = make("p", { class: "problem", role: "alert" });
     const rows = make("ol", { class: "function-inputs" });
     const inputs = [];
+    // Each row's id and radio groups come from a count that only goes up, so a row added after
+    // one is removed never shares them. What a row is read out as follows its place instead.
+    let made = 0;
+    const renumber = () => inputs.forEach((row, at) => {
+      row.box.setAttribute("aria-label", `Name of input ${at + 1}`);
+      row.legend.textContent = `Type of input ${at + 1}`;
+    });
     const addInput = (input) => {
       const row = { id: input?.id ?? null, type: input?.type ?? NUMBER };
-      const number = inputs.length + 1;
-      const box = make("input", { id: `input-name-${number}`, maxlength: MOST_LETTERS, autocomplete: "off", "aria-label": `Name of input ${number}` });
+      made += 1;
+      const number = made;
+      const box = make("input", { id: `input-name-${number}`, maxlength: MOST_LETTERS, autocomplete: "off" });
       const taken = () => inputs.filter((other) => other !== row).map((other) => other.box.value.trim());
       box.value = input?.name ?? suggestName(row.type, taken());
       row.box = box;
       // An input that exists keeps its type, so nothing changes shape under the blocks: it shows
       // that one type, which can't be changed.
       const kept = () => [make("fieldset", { class: "types" },
-        make("legend", { class: "z-unseen" }, `Type of input ${number}`),
+        make("legend", { class: "z-unseen" }),
         make("label", { class: "type-choice" },
           make("input", { type: "radio", name: `input-type-${number}`, value: input.type, checked: true, disabled: true }),
           make("span", {}, nameOf(input.type))))];
       const choices = input ? kept() : typeChoices({
-        name: `input-type-${number}`, itemName: `input-list-item-${number}`, legend: `Type of input ${number}`, unseen: true, picked: row.type,
+        name: `input-type-${number}`, itemName: `input-list-item-${number}`, legend: "", unseen: true, picked: row.type,
         onpick(type) {
           if (box.value === suggestName(row.type, taken())) box.value = suggestName(type, taken());
           row.type = type;
         },
       });
+      row.legend = choices[0].querySelector("legend");
       const element = make("li", { class: "function-input" },
         box,
         ...choices,
         button("Remove", () => {
-          inputs.splice(inputs.indexOf(row), 1);
+          const at = inputs.indexOf(row);
+          inputs.splice(at, 1);
           element.remove();
+          renumber();
+          // The keyboard goes on to the row that took its place, or to "Add an input".
+          (inputs[at]?.box ?? add).focus();
         }));
       row.element = element;
       inputs.push(row);
       rows.append(element);
+      renumber();
       return box;
     };
+    const add = button("Add an input", () => addInput(null).focus());
     for (const input of found?.inputs ?? []) addInput(input);
     let gives = found?.gives ?? null;
     const givesPart = found
@@ -417,7 +432,7 @@ function askFunction(workspace, found = null) {
         make("legend", {}, "Inputs"),
         make("p", { class: "hint" }, "Each input has a name and a type. A function can have none."),
         rows,
-        make("div", { class: "row" }, button("Add an input", () => addInput(null).focus()))),
+        make("div", { class: "row" }, add)),
       givesPart,
       problem,
       make("div", { class: "row" },

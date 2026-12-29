@@ -1,4 +1,7 @@
+#[cfg(target_os = "linux")]
+use std::{fs, io::Read as _, process::Command};
 use std::{
+    path::{Path, PathBuf},
     sync::mpsc::Receiver,
     time::{Duration, Instant},
 };
@@ -6,8 +9,10 @@ use std::{
 use zonk_board::{Board, HardwareError, MemoryBoard, Sockets};
 use zonk_engine::fixtures::started;
 use zonk_errors::Problem;
+use zonk_store::{ProjectId, Store};
 
 use super::*;
+use crate::{NotSafeLogged, record};
 use zonk_wire::{CallNow, DoingNow, LiveProblem, Phase, ReadingNow, Shown, ValueNow, VariableNow};
 
 const FOREVER: &str = r#"{"type":"zonk_forever","id":"loop","inputs":{"DO":{"block":
@@ -29,22 +34,39 @@ const TEXT: &str = r#"{"type":"zonk_text","id":"t","fields":{"TEXT":"hi"}}"#;
 const DISTANCE: &str =
     r#"{"type":"mod:distance:distance","id":"d","fields":{"SOCKET":"D22","UNIT":"cm"}}"#;
 
+/// How long a test waits for something that only a hang would hold up for longer. A busy disk
+/// can take seconds to write a log.
+const PATIENCE: Duration = Duration::from_secs(60);
+
 struct Bench {
     board: MemoryBoard,
     runner: Runner,
     events: Receiver<Event>,
+    /// Hears each time the runner says an output may still be on.
+    not_safe: Receiver<()>,
 }
 
 fn bench() -> Bench {
+    bench_with(LISTENER_LIMIT, || {})
+}
+
+/// A bench whose listener may fall `limit` events behind. When an output may still be on, the
+/// runner's callback does `first`, then lets the bench know.
+fn bench_with(limit: usize, first: impl Fn() + Send + Sync + 'static) -> Bench {
     let board = MemoryBoard::new();
     let sockets = board.sockets();
     let modules = Modules::read(&[], &sockets);
-    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets);
-    let events = runner.listen();
+    let (told, not_safe) = channel();
+    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, move || {
+        first();
+        told.send(()).unwrap();
+    });
+    let events = runner.listen_behind(limit);
     Bench {
         board,
         runner,
         events,
+        not_safe,
     }
 }
 
@@ -607,6 +629,101 @@ fn an_output_that_stays_on_is_reported_as_not_safe() {
         kinds[kinds.len() - 2..],
         [EntryKind::NotSafe, EntryKind::Stopped]
     );
+    // Zonk is told too, once, so it can end and have the output turned off.
+    bench.not_safe.recv_timeout(PATIENCE).unwrap();
+    bench.runner.shut_down().unwrap();
+    assert!(bench.not_safe.try_recv().is_err());
+}
+
+/// Starts a light on D16, then breaks it and stops the project, so the light may still be on.
+fn leave_a_light_on(bench: &Bench, project: &str) {
+    bench.start(project, &started(&light("D16"))).unwrap();
+    bench.wait_for(project, |live| live.phase == Phase::KeepingOn);
+    bench.board.break_socket("D16");
+    bench
+        .runner
+        .stop_everything(StoppedBy::StopEverything, &Caller::Unnamed);
+}
+
+#[test]
+fn an_output_left_on_is_told_even_when_every_listener_is_behind() {
+    // A listener that may not fall behind at all, and is never read, misses every event.
+    let bench = bench_with(0, || {});
+    leave_a_light_on(&bench, "a");
+    bench.wait_for("a", |live| live.phase == Phase::Stopped);
+    assert!(bench.events.try_recv().is_err(), "it heard something");
+    bench.not_safe.recv_timeout(PATIENCE).unwrap();
+}
+
+#[test]
+fn a_run_that_ends_safely_never_says_an_output_is_on() {
+    let bench = bench();
+    bench.start("light", &started(&light("D16"))).unwrap();
+    bench.start("log", &started(&log(TEXT))).unwrap();
+    bench.wait_for("light", |live| live.phase == Phase::KeepingOn);
+    bench.wait_for("log", |live| live.phase == Phase::Finished);
+    bench
+        .runner
+        .stop_everything(StoppedBy::StopEverything, &Caller::Unnamed);
+    bench.wait_for("light", |live| live.phase == Phase::Stopped);
+    bench.runner.shut_down().unwrap();
+    assert!(bench.not_safe.try_recv().is_err());
+}
+
+/// A store with one project, and the place of that project's newest log file.
+fn store_with_a_project(folder: &Path) -> (Arc<Store>, ProjectId, PathBuf) {
+    let store = Arc::new(Store::open(folder).unwrap());
+    let id = store.create("Night light", "{}").unwrap().id;
+    let file = folder.join("projects").join(id.as_str()).join("log.jsonl");
+    (store, id, file)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_left_on_is_told_while_the_log_waits_for_the_card() {
+    let folder = tempfile::tempdir().unwrap();
+    let (store, id, file) = store_with_a_project(folder.path());
+    // Writing to a pipe waits until something reads it, as a slow card would.
+    let made = Command::new("mkfifo").arg(&file).status();
+    assert!(made.unwrap().success());
+    let bench = bench();
+    let logged = NotSafeLogged::default();
+    let recorder = record(bench.runner.listen(), Arc::clone(&store), logged.clone()).unwrap();
+    leave_a_light_on(&bench, id.as_str());
+    // Nothing has read the pipe, so the log can't have been written yet.
+    bench.not_safe.recv_timeout(PATIENCE).unwrap();
+    assert!(!logged.wait(Duration::ZERO));
+    // Lets the write go on, and the writes after it go to a plain file.
+    let mut pipe = fs::File::open(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    pipe.read_to_end(&mut Vec::new()).unwrap();
+    bench.runner.shut_down().unwrap();
+    drop(bench);
+    recorder.finish();
+}
+
+#[test]
+fn the_not_safe_line_is_in_the_log_by_the_time_zonk_has_waited_for_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let (store, id, _file) = store_with_a_project(folder.path());
+    let logged = NotSafeLogged::default();
+    let waits = logged.clone();
+    // As `zonk serve` does, before it ends.
+    let bench = bench_with(LISTENER_LIMIT, move || {
+        // The log is looked at below, so it doesn't matter here whether it has the line.
+        let _logged: bool = waits.wait(PATIENCE);
+    });
+    let recorder = record(bench.runner.listen(), Arc::clone(&store), logged).unwrap();
+    leave_a_light_on(&bench, id.as_str());
+    bench.not_safe.recv_timeout(PATIENCE).unwrap();
+    // Another store on the same folder holds no lines, so it sees only what is in the file.
+    let on_card = Store::open(folder.path()).unwrap();
+    let log = on_card.newest_lines(&id, 10).unwrap();
+    let kinds: Vec<EntryKind> = log.iter().map(|entry| entry.kind).collect();
+    assert_eq!(kinds[..2], [EntryKind::Started, EntryKind::NotSafe]);
+    bench.runner.shut_down().unwrap();
+    drop(bench);
+    recorder.finish();
 }
 
 #[test]
@@ -639,7 +756,7 @@ fn without_a_board_starting_says_why() {
         pwm: Vec::new(),
     };
     let modules = Modules::read(&[], &sockets);
-    let runner = Runner::new(Err(missing.clone()), modules, &sockets);
+    let runner = Runner::new(Err(missing.clone()), modules, &sockets, || {});
     let refused = runner.start(Request {
         project: "a",
         name: "a",

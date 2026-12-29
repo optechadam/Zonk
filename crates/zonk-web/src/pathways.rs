@@ -877,23 +877,38 @@ pub(crate) fn read(
     Ok((pathway, problems))
 }
 
+/// Reads a version of one to three plain numbers, such as `0.5` or `1.0.0`, as three numbers.
+fn version_numbers(version: &str) -> Option<[u64; 3]> {
+    let mut numbers = [0; 3];
+    let mut parts = version.split('.');
+    for (slot, part) in numbers.iter_mut().zip(parts.by_ref()) {
+        *slot = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+/// Reads Zonk's own version as three numbers, leaving out anything from the first `-` or `+`,
+/// so a release candidate such as `1.0.0-rc.1` counts as 1.0.0.
+fn zonk_numbers(has: &str) -> Option<[u64; 3]> {
+    let numbers = has.split(['-', '+']).next().unwrap_or(has);
+    version_numbers(numbers)
+}
+
 /// Refuses a pathway that wants a newer Zonk than `has`.
 fn check_version(wants: &str, line: usize, has: &str) -> Result<(), PathwayFault> {
-    let numbers = |version: &str| -> Option<Vec<u64>> {
-        let parts: Vec<Option<u64>> = version.split('.').map(|part| part.parse().ok()).collect();
-        let parts: Option<Vec<u64>> = parts.into_iter().collect();
-        parts.filter(|parts| (1..=3).contains(&parts.len()))
-    };
-    let padded = |mut parts: Vec<u64>| {
-        parts.resize(3, 0);
-        parts
-    };
-    let wanted = numbers(wants).ok_or_else(|| PathwayFault::BadVersion {
+    let wanted = version_numbers(wants).ok_or_else(|| PathwayFault::BadVersion {
         line,
         found: wants.to_owned(),
     })?;
-    let here = numbers(has).unwrap_or_default();
-    if padded(wanted) > padded(here) {
+    // Zonk's version comes from the build, and a test checks that it always reads.
+    let here = zonk_numbers(has).unwrap_or_else(|| {
+        tracing::warn!(
+            version = has,
+            "Zonk's own version isn't numbers; counting it as 0.0.0"
+        );
+        [0; 3]
+    });
+    if wanted > here {
         return Err(PathwayFault::NewerZonk {
             wants: wants.to_owned(),
             has: has.to_owned(),
@@ -967,13 +982,11 @@ impl Render<'_, '_> {
         let mut shown: Option<Shown> = None;
         let folder: Vec<&str> = self.file.split('/').collect();
         let folder = folder.split_last().map_or(&[][..], |(_, folder)| folder);
+        // Where each newline is, so an event's line is a search and not a count from the top.
+        // Events don't always come in the order of their places, so a running count won't do.
+        let newlines: Vec<usize> = markdown.match_indices('\n').map(|(at, _)| at).collect();
         for (event, place) in Parser::new_ext(markdown, options).into_offset_iter() {
-            let line = self.first_line
-                + markdown
-                    .get(..place.start)
-                    .unwrap_or_default()
-                    .matches('\n')
-                    .count();
+            let line = self.first_line + newlines.partition_point(|&at| at < place.start);
             if let Some((kept, _)) = sample.as_mut() {
                 let ended = matches!(event, Event::End(TagEnd::CodeBlock));
                 kept.push(event);
@@ -1680,6 +1693,60 @@ mod tests {
     }
 
     #[test]
+    fn problems_after_a_table_and_a_nested_list_keep_their_lines() {
+        let lesson = "| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n  - two\n    - three\n\n![[Gone.png]]\n\n[[Nowhere]]\n\n```zonk\nfly to the moon\n```\n\nLast words [[Also nowhere]]";
+        let notes = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("Day/Lesson.md", lesson),
+        ]);
+        let (_, notes) = read_now(&notes).unwrap();
+        let lines: Vec<(&str, usize)> = notes
+            .iter()
+            .map(|note| (note.file.as_str(), note.line))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("Day/Lesson.md", 9),
+                ("Day/Lesson.md", 11),
+                ("Day/Lesson.md", 14),
+                ("Day/Lesson.md", 17),
+            ],
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_note_and_one_with_no_newline_at_the_end_are_read() {
+        let notes = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("Day/Empty.md", ""),
+            ("Day/Short.md", "No newline [[Nowhere]]"),
+        ]);
+        let (pathway, notes) = read_now(&notes).unwrap();
+        assert_eq!(pathway.tabs[0].lessons.len(), 2);
+        let lines: Vec<usize> = notes.iter().map(|note| note.line).collect();
+        assert_eq!(lines, [1]);
+    }
+
+    #[test]
+    fn a_note_of_many_lines_is_read_quickly() {
+        let lesson: String = (0..20_000)
+            .map(|line| format!("[[Nowhere {line}]]\n"))
+            .collect();
+        let notes = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("Day/Long.md", &lesson),
+        ]);
+        let started = std::time::Instant::now();
+        let (_, notes) = read_now(&notes).unwrap();
+        let took = started.elapsed();
+        assert_eq!(notes.len(), 20_000);
+        assert_eq!(notes[19_999].line, 20_000);
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
+    }
+
+    #[test]
     fn titles_that_repeat_get_their_own_addresses() {
         let notes = files(&[
             ("Pathway.md", "---\ntitle: T\n---\n"),
@@ -1767,6 +1834,77 @@ mod tests {
             let text = format!("---\ntitle: T\nzonk: {fine}\n---\n");
             assert!(read_now(&about(&text)).is_ok(), "{fine}");
         }
+    }
+
+    /// A pathway that wants Zonk `wants`, read on a Pi with Zonk `has`.
+    fn read_on(has: &str, wants: &str) -> Result<(), PathwayFault> {
+        let text = format!("---\ntitle: T\nzonk: {wants}\n---\n");
+        let files = files(&[("Pathway.md", &text), ("Day/Lesson.md", "Words.\n")]);
+        read(&files, &samples(), has).map(|_| ())
+    }
+
+    #[test]
+    fn a_release_candidate_of_zonk_counts_as_its_numbers() {
+        for (has, fine, newer) in [
+            (
+                "1.0.0-rc.1",
+                &["0.5", "1", "1.0.0"][..],
+                &["1.0.1", "1.1"][..],
+            ),
+            ("1.0.0+build.5", &["0.5", "1", "1.0.0"], &["1.0.1", "1.1"]),
+            (
+                "1.2.0-beta.2+x",
+                &["0.5", "1", "1.2", "1.2.0"],
+                &["1.2.1", "1.3", "2"],
+            ),
+        ] {
+            for wants in fine {
+                assert_eq!(read_on(has, wants), Ok(()), "{has} with {wants}");
+            }
+            for wants in newer {
+                assert_eq!(
+                    read_on(has, wants),
+                    Err(PathwayFault::NewerZonk {
+                        wants: (*wants).to_owned(),
+                        has: has.to_owned(),
+                    }),
+                    "{has} with {wants}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pathway_that_names_a_release_candidate_is_refused() {
+        for wants in ["1.0.0-rc.1", "1.0.0+build.5", "1.0-rc", "-1", "1.0.0-"] {
+            assert_eq!(
+                read_on("2.0.0", wants),
+                Err(PathwayFault::BadVersion {
+                    line: 3,
+                    found: wants.to_owned(),
+                }),
+                "{wants}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_version_zonk_is_built_with_reads_as_numbers() {
+        assert!(zonk_numbers(ZONK).is_some(), "{ZONK}");
+        assert_eq!(zonk_numbers("1.0.0-rc.1"), Some([1, 0, 0]));
+        assert_eq!(zonk_numbers("1.2.0-beta.2+x"), Some([1, 2, 0]));
+        assert_eq!(zonk_numbers("0.4"), Some([0, 4, 0]));
+        assert_eq!(zonk_numbers("soon"), None);
+        assert_eq!(zonk_numbers("-rc.1"), None);
+        // If it ever didn't read, it would count as 0.0.0, and the log would say so.
+        assert_eq!(read_on("soon", "0"), Ok(()));
+        assert_eq!(
+            read_on("soon", "0.1"),
+            Err(PathwayFault::NewerZonk {
+                wants: "0.1".into(),
+                has: "soon".into(),
+            })
+        );
     }
 
     #[test]

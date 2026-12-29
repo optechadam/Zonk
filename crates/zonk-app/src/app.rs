@@ -386,8 +386,7 @@ impl App {
             detail: Some(error.to_string()),
             block: None,
         };
-        let written = self.store.log(id).and_then(|log| Ok(log.add(&[entry])?));
-        if let Err(error) = written {
+        if let Err(error) = self.store.write_line(id, entry) {
             tracing::error!(%error, %id, "a log couldn't be written");
         }
     }
@@ -821,7 +820,7 @@ mod tests {
 
     use zonk_board::{Board, MemoryBoard};
     use zonk_modules::Modules;
-    use zonk_runner::{Recorder, record};
+    use zonk_runner::{NotSafeLogged, Recorder, record};
 
     use super::*;
 
@@ -836,8 +835,13 @@ mod tests {
         let board = MemoryBoard::new();
         let sockets = board.sockets();
         let modules = Modules::read(&[], &sockets);
-        let runner = Runner::new(Ok(Arc::new(board)), modules, &sockets);
-        let recorder = record(runner.listen(), Arc::clone(&store), || {}).unwrap();
+        let runner = Runner::new(Ok(Arc::new(board)), modules, &sockets, || {});
+        let recorder = record(
+            runner.listen(),
+            Arc::clone(&store),
+            NotSafeLogged::default(),
+        );
+        let recorder = recorder.unwrap();
         let setup = Setup {
             store,
             runner,
@@ -1139,12 +1143,13 @@ mod tests {
         let (app, _recorder, _folder) = app();
         let id = app.create("Lights", None).unwrap().id;
         assert_eq!(app.log_text(&id).unwrap(), "");
-        let log = app.store().log(&id).unwrap();
         let entries = [
             entry(0.0, "Started.", None),
             entry(12.345, "I can't divide by zero.", Some("divide_by_zero")),
         ];
-        log.add(&entries).unwrap();
+        for line in entries {
+            app.store().write_line(&id, line).unwrap();
+        }
         assert_eq!(app.log(&id).unwrap().len(), 2);
         assert_eq!(
             app.log_text(&id).unwrap(),
@@ -1156,14 +1161,39 @@ mod tests {
     fn a_long_log_gives_only_its_newest_lines() {
         let (app, _recorder, _folder) = app();
         let id = app.create("Lights", None).unwrap().id;
-        let entries: Vec<Entry> = (0..MOST_LOG_LINES + 5)
-            .map(|number| entry(0.0, &format!("line {number}"), None))
-            .collect();
-        app.store().log(&id).unwrap().add(&entries).unwrap();
+        for number in 0..MOST_LOG_LINES + 5 {
+            app.store()
+                .hold(&id, entry(0.0, &format!("line {number}"), None));
+        }
+        assert_eq!(app.store().save_held(), []);
         let lines = app.log(&id).unwrap();
         assert_eq!(lines.len(), MOST_LOG_LINES);
         assert_eq!(lines[0].text, "line 5");
         assert_eq!(app.log_text(&id).unwrap().lines().count(), MOST_LOG_LINES);
+    }
+
+    #[test]
+    fn why_a_project_did_not_start_is_in_its_log_and_its_pages_hear_of_it() {
+        let (app, _recorder, _folder) = app();
+        let id = app.create("Lights", None).unwrap().id;
+        app.store().set_start_with_pi(&id, true).unwrap();
+        let mut lines = app.store().log_changes(&id);
+        // It was never run with ZONK!, so there is nothing to start.
+        app.start_projects();
+        assert!(lines.has_changed().unwrap(), "the page hears of the line");
+        lines.mark_unchanged();
+        assert_eq!(app.store().lines_added(&id), 1);
+        app.skip_projects();
+        assert!(lines.has_changed().unwrap());
+        assert_eq!(app.store().lines_added(&id), 2);
+        let texts: Vec<String> = app.log(&id).unwrap().into_iter().map(|l| l.text).collect();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(
+            texts[0].starts_with("I couldn't start Lights."),
+            "{texts:?}"
+        );
+        assert!(texts[1].contains("Lights"), "{texts:?}");
+        assert_eq!(app.problems().len(), 2);
     }
 
     #[test]

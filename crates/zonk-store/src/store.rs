@@ -12,7 +12,7 @@ use std::{
 use serde::{Serialize, de::DeserializeOwned};
 use zonk_errors::{ProjectError, ZonkError};
 use zonk_util::{
-    files::sync_folder,
+    files::{make_folder, sync_folder},
     log::log_failure,
     sync::{Changes, Watch, lock},
 };
@@ -207,7 +207,16 @@ impl Store {
             workspace,
         };
         let folder = self.folder_of(&project.id);
-        fs::create_dir(&folder).map_err(|error| failed(&folder, error))?;
+        // The folder is synced into `projects/`, so a power cut just after can't lose it.
+        if let Err(error) = make_folder(&folder) {
+            if error.kind() != ErrorKind::AlreadyExists {
+                log_failure(
+                    fs::remove_dir_all(&folder),
+                    "a half-made project wasn't cleared away",
+                );
+            }
+            return Err(failed(&folder, error).into());
+        }
         if let Err(error) = self.write(&mut known, &mut project, Part::Both) {
             // Without its files, the folder is nothing. Left behind, it only takes up room.
             log_failure(
@@ -320,23 +329,43 @@ impl Store {
         if asked.len() != ids.len() || asked != starting {
             return Err(StoreError::StartsChanged.into());
         }
+        // The places each changed project had, to put back if a later write fails.
+        let mut changed: Vec<(ProjectId, u64)> = Vec::new();
         for (place, id) in (1_u64..).zip(ids) {
-            let mut project = self.read_to_change(&known, id)?;
-            if project.start_place != place {
-                project.start_place = place;
-                self.write(&mut known, &mut project, Part::Settings)?;
+            let moved = self.read_to_change(&known, id).and_then(|mut project| {
+                let was = project.start_place;
+                if was != place {
+                    project.start_place = place;
+                    self.write(&mut known, &mut project, Part::Settings)?;
+                    changed.push((id.clone(), was));
+                }
+                Ok(())
+            });
+            if let Err(error) = moved {
+                for (id, was) in changed.iter().rev() {
+                    let back = self.read_to_change(&known, id).and_then(|mut project| {
+                        project.start_place = *was;
+                        self.write(&mut known, &mut project, Part::Settings)
+                    });
+                    if let Err(error) = back {
+                        tracing::warn!(%error, "a project's start place wasn't put back");
+                    }
+                }
+                return Err(error);
             }
         }
         Ok(())
     }
 
-    /// The projects that run when the Pi turns on, in the order they start in.
+    /// The projects that run when the Pi turns on, in the order they start in. Two with the same
+    /// place, which only a change cut short by a power cut leaves, go by their IDs, so the order
+    /// is the same from one start to the next.
     #[must_use]
     pub fn starting_with_pi(&self) -> Vec<Summary> {
         let known = self.known();
         let on = known.projects.values().filter(|found| found.start_with_pi);
         let mut on: Vec<Summary> = on.cloned().collect();
-        on.sort_by_key(|project| project.start_place);
+        on.sort_by(|one, other| (one.start_place, &one.id).cmp(&(other.start_place, &other.id)));
         on
     }
 
@@ -462,8 +491,12 @@ impl Store {
         project.name = free_name(&known, &project.name)?;
         // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
         project.start_with_pi = false;
-        move_folder(&self.trash().join(name), &self.folder_of(id))?;
-        self.write(&mut known, &mut project, Part::Settings)?;
+        // The new settings are written while it is still in the trash, and the move is one
+        // rename, so a failure or a power cut leaves it whole on one side or the other.
+        let in_trash = self.trash().join(name);
+        self.write_into(&known, &in_trash, &mut project, Part::Settings)?;
+        move_folder(&in_trash, &self.folder_of(id))?;
+        self.note_listed(&mut known, &project);
         Ok(project.summary())
     }
 
@@ -501,8 +534,9 @@ impl Store {
         Ok(found.ok_or(StoreError::ProjectMissing)?)
     }
 
-    /// The project's log. `ProjectMissing` if there is no such project.
-    pub fn log(&self, id: &ProjectId) -> Result<Log, ZonkError> {
+    /// The project's log. `ProjectMissing` if there is no such project. Only the store writes
+    /// it, while it holds the log file's lock.
+    pub(crate) fn log(&self, id: &ProjectId) -> Result<Log, ZonkError> {
         check_known(&self.known(), id)?;
         Ok(Log::in_folder(self.folder_of(id)))
     }
@@ -546,6 +580,22 @@ impl Store {
             }
         }
         failed
+    }
+
+    /// Adds one line to a project's log and saves it at once. `ProjectMissing` if there is no
+    /// such project.
+    pub fn write_line(&self, id: &ProjectId, entry: Entry) -> Result<(), ZonkError> {
+        let log = self.log(id)?;
+        let file = self.log_file(id);
+        let writing = lock(&file);
+        log.add(&[entry])?;
+        // Counted before the file is let go, so a page that reads the line knows it is new.
+        *self.unsaved().added.entry(id.to_owned()).or_default() += 1;
+        drop(writing);
+        if let Some(changes) = lock(&self.log_changes).get(id) {
+            changes.changed();
+        }
+        Ok(())
     }
 
     /// The lock on a project's log file.
@@ -622,16 +672,31 @@ impl Store {
     /// was still one file, from before format 2, is written as two.
     fn write(&self, known: &mut Known, project: &mut Project, part: Part) -> Result<(), ZonkError> {
         let folder = self.folder_of(&project.id);
+        self.write_into(known, &folder, project, part)?;
+        self.note_listed(known, project);
+        Ok(())
+    }
+
+    /// Writes the part of a project that changed into this folder, without listing it.
+    fn write_into(
+        &self,
+        known: &Known,
+        folder: &Path,
+        project: &mut Project,
+        part: Part,
+    ) -> Result<(), ZonkError> {
         let was_one_file = project.format < FORMAT;
         let part = if was_one_file { Part::Both } else { part };
         project.format = FORMAT;
         // The blocks go first. Until its settings are written too, a project that was one file
         // is still read from that file, so a crash between the two loses nothing.
         if part != Part::Settings {
-            self.write_file(known, &folder.join(BLOCKS_FILE), &project.blocks())?;
+            let file = folder.join(BLOCKS_FILE);
+            self.write_file(known, project, &file, &project.blocks())?;
         }
         if part != Part::Blocks {
-            self.write_file(known, &folder.join(SETTINGS_FILE), &project.settings())?;
+            let file = folder.join(SETTINGS_FILE);
+            self.write_file(known, project, &file, &project.settings())?;
         }
         if was_one_file {
             // The settings file is the one that is read from now on. Left behind, the old file
@@ -641,33 +706,46 @@ impl Store {
                 "a project's file from an older Zonk wasn't cleared away",
             );
         }
+        Ok(())
+    }
+
+    /// Lists a project as it is now, and tells whoever is waiting.
+    fn note_listed(&self, known: &mut Known, project: &Project) {
         let id = project.id.clone();
         known.projects.insert(id.clone(), project.summary());
         self.listed().insert(id, project.summary());
         self.changes.changed();
-        Ok(())
     }
 
     /// Writes one of a project's files whole, making room if the card is full.
     fn write_file(
         &self,
         known: &Known,
+        project: &Project,
         file: &Path,
         holds: &impl Serialize,
     ) -> Result<(), ZonkError> {
         let text = serde_json::to_string(holds).map_err(|error| failed(file, error.into()))?;
         loop {
-            match write_text(file, &text) {
-                Err(StoreError::StorageFull { .. }) if self.make_room(known)? => {}
+            #[cfg(test)]
+            let written = tests::pretend_full(file).map_or_else(|| write_text(file, &text), Err);
+            #[cfg(not(test))]
+            let written = write_text(file, &text);
+            match written {
+                Err(StoreError::StorageFull { .. }) if self.make_room(known, project)? => {}
                 done => return Ok(done?),
             }
         }
     }
 
-    /// Removes one old automatic checkpoint. Returns whether there was one.
-    fn make_room(&self, known: &Known) -> Result<bool, ZonkError> {
+    /// Removes one old automatic checkpoint. Returns whether there was one. The checkpoint each
+    /// project's settings name as its last run is kept, and so is the one `writing` is about to
+    /// name: a run being marked names its new checkpoint only once its settings are written.
+    fn make_room(&self, known: &Known, writing: &Project) -> Result<bool, ZonkError> {
         for (id, summary) in &known.projects {
-            if self.checkpoints_of(id).remove_oldest(summary.last_run)? {
+            let next = writing.last_run.filter(|_| *id == writing.id);
+            let keep: Vec<u64> = summary.last_run.into_iter().chain(next).collect();
+            if self.checkpoints_of(id).remove_oldest(&keep)? {
                 return Ok(true);
             }
         }
@@ -868,7 +946,7 @@ mod tests {
 
     use zonk_util::log::logged;
 
-    use crate::EntryKind;
+    use crate::{EntryKind, log::MOST_BYTES};
 
     use super::*;
 
@@ -887,6 +965,35 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::open(folder.path()).unwrap();
         (folder, store)
+    }
+
+    thread_local! {
+        /// How many more of a project's files this thread's writes find the card full for.
+        static FULL_FOR: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Makes the card look full to the next `writes` writes of a project's files on this thread.
+    fn fill_card(writes: u32) {
+        FULL_FOR.set(writes);
+    }
+
+    /// The error a full card gives, while the card looks full.
+    pub(super) fn pretend_full(file: &Path) -> Option<StoreError> {
+        let left = FULL_FOR.get();
+        FULL_FOR.set(left.saturating_sub(1));
+        (left > 0).then(|| failed(file, ErrorKind::StorageFull.into()))
+    }
+
+    fn is_full(result: &Result<u64, ZonkError>) -> bool {
+        matches!(
+            result.as_ref().err().and_then(ZonkError::downcast_ref),
+            Some(StoreError::StorageFull { .. })
+        )
+    }
+
+    fn numbers(store: &Store, id: &ProjectId) -> Vec<u64> {
+        let all = store.checkpoints(id).unwrap();
+        all.iter().map(|checkpoint| checkpoint.number).collect()
     }
 
     // Named pipes make a read or a write wait, as Linux, which runs the store on the Pi, does
@@ -1181,6 +1288,108 @@ mod tests {
     }
 
     #[test]
+    fn a_line_written_at_once_is_counted_and_its_pages_hear_of_it() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let other = store.create("Alarm", EMPTY).unwrap().id;
+        let mut lines = store.log_changes(&id);
+        let other_lines = store.log_changes(&other);
+        store.write_line(&id, line("ring")).unwrap();
+        assert_eq!(store.lines_added(&id), 1);
+        assert_eq!(store.lines_added(&other), 0);
+        assert!(lines.has_changed().unwrap(), "a log line");
+        assert!(
+            !other_lines.has_changed().unwrap(),
+            "another project's line"
+        );
+        lines.mark_unchanged();
+        store.hold(&id, line("held"));
+        store.write_line(&id, line("again")).unwrap();
+        assert_eq!(store.lines_added(&id), 3);
+        assert!(lines.has_changed().unwrap());
+    }
+
+    #[test]
+    fn a_line_written_at_once_is_in_the_log_once_with_the_held_ones() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        store.hold(&id, line("one"));
+        store.write_line(&id, line("two")).unwrap();
+        store.hold(&id, line("three"));
+        // Lines in the file come first, then the ones still held, as they will be saved.
+        assert_eq!(
+            texts(&store.newest_lines(&id, 10).unwrap()),
+            ["two", "one", "three"]
+        );
+        assert_eq!(texts(&store.log(&id).unwrap().newest(10).unwrap()), ["two"]);
+        assert_eq!(store.save_held(), []);
+        assert_eq!(
+            texts(&store.newest_lines(&id, 10).unwrap()),
+            ["two", "one", "three"]
+        );
+    }
+
+    #[test]
+    fn lines_written_at_once_and_held_lines_saved_at_the_same_time_keep_the_older_log() {
+        const ROUNDS: usize = 10;
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let folder = store.folder_of(&id);
+        let (old, newest) = (folder.join("log.old.jsonl"), folder.join("log.jsonl"));
+        // One line that fills the log to its limit, so the next line moves the file aside.
+        let mut full = b"\n".to_vec();
+        serde_json::to_writer(
+            &mut full,
+            &line(&"x".repeat(usize::try_from(MOST_BYTES).unwrap())),
+        )
+        .unwrap();
+        full.push(b'\n');
+        for round in 0..ROUNDS {
+            fs::write(&newest, &full).unwrap();
+            let (written, held) = (format!("written {round}"), format!("held {round}"));
+            store.hold(&id, line(&held));
+            let both = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    both.wait();
+                    store.write_line(&id, line(&written)).unwrap();
+                });
+                both.wait();
+                assert_eq!(store.save_held(), []);
+            });
+            let mut found = store.newest_lines(&id, 2).unwrap();
+            found.sort_by(|a, b| a.text.cmp(&b.text));
+            assert_eq!(texts(&found), [&held, &written], "round {round}");
+            assert!(
+                fs::read(&old).unwrap() == full,
+                "round {round}: the older log"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_for_a_project_that_is_gone_is_refused_and_makes_no_file() {
+        let (_folder, store) = store();
+        assert_eq!(
+            store.write_line(&nobody(), line("lost")),
+            Err(StoreError::ProjectMissing.into())
+        );
+        assert!(!store.folder_of(&nobody()).exists());
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        store.delete(&id).unwrap();
+        assert_eq!(
+            store.write_line(&id, line("lost")),
+            Err(StoreError::ProjectMissing.into())
+        );
+        assert!(!store.folder_of(&id).exists());
+        let in_trash = store
+            .trash()
+            .join(names_in(&store.trash()).unwrap().remove(0));
+        assert!(!in_trash.join("log.jsonl").exists());
+        assert_eq!(store.lines_added(&id), 0);
+    }
+
+    #[test]
     fn a_project_is_the_same_after_a_restart() {
         let (folder, store) = store();
         let made = store.create("Motion alarm", r#"{"blocks": [1]}"#).unwrap();
@@ -1423,6 +1632,62 @@ mod tests {
     }
 
     #[test]
+    fn a_start_order_that_fails_partway_is_put_back_as_it_was() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids {
+            store.set_start_with_pi(id, true).unwrap();
+        }
+        // A folder in the way of B's new settings makes its write fail.
+        // C and A are written first, so without putting them back C would start first.
+        let blocked = store
+            .folder_of(&ids[1])
+            .join(format!("{SETTINGS_FILE}.new"));
+        fs::create_dir(&blocked).unwrap();
+        let failed = store.set_start_order(&[ids[2].clone(), ids[0].clone(), ids[1].clone()]);
+        let error = failed.unwrap_err();
+        assert!(
+            matches!(error.downcast_ref(), Some(StoreError::StorageFailed { .. })),
+            "{error:?}"
+        );
+        assert_eq!(names(&store.starting_with_pi()), ["A", "B", "C"]);
+        let again = Store::open(folder.path()).unwrap();
+        assert_eq!(names(&again.starting_with_pi()), ["A", "B", "C"]);
+        // Once the way is clear, the same order can be set.
+        fs::remove_dir(&blocked).unwrap();
+        store
+            .set_start_order(&[ids[2].clone(), ids[0].clone(), ids[1].clone()])
+            .unwrap();
+        assert_eq!(names(&store.starting_with_pi()), ["C", "A", "B"]);
+    }
+
+    #[test]
+    fn projects_with_the_same_start_place_go_by_their_ids() {
+        let (folder, store) = store();
+        let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
+        for id in &ids {
+            store.set_start_with_pi(id, true).unwrap();
+            let mut project = store.read(id).unwrap();
+            project.start_place = 1;
+            let mut known = store.known();
+            store
+                .write(&mut known, &mut project, Part::Settings)
+                .unwrap();
+        }
+        let mut by_id = ids.to_vec();
+        by_id.sort();
+        let starting = |store: &Store| -> Vec<ProjectId> {
+            store
+                .starting_with_pi()
+                .into_iter()
+                .map(|project| project.id)
+                .collect()
+        };
+        assert_eq!(starting(&store), by_id);
+        assert_eq!(starting(&Store::open(folder.path()).unwrap()), by_id);
+    }
+
+    #[test]
     fn a_start_order_must_name_each_starting_project_once() {
         let (_folder, store) = store();
         let ids = ["A", "B", "C"].map(|name| store.create(name, EMPTY).unwrap().id);
@@ -1505,6 +1770,66 @@ mod tests {
         assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
         assert_eq!(store.undelete(&id), Err(StoreError::ProjectMissing.into()));
+    }
+
+    /// A project that starts with the Pi, deleted, with another project now called by its name.
+    fn deleted_alarm(store: &Store) -> ProjectId {
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.set_start_with_pi(&id, true).unwrap();
+        store.delete(&id).unwrap();
+        store.create("Alarm", EMPTY).unwrap();
+        id
+    }
+
+    /// Checks that a project is in the trash under this name and not listed, in this store and in
+    /// one opened again, and that nothing starts with the Pi.
+    fn still_in_the_trash(folder: &Path, store: &Store, id: &ProjectId, name: &str) {
+        for store in [store, &Store::open(folder).unwrap()] {
+            assert_eq!(names(&store.deleted().unwrap()), [name]);
+            assert!(store.list().iter().all(|project| project.id != *id));
+            assert!(store.starting_with_pi().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_project_whose_settings_cant_be_written_stays_in_the_trash() {
+        let (folder, store) = store();
+        let id = deleted_alarm(&store);
+        let in_trash = store.trash().join(store.name_in_trash(&id).unwrap());
+        let in_the_way = in_trash.join(format!("{SETTINGS_FILE}.new"));
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(store.undelete(&id).is_err());
+        still_in_the_trash(folder.path(), &store, &id, "Alarm");
+        fs::remove_dir(&in_the_way).unwrap();
+        let back = store.undelete(&id).unwrap();
+        assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
+    }
+
+    #[test]
+    fn a_project_whose_folder_cant_be_moved_stays_in_the_trash() {
+        let (folder, store) = store();
+        let id = deleted_alarm(&store);
+        // A folder with something in it is in the way on every system.
+        let in_the_way = store.folder_of(&id);
+        fs::create_dir(&in_the_way).unwrap();
+        fs::write(in_the_way.join("other"), "something").unwrap();
+        assert!(store.undelete(&id).is_err());
+        // Its new settings were written in the trash, where they are safe: switched off, and a
+        // name that is free.
+        still_in_the_trash(folder.path(), &store, &id, "Alarm 2");
+        fs::remove_dir_all(&in_the_way).unwrap();
+        assert_eq!(store.undelete(&id).unwrap().name, "Alarm 2");
+    }
+
+    #[test]
+    fn a_project_out_of_the_trash_stays_switched_off_and_renamed_after_a_restart() {
+        let (folder, store) = store();
+        let id = deleted_alarm(&store);
+        store.undelete(&id).unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        let back = again.summary(&id).unwrap();
+        assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
+        assert!(again.starting_with_pi().is_empty());
     }
 
     #[test]
@@ -1781,10 +2106,68 @@ mod tests {
         store.save(&id, 1, r#"{"v":2}"#).unwrap();
         store.checkpoint(&id, Kind::Time, None).unwrap();
         let known = store.known();
-        assert_eq!(store.make_room(&known), Ok(true));
-        assert_eq!(store.make_room(&known), Ok(false));
+        assert_eq!(store.make_room(&known, &project), Ok(true));
+        assert_eq!(store.make_room(&known, &project), Ok(false));
         drop(known);
         assert_eq!(store.checkpoints(&id).unwrap()[0].kind, Kind::Run);
+    }
+
+    #[test]
+    fn a_full_card_keeps_the_run_being_marked_and_the_one_before() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        fill_card(1);
+        let marked = store.mark_run(&store.get(&id).unwrap());
+        assert!(is_full(&marked), "{marked:?}");
+        assert_eq!(numbers(&store, &id), [2, 1]);
+        assert_eq!(store.last_run(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+        assert_eq!(store.summary(&id).unwrap().last_run, Some(1));
+    }
+
+    #[test]
+    fn a_full_card_keeps_the_first_run_being_marked() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        fill_card(1);
+        let marked = store.mark_run(&project);
+        assert!(is_full(&marked), "{marked:?}");
+        assert_eq!(numbers(&store, &id), [1]);
+        assert_eq!(store.last_run(&id).err(), Some(StoreError::NeverRun.into()));
+    }
+
+    #[test]
+    fn a_full_card_keeps_a_checkpoint_a_run_reuses() {
+        let (_folder, store) = store();
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        assert_eq!(store.checkpoint(&id, Kind::Time, None), Ok(2));
+        fill_card(1);
+        let marked = store.mark_run(&store.get(&id).unwrap());
+        assert!(is_full(&marked), "{marked:?}");
+        assert_eq!(numbers(&store, &id), [2, 1]);
+        assert_eq!(store.last_run(&id).unwrap().workspace.get(), r#"{"v":1}"#);
+    }
+
+    #[test]
+    fn a_full_card_makes_room_from_other_checkpoints_to_mark_a_run() {
+        let (_folder, store) = store();
+        let other = store.create("Other", r#"{"v":0}"#).unwrap();
+        assert_eq!(store.checkpoint(&other.id, Kind::Time, None), Ok(1));
+        let project = store.create("Alarm", r#"{"v":1}"#).unwrap();
+        let id = project.id.clone();
+        assert_eq!(store.mark_run(&project), Ok(1));
+        store.save(&id, 1, r#"{"v":2}"#).unwrap();
+        fill_card(1);
+        assert_eq!(store.mark_run(&store.get(&id).unwrap()), Ok(2));
+        assert!(numbers(&store, &other.id).is_empty());
+        assert_eq!(numbers(&store, &id), [2, 1]);
+        assert_eq!(store.last_run(&id).unwrap().workspace.get(), r#"{"v":2}"#);
     }
 
     #[test]

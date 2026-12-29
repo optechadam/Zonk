@@ -465,7 +465,10 @@ fn check_command(driver: &Driver, command: &Command) -> Result<(), String> {
         let Some(range) = &param.range else {
             continue;
         };
-        if param.kind != Type::Number || range.least > range.most {
+        // An end that isn't a number compares as neither more nor less, and would make `clamp`
+        // panic when a block sends the command.
+        let ends = range.least.partial_cmp(&range.most);
+        if param.kind != Type::Number || ends.is_none_or(std::cmp::Ordering::is_gt) {
             return Err(format!("{range:?} isn't a range of numbers"));
         }
         if let Past::Says(words) = &range.past
@@ -1627,6 +1630,44 @@ mod tests {
             }]),
             Err("servo turn: \"It went somewhere.\" doesn't say where it went instead".into())
         );
+    }
+
+    #[test]
+    fn a_command_s_range_has_ends_that_are_numbers_in_order() {
+        let degrees = servo::DRIVER.commands[0].clone();
+        let range = degrees.takes[0].range.clone().unwrap();
+        let ranged = |least, most| {
+            let param = Param {
+                range: Some(Range {
+                    least,
+                    most,
+                    ..range.clone()
+                }),
+                ..degrees.takes[0].clone()
+            };
+            let turn = Command {
+                takes: Cow::Owned(vec![param]),
+                ..degrees.clone()
+            };
+            check(&[&Driver {
+                commands: Cow::Owned(vec![turn, servo::DRIVER.commands[1].clone()]),
+                actions: Cow::Owned(Vec::new()),
+                ..servo::DRIVER
+            }])
+        };
+        for (least, most) in [(f64::NAN, 180.0), (0.0, f64::NAN), (f64::NAN, f64::NAN)] {
+            let wrong = Range {
+                least,
+                most,
+                ..range.clone()
+            };
+            assert_eq!(
+                ranged(least, most),
+                Err(format!("servo turn: {wrong:?} isn't a range of numbers"))
+            );
+        }
+        assert_eq!(ranged(90.0, 90.0), Ok(()));
+        assert_eq!(ranged(0.0, 180.0), Ok(()));
     }
 
     #[test]

@@ -593,6 +593,130 @@ fn changing_a_function_changes_every_block_that_uses_it() {
     browser.take_picture("function-changed");
 }
 
+/// Each input row in the function dialog, from the top: what its name box and its types are read
+/// out as, and the types checked in it.
+fn dialog_rows(browser: &Browser) -> Json {
+    browser.run(
+        "return [...document.querySelectorAll('.function-input')].map((row) => {
+             const types = row.querySelector('fieldset.types');
+             return [
+                 row.querySelector('input:not([type=radio])').getAttribute('aria-label'),
+                 types.querySelector('legend').textContent,
+                 [...types.querySelectorAll('input:checked')].map((choice) => choice.value),
+             ];
+         });",
+    )
+}
+
+/// The ids that more than one element in the function dialog has.
+fn shared_ids(browser: &Browser) -> Json {
+    browser.run(
+        "const ids = [...document.querySelector('#function-name').form.querySelectorAll('[id]')].map((found) => found.id);
+         return ids.filter((id, at) => ids.indexOf(id) !== at);",
+    )
+}
+
+/// Presses the Remove button of the input row at `at`, counted from 0 at the top.
+fn remove_input(browser: &Browser, at: usize) {
+    browser.run(&format!(
+        "document.querySelectorAll('.function-input')[{at}].querySelector('button').click();"
+    ));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn each_input_row_in_the_function_dialog_keeps_its_own_type_and_number() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Rows", &started(&[]));
+    browser.open_drawer("Functions");
+    make_a_function(&browser);
+    browser.type_in("#function-name", "mix");
+    for _ in 0..3 {
+        browser.press("Add an input");
+    }
+    remove_input(&browser, 0);
+    // The keyboard goes on to the next row's name box.
+    assert_eq!(
+        browser.run(
+            "return document.activeElement === document.querySelectorAll('.function-input > input')[0];"
+        ),
+        json!(true)
+    );
+    browser.press("Add an input");
+    browser.click(".function-input:last-child input[type=radio][value=String]");
+    assert_eq!(
+        dialog_rows(&browser),
+        json!([
+            ["Name of input 1", "Type of input 1", ["Number"]],
+            ["Name of input 2", "Type of input 2", ["Number"]],
+            ["Name of input 3", "Type of input 3", ["String"]],
+        ]),
+        "every row shows its one type, read out from the top"
+    );
+    assert_eq!(shared_ids(&browser), json!([]));
+    // Removing the last row puts the keyboard on "Add an input".
+    remove_input(&browser, 2);
+    assert_eq!(
+        browser.run("return document.activeElement.textContent;"),
+        json!("Add an input")
+    );
+    browser.press("Add an input");
+    browser.click(".function-input:last-child input[type=radio][value=Boolean]");
+    assert_eq!(
+        dialog_rows(&browser),
+        json!([
+            ["Name of input 1", "Type of input 1", ["Number"]],
+            ["Name of input 2", "Type of input 2", ["Number"]],
+            ["Name of input 3", "Type of input 3", ["Boolean"]],
+        ])
+    );
+    assert_eq!(shared_ids(&browser), json!([]));
+    browser.press("Make it");
+    browser.until("the function is saved", || {
+        functions(&browser, &id)[0]["name"] == "mix"
+    });
+    let types: Vec<_> = functions(&browser, &id)[0]["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| input["type"].clone())
+        .collect();
+    assert_eq!(types, [json!("Number"), json!("Number"), json!("Boolean")]);
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn changing_a_function_keeps_its_inputs_types_shown_after_one_goes_and_one_comes() {
+    let browser = Browser::logged_in();
+    let call = json!({ "type": "zonk_call", "id": "call", "fields": { "FUNCTION": "pair" } });
+    browser.open_project(
+        "Pair",
+        &project(
+            started(&[call]),
+            &[function(
+                "pair",
+                "pair",
+                &[("a", "a", "String"), ("b", "b", "Boolean")],
+                None,
+            )],
+            &[define("pair", &[])],
+        ),
+    );
+    right_click(&browser, "def-pair");
+    browser.press("Change name or inputs");
+    browser.wait_for("return !!document.querySelector('#input-name-1')");
+    remove_input(&browser, 0);
+    browser.press("Add an input");
+    assert_eq!(
+        dialog_rows(&browser),
+        json!([
+            ["Name of input 1", "Type of input 1", ["Boolean"]],
+            ["Name of input 2", "Type of input 2", ["Number"]],
+        ])
+    );
+    assert_eq!(shared_ids(&browser), json!([]));
+}
+
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_used_function_is_deleted_with_its_uses_only_after_asking() {

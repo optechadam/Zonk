@@ -7,6 +7,7 @@
 )]
 
 mod access;
+mod addresses;
 mod bench;
 mod debugging;
 mod live;

@@ -816,7 +816,7 @@ when started
 
 The color screen mixes its light from red, green and blue, each from 0 to 255. Red 255, green 0, blue 0 is red. All three at 255 is white. Try others and see what you get.
 
-What you show stays on the screen while your project runs. Stop clears it.
+What you show stays on the screen while your project runs. Stop clears it. If the screen's cable comes out, push it back in: your text and color come back by themselves within about a second.
 
 The temperature and humidity sensor measures once every two seconds, so give it a moment to catch up. Breathe on it and watch the humidity go up. To switch on a fan when it gets warm, use `forever` and `if`:
 

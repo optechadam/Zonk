@@ -9,7 +9,7 @@ use axum::{Router, extract::DefaultBodyLimit, middleware};
 use tokio::net::TcpListener;
 use zonk_errors::ZonkError;
 
-use crate::{WebError, api, files, guard, site::Site};
+use crate::{WebError, answer, api, files, guard, site::Site};
 
 /// A project can be 1 MB. The rest is for what is sent along with it.
 const LARGEST_REQUEST: usize = 1_100_000;
@@ -19,6 +19,7 @@ pub fn router(app: Arc<Site>) -> Router {
     api::routes()
         .merge(files::routes())
         .fallback(|| async { api::no_such_address() })
+        .method_not_allowed_fallback(|| async { answer::wrong_method() })
         .layer(DefaultBodyLimit::max(LARGEST_REQUEST))
         .layer(middleware::from_fn_with_state(
             Arc::clone(&app),

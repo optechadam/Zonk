@@ -17,6 +17,7 @@ put 644 "$from/zonk.sysusers" usr/lib/sysusers.d/zonk.conf
 put 644 "$from/zonk.toml" etc/zonk/zonk.toml
 put 644 "$from/settings.toml" usr/share/zonk/settings.toml
 put 755 "$from/boot-config.sh" usr/share/zonk/boot-config.sh
+put 755 "$from/services.sh" usr/share/zonk/services.sh
 put 644 "$from/debian/copyright" usr/share/doc/zonk/copyright
 put 644 "$from/../LICENSE" usr/share/doc/zonk/LICENSE
 for font in "$from"/../brand/fonts/*-OFL.txt; do
