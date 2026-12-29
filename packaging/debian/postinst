@@ -22,15 +22,9 @@ if [ -d /boot/firmware ]; then
         cp /usr/share/zonk/settings.toml /boot/firmware/zonk/settings.toml
 fi
 
+# Turns the services on the first time, and a new one on an update. One that was turned off stays off.
+/usr/share/zonk/services.sh enable "$2"
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    systemctl enable --quiet zonk-name.service zonk-strip.service zonk.service
-    # The helper first, so an update's Zonk finds the helper of the same version.
-    systemctl restart zonk-strip.service ||
-        echo "The helper for LED strips didn't start. To see why, run: sudo journalctl -u zonk-strip"
-    if systemctl restart zonk.service; then
-        echo "Zonk is running. On this Pi, open http://localhost in a web browser."
-    else
-        echo "Zonk didn't start. To see why, run: sudo journalctl -u zonk"
-    fi
+    /usr/share/zonk/services.sh start
 fi
