@@ -43,6 +43,7 @@ const FILES: &[File] = files! {
     "/editor/panels.js", SCRIPT, "web/editor/panels.js";
     "/editor/project-list.js", SCRIPT, "web/editor/project-list.js";
     "/editor/saving.js", SCRIPT, "web/editor/saving.js";
+    "/editor/state.js", SCRIPT, "web/editor/state.js";
     "/editor/status.js", SCRIPT, "web/editor/status.js";
     "/editor/tunes.js", SCRIPT, "web/editor/tunes.js";
     "/editor/types.js", SCRIPT, "web/editor/types.js";
@@ -220,6 +221,19 @@ mod tests {
         assert_eq!(exported_number("export const A = 7;\n", "B"), None);
         assert_eq!(exported_number("export const A = seven;\n", "A"), None);
         assert_eq!(exported_number("const A = 7;\n", "A"), None);
+    }
+
+    /// The editor's running state is tried on its own, so it can't reach for the page.
+    #[test]
+    fn the_running_state_touches_no_page() {
+        let script = include_str!("../../../web/editor/state.js");
+        for word in ["document", "window", "Blockly", "globalThis"] {
+            assert!(!script.contains(word), "state.js mentions {word}");
+        }
+        let served = FILES.iter().any(|(address, _, content)| {
+            *address == "/editor/state.js" && *content == script.as_bytes()
+        });
+        assert!(served, "state.js isn't served");
     }
 
     #[test]

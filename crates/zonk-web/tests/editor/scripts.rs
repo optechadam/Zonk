@@ -493,3 +493,285 @@ fn a_live_message_goes_to_whoever_asked_for_its_kind() {
         })
     );
 }
+
+/// The running state, and messages from a made-up Pi for it. `about(id, live, more)` is a message
+/// about project `id` with this run, and `others(...runs)` adds runs of other projects to one.
+const STATE_BENCH: &str = "
+    const { RunningState } = await import('/editor/state.js');
+    const state = new RunningState();
+    const live = (phase, more = {}) => ({ run: 7, phase, ...more });
+    const about = (id, run, more = {}) => ({
+       asked: id,
+       project: { id, live: run, revision: 3, ran_revision: 3, ...more },
+       running: run && ['running', 'keeping_on'].includes(run.phase) ? [{ project: id, run: run.run }] : [],
+    });
+    const none = (asked) => ({ asked, project: null, running: [] });
+    const others = (message, ...ids) => ({
+       ...message,
+       running: [...message.running, ...ids.map((project, at) => ({ project, run: 100 + at }))],
+    });
+    // Only what a test looks at, so each line reads on its own.
+    const look = ({ starting, stop, tag, moving, shown, words, others, earlier, deleted }) =>
+       ({ starting, stop, tag, moving, shown, words, others, earlier, deleted });
+";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn zonk_is_stop_only_once_the_pi_says_the_new_run_goes() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{STATE_BENCH}
+         const out = {{}};
+         out.opened = look(state.opened('a'));
+         out.pressed = look(state.pressed());
+         // An older run of the project is still going, so Stop would stop that one.
+         out.older = look(state.heard(about('a', live('running'))));
+         out.older_can_stop = state.canStop;
+         out.answered = look(state.answered());
+         out.answered_can_stop = state.canStop;
+         out.running = look(state.heard(about('a', live('running'))));
+         out.paused = look(state.heard(about('a', live('running', {{ inside: {{ paused: true }} }}))));
+         out.keeping = look(state.heard(about('a', live('keeping_on'))));
+         out.stopped = look(state.heard(about('a', live('stopped'))));
+         out.finished = look(state.heard(about('a', live('finished'))));
+         out.ended = look(state.heard(about('a', live('stopped', {{ ended: 'Stopped, because the blocks changed.' }}))));
+         out.never = look(state.heard(about('a', null)));
+         // Pressed while nothing runs, and answered before the Pi said anything.
+         state.pressed();
+         out.quiet = look(state.answered());
+         // Pressed while it runs, and answered after the Pi said so.
+         state.heard(about('a', live('keeping_on')));
+         state.pressed();
+         out.again = look(state.heard(about('a', live('running'))));
+         out.after = look(state.answered());
+         return out;"
+    ));
+    let view = |starting: bool, stop: bool, tag: &str, words: Option<&str>| {
+        json!({
+            "starting": starting, "stop": stop, "tag": tag, "moving": !starting && tag == "running",
+            "shown": true, "words": words, "others": 0, "earlier": false, "deleted": false,
+        })
+    };
+    assert_eq!(found["opened"], view(false, false, "", None));
+    assert_eq!(
+        found["pressed"],
+        view(true, false, "starting", Some("Starting"))
+    );
+    assert_eq!(
+        found["older"],
+        view(true, false, "starting", Some("Starting"))
+    );
+    assert_eq!(found["older_can_stop"], false);
+    assert_eq!(
+        found["answered"],
+        view(false, true, "running", Some("Running"))
+    );
+    assert_eq!(found["answered_can_stop"], true);
+    assert_eq!(
+        found["running"],
+        view(false, true, "running", Some("Running"))
+    );
+    assert_eq!(found["paused"], view(false, true, "paused", Some("Paused")));
+    assert_eq!(
+        found["keeping"],
+        view(false, true, "keeping_on", Some("Keeping things on"))
+    );
+    assert_eq!(found["stopped"], view(false, false, "", Some("Stopped.")));
+    assert_eq!(found["finished"], view(false, false, "", Some("Finished.")));
+    assert_eq!(
+        found["ended"],
+        view(
+            false,
+            false,
+            "",
+            Some("Stopped, because the blocks changed.")
+        )
+    );
+    assert_eq!(found["never"], view(false, false, "", Some("")));
+    assert_eq!(found["quiet"], view(false, false, "", Some("")));
+    assert_eq!(
+        found["again"],
+        view(true, false, "starting", Some("Starting"))
+    );
+    assert_eq!(
+        found["after"],
+        view(false, true, "running", Some("Running"))
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_message_about_another_project_counts_it_and_leaves_the_open_one_still() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{STATE_BENCH}
+         const out = {{}};
+         state.opened('a');
+         out.other = look(state.heard(about('b', live('running'))));
+         out.other_mine = state.mine(about('b', live('running')));
+         out.nothing = look(state.heard(others(none('b'), 'b', 'c')));
+         // The open project's own run isn't another.
+         out.own = look(state.heard(others(about('a', live('running')), 'b')));
+         out.own_mine = state.mine(about('a', null)).id;
+         // A message about another project, after one that said the open one runs.
+         out.then = look(state.heard(about('b', live('running'))));
+         state.pressed();
+         out.starting = look(state.heard(others(none('b'), 'b')));
+         return out;"
+    ));
+    let view = |words: &str, others: u32| {
+        json!({
+            "starting": false, "stop": false, "tag": "", "moving": false, "shown": true,
+            "words": words, "others": others, "earlier": false, "deleted": false,
+        })
+    };
+    assert_eq!(found["other"], view("1 other project is running", 1));
+    assert_eq!(found["other_mine"], json!(null));
+    assert_eq!(found["nothing"], view("2 other projects are running", 2));
+    assert_eq!(
+        found["own"],
+        json!({
+            "starting": false, "stop": true, "tag": "running", "moving": true, "shown": true,
+            "words": "Running", "others": 1, "earlier": false, "deleted": false,
+        })
+    );
+    assert_eq!(found["own_mine"], "a");
+    assert_eq!(found["then"], view("1 other project is running", 1));
+    assert_eq!(
+        found["starting"],
+        json!({
+            "starting": true, "stop": false, "tag": "starting", "moving": false, "shown": true,
+            "words": "Starting", "others": 1, "earlier": false, "deleted": false,
+        })
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_earlier_version_warning_shows_only_while_an_older_run_goes() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{STATE_BENCH}
+         const older = {{ ran_revision: 2 }};
+         const warns = (message, waiting) => state.heard(message, {{ waiting }}).earlier;
+         state.opened('a');
+         const out = {{
+            same: warns(about('a', live('running')), false),
+            older: warns(about('a', live('running'), older), false),
+            waiting: warns(about('a', live('running')), true),
+            keeping: warns(about('a', live('keeping_on'), older), false),
+            paused: warns(about('a', live('running', {{ inside: {{ paused: true }} }}), older), false),
+            stopped: warns(about('a', live('stopped'), older), true),
+            never: warns(about('a', null, older), true),
+            other: warns(about('b', live('running'), older), true),
+         }};
+         out.words = state.heard(about('a', live('running'), older)).words;
+         state.pressed();
+         out.starting = warns(about('a', live('running'), older), true);
+         out.after = look(state.answered());
+         return out;"
+    ));
+    assert_eq!(
+        found,
+        json!({
+            "same": false, "older": true, "waiting": true, "keeping": true, "paused": true,
+            "stopped": false, "never": false, "other": false,
+            "words": "The Pi is running an earlier version. Press Stop, then ZONK!, to run your newest blocks.",
+            "starting": false,
+            // The status line said Starting, so it says what runs again.
+            "after": {
+                "starting": false, "stop": true, "tag": "running", "moving": true, "shown": true,
+                "words": "Running", "others": 0, "earlier": false, "deleted": false,
+            },
+        })
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_message_that_arrives_after_the_project_closed_changes_nothing() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{STATE_BENCH}
+         const out = {{}};
+         state.opened('a');
+         state.heard(about('a', live('running')));
+         // The same project opened again, because it changed, still runs.
+         out.again = look(state.opened('a'));
+         // Another project is opened, and a message about the one before arrives late.
+         out.switched = look(state.opened('b'));
+         out.seen = state.seen;
+         out.late = look(state.heard(about('a', live('running'))));
+         out.late_deleted_once = look(state.heard(none('a'))).deleted;
+         out.open = state.id;
+         // Closed while it runs, then messages about it, or that it is gone, change nothing.
+         state.heard(about('b', live('running')));
+         out.closed = look(state.closed());
+         out.after = look(state.heard(about('b', live('running'))));
+         out.gone = look(state.heard(none('b')));
+         out.still = state.id;
+         // Without the Pi, nothing is known, and the status line says nothing.
+         out.lost = look(state.lost());
+         // Answered after the Pi was lost: the status line stays as it is.
+         state.pressed();
+         state.lost();
+         out.answered = look(state.answered());
+         return out;"
+    ));
+    let view = |shown: bool, words: Option<&str>, others: u32| {
+        json!({
+            "starting": false, "stop": false, "tag": "", "moving": false, "shown": shown,
+            "words": words, "others": others, "earlier": false, "deleted": false,
+        })
+    };
+    assert_eq!(
+        found["again"],
+        json!({
+            "starting": false, "stop": true, "tag": "running", "moving": true, "shown": true,
+            "words": null, "others": 0, "earlier": false, "deleted": false,
+        })
+    );
+    // What the project before did doesn't make ZONK! Stop for this one.
+    assert_eq!(found["switched"], view(true, None, 0));
+    assert_eq!(found["seen"], json!(null));
+    assert_eq!(
+        found["late"],
+        view(true, Some("1 other project is running"), 1)
+    );
+    assert_eq!(found["late_deleted_once"], false);
+    assert_eq!(found["open"], "b");
+    assert_eq!(found["closed"], view(false, None, 0));
+    assert_eq!(
+        found["after"],
+        view(false, Some("1 other project is running"), 1)
+    );
+    assert_eq!(found["gone"], view(false, Some(""), 0));
+    assert_eq!(found["still"], json!(null));
+    assert_eq!(found["lost"], view(false, Some(""), 0));
+    assert_eq!(found["answered"], view(false, None, 0));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_message_that_the_open_project_is_gone_closes_it() {
+    let browser = page();
+    let found = browser.run(&format!(
+        "{STATE_BENCH}
+         state.opened('a');
+         state.heard(about('a', live('running')));
+         const gone = look(state.heard(others(none('a'), 'b')));
+         return {{ gone, open: state.id, can_stop: state.canStop }};"
+    ));
+    assert_eq!(
+        found,
+        json!({
+            "gone": {
+                "starting": false, "stop": false, "tag": "", "moving": false, "shown": false,
+                "words": "1 other project is running", "others": 1, "earlier": false,
+                "deleted": true,
+            },
+            "open": null,
+            "can_stop": false,
+        })
+    );
+}
