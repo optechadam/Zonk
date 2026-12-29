@@ -177,7 +177,7 @@ pub trait Part: Send {
         Err(wrong_part(self.socket()))
     }
 
-    /// Whether it reads the world, so a run can wait for it to come back when it is lost.
+    /// Whether it reads the world, so the live view shows its readings.
     fn is_sensor(&self) -> bool {
         false
     }
