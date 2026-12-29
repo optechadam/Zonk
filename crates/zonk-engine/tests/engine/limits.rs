@@ -47,7 +47,7 @@ fn values_out_of_range_are_moved_to_the_nearest_allowed_one() {
     }
     for (hz, told) in [(1e300, "0 D5 5000"), (-3.0, "0 D5 20")] {
         let start = block(
-            "mod:buzzer:start",
+            "mod:buzzer:start_tone",
             "start",
             r#""SOCKET":"D5""#,
             &number("HZ", hz),

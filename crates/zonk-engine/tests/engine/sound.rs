@@ -35,7 +35,7 @@ fn notes_have_a_short_silence_and_the_newest_sound_wins() {
 #[test]
 fn a_note_does_not_end_a_tone_that_replaced_it() {
     let start = block(
-        "mod:buzzer:start",
+        "mod:buzzer:start_tone",
         "start",
         r#""SOCKET":"D5""#,
         &number("HZ", 9_999.0),

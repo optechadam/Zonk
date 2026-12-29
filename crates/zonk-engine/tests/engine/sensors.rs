@@ -218,7 +218,12 @@ fn a_strip_s_colors_are_whole_numbers_from_0_to_255_and_off_lets_the_project_end
 fn a_block_sends_the_inputs_its_driver_declares_even_ones_no_built_in_driver_has() {
     let spin = |turns: f64, way: &str| {
         let fields = format!(r#""SOCKET":"PWM","WAY":"{way}""#);
-        block("mod:ring:spin", "spin", &fields, &number("TURNS", turns))
+        block(
+            "mod:led_strip:spin",
+            "spin",
+            &fields,
+            &number("TURNS", turns),
+        )
     };
     let mut bench = Bench::new(&[when_started(&[spin(2.6, "back"), spin(12.0, "clockwise")])]);
     bench.until(100);
@@ -329,13 +334,13 @@ fn going_above_happens_once_until_the_level_drops_back() {
 fn an_event_can_watch_any_number_reading_a_driver_declares() {
     // No built-in driver has a "when" block on its second reading, a humidity.
     let humid = block(
-        "mod:air:when_humid",
+        "mod:temp_humidity:when_humid",
         "humid",
         r#""SOCKET":"D5","LIMIT":60"#,
         "",
     );
     let fields = r#""SOCKET":"D5","LIMIT":77,"SCALE":"F""#;
-    let warmer = block("mod:air:when_warmer", "warmer", fields, "");
+    let warmer = block("mod:temp_humidity:when_warmer", "warmer", fields, "");
     let mut bench = Bench::new(&[
         with_next(&humid, &[log("humid")]),
         with_next(&warmer, &[log("warm")]),

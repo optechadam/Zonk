@@ -132,7 +132,7 @@ pub const LEVEL_READS: &[Field] = &[Field {
         rearm: 2,
     }),
 }];
-/// What a temperature and humidity sensor reads: degrees Celsius from -40 to 80, then a humidity
+/// What a temperature and humidity sensor reads: degrees Celsius from 0 to 50, then a humidity
 /// from 0 to 100.
 pub const AIR_READS: &[Field] = &[
     Field {
@@ -140,8 +140,8 @@ pub const AIR_READS: &[Field] = &[
         kind: Type::Number,
         shown: Borrowed(&[]),
         range: Some(Span {
-            least: -40,
-            most: 80,
+            least: 0,
+            most: 50,
             rearm: 1,
         }),
     },
@@ -187,7 +187,8 @@ pub const HUMID: When = When {
         start: 60,
     },
 };
-/// When a temperature goes above the block's limit, in the block's scale.
+/// When a temperature goes above the block's limit, in the block's scale. No built-in driver has
+/// a block like it.
 pub const WARMER: When = When {
     field: 0,
     watch: Watch::Passes {
@@ -467,8 +468,18 @@ struct Part {
 
 const DIGITAL: &[&str] = &["D5", "D16", "D18", "D22"];
 
+/// The blocks of [`catalog`] that no module that comes with Zonk has, which show that the engine
+/// can run any block a driver declares. Every other block is a copy of a real one, and a test in
+/// `zonk-modules` checks that it still declares what the real one does.
+pub const ONLY_IN_TESTS: &[&str] = &[
+    "mod:led_strip:spin",
+    "mod:temp_humidity:when_humid",
+    "mod:temp_humidity:when_warmer",
+];
+
 /// The first three modules, a light sensor in the analog sockets, a temperature and humidity
-/// sensor, a screen on I2C, a servo and a ring of LEDs.
+/// sensor, a screen on I2C, a servo and a ring of LEDs, each with the module ID and block IDs of
+/// the real one. Its blocks are copies of the real ones, but for [`ONLY_IN_TESTS`].
 pub fn catalog() -> Catalog {
     const PARTS: &[Part] = &[
         Part {
@@ -476,7 +487,7 @@ pub fn catalog() -> Catalog {
             name: "LED button",
             signal: "light",
             sockets: DIGITAL,
-            readings: &[],
+            readings: BUTTON_READS,
             commands: LIGHT_COMMANDS,
             blocks: &[
                 (
@@ -492,7 +503,7 @@ pub fn catalog() -> Catalog {
                         command: Borrowed("set"),
                         values: Borrowed(&[Value::Boolean(true)]),
                     }),
-                    &[Slot::Socket, Slot::Code],
+                    &[Slot::Code, Slot::Socket],
                 ),
             ],
         },
@@ -521,10 +532,10 @@ pub fn catalog() -> Catalog {
                     Pattern::ForATime(ForATime {
                         command: Borrowed("tone"),
                     }),
-                    &[Slot::Socket, Slot::Note, Slot::Seconds],
+                    &[Slot::Note, Slot::Seconds, Slot::Socket],
                 ),
                 (
-                    "start",
+                    "start_tone",
                     Pattern::Do(Do {
                         command: Borrowed("tone"),
                     }),
@@ -542,7 +553,7 @@ pub fn catalog() -> Catalog {
                     Pattern::Tune(Tune {
                         command: Borrowed("tone"),
                     }),
-                    &[Slot::Socket, Slot::Tune],
+                    &[Slot::Tune, Slot::Socket],
                 ),
                 (
                     "play_morse",
@@ -550,12 +561,12 @@ pub fn catalog() -> Catalog {
                         command: Borrowed("tone"),
                         values: Borrowed(&[Value::Number(600.0)]),
                     }),
-                    &[Slot::Socket, Slot::Code],
+                    &[Slot::Code, Slot::Socket],
                 ),
             ],
         },
         Part {
-            module: "ranger",
+            module: "distance",
             name: "distance sensor",
             signal: "echo",
             sockets: DIGITAL,
@@ -571,7 +582,7 @@ pub fn catalog() -> Catalog {
             ],
         },
         Part {
-            module: "light",
+            module: "light_sensor",
             name: "light sensor",
             signal: "light",
             sockets: &["A0", "A2"],
@@ -587,7 +598,7 @@ pub fn catalog() -> Catalog {
             ],
         },
         Part {
-            module: "air",
+            module: "temp_humidity",
             name: "temperature and humidity sensor",
             signal: "air",
             sockets: &["D5", "D16"],
@@ -613,7 +624,7 @@ pub fn catalog() -> Catalog {
             ],
         },
         Part {
-            module: "screen",
+            module: "lcd_rgb",
             name: "screen",
             signal: "text",
             sockets: &["I2C"],
@@ -662,7 +673,7 @@ pub fn catalog() -> Catalog {
             ],
         },
         Part {
-            module: "ring",
+            module: "led_strip",
             name: "LED ring",
             signal: "lights",
             sockets: &["PWM"],
