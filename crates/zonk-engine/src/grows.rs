@@ -22,6 +22,10 @@ pub(crate) const CASE_STACK: &str = "DO";
 /// The slot of the blocks a switch runs when no case matches.
 pub(crate) const DEFAULT: &str = "DEFAULT";
 
+/// The most parts a block grows to. The page's `grow.js` stops at the same number, so a part past
+/// it is one the page never shows.
+pub const MOST_PARTS: usize = 50;
+
 /// One row of a block that grows. A row of a part has the part's number after each of its names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {

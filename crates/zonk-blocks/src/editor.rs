@@ -1043,6 +1043,12 @@ mod tests {
         drawn
     }
 
+    #[test]
+    fn the_page_and_the_engine_stop_at_the_same_number_of_parts() {
+        let most = format!("export const MOST_PARTS = {};", engine::MOST_PARTS);
+        assert!(script("grow.js").contains(&most), "grow.js lacks: {most}");
+    }
+
     /// One of the page's scripts.
     fn script(name: &str) -> String {
         let path = format!("{}/../../web/editor/{name}", env!("CARGO_MANIFEST_DIR"));
