@@ -195,6 +195,76 @@ mod tests {
         nowhere.ended_well();
     }
 
+    /// A number of seconds that `zonk.service` sets.
+    fn service_setting(name: &str) -> f64 {
+        let unit = include_str!("../../../packaging/zonk.service");
+        let value = unit
+            .lines()
+            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
+        value.unwrap().parse().unwrap()
+    }
+
+    /// How long systemd waits before its `restart`th restart since the last start by hand,
+    /// counting from 1: `RestartSec` at first, growing in `RestartSteps` even steps to
+    /// `RestartMaxDelaySec`.
+    fn restart_delay(restart: u16) -> f64 {
+        let first = service_setting("RestartSec");
+        let most = service_setting("RestartMaxDelaySec");
+        let steps = service_setting("RestartSteps");
+        let step = f64::from(restart - 1);
+        if step >= steps {
+            most
+        } else {
+            first * (most / first).powf(step / steps)
+        }
+    }
+
+    #[test]
+    fn the_restarts_wait_longer_each_time_up_to_half_a_minute() {
+        let about = |delay: f64, seconds: f64| (delay - seconds).abs() < 0.01;
+        let delays: Vec<f64> = (1..=12).map(restart_delay).collect();
+        assert!(about(delays[0], 1.0) && delays[1] < 2.0, "{delays:?}");
+        assert!(delays[..11].windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(
+            about(delays[10], 30.0) && about(delays[11], 30.0),
+            "{delays:?}"
+        );
+    }
+
+    /// Zonk notes a bad end when it starts again, so systemd's waits between restarts count
+    /// towards the time between bad ends. With the waits the service sets, a project that brings
+    /// Zonk down is held back as soon as it was with a wait of 1 second, and at most one start
+    /// later once the waits have grown to their longest.
+    #[test]
+    fn slower_restarts_still_hold_back_a_project_that_keeps_ending_zonk() {
+        // Restarts by systemd since the Pi started: none, or so many that each wait is the
+        // longest.
+        for restarts_before in [0, 100] {
+            for ends_after in [1.0, 25.0, 40.0, 55.0, 850.0] {
+                let folder = tempfile::tempdir().unwrap();
+                let mut now = 10.0;
+                let mut restart = restarts_before;
+                let mut starts = 1;
+                while Start::begin(folder.path(), &at("a", now)).may_start_projects() {
+                    assert!(starts < 10, "{ends_after} seconds never held it back");
+                    restart += 1;
+                    now += ends_after + restart_delay(restart);
+                    starts += 1;
+                }
+                // As with a wait of 1 second: the third start, unless the bad ends are more
+                // than a minute apart.
+                let held_at = if restarts_before == 0 && ends_after <= 55.0
+                    || restarts_before > 0 && ends_after <= 25.0
+                {
+                    3
+                } else {
+                    4
+                };
+                assert_eq!(starts, held_at, "{restarts_before} {ends_after}");
+            }
+        }
+    }
+
     #[test]
     fn this_computer_knows_the_moment() {
         let (first, second) = (Moment::now(), Moment::now());

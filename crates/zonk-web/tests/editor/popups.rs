@@ -81,3 +81,42 @@ fn dragging_out_of_a_box_or_into_one_doesnt_close_it() {
     browser.drag(OUTSIDE, field);
     assert_eq!(browser.run(OPEN), 2, "dragging into the box closed it");
 }
+
+/// The words a screen reader says as the name of the top box: its `aria-labelledby` element's.
+const TOP_NAME: &str = "const box = [...document.querySelectorAll('dialog[open]')].at(-1);
+     return document.getElementById(box.getAttribute('aria-labelledby'))?.textContent ?? null;";
+
+/// The ids in open boxes that another element on the page has too. Blockly's drawers repeat
+/// their own ids, so the rest of the page is left out.
+const REPEATED_IDS: &str = "const ids = [...document.querySelectorAll('dialog[open] [id], dialog[open][id]')]
+         .map((element) => element.id);
+     return [...new Set(ids.filter((id) => document.querySelectorAll(`#${CSS.escape(id)}`).length > 1))];";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_box_is_named_by_its_own_heading() {
+    let browser = Browser::logged_in();
+    browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    browser.click("#projects");
+    wait_for_boxes(&browser, 1);
+    assert_eq!(browser.run(TOP_NAME), "My projects");
+    assert_eq!(browser.run(REPEATED_IDS), serde_json::json!([]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_box_on_top_of_another_is_named_by_its_own_heading() {
+    let browser = Browser::logged_in();
+    browser.open_project("Alarm", &started(&[light("light", "on")]));
+    browser.click("#projects");
+    wait_for_boxes(&browser, 1);
+    browser.press("Delete");
+    wait_for_boxes(&browser, 2);
+    // A screen reader says the question being asked, not the name of the list under it.
+    assert_eq!(browser.run(TOP_NAME), "Delete Alarm?");
+    assert_eq!(browser.run(REPEATED_IDS), serde_json::json!([]));
+    // Once the question is gone, the list is still named by its own heading.
+    browser.press("Cancel");
+    wait_for_boxes(&browser, 1);
+    assert_eq!(browser.run(TOP_NAME), "My projects");
+}

@@ -86,6 +86,14 @@ said=$(systemd-analyze verify --man=no "$work/zonk.service" "$work/zonk-name.ser
     "$work/zonk-strip.service" 2>&1 | grep -F "$work" || true)
 [ -z "$said" ] || fail "$said"
 
+# Settings that can't be used end Zonk for good, and anything else that keeps ending it is started
+# again more and more slowly, up to every 30 seconds. The crash guard's tests read these too.
+unit=$root/usr/lib/systemd/system/zonk.service
+for line in Restart=always RestartPreventExitStatus=78 RestartSec=1 RestartSteps=10 RestartMaxDelaySec=30 \
+    StartLimitIntervalSec=0; do
+    [ "$(grep -cx "$line" "$unit")" = 1 ] || fail "zonk.service doesn't have $line once"
+done
+
 # Every service in the package is turned on when it is installed, stopped when it is removed, and
 # forgotten when it is purged.
 services=$root/usr/share/zonk/services.sh
