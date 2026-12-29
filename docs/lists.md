@@ -2,7 +2,7 @@
 
 How Zonk holds several values in one variable, and how a loop goes through them. Types are in [types.md](types.md), functions in [functions.md](functions.md), the blocks themselves in [blocks.md](blocks.md), and how Zonk is built in [architecture.md](architecture.md).
 
-Status: agreed, being built.
+Status: built. Lists and the "for" loop are in the [user guide](user-guide.md). What isn't built yet is under [Later](#later).
 
 ## Why
 

@@ -2,7 +2,7 @@
 
 How Zonk is built and why. Block choices and behavior are in [blocks.md](blocks.md).
 
-Status: second draft, revised after an adversarial review. The engine, module files, drivers for the first three modules, the web editor, starting with the Pi and the package are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
+Status: second draft, revised after an adversarial review. The engine, module files, drivers for every part in [blocks.md](blocks.md), the web editor, starting with the Pi and the package are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
 
 ## Goals and limits
 
@@ -174,7 +174,7 @@ Each instruction keeps its Blockly block ID for highlighting and errors.
 
 ### Values
 
-A value is a number (`f64`), a string, a boolean, or a list of one of those, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string, false or an empty list. A list holds items of one type, at most 1,000 of them, and is copied whenever it is put somewhere, so two variables never share one. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design, and [lists.md](lists.md) the design for lists and the "for" loop, which are being built; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
+A value is a number (`f64`), a string, a boolean, or a list of one of those, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string, false or an empty list. A list holds items of one type, at most 1,000 of them, and is copied whenever it is put somewhere, so two variables never share one. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design, and [lists.md](lists.md) the design for lists and the "for" loop; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
 
 ### Scheduling
 
@@ -857,6 +857,11 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | The same sensor from its blocks, with a person | They gave the temperature and humidity |
 | Grove servo in the PWM socket, at the sockets' 3.3 V, with pulses of 0.6 to 2.4 ms written to the PWM files by hand, and a person | It turned to the middle, each end and back |
 | `zonk test servo PWM` on the same servo | It ran without errors and gave the PWM back. Nobody watched the arm yet |
+| The same servo from its blocks, with a person | It turned |
+| Grove LED, with a person | It worked |
+| Knob (Grove rotary angle sensor), with a person | It worked, read through the analog chip |
+| An LCD screen, with a person | It worked |
+| Morse on the buzzer, with a person | It played |
 | Turning the Pi off and on, twice, with a project set to start with it | It started by itself each time, about 11 seconds after power came on |
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |
