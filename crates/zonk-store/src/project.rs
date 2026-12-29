@@ -2,14 +2,13 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use zonk_errors::{ProjectError, ZonkError};
+use zonk_errors::{MOST_PROJECT_BYTES, ProjectError, ZonkError};
 
 use crate::{ProjectId, StoreError, stamp::Stamp};
 
 /// The newest format this Zonk can write. In format 1 a project was one file; from format 2 its
 /// settings and its blocks are a file each, so changing a setting never rewrites the blocks.
 pub(crate) const FORMAT: u32 = 2;
-const MOST_BYTES: usize = 1_000_000;
 pub(crate) const LONGEST_NAME: usize = 40;
 
 /// A project and its blocks.
@@ -148,7 +147,7 @@ impl Project {
 
 /// Checks that some text is one JSON object of a reasonable size, and keeps it as it is.
 pub(crate) fn read_workspace(text: &str) -> Result<Box<RawValue>, ZonkError> {
-    if text.len() > MOST_BYTES {
+    if text.len() > MOST_PROJECT_BYTES {
         let detail = format!("{} bytes", text.len());
         return Err(ProjectError::TooBig { detail }.into());
     }
@@ -235,7 +234,10 @@ mod tests {
                 Err(Some(ProjectError::Unreadable { .. }))
             ));
         }
-        let big = format!("{{\"a\":\"{}\"}}", "x".repeat(MOST_BYTES));
+        let padded = |bytes: usize| format!(r#"{{"a":1}}{}"#, " ".repeat(bytes - 7));
+        let fits = padded(MOST_PROJECT_BYTES);
+        assert_eq!(read_workspace(&fits).unwrap().get(), r#"{"a":1}"#);
+        let big = padded(MOST_PROJECT_BYTES + 1);
         let result = read_workspace(&big);
         assert!(matches!(
             result

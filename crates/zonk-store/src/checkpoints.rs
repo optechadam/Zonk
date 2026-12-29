@@ -515,10 +515,13 @@ mod tests {
         }
     }
 
-    /// A checkpoint with a megabyte of blocks, as its file has it.
+    /// A checkpoint with as many blocks as a project may have, as its file has it.
     fn big(name: Option<&str>) -> String {
         let mut saved = copy(1, name);
-        let blocks = format!("{{\"blocks\":\"{}\"}}", "b".repeat(1_000_000));
+        let blocks = format!(
+            "{{\"blocks\":\"{}\"}}",
+            "b".repeat(zonk_errors::MOST_PROJECT_BYTES)
+        );
         saved.workspace = RawValue::from_string(blocks).unwrap();
         serde_json::to_string(&saved).unwrap()
     }

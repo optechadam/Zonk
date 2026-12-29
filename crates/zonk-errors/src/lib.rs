@@ -19,6 +19,13 @@ pub mod words;
 
 pub use command::CommandError;
 
+/// The most a project's blocks can take, in megabytes, as a student is told.
+pub const MOST_PROJECT_MEGABYTES: usize = 1;
+/// The most a project's blocks can take, in bytes: what a student can save, what a project that
+/// runs can hold, and what a pathway's starter project can bring. More is
+/// [`ProjectError::TooBig`].
+pub const MOST_PROJECT_BYTES: usize = MOST_PROJECT_MEGABYTES * 1_000_000;
+
 /// What kind of failure an error is. The web server gives each kind its own status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
