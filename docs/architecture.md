@@ -50,7 +50,8 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 |---|---|---|
 | `zonk-errors` | `ZonkError`, the one error type every crate passes on, the `Problem` trait every area's errors share, and the errors no one area owns, such as a command typed wrong | Any other Zonk crate |
 | `zonk-util` | Small helpers over the standard library that every crate shares: writing a whole file through a power cut, a lock that still works after a thread crashed, and a note in the log for a failure Zonk carries on from | Any other Zonk crate |
-| `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait | GPIO, the web, the clock |
+| `zonk-drawers` | The drawers of blocks in the editor, `Drawer`: which there are, in order, and their names. The engine sorts blocks into them and `zonk-brand` colors them | Any other Zonk crate |
+| `zonk-engine` | Values, project format, compiler, scheduler, the `Devices` trait. Takes the list of drawers from `zonk-drawers` and passes it on as `zonk_engine::Drawer` | GPIO, the web, the clock |
 | `zonk-modules` | Reads and checks module files; produces block definitions; one driver for each type of signal, which reads its settings, says what its blocks can do, and connects the part through the board's traits | GPIO, the web, the runner |
 | `zonk-board` | Board and signal traits; in-memory board for automated tests | GPIO, the web |
 | `zonk-hat` | Base HAT drivers | The web, the engine |
@@ -64,7 +65,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi: both call the same check in `zonk-pathways`, so they take the same options and say the same lines. Builds for Windows, macOS and Linux | GPIO, `zonk-hat`, the web |
 | `zonk-pi-test` | A program for another computer that checks a build on a real Pi: it runs each check in `checks/` through the same requests as the editor, compares what Zonk printed and showed, asks a person what the part did, and removes its own projects. Not in the Pi's package | Every Zonk crate but `zonk-errors` and `zonk-wire`, outside its tests |
-| `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens` | Any other Zonk crate |
+| `zonk-brand` | Makes `brand/tokens.css` and `brand/blockly-theme.js` from `brand/tokens.json`, run with `just tokens`. Gives every drawer its colors, so a new drawer doesn't build until it has them | Any other Zonk crate but `zonk-drawers`. `just brand-alone` checks it doesn't build the engine |
 
 A crate is created at the milestone that needs it. Editor files live in `web/`, Blockly in `web/vendor/blockly/` and built-in modules in `modules/`. All are embedded in the program.
 

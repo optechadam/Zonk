@@ -15,7 +15,7 @@ test:
 # Tests the crates that build on any computer, as CI does on Windows and macOS. The Pi's own
 # crates, zonk-hat and zonk, are left out, because they only build for the Pi. A new crate is
 # tested here unless it is left out on purpose.
-test-anywhere: util-alone web-alone lessons-alone
+test-anywhere: util-alone web-alone lessons-alone brand-alone
     cargo nextest run --locked --no-tests=pass --no-fail-fast --workspace --exclude zonk --exclude zonk-hat
 
 # Checks that zonk-util by itself builds without tokio, for a program that wants only its files
@@ -32,6 +32,11 @@ web-alone:
 # server: no axum, no tokio and no zonk-web.
 lessons-alone:
     cargo tree --locked -p zonk-lessons -e normal --prefix none | grep -cE '^(axum|tokio|zonk-web) ' | grep -qx 0
+
+# Checks that zonk-brand makes the brand's files without building the engine. It takes the list
+# of drawers from zonk-drawers.
+brand-alone:
+    cargo tree --locked -p zonk-brand -e normal --prefix none | grep -c '^zonk-engine ' | grep -qx 0
 
 # Tries the editor in a real browser. Needs Firefox and geckodriver
 test-editor:

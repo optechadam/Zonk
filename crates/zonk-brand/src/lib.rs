@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 use serde::Deserialize;
-use zonk_engine::Drawer;
+use zonk_drawers::Drawer;
 
 /// The Blockly styles that use a drawer's color, Blockly's own included.
 const fn styles(drawer: Drawer) -> &'static [&'static str] {

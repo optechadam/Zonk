@@ -1798,8 +1798,12 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
- "zonk-engine",
+ "zonk-drawers",
 ]
+
+[[package]]
+name = "zonk-drawers"
+version = "0.4.0"
 
 [[package]]
 name = "zonk-engine"
@@ -1809,6 +1813,7 @@ dependencies = [
  "serde_json",
  "thiserror",
  "zonk-board",
+ "zonk-drawers",
  "zonk-engine",
  "zonk-errors",
 ]
