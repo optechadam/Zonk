@@ -15,11 +15,10 @@ use crate::{
         When,
     },
     count::Count,
-    grows::{
-        CASE_STACK, CASE_VALUE, DEFAULT, ELSE, IF_CONDITION, IF_STACK, MOST_PARTS, SWITCH_VALUE,
-    },
+    grows::MOST_PARTS,
     list::Item,
     music::{note_hz, read_morse, read_tune},
+    names,
     program::{
         BinaryOp, Comparison, Device, DeviceId, Does, Event, FunctionCode, Math, Named, Problem,
         Program, Script, Step, Stop, Summary, SwitchCode, Trigger, UNNAMED_LIST, UnaryOp,
@@ -97,7 +96,7 @@ impl<'a> Compiler<'a> {
         for &top in &self.project.tops {
             let block = self.block(top)?;
             if BuiltIn::from_kind(&block.kind) == Some(BuiltIn::Starts(StartBlock::Function))
-                && let Ok(id) = choice(block, "FUNCTION")
+                && let Ok(id) = choice(block, names::FUNCTION)
             {
                 self.definitions.entry(id).or_default().push(block);
             }
@@ -194,7 +193,7 @@ impl<'a> Compiler<'a> {
                     true
                 }
                 Some(BuiltIn::Step(StepBlock::Forever)) => {
-                    !self.leaves_loop(block.inputs.get("DO").copied())?
+                    !self.leaves_loop(block.inputs.get(names::DO).copied())?
                 }
                 Some(BuiltIn::Step(StepBlock::Stop)) => {
                     matches!(picked(block), Ok(StopChoice::This | StopChoice::All))
@@ -261,7 +260,7 @@ impl<'a> Compiler<'a> {
 
     /// The function a block uses, and its number. The first use puts it on the list to read.
     fn function(&mut self, block: &'a Block) -> Outcome<(usize, &'a Function)> {
-        let id = choice(block, "FUNCTION")?;
+        let id = choice(block, names::FUNCTION)?;
         let project = self.project;
         let found = project.functions.iter().find(|found| found.id == id);
         let found = found.ok_or_else(|| at(block, BlockError::UnknownFunction))?;
@@ -285,7 +284,11 @@ impl<'a> Compiler<'a> {
     /// Adds the steps that leave each input a block puts in a function, oldest first.
     fn arguments(&mut self, block: &'a Block, function: &Function) -> Outcome {
         for input in &function.inputs {
-            self.value(block, &format!("IN_{}", input.id), input.kind)?;
+            self.value(
+                block,
+                &format!("{}{}", names::CALL_INPUT, input.id),
+                input.kind,
+            )?;
         }
         Ok(())
     }
@@ -293,7 +296,7 @@ impl<'a> Compiler<'a> {
     /// The input of the function being read that a block names. `InputOutside` if the input is
     /// another function's, or the block isn't in a function.
     fn input(&self, block: &Block) -> Outcome<InputUse<'a>> {
-        let id = choice(block, "INPUT")?;
+        let id = choice(block, names::INPUT)?;
         let project = self.project;
         let current = self.current.map(|(_, function)| function);
         // The function being read comes first, in case two have an input with the same ID.
@@ -331,7 +334,7 @@ impl<'a> Compiler<'a> {
         let name = || function.name.clone();
         match (gives, function.gives) {
             (true, Some(kind)) => {
-                self.value(block, "VALUE", kind)?;
+                self.value(block, names::VALUE, kind)?;
                 self.step(block, Does::Return { value: true });
                 Ok(())
             }
@@ -478,14 +481,14 @@ impl<'a> Compiler<'a> {
             }
             StepBlock::SetVariable => {
                 let (variable, kind) = self.variable(block)?;
-                self.value(block, "VALUE", kind)?;
+                self.value(block, names::VALUE, kind)?;
                 self.step(block, Does::SetVariable(variable));
                 Ok(())
             }
             StepBlock::ChangeVariable => {
                 let (variable, kind) = self.variable(block)?;
                 if kind != Type::Number {
-                    let id = named(block, "VAR")?;
+                    let id = named(block, names::VAR)?;
                     let saved = self.project.variables.iter().find(|saved| saved.id == id);
                     let error = BlockError::ChangeNotNumber {
                         variable: saved.map_or(id, |saved| &saved.name).to_owned(),
@@ -496,12 +499,12 @@ impl<'a> Compiler<'a> {
                 self.fill_then(block, built_in, Does::ChangeVariable(variable))
             }
             StepBlock::Log => {
-                self.any_value(block, "TEXT")?;
+                self.any_value(block, names::TEXT)?;
                 self.step(block, Does::Log);
                 Ok(())
             }
             StepBlock::Print => {
-                self.any_value(block, "TEXT")?;
+                self.any_value(block, names::TEXT)?;
                 self.step(block, Does::Print);
                 Ok(())
             }
@@ -525,7 +528,7 @@ impl<'a> Compiler<'a> {
             StepBlock::ReturnValue => self.return_steps(block, true),
             StepBlock::SetInput => {
                 let input = self.input(block)?;
-                self.value(block, "VALUE", input.kind)?;
+                self.value(block, names::VALUE, input.kind)?;
                 self.step(block, Does::SetInput(input.place));
                 Ok(())
             }
@@ -543,14 +546,14 @@ impl<'a> Compiler<'a> {
             StepBlock::For => self.for_loop(block),
             StepBlock::ListAdd => {
                 let (variable, item, name) = self.list_variable(block)?;
-                self.item(block, "ITEM", item, &name)?;
+                self.item(block, names::ITEM, item, &name)?;
                 self.step(block, Does::ListAdd(variable));
                 Ok(())
             }
             StepBlock::ListReplace => {
                 let (variable, item, name) = self.list_variable(block)?;
                 self.fill(block, built_in)?;
-                self.item(block, "ITEM", item, &name)?;
+                self.item(block, names::ITEM, item, &name)?;
                 self.step(block, Does::ListReplace(variable));
                 Ok(())
             }
@@ -565,13 +568,13 @@ impl<'a> Compiler<'a> {
             }
             StepBlock::ListRemove => {
                 let (variable, item, name) = self.list_variable(block)?;
-                self.item(block, "ITEM", item, &name)?;
+                self.item(block, names::ITEM, item, &name)?;
                 self.step(block, Does::ListRemove(variable));
                 Ok(())
             }
             StepBlock::ListInsert => {
                 let (variable, item, name) = self.list_variable(block)?;
-                self.item(block, "ITEM", item, &name)?;
+                self.item(block, names::ITEM, item, &name)?;
                 self.fill_then(block, built_in, Does::ListInsert(variable))
             }
         }
@@ -597,7 +600,7 @@ impl<'a> Compiler<'a> {
                     command,
                     fixed,
                 };
-                return self.with_number(block, "SECONDS", does);
+                return self.with_number(block, names::SECONDS, does);
             }
             Pattern::Tune(what) => Does::Tune {
                 device,
@@ -606,7 +609,8 @@ impl<'a> Compiler<'a> {
             },
             Pattern::Morse(what) => {
                 let command = command(block, found, &what.command)?;
-                let steps = read_morse(choice(block, "CODE")?).map_err(|error| at(block, error))?;
+                let steps =
+                    read_morse(choice(block, names::CODE)?).map_err(|error| at(block, error))?;
                 self.program.morse.push(steps);
                 Does::Morse {
                     device,
@@ -649,9 +653,12 @@ impl<'a> Compiler<'a> {
         self.check_choices(block, built_in)?;
         self.fill(block, built_in)?;
         let (does, named) = match value {
-            ValueBlock::Number => (Does::Give(Value::number(number_field(block, "NUM")?)), None),
+            ValueBlock::Number => (
+                Does::Give(Value::number(number_field(block, names::NUM)?)),
+                None,
+            ),
             ValueBlock::Text => {
-                let text = choice(block, "TEXT")?;
+                let text = choice(block, names::TEXT)?;
                 if text.chars().count() > LONGEST_TEXT {
                     let most = LONGEST_TEXT;
                     return Err(at(block, BlockError::TextTooLong { most }));
@@ -705,7 +712,7 @@ impl<'a> Compiler<'a> {
                     CompareChoice::MoreOrEqual => Comparison::MoreOrEqual,
                     CompareChoice::More => Comparison::More,
                 };
-                let left = self.any_value(block, "A")?;
+                let left = self.any_value(block, names::A)?;
                 let in_order = !matches!(comparison, Comparison::Equal | Comparison::NotEqual);
                 match left {
                     Type::Boolean if in_order => return Err(at(block, BlockError::CannotOrder)),
@@ -714,7 +721,7 @@ impl<'a> Compiler<'a> {
                     }
                     Type::Number | Type::String | Type::Boolean | Type::List(_) => {}
                 }
-                self.value(block, "B", left)?;
+                self.value(block, names::B, left)?;
                 (Does::Binary(BinaryOp::Compare(comparison)), None)
             }
             ValueBlock::And => (Does::Binary(BinaryOp::And), None),
@@ -738,7 +745,7 @@ impl<'a> Compiler<'a> {
                 // A project has fewer blocks than a list has room for, so this always fits.
                 let count = item_count(block);
                 for number in 0..count {
-                    self.item(block, &format!("{LIST_ITEM}{number}"), item, "This")?;
+                    self.item(block, &format!("{}{number}", names::ITEM), item, "This")?;
                 }
                 (Does::MakeList { item, count }, Some(Type::List(item)))
             }
@@ -747,33 +754,33 @@ impl<'a> Compiler<'a> {
                 (Does::Numbers { by }, None)
             }
             ValueBlock::ListItem => {
-                let (item, named) = self.list(block, "LIST")?;
+                let (item, named) = self.list(block, names::LIST)?;
                 (Does::ItemOf(named), Some(item.kind()))
             }
             ValueBlock::ListLength => {
-                self.list(block, "LIST")?;
+                self.list(block, names::LIST)?;
                 (Does::Unary(UnaryOp::ListLength), None)
             }
             ValueBlock::ListIsEmpty => {
-                self.list(block, "LIST")?;
+                self.list(block, names::LIST)?;
                 (Does::Unary(UnaryOp::ListIsEmpty), None)
             }
             ValueBlock::ListContains => {
-                let (item, named) = self.list(block, "LIST")?;
+                let (item, named) = self.list(block, names::LIST)?;
                 let name = self.name_of(named);
-                self.item(block, "ITEM", item, &name)?;
+                self.item(block, names::ITEM, item, &name)?;
                 (Does::Binary(BinaryOp::ListContains), None)
             }
             ValueBlock::ListJoin => {
-                let (item, _) = self.list(block, "A")?;
+                let (item, _) = self.list(block, names::A)?;
                 let kind = Type::List(item);
-                self.value(block, "B", kind)?;
+                self.value(block, names::B, kind)?;
                 (Does::Binary(BinaryOp::ListJoin), Some(kind))
             }
             ValueBlock::Split => (Does::Binary(BinaryOp::Split), None),
             ValueBlock::ListToString => {
-                self.list(block, "LIST")?;
-                self.value(block, "WITH", Type::String)?;
+                self.list(block, names::LIST)?;
+                self.value(block, names::WITH, Type::String)?;
                 (Does::Binary(BinaryOp::ListToString), None)
             }
             ValueBlock::Letters => (Does::Unary(UnaryOp::Letters), None),
@@ -783,9 +790,9 @@ impl<'a> Compiler<'a> {
             ValueBlock::ListSmallest => self.summary(block, Summary::Smallest)?,
             ValueBlock::ListLargest => self.summary(block, Summary::Largest)?,
             ValueBlock::ListSort => {
-                let (item, _) = self.list(block, "LIST")?;
+                let (item, _) = self.list(block, names::LIST)?;
                 if item == Item::Boolean {
-                    let inside = self.inside_slot(block, "LIST")?;
+                    let inside = self.inside_slot(block, names::LIST)?;
                     return Err(at(inside, BlockError::CannotSortBooleans));
                 }
                 let sort = match picked(block)? {
@@ -795,25 +802,25 @@ impl<'a> Compiler<'a> {
                 (Does::Unary(sort), Some(Type::List(item)))
             }
             ValueBlock::ListReverse => {
-                let (item, _) = self.list(block, "LIST")?;
+                let (item, _) = self.list(block, names::LIST)?;
                 (Does::Unary(UnaryOp::Reverse), Some(Type::List(item)))
             }
             ValueBlock::ListPosition => {
                 // The item first, as the block shows it, and its type is checked once the list's
                 // is known.
-                let inside = self.inside_slot(block, "ITEM")?;
+                let inside = self.inside_slot(block, names::ITEM)?;
                 let found = self.expression(inside)?;
-                let (item, named) = self.list(block, "LIST")?;
+                let (item, named) = self.list(block, names::LIST)?;
                 let name = self.name_of(named);
                 fits_list(inside, found, item, &name)?;
                 (Does::PositionOf(named), None)
             }
             ValueBlock::ListLast => {
-                let (item, named) = self.list(block, "LIST")?;
+                let (item, named) = self.list(block, names::LIST)?;
                 (Does::LastOf(named), Some(item.kind()))
             }
             ValueBlock::ListRandom => {
-                let (item, named) = self.list(block, "LIST")?;
+                let (item, named) = self.list(block, names::LIST)?;
                 (Does::RandomOf(named), Some(item.kind()))
             }
         };
@@ -884,7 +891,7 @@ impl<'a> Compiler<'a> {
         for slot in slots.filter(|&slot| *slot != Slot::Socket && *slot != Slot::Seconds) {
             fixed.push(match slot {
                 Slot::Note => {
-                    let name = choice(block, "NOTE")?;
+                    let name = choice(block, names::NOTE)?;
                     let hz = note_hz(name).ok_or_else(|| unknown_choice(block, name))?;
                     Some(Value::number(hz))
                 }
@@ -956,7 +963,7 @@ impl<'a> Compiler<'a> {
     /// The step of a block that works one number out from the list of numbers in its slot,
     /// which [`Compiler::fill`] has read already.
     fn summary(&mut self, block: &'a Block, summary: Summary) -> Outcome<(Does, Option<Type>)> {
-        let inside = self.inside_slot(block, "LIST")?;
+        let inside = self.inside_slot(block, names::LIST)?;
         let named = self.names(inside)?;
         Ok((Does::Summarize(named, summary), None))
     }
@@ -990,10 +997,10 @@ impl<'a> Compiler<'a> {
     /// count further than a list can hold.
     fn for_loop(&mut self, block: &'a Block) -> Outcome {
         let (variable, kind) = self.loop_variable(block)?;
-        if !block.inputs.contains_key("LIST") {
+        if !block.inputs.contains_key(names::LIST) {
             return Err(at(block, BlockError::ForNeedsList));
         }
-        let inside = self.inside_slot(block, "LIST")?;
+        let inside = self.inside_slot(block, names::LIST)?;
         let item = if BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Value(ValueBlock::Numbers))
         {
             let first = self.here();
@@ -1003,7 +1010,7 @@ impl<'a> Compiler<'a> {
             self.begins(first, inside);
             Item::Number
         } else {
-            let (item, _) = self.list(block, "LIST")?;
+            let (item, _) = self.list(block, names::LIST)?;
             self.step(block, Does::ForList);
             item
         };
@@ -1030,7 +1037,7 @@ impl<'a> Compiler<'a> {
     /// Nothing else fits there, as the loop puts each item in it.
     fn loop_variable(&mut self, block: &'a Block) -> Outcome<(usize, Type)> {
         let needs = || at(block, BlockError::ForNeedsVariable);
-        let inside = *block.inputs.get("VAR").ok_or_else(needs)?;
+        let inside = *block.inputs.get(names::VAR).ok_or_else(needs)?;
         let inside = self.block(inside)?;
         if BuiltIn::from_kind(&inside.kind) != Some(BuiltIn::Value(ValueBlock::GetVariable)) {
             return Err(needs());
@@ -1043,18 +1050,18 @@ impl<'a> Compiler<'a> {
     /// it has one. With all three typed in, a "by" of 0 or one that points away from the end is
     /// found here, before anything runs.
     fn count(&mut self, block: &'a Block) -> Outcome<bool> {
-        let by = block.inputs.contains_key(COUNT_BY);
+        let by = block.inputs.contains_key(names::BY);
         if !by {
             return Ok(false);
         }
-        self.value(block, COUNT_BY, Type::Number)?;
+        self.value(block, names::BY, Type::Number)?;
         let typed = |slot: &str| {
             let inside = self.inside_slot(block, slot).ok()?;
             (BuiltIn::from_kind(&inside.kind) == Some(BuiltIn::Value(ValueBlock::Number)))
-                .then(|| number_field(inside, "NUM").ok())
+                .then(|| number_field(inside, names::NUM).ok())
                 .flatten()
         };
-        match (typed("FROM"), typed("TO"), typed(COUNT_BY)) {
+        match (typed(names::FROM), typed(names::TO), typed(names::BY)) {
             (_, _, Some(0.0)) => Err(at(block, BlockError::CountByZero)),
             (Some(from), Some(to), Some(by)) if Count::wrong_way(from, to, by) => {
                 let written = |number| Value::number(number).to_string();
@@ -1131,7 +1138,7 @@ impl<'a> Compiler<'a> {
     /// A switch: one step goes to the blocks of the matching case, each case's blocks end by
     /// going past the default's, and the default's are last.
     fn switch(&mut self, block: &'a Block) -> Outcome {
-        let checked = self.inside_slot(block, SWITCH_VALUE)?;
+        let checked = self.inside_slot(block, names::VALUE)?;
         let kind = self.expression(checked)?;
         match kind {
             Type::Boolean => return Err(at(checked, BlockError::SwitchOnBoolean)),
@@ -1146,11 +1153,11 @@ impl<'a> Compiler<'a> {
         let mut ends = Vec::with_capacity(values.len());
         for (number, value) in values.into_iter().enumerate() {
             cases.push((value, self.here()));
-            self.inside(block, &format!("{CASE_STACK}{number}"))?;
+            self.inside(block, &format!("{}{number}", names::DO))?;
             ends.push(self.step(block, Does::Jump(0)));
         }
         let otherwise = self.here();
-        self.inside(block, DEFAULT)?;
+        self.inside(block, names::DEFAULT)?;
         let end = self.here();
         for jump in ends {
             self.fix(jump, Does::Jump(end));
@@ -1165,7 +1172,7 @@ impl<'a> Compiler<'a> {
     /// the else's if none is. The conditions after it aren't checked.
     fn if_chain(&mut self, block: &'a Block) -> Outcome {
         let parts = if_parts(block);
-        let has_else = block.inputs.contains_key(ELSE);
+        let has_else = block.inputs.contains_key(names::ELSE);
         let mut ends = Vec::with_capacity(parts.len());
         let last = parts.len().saturating_sub(1);
         for (number, (condition, stack)) in parts.iter().enumerate() {
@@ -1177,7 +1184,7 @@ impl<'a> Compiler<'a> {
             }
             self.fix(check, Does::JumpIfFalse(self.here()));
         }
-        self.inside(block, ELSE)?;
+        self.inside(block, names::ELSE)?;
         let end = self.here();
         for jump in ends {
             self.fix(jump, Does::Jump(end));
@@ -1192,7 +1199,7 @@ impl<'a> Compiler<'a> {
     /// Reads the blocks inside a loop. Returns its "stop this loop" steps, to point past its end.
     fn loop_body(&mut self, block: &Block, repeat: bool) -> Outcome<Vec<usize>> {
         self.loops.push((repeat, Vec::new()));
-        let read = self.inside(block, "DO");
+        let read = self.inside(block, names::DO);
         let leaves = self
             .loops
             .pop()
@@ -1210,7 +1217,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn device(&mut self, block: &Block, found: &ModuleBlock) -> Outcome<DeviceId> {
-        let socket = choice(block, "SOCKET")?;
+        let socket = choice(block, names::SOCKET)?;
         if !found.sockets.iter().any(|allowed| allowed == socket) {
             return Err(at(
                 block,
@@ -1253,7 +1260,7 @@ impl<'a> Compiler<'a> {
 
     /// A variable's number and type. One the project doesn't list is a number, as before types.
     fn variable(&mut self, block: &Block) -> Outcome<(usize, Type)> {
-        let id = named(block, "VAR")?;
+        let id = named(block, names::VAR)?;
         let place = number_of(&mut self.variables, id);
         if place == self.variable_kinds.len() {
             let saved = self.project.variables.iter().find(|saved| saved.id == id);
@@ -1271,11 +1278,11 @@ impl<'a> Compiler<'a> {
     }
 
     fn message(&mut self, block: &Block) -> Outcome<usize> {
-        Ok(number_of(&mut self.messages, named(block, "MESSAGE")?))
+        Ok(number_of(&mut self.messages, named(block, names::MESSAGE)?))
     }
 
     fn tune(&mut self, block: &Block) -> Outcome<usize> {
-        let id = choice(block, "TUNE")?;
+        let id = choice(block, names::TUNE)?;
         if let Some(&known) = self.tunes.get(id) {
             return Ok(known);
         }
@@ -1336,15 +1343,9 @@ impl<'a> Compiler<'a> {
     }
 }
 
-/// The slot a "numbers from" block has once "+ by" is pressed.
-const COUNT_BY: &str = "BY";
-
-/// The slot of each item of a list block, with a number after it, counting from 0.
-const LIST_ITEM: &str = "ITEM";
-
 /// The type of a list block's items, from the field that never changes once it is placed.
 fn list_item_type(block: &Block) -> Outcome<Item> {
-    let name = choice(block, "TYPE")?;
+    let name = choice(block, names::TYPE)?;
     let kind = Type::checked(name).and_then(Item::of);
     kind.ok_or_else(|| unknown_choice(block, name))
 }
@@ -1352,7 +1353,7 @@ fn list_item_type(block: &Block) -> Outcome<Item> {
 /// How many items a list block has: one for each slot `ITEM0`, `ITEM1` and so on, up to the
 /// last one that holds something. One left empty before that is found when it is read.
 fn item_count(block: &Block) -> usize {
-    let numbered = |name: &String| name.strip_prefix(LIST_ITEM)?.parse::<usize>().ok();
+    let numbered = |name: &String| name.strip_prefix(names::ITEM)?.parse::<usize>().ok();
     let last = block.inputs.keys().filter_map(numbered).max();
     last.map_or(0, |last| last.saturating_add(1))
 }
@@ -1361,12 +1362,13 @@ fn item_count(block: &Block) -> usize {
 fn typed_in(block: &Block) -> Option<String> {
     match BuiltIn::from_kind(&block.kind)? {
         BuiltIn::Value(ValueBlock::Number) => {
-            Some(Value::number(number_field(block, "NUM").ok()?).to_string())
+            Some(Value::number(number_field(block, names::NUM).ok()?).to_string())
         }
-        BuiltIn::Value(ValueBlock::Text) => {
-            Some(format!("\"{}\"", start_of(choice(block, "TEXT").ok()?)))
-        }
-        BuiltIn::Value(ValueBlock::Boolean) => Some(choice(block, "BOOL").ok()?.to_owned()),
+        BuiltIn::Value(ValueBlock::Text) => Some(format!(
+            "\"{}\"",
+            start_of(choice(block, names::TEXT).ok()?)
+        )),
+        BuiltIn::Value(ValueBlock::Boolean) => Some(choice(block, names::BOOL).ok()?.to_owned()),
         _ => None,
     }
 }
@@ -1376,7 +1378,7 @@ fn typed_in(block: &Block) -> Option<String> {
 fn cases(block: &Block, kind: Type) -> Outcome<Vec<Value>> {
     let mut values: Vec<Value> = Vec::new();
     for number in 0..case_count(block) {
-        let (found, value) = match block.fields.get(&format!("{CASE_VALUE}{number}")) {
+        let (found, value) = match block.fields.get(&format!("{}{number}", names::CASE)) {
             Some(Field::Number(number)) => (Type::Number, Value::number(*number)),
             Some(Field::Text(text)) => (Type::String, Value::String(text.clone())),
             _ => return Err(at(block, BlockError::EmptySlot)),
@@ -1399,7 +1401,11 @@ fn cases(block: &Block, kind: Type) -> Outcome<Vec<Value>> {
 /// How many cases a switch has: one for each field `CASE0`, `CASE1` and so on, counting up.
 fn case_count(block: &Block) -> usize {
     (0..=block.fields.len())
-        .find(|number| !block.fields.contains_key(&format!("{CASE_VALUE}{number}")))
+        .find(|number| {
+            !block
+                .fields
+                .contains_key(&format!("{}{number}", names::CASE))
+        })
         .unwrap_or_default()
 }
 
@@ -1409,7 +1415,7 @@ fn case_count(block: &Block) -> usize {
 /// in a damaged project would otherwise make a part for every number up to it.
 fn if_parts(block: &Block) -> Vec<(String, String)> {
     let numbered = |name: &str| {
-        [IF_CONDITION, IF_STACK]
+        [names::CONDITION, names::DO]
             .iter()
             .find_map(|start| name.strip_prefix(start)?.parse::<usize>().ok())
     };
@@ -1420,11 +1426,11 @@ fn if_parts(block: &Block) -> Vec<(String, String)> {
         .filter(|&number| number <= MOST_PARTS)
         .max()
         .unwrap_or(0);
-    let mut parts = vec![(IF_CONDITION.to_owned(), IF_STACK.to_owned())];
+    let mut parts = vec![(names::CONDITION.to_owned(), names::DO.to_owned())];
     parts.extend((1..=last).map(|number| {
         (
-            format!("{IF_CONDITION}{number}"),
-            format!("{IF_STACK}{number}"),
+            format!("{}{number}", names::CONDITION),
+            format!("{}{number}", names::DO),
         )
     }));
     parts
@@ -1435,7 +1441,7 @@ fn if_stacks(block: &Block) -> Vec<Option<usize>> {
     if_parts(block)
         .into_iter()
         .map(|(_, stack)| stack)
-        .chain([ELSE.to_owned()])
+        .chain([names::ELSE.to_owned()])
         .map(|slot| block.inputs.get(&slot).copied())
         .collect()
 }
@@ -1443,8 +1449,8 @@ fn if_stacks(block: &Block) -> Vec<Option<usize>> {
 /// The first block of each case of a switch, then of its default.
 fn switch_stacks(block: &Block) -> Vec<Option<usize>> {
     (0..case_count(block))
-        .map(|number| format!("{CASE_STACK}{number}"))
-        .chain([DEFAULT.to_owned()])
+        .map(|number| format!("{}{number}", names::DO))
+        .chain([names::DEFAULT.to_owned()])
         .map(|slot| block.inputs.get(&slot).copied())
         .collect()
 }
@@ -1510,12 +1516,12 @@ fn trigger(block: &Block, found: &ModuleBlock, when: When) -> Outcome<Trigger> {
         return Err(at(block, Internal { detail }));
     };
     let (least, most) = (f64::from(range.least), f64::from(range.most));
-    let limit = number_field(block, "LIMIT")?;
+    let limit = number_field(block, names::LIMIT)?;
     let limit = change(block, found)?.map_or(limit, |change| change.back(limit));
     let limit = limit.clamp(least, most);
     let compare = match compare {
         Some(compare) => compare,
-        None => match choice(block, "COMPARE")? {
+        None => match choice(block, names::COMPARE)? {
             "above" => Compare::Above,
             "below" => Compare::Below,
             other => return Err(unknown_choice(block, other)),

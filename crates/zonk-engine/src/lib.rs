@@ -13,6 +13,7 @@ pub mod fixtures;
 mod grows;
 mod list;
 mod music;
+pub mod names;
 mod program;
 mod project;
 mod random;

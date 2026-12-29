@@ -17,4 +17,5 @@ mod pages;
 mod pathways;
 mod projects;
 mod running;
+mod slot_names;
 mod starting;

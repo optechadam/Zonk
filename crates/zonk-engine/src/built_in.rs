@@ -2,7 +2,7 @@
 //! shape, its slots and their types, and its choices. The compiler reads them from here, and the
 //! editor draws them from here, so the two can't disagree.
 
-use crate::{catalog::Shape, list::Item, value::Type};
+use crate::{catalog::Shape, list::Item, names, value::Type};
 
 /// What goes in one of a block's slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,7 +68,7 @@ pub trait Pick: Copy + Sized + 'static {
 
 /// Makes the type of each list, with the name of each choice and what it says on the block.
 macro_rules! choices {
-    ($($(#[$about:meta])* $list:ident in $field:literal {
+    ($($(#[$about:meta])* $list:ident in $field:path {
         $($(#[$about_choice:meta])* $choice:ident = $name:literal => $words:literal,)*
     })*) => {$(
         $(#[$about])*
@@ -94,7 +94,7 @@ macro_rules! choices {
 
 choices! {
     /// Whether a loop goes on while something is true, or until it is.
-    LoopChoice in "MODE" {
+    LoopChoice in names::MODE {
         /// It goes on while it is true.
         While = "while" => "while",
         /// It goes on until it is true.
@@ -102,7 +102,7 @@ choices! {
     }
 
     /// What a "stop" block stops.
-    StopChoice in "WHAT" {
+    StopChoice in names::WHAT {
         /// The stack it is in.
         This = "this" => "this stack",
         /// The closest loop around it.
@@ -114,7 +114,7 @@ choices! {
     }
 
     /// The sign of a sum.
-    MathChoice in "OP" {
+    MathChoice in names::OP {
         /// Adds.
         Plus = "plus" => "+",
         /// Takes away.
@@ -126,7 +126,7 @@ choices! {
     }
 
     /// The value of a "true or false" block.
-    BooleanChoice in "BOOL" {
+    BooleanChoice in names::BOOL {
         /// True.
         True = "true" => "true",
         /// False.
@@ -134,7 +134,7 @@ choices! {
     }
 
     /// How two values are compared.
-    CompareChoice in "OP" {
+    CompareChoice in names::OP {
         /// The first is less.
         Less = "less" => "<",
         /// The first is less, or they are equal.
@@ -150,7 +150,7 @@ choices! {
     }
 
     /// Which way a list is sorted.
-    SortChoice in "ORDER" {
+    SortChoice in names::ORDER {
         /// The smallest first.
         Up = "up" => "up",
         /// The largest first.
@@ -363,7 +363,7 @@ pub enum ValueBlock {
     Numbers,
 }
 
-const NUMBERS: [&str; 2] = ["A", "B"];
+const NUMBERS: [&str; 2] = [names::A, names::B];
 
 const fn two(names: [&'static str; 2], kind: Type) -> [(&'static str, Takes); 2] {
     [
@@ -374,16 +374,16 @@ const fn two(names: [&'static str; 2], kind: Type) -> [(&'static str, Takes); 2]
 
 const NUMBER_PAIR: [(&str, Takes); 2] = two(NUMBERS, Type::Number);
 const STRING_PAIR: [(&str, Takes); 2] = two(NUMBERS, Type::String);
-const ONE_NUMBER: [(&str, Takes); 1] = [("NUMBER", Takes::Value(Type::Number))];
-const ONE_STRING: [(&str, Takes); 1] = [("TEXT", Takes::Value(Type::String))];
-const SECONDS: [(&str, Takes); 1] = [("SECONDS", Takes::Value(Type::Number))];
-const QUESTION: [(&str, Takes); 1] = [("QUESTION", Takes::Value(Type::String))];
-const ANY_TEXT: [(&str, Takes); 1] = [("TEXT", Takes::AnyValue)];
-const ANY_VALUE: [(&str, Takes); 1] = [("VALUE", Takes::AnyValue)];
-const DELTA: [(&str, Takes); 1] = [("DELTA", Takes::Value(Type::Number))];
-const CONDITION: [(&str, Takes); 1] = [("CONDITION", Takes::Condition)];
-const ONE_LIST: [(&str, Takes); 1] = [("LIST", Takes::List)];
-const NUMBER_LIST: [(&str, Takes); 1] = [("LIST", Takes::Value(Type::List(Item::Number)))];
+const ONE_NUMBER: [(&str, Takes); 1] = [(names::NUMBER, Takes::Value(Type::Number))];
+const ONE_STRING: [(&str, Takes); 1] = [(names::TEXT, Takes::Value(Type::String))];
+const SECONDS: [(&str, Takes); 1] = [(names::SECONDS, Takes::Value(Type::Number))];
+const QUESTION: [(&str, Takes); 1] = [(names::QUESTION, Takes::Value(Type::String))];
+const ANY_TEXT: [(&str, Takes); 1] = [(names::TEXT, Takes::AnyValue)];
+const ANY_VALUE: [(&str, Takes); 1] = [(names::VALUE, Takes::AnyValue)];
+const DELTA: [(&str, Takes); 1] = [(names::DELTA, Takes::Value(Type::Number))];
+const CONDITION: [(&str, Takes); 1] = [(names::CONDITION, Takes::Condition)];
+const ONE_LIST: [(&str, Takes); 1] = [(names::LIST, Takes::List)];
+const NUMBER_LIST: [(&str, Takes); 1] = [(names::LIST, Takes::Value(Type::List(Item::Number)))];
 
 impl BuiltIn {
     /// Every built-in block.
@@ -556,31 +556,40 @@ impl StepBlock {
             Self::Repeat => about(
                 "zonk_repeat",
                 Step,
-                &[("TIMES", Takes::Value(Number)), ("DO", Takes::Stack)],
+                &[
+                    (names::TIMES, Takes::Value(Number)),
+                    (names::DO, Takes::Stack),
+                ],
                 &[],
             ),
             Self::RepeatWhileUntil => about(
                 "zonk_repeat_while_until",
                 Step,
-                &[("CONDITION", Takes::Condition), ("DO", Takes::Stack)],
+                &[
+                    (names::CONDITION, Takes::Condition),
+                    (names::DO, Takes::Stack),
+                ],
                 &[(LoopChoice::FIELD, LoopChoice::NAMES)],
             ),
-            Self::Forever => about("zonk_forever", Step, &[("DO", Takes::Stack)], &[]),
+            Self::Forever => about("zonk_forever", Step, &[(names::DO, Takes::Stack)], &[]),
             // Each "else if" adds a slot `CONDITIONn` and `DOn`, counting from 1.
             Self::If => by_page(
                 "zonk_if",
                 Step,
                 &[
-                    ("CONDITION", Takes::Condition),
-                    ("DO", Takes::Stack),
-                    ("ELSE", Takes::Stack),
+                    (names::CONDITION, Takes::Condition),
+                    (names::DO, Takes::Stack),
+                    (names::ELSE, Takes::Stack),
                 ],
             ),
             // Each case adds a field `CASEn` with its value and a slot `DOn` for its blocks.
             Self::Switch => by_page(
                 "zonk_switch",
                 Step,
-                &[("VALUE", Takes::AnyValue), ("DEFAULT", Takes::Stack)],
+                &[
+                    (names::VALUE, Takes::AnyValue),
+                    (names::DEFAULT, Takes::Stack),
+                ],
             ),
             Self::Stop => about(
                 "zonk_stop",
@@ -596,7 +605,7 @@ impl StepBlock {
             Self::SetTempo => about(
                 "zonk_set_tempo",
                 Step,
-                &[("TEMPO", Takes::Value(Number))],
+                &[(names::TEMPO, Takes::Value(Number))],
                 &[],
             ),
             Self::SetMorseDot => about("zonk_set_morse_dot", Step, &SECONDS, &[]),
@@ -605,34 +614,40 @@ impl StepBlock {
             Self::ChangeInput => by_page("zonk_change_input", Step, &DELTA),
             Self::Return => by_page("zonk_return", Step, &[]),
             Self::ReturnValue => by_page("zonk_return_value", Step, &ANY_VALUE),
-            Self::ListAdd => about("zonk_list_add", Step, &[("ITEM", Takes::Item)], &[]),
+            Self::ListAdd => about("zonk_list_add", Step, &[(names::ITEM, Takes::Item)], &[]),
             Self::ListReplace => about(
                 "zonk_list_replace",
                 Step,
-                &[("INDEX", Takes::Value(Number)), ("ITEM", Takes::Item)],
+                &[
+                    (names::INDEX, Takes::Value(Number)),
+                    (names::ITEM, Takes::Item),
+                ],
                 &[],
             ),
             Self::ListDelete => about(
                 "zonk_list_delete",
                 Step,
-                &[("INDEX", Takes::Value(Number))],
+                &[(names::INDEX, Takes::Value(Number))],
                 &[],
             ),
             Self::ListClear => about("zonk_list_clear", Step, &[], &[]),
-            Self::ListRemove => about("zonk_list_remove", Step, &[("ITEM", Takes::Item)], &[]),
+            Self::ListRemove => about("zonk_list_remove", Step, &[(names::ITEM, Takes::Item)], &[]),
             Self::ListInsert => about(
                 "zonk_list_insert",
                 Step,
-                &[("ITEM", Takes::Item), ("INDEX", Takes::Value(Number))],
+                &[
+                    (names::ITEM, Takes::Item),
+                    (names::INDEX, Takes::Value(Number)),
+                ],
                 &[],
             ),
             Self::For => about(
                 "zonk_for",
                 Step,
                 &[
-                    ("VAR", Takes::Variable),
-                    ("LIST", Takes::List),
-                    ("DO", Takes::Stack),
+                    (names::VAR, Takes::Variable),
+                    (names::LIST, Takes::List),
+                    (names::DO, Takes::Stack),
                 ],
                 &[],
             ),
@@ -669,7 +684,10 @@ impl ValueBlock {
             Self::Random => about(
                 "zonk_random",
                 Gives(Number),
-                &[("FROM", Takes::Value(Number)), ("TO", Takes::Value(Number))],
+                &[
+                    (names::FROM, Takes::Value(Number)),
+                    (names::TO, Takes::Value(Number)),
+                ],
                 &[],
             ),
             Self::NumberAsString => about("zonk_number_as_string", Gives(String), &ONE_NUMBER, &[]),
@@ -677,8 +695,8 @@ impl ValueBlock {
                 "zonk_format",
                 Gives(String),
                 &[
-                    ("NUMBER", Takes::Value(Number)),
-                    ("PLACES", Takes::Value(Number)),
+                    (names::NUMBER, Takes::Value(Number)),
+                    (names::PLACES, Takes::Value(Number)),
                 ],
                 &[],
             ),
@@ -687,8 +705,8 @@ impl ValueBlock {
                 "zonk_string_times",
                 Gives(String),
                 &[
-                    ("TEXT", Takes::Value(String)),
-                    ("TIMES", Takes::Value(Number)),
+                    (names::TEXT, Takes::Value(String)),
+                    (names::TIMES, Takes::Value(Number)),
                 ],
                 &[],
             ),
@@ -704,28 +722,33 @@ impl ValueBlock {
             Self::Compare => about(
                 "zonk_compare",
                 Gives(Boolean),
-                &[("A", Takes::AnyValue), ("B", Takes::AnyValue)],
+                &[(names::A, Takes::AnyValue), (names::B, Takes::AnyValue)],
                 &[(CompareChoice::FIELD, CompareChoice::NAMES)],
             ),
             Self::And => about(
                 "zonk_and",
                 Gives(Boolean),
-                &[("A", Takes::Condition), ("B", Takes::Condition)],
+                &[(names::A, Takes::Condition), (names::B, Takes::Condition)],
                 &[],
             ),
             Self::Or => about(
                 "zonk_or",
                 Gives(Boolean),
-                &[("A", Takes::Condition), ("B", Takes::Condition)],
+                &[(names::A, Takes::Condition), (names::B, Takes::Condition)],
                 &[],
             ),
-            Self::Not => about("zonk_not", Gives(Boolean), &[("A", Takes::Condition)], &[]),
+            Self::Not => about(
+                "zonk_not",
+                Gives(Boolean),
+                &[(names::A, Takes::Condition)],
+                &[],
+            ),
             Self::Contains => about(
                 "zonk_contains",
                 Gives(Boolean),
                 &[
-                    ("TEXT", Takes::Value(String)),
-                    ("PART", Takes::Value(String)),
+                    (names::TEXT, Takes::Value(String)),
+                    (names::PART, Takes::Value(String)),
                 ],
                 &[],
             ),
@@ -733,7 +756,7 @@ impl ValueBlock {
             Self::BooleanAsString => about(
                 "zonk_boolean_as_string",
                 Gives(String),
-                &[("VALUE", Takes::Value(Boolean))],
+                &[(names::VALUE, Takes::Value(Boolean))],
                 &[],
             ),
             Self::GetVariable => about("variables_get", GivesNamed, &[], &[]),
@@ -749,7 +772,10 @@ impl ValueBlock {
             Self::ListItem => about(
                 "zonk_list_item",
                 GivesNamed,
-                &[("INDEX", Takes::Value(Number)), ("LIST", Takes::List)],
+                &[
+                    (names::INDEX, Takes::Value(Number)),
+                    (names::LIST, Takes::List),
+                ],
                 &[],
             ),
             Self::ListLength => about("zonk_list_length", Gives(Number), &ONE_LIST, &[]),
@@ -757,19 +783,19 @@ impl ValueBlock {
             Self::ListContains => about(
                 "zonk_list_contains",
                 Gives(Boolean),
-                &[("LIST", Takes::List), ("ITEM", Takes::Item)],
+                &[(names::LIST, Takes::List), (names::ITEM, Takes::Item)],
                 &[],
             ),
             Self::ListJoin => about(
                 "zonk_list_join",
                 GivesNamed,
-                &[("A", Takes::List), ("B", Takes::List)],
+                &[(names::A, Takes::List), (names::B, Takes::List)],
                 &[],
             ),
             Self::ListPosition => about(
                 "zonk_list_position",
                 Gives(Number),
-                &[("ITEM", Takes::Item), ("LIST", Takes::List)],
+                &[(names::ITEM, Takes::Item), (names::LIST, Takes::List)],
                 &[],
             ),
             Self::ListLast => about("zonk_list_last", GivesNamed, &ONE_LIST, &[]),
@@ -777,13 +803,19 @@ impl ValueBlock {
             Self::Split => about(
                 "zonk_split",
                 Gives(Type::List(Item::String)),
-                &[("TEXT", Takes::Value(String)), ("BY", Takes::Value(String))],
+                &[
+                    (names::TEXT, Takes::Value(String)),
+                    (names::BY, Takes::Value(String)),
+                ],
                 &[],
             ),
             Self::ListToString => about(
                 "zonk_list_to_string",
                 Gives(String),
-                &[("LIST", Takes::List), ("WITH", Takes::Value(String))],
+                &[
+                    (names::LIST, Takes::List),
+                    (names::WITH, Takes::Value(String)),
+                ],
                 &[],
             ),
             Self::Letters => about(
@@ -796,8 +828,8 @@ impl ValueBlock {
                 "zonk_letter",
                 Gives(String),
                 &[
-                    ("INDEX", Takes::Value(Number)),
-                    ("TEXT", Takes::Value(String)),
+                    (names::INDEX, Takes::Value(Number)),
+                    (names::TEXT, Takes::Value(String)),
                 ],
                 &[],
             ),
@@ -816,7 +848,10 @@ impl ValueBlock {
             Self::Numbers => by_page(
                 "zonk_numbers",
                 Gives(Type::List(Item::Number)),
-                &[("FROM", Takes::Value(Number)), ("TO", Takes::Value(Number))],
+                &[
+                    (names::FROM, Takes::Value(Number)),
+                    (names::TO, Takes::Value(Number)),
+                ],
             ),
         }
     }

@@ -5,7 +5,7 @@ use zonk_board::Sockets;
 use zonk_engine::{
     self as engine, BLOCK_WORDS, BooleanChoice, BuiltIn, Drawer, GROWS, Grows, Holds, InputKind,
     Item, Menu, Pattern, Pick, Row, Shows, Slot, Start, StepBlock, Takes, Type, ValueBlock, Watch,
-    When, Words,
+    When, Words, names,
 };
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
@@ -271,7 +271,7 @@ fn arg(words: &Words, shows: Shows) -> Option<Json> {
             slot
         }
         Shows::NewLine => json!({ "type": "input_end_row" }),
-        Shows::Message => json!({ "type": "field_zonk_message", "name": "MESSAGE" }),
+        Shows::Message => json!({ "type": "field_zonk_message", "name": names::MESSAGE }),
         Shows::Variable(holds) => {
             let lists = list_types();
             match holds {
@@ -290,8 +290,8 @@ fn arg(words: &Words, shows: Shows) -> Option<Json> {
                 .collect();
             json!({ "type": "field_dropdown", "name": menu.field, "options": options })
         }
-        Shows::TypedNumber => json!({ "type": "field_number", "name": "NUM", "value": 0 }),
-        Shows::TypedText => json!({ "type": "field_input", "name": "TEXT", "text": "" }),
+        Shows::TypedNumber => json!({ "type": "field_number", "name": names::NUM, "value": 0 }),
+        Shows::TypedText => json!({ "type": "field_input", "name": names::TEXT, "text": "" }),
     })
 }
 
@@ -356,14 +356,14 @@ fn list_types() -> [&'static str; 3] {
 /// name `VAR` when it renames or deletes a variable.
 fn variable(types: &[&str], first: &str) -> Json {
     json!({
-        "type": "field_zonk_variable", "name": "VAR",
+        "type": "field_zonk_variable", "name": names::VAR,
         "variableTypes": types, "defaultType": first,
     })
 }
 
 /// A number that can be typed over.
 fn typed_number(number: f64) -> Json {
-    json!({ "type": "zonk_number", "fields": { "NUM": number } })
+    json!({ "type": "zonk_number", "fields": { names::NUM: number } })
 }
 
 /// The settings of a list of numbers, with a typing box for each of these. The block's menu
@@ -374,13 +374,13 @@ fn number_list(values: &[f64]) -> Json {
         .enumerate()
         .map(|(place, value)| {
             (
-                format!("ITEM{place}"),
+                format!("{}{place}", names::ITEM),
                 json!({ "shadow": typed_number(*value) }),
             )
         })
         .collect();
     json!({
-        "fields": { "TYPE": Item::Number.kind().check() },
+        "fields": { names::TYPE: Item::Number.kind().check() },
         "extraState": { "items": values.len() },
         "inputs": inputs,
     })
@@ -417,7 +417,7 @@ fn limit(block: &BlockText) -> Json {
     };
     let mut limit = Map::new();
     limit.insert("type".into(), json!("field_number"));
-    limit.insert("name".into(), json!("LIMIT"));
+    limit.insert("name".into(), json!(names::LIMIT));
     limit.insert("value".into(), json!(start));
     if let Some(range) = range {
         limit.insert("min".into(), json!(range.least));
@@ -496,7 +496,7 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
         };
         slots.push(match slot {
             Slot::Socket => {
-                fields.insert("SOCKET".into(), json!(module.default_socket()));
+                fields.insert(names::SOCKET.into(), json!(module.default_socket()));
                 socket(sockets)
             }
             // The units a reading can be given in, as its part's driver declares them.
@@ -509,19 +509,19 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
                 choices(&units.field, &options)
             }
             Slot::Note => {
-                fields.insert("NOTE".into(), json!("C4"));
+                fields.insert(names::NOTE.into(), json!("C4"));
                 notes()
             }
-            Slot::Tune => json!({ "type": "field_zonk_tune", "name": "TUNE" }),
+            Slot::Tune => json!({ "type": "field_zonk_tune", "name": names::TUNE }),
             Slot::Code => {
-                json!({ "type": "field_zonk_morse", "name": "CODE", "text": "... --- ..." })
+                json!({ "type": "field_zonk_morse", "name": names::CODE, "text": "... --- ..." })
             }
             Slot::Limit => limit(block),
             Slot::Seconds => {
-                numbers.push(("SECONDS", 0.25));
-                number("SECONDS")
+                numbers.push((names::SECONDS, 0.25));
+                number(names::SECONDS)
             }
-            Slot::Compare => choices("COMPARE", &[(">", "above"), ("<", "below")]),
+            Slot::Compare => choices(names::COMPARE, &[(">", "above"), ("<", "below")]),
             Slot::Input(input) => match &input.kind {
                 InputKind::Number { start } => {
                     numbers.push((input.field.as_ref(), *start));
@@ -647,7 +647,7 @@ fn with_strings(offer: Offer, strings: &[(&str, &str)]) -> Offer {
 
 /// A string that can be typed over.
 fn typed_text(text: &str) -> Json {
-    json!({ "type": "zonk_text", "fields": { "TEXT": text } })
+    json!({ "type": "zonk_text", "fields": { names::TEXT: text } })
 }
 
 fn with_shadow(mut offer: Offer, slot: &str, shadow: &Json) -> Offer {
@@ -693,7 +693,7 @@ fn choices(name: &str, options: &[(&str, &str)]) -> Json {
 
 fn socket(sockets: &[String]) -> Json {
     let options: Vec<[&String; 2]> = sockets.iter().map(|socket| [socket, socket]).collect();
-    json!({ "type": "field_zonk_socket", "name": "SOCKET", "options": options })
+    json!({ "type": "field_zonk_socket", "name": names::SOCKET, "options": options })
 }
 
 /// Every note from C3 up to C7, the ones a block can play and a tune can have. The tune grid
@@ -709,7 +709,7 @@ fn notes() -> Json {
         .into_iter()
         .map(|note| [note.replace('#', "♯"), note])
         .collect();
-    json!({ "type": "field_dropdown", "name": "NOTE", "options": options })
+    json!({ "type": "field_dropdown", "name": names::NOTE, "options": options })
 }
 
 #[cfg(test)]

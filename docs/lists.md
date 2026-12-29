@@ -113,7 +113,7 @@ Counting is done with a block that gives a list of numbers, as Python's `range` 
 
 ## The blocks
 
-Block types and slot names are in `BuiltIn::about` in `crates/zonk-engine/src/built_in.rs`, which the compiler and the editor both read.
+Block types and slots are in `BuiltIn::about` in `crates/zonk-engine/src/built_in.rs`, which the compiler and the editor both read. Each slot's name is written once, in `crates/zonk-engine/src/names.rs`.
 
 ### The core
 
