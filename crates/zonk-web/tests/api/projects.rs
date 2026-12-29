@@ -5,7 +5,7 @@ use serde_json::json;
 use zonk_errors::MOST_PROJECT_BYTES;
 use zonk_web::testing::lose_page;
 
-use crate::bench::{bench, project};
+use crate::bench::{Reply, bench, project};
 
 #[tokio::test]
 async fn a_project_is_made_saved_renamed_and_deleted() {
@@ -32,7 +32,7 @@ async fn a_project_is_made_saved_renamed_and_deleted() {
         bench.post(&format!("{path}/name"), rename).await.code(),
         "ok"
     );
-    let on = json!({ "on": true });
+    let on = json!({ "page": "a", "on": true });
     assert_eq!(
         bench
             .post(&format!("{path}/start-with-pi"), on)
@@ -148,6 +148,38 @@ async fn only_one_page_edits_until_another_takes_over() {
 }
 
 #[tokio::test]
+async fn the_switch_is_refused_just_like_a_rename_without_a_page_or_from_a_page_only_looking() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", "{}").await;
+    let name = format!("/api/projects/{id}/name");
+    let switch = format!("/api/projects/{id}/start-with-pi");
+    let same = |rename: &Reply, switched: &Reply| {
+        let said = |reply: &Reply| (reply.status, reply.code(), reply.json()["message"].clone());
+        assert_eq!(said(switched), said(rename), "{}", switched.text);
+    };
+    let rename = bench.post(&name, json!({ "name": "B" })).await;
+    let switched = bench.post(&switch, json!({ "on": true })).await;
+    assert_eq!(rename.code(), "bad_request");
+    same(&rename, &switched);
+
+    let open = format!("/api/projects/{id}/open");
+    bench.post(&open, json!({ "page": "a" })).await;
+    let rename = bench.post(&name, json!({ "page": "b", "name": "B" })).await;
+    let switched = bench
+        .post(&switch, json!({ "page": "b", "on": true }))
+        .await;
+    assert_eq!(rename.code(), "open_elsewhere");
+    same(&rename, &switched);
+    let list = bench.get("/api/projects").await.json();
+    assert_eq!(list[0]["start_with_pi"], false);
+    // The page that edits may.
+    let switched = bench
+        .post(&switch, json!({ "page": "a", "on": true }))
+        .await;
+    assert_eq!(switched.code(), "ok");
+}
+
+#[tokio::test]
 async fn every_project_route_says_an_id_that_isnt_one_is_missing() {
     let bench = bench().await;
     let page = json!({ "page": "a" });
@@ -175,7 +207,10 @@ async fn every_project_route_says_an_id_that_isnt_one_is_missing() {
                 )
                 .await,
             bench
-                .post(&format!("{project}/start-with-pi"), json!({ "on": true }))
+                .post(
+                    &format!("{project}/start-with-pi"),
+                    json!({ "page": "a", "on": true }),
+                )
                 .await,
             bench.post(&format!("{project}/run"), json!({})).await,
             bench.get(&format!("{project}/log")).await,

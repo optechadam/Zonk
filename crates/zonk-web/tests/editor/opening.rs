@@ -388,8 +388,15 @@ fn a_second_page_can_look_or_take_over() {
         browser.run("return Blockly.getMainWorkspace().isReadOnly()"),
         true
     );
+    // The switch is the project's own, like its name, so a page that is only looking can't flip it.
+    assert_eq!(browser.run(SWITCH_OFF_LIMITS), true);
     browser.press("Take over");
     browser.wait_for("return !Blockly.getMainWorkspace().isReadOnly()");
+    browser.wait_for("return !document.querySelector('#start-with-pi').disabled");
+    browser.click("#start-with-pi");
+    browser.until("it starts with the Pi", || {
+        browser.store.summary(&id).unwrap().start_with_pi
+    });
     browser.run("Blockly.getMainWorkspace().getBlockById('light').setFieldValue('off', 'STATE')");
     browser.until("it is saved", || {
         browser.saved(&id).to_string().contains("off")
@@ -399,6 +406,10 @@ fn a_second_page_can_look_or_take_over() {
     browser.wait_for_words("open somewhere else");
     browser.wait_for(
         "return Blockly.getMainWorkspace().getBlockById('light').getFieldValue('STATE') === 'off'",
+    );
+    browser.wait_for(SWITCH_OFF_LIMITS);
+    browser.wait_for(
+        "return document.querySelector('#start-with-pi').getAttribute('aria-checked') === 'true'",
     );
 }
 
@@ -479,6 +490,9 @@ fn blocks_left_unsent_while_the_pi_is_out_of_reach_stop_the_open_and_are_kept() 
     assert!(still_unsent(&browser, &id));
     assert!(browser.saved_text(&id).contains(r#""STATE":"on""#));
 }
+
+/// Whether "Run when the Pi turns on" can't be pressed.
+const SWITCH_OFF_LIMITS: &str = "return document.querySelector('#start-with-pi').disabled";
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]

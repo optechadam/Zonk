@@ -246,8 +246,9 @@ async function openProject(id, takeOver = false) {
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
   showRunning();
   at("undo").disabled = at("redo").disabled = !canChange;
-  // It is saved in the project, which an older Zonk can't change.
-  at("start-with-pi").disabled = about.read_only;
+  // It is saved in the project, which an older Zonk can't change. Like the name, it is the
+  // project's own, so a page that is only looking can't flip it.
+  at("start-with-pi").disabled = about.read_only || !mine;
   at("start-with-pi").setAttribute("aria-checked", about.start_with_pi);
   at("saved").textContent = canChange ? "" : "Only looking";
   if (about.read_only) {
@@ -434,7 +435,7 @@ async function until(ready) {
 async function switchStart() {
   const on = at("start-with-pi").getAttribute("aria-checked") !== "true";
   hide("start");
-  const { warning, clash } = await post(project(open.id, "/start-with-pi"), { on });
+  const { warning, clash } = await post(project(open.id, "/start-with-pi"), { page, on });
   at("start-with-pi").setAttribute("aria-checked", on);
   if (!on) return;
   if (warning) showStartWarning(warning, clash);

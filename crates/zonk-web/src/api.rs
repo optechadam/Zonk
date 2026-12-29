@@ -229,13 +229,17 @@ async fn duplicate(
     answer(&made.await?.summary())
 }
 
+/// Only a page that may change the project can flip its switch, as with renaming it.
 async fn start_with_pi(
     State(app): Shared,
     Place(id): Place<String>,
     Body(switch): Body<Switch>,
 ) -> Answer {
     let id = project_id(&id)?;
-    let warning = work(app, move |app| app.set_start_with_pi(&id, switch.on)).await?;
+    let warning = work(app, move |app| {
+        app.set_start_with_pi(&id, &switch.page, switch.on)
+    })
+    .await?;
     answer(&Warned {
         warning: warning.words,
         clash: warning.clash,
@@ -269,6 +273,7 @@ async fn order_starts(State(app): Shared, Body(order): Body<Order>) -> Answer {
     answer(&starts_json(&starts))
 }
 
+/// Any page may run a project, even one that is only looking: see [`App::run`].
 async fn run(
     State(app): Shared,
     Place(id): Place<String>,
@@ -373,6 +378,7 @@ async fn checkpoints(State(app): Shared, Place(id): Place<String>) -> Answer {
     answer(&work(app, move |app| app.checkpoints(&id)).await?)
 }
 
+/// Any page may make a checkpoint, even one that is only looking: it only adds a copy.
 async fn checkpoint(
     State(app): Shared,
     Place(id): Place<String>,

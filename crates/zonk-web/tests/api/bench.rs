@@ -176,7 +176,7 @@ impl Bench {
     /// Switches "Run when the Pi turns on" on. Gives the warning.
     pub(crate) async fn switch_on(&self, id: &str) -> Json {
         let path = format!("/api/projects/{id}/start-with-pi");
-        let reply = self.post(&path, json!({ "on": true })).await;
+        let reply = self.post(&path, json!({ "page": "a", "on": true })).await;
         assert_eq!(reply.code(), "ok");
         reply.json()["warning"].clone()
     }

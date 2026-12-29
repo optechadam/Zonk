@@ -75,7 +75,7 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
         .newest_lines(&project(&ids[1]), 1)
         .unwrap();
     assert!(last[0].text.starts_with("I couldn't start Second."));
-    let off = json!({ "on": false });
+    let off = json!({ "page": "a", "on": false });
     let path = format!("/api/projects/{}/start-with-pi", ids[1]);
     assert_eq!(bench.post(&path, off).await.json()["warning"], Json::Null);
     bench.app.app().shut_down().unwrap();
@@ -236,7 +236,7 @@ async fn pressing_zonk_says_if_a_start_with_the_pi_would_clash() {
     let switched = bench
         .post(
             &format!("/api/projects/{never}/start-with-pi"),
-            json!({ "on": true }),
+            json!({ "page": "a", "on": true }),
         )
         .await;
     assert_eq!(switched.json()["clash"], false);
