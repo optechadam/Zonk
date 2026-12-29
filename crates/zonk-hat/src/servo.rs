@@ -85,10 +85,17 @@ impl Servos {
         if *taken {
             return Err(HardwareError::SocketBusy { socket: name });
         }
-        let line = self
+        let mut line = self
             .pwms
             .open(0)
             .map_err(|PwmFault(detail)| HardwareError::PwmOff {
+                socket: name.clone(),
+                detail,
+            })?;
+        // A project that was killed leaves its last pulse running, so a servo would hold its old
+        // angle and a light its old brightness. Every other part starts off; this one does too.
+        line.stop()
+            .map_err(|PwmFault(detail)| HardwareError::PinFailed {
                 socket: name.clone(),
                 detail,
             })?;
@@ -212,6 +219,7 @@ mod tests {
             pwms.log(),
             [
                 "open 0",
+                "stop",
                 "20000 600",
                 "20000 1500",
                 "20000 2400",
@@ -237,6 +245,7 @@ mod tests {
             pwms.log(),
             [
                 "open 0",
+                "stop",
                 "1000 500",
                 "1000 1000",
                 "1000 100",
@@ -271,7 +280,7 @@ mod tests {
         assert_eq!(servos.add(&place).unwrap_err(), busy);
         assert_eq!(servos.dimmer(&place).unwrap_err(), busy);
         drop(dimmed);
-        assert_eq!(pwms.log(), ["open 0", "stop", "closed"]);
+        assert_eq!(pwms.log(), ["open 0", "stop", "stop", "closed"]);
         let arm = servos.add(&place).unwrap();
         assert_eq!(servos.dimmer(&place).unwrap_err(), busy);
         drop(arm);
@@ -307,7 +316,7 @@ mod tests {
             }
         );
         drop(arm);
-        assert_eq!(pwms.log(), ["open 0", "stop", "closed"]);
+        assert_eq!(pwms.log(), ["open 0", "stop", "stop", "closed"]);
         assert!(servos.add(&Place::new(SocketId::PWM, Wire::First)).is_ok());
     }
 
@@ -349,6 +358,38 @@ mod tests {
         assert!(error.message().contains("Restart the Pi"));
         pwms.turn_on();
         assert!(servos.add(&Place::new(SocketId::PWM, Wire::First)).is_ok());
+    }
+
+    #[test]
+    fn a_servo_and_a_dimmer_start_with_no_pulses() {
+        // A project killed while it held the socket leaves its last pulse running.
+        let place = Place::new(SocketId::PWM, Wire::First);
+        let pwms = FakePwms::default();
+        let servos = Servos::new(pwms.clone());
+        let arm = servos.add(&place).unwrap();
+        assert_eq!(pwms.log(), ["open 0", "stop"]);
+        drop(arm);
+        let pwms = FakePwms::default();
+        let servos = Servos::new(pwms.clone());
+        let _dimmed = servos.dimmer(&place).unwrap();
+        assert_eq!(pwms.log(), ["open 0", "stop"]);
+    }
+
+    #[test]
+    fn a_first_stop_that_fails_names_the_socket_and_frees_it() {
+        let place = Place::new(SocketId::PWM, Wire::First);
+        let pwms = FakePwms::default();
+        let servos = Servos::new(pwms.clone());
+        let failed = HardwareError::PinFailed {
+            socket: "PWM".into(),
+            detail: "unplugged".into(),
+        };
+        pwms.fail();
+        assert_eq!(servos.add(&place).unwrap_err(), failed);
+        assert_eq!(servos.dimmer(&place).unwrap_err(), failed);
+        assert_eq!(pwms.log(), ["open 0", "closed", "open 0", "closed"]);
+        pwms.mend();
+        assert!(servos.add(&place).is_ok());
     }
 
     #[test]

@@ -92,6 +92,13 @@ function goingAll(workspace) {
 
 /** How big a breakpoint's sign is, in the block's own pixels. */
 const BREAKPOINT_SIZE = 22;
+/**
+ * The sign takes presses in a square this big, so it is easy to tap. The square reaches past the
+ * sign to its left, where there are no words, and only a little to its right, where the block's
+ * words start 7 pixels away. Up and down it stays inside the block's first row.
+ */
+const BREAKPOINT_TARGET = 44;
+const BREAKPOINT_TARGET_RIGHT = 5;
 /** An octagon, like a road sign that says to stop, with two bars that say "paused". */
 const BREAKPOINT_SHAPE = "M6.4 0h9.2L22 6.4v9.2L15.6 22H6.4L0 15.6V6.4z";
 const PAUSE_BARS = "M7.5 6h2.5v10H7.5zM12 6h2.5v10H12z";
@@ -115,6 +122,17 @@ class BreakpointSign extends Blockly.icons.Icon {
     this.svgRoot.classList.add("zonk-breakpoint-sign");
     const title = Blockly.utils.dom.createSvgElement("title", {}, this.svgRoot);
     title.textContent = "Breakpoint: the project pauses before this block";
+    Blockly.utils.dom.createSvgElement(
+      "rect",
+      {
+        class: "zonk-sign-target",
+        x: BREAKPOINT_SIZE + BREAKPOINT_TARGET_RIGHT - BREAKPOINT_TARGET,
+        y: (BREAKPOINT_SIZE - BREAKPOINT_TARGET) / 2,
+        width: BREAKPOINT_TARGET,
+        height: BREAKPOINT_TARGET,
+      },
+      this.svgRoot,
+    );
     Blockly.utils.dom.createSvgElement("path", { class: "zonk-sign-back", d: BREAKPOINT_SHAPE }, this.svgRoot);
     Blockly.utils.dom.createSvgElement("path", { class: "zonk-sign-bars", d: PAUSE_BARS }, this.svgRoot);
   }

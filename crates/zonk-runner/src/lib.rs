@@ -15,6 +15,6 @@ pub use error::{Broke, RunError};
 #[cfg(any(test, feature = "test-fixtures"))]
 pub use error::{CHOSEN_NAMES, every_error};
 pub use event::{Caller, Event, StartedBy, StoppedBy};
-pub use recorder::{Recorder, record};
+pub use recorder::{NotSafeLogged, Recorder, record};
 pub use runner::{Edited, Refused, Request, Runner, clash};
 pub use terminal::{Watched, terminal_line, watch};

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{StoreError, files::failed, stamp::Stamp};
 
-const MOST_BYTES: u64 = 1_000_000;
+pub(crate) const MOST_BYTES: u64 = 1_000_000;
 /// How much of a log is read at a time, from its end.
 const BLOCK: u64 = 64 * 1024;
 

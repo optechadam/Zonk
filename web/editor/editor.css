@@ -334,6 +334,7 @@ small{font-size:15px;color:var(--ink-muted)}
 .zonk-breakpoint-sign .zonk-sign-back{fill:var(--ink)}
 .zonk-breakpoint-sign .zonk-sign-bars{fill:var(--surface)}
 .zonk-breakpoint-sign{cursor:pointer}
+.zonk-breakpoint-sign .zonk-sign-target{fill:transparent;pointer-events:all}
 .zonk-problem > .blocklyPath{stroke:var(--error);stroke-width:4px;stroke-dasharray:8 5}
 .blocklySelected > .blocklyPath{stroke:var(--focus);stroke-width:3px;filter:none!important}
 /* Blockly's menus are in the block's color with white words, and too small to tap. */

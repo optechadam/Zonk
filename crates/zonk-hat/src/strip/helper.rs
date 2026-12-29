@@ -208,6 +208,43 @@ pub(crate) mod tests {
         (folder, path, helper)
     }
 
+    /// A helper that serves the first project to connect and listens for no more, and stops as if
+    /// it had crashed when dropped: the project's connection is closed and nothing listens at the
+    /// path, until another helper does.
+    pub(crate) struct OneProject {
+        project: Arc<Mutex<Option<UnixStream>>>,
+        serving: Option<thread::JoinHandle<()>>,
+    }
+
+    impl Drop for OneProject {
+        fn drop(&mut self) {
+            if let Some(project) = lock(&self.project).take() {
+                project.shutdown(std::net::Shutdown::Both).unwrap();
+                if let Some(serving) = self.serving.take() {
+                    serving.join().unwrap();
+                }
+            }
+        }
+    }
+
+    /// A [`OneProject`] helper listening at this path, in place of any helper there before.
+    pub(crate) fn one_project(lights: Told, path: &Path) -> OneProject {
+        let listener = Helper::listen(path).unwrap();
+        let helper = Helper::waiting(lights, WAIT_FOR_STRIP);
+        let project = Arc::default();
+        let kept = Arc::clone(&project);
+        let serving = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            drop(listener);
+            *lock(&kept) = Some(stream.try_clone().unwrap());
+            helper.serve(stream);
+        });
+        OneProject {
+            project,
+            serving: Some(serving),
+        }
+    }
+
     fn send(stream: &mut UnixStream, colors: &[Rgb]) -> Result<(), String> {
         message::send_colors(stream, colors).unwrap();
         message::read_answer(stream).unwrap()
