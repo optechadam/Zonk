@@ -67,9 +67,12 @@ impl Hat {
         Sockets::base_hat()
     }
 
-    /// Turns off every pin that was left as an output. Tries them all, then returns the first error.
+    /// Turns off every pin that was left as an output and stops the PWM socket's pulses. Tries
+    /// them all, then returns the first error.
     pub fn all_off(&self) -> Result<(), HardwareError> {
-        self.gpio.all_off()
+        let pins = self.gpio.all_off();
+        let pwm = self.servos.all_off();
+        pins.and(pwm)
     }
 
     /// A distance sensor that measures only when asked, for testing one.
@@ -234,6 +237,69 @@ mod tests {
                 Some(HardwareError::NoTimingHere { module, .. }) if module == "LED strip"
             ));
         }
+    }
+
+    fn hat_with(pins: &FakePins, pwms: &FakePwms) -> Hat {
+        Hat::with(
+            Gpio::new(pins.clone()),
+            FakeBus::default().bus(),
+            Servos::new(pwms.clone()),
+            PathBuf::from("/nowhere/socket"),
+        )
+    }
+
+    #[test]
+    fn all_off_stops_the_pwm_sockets_pulses_and_gives_the_channel_back() {
+        let pins = FakePins::default();
+        let pwms = FakePwms::default();
+        pins.leave_as_output(26);
+        hat_with(&pins, &pwms).all_off().unwrap();
+        assert_eq!(pins.log(), ["26 Output", "26 Released"]);
+        assert_eq!(pwms.log(), ["open 0", "stop", "stop", "closed"]);
+    }
+
+    #[test]
+    fn all_off_turns_off_the_pins_when_the_pwm_isnt_there() {
+        let pins = FakePins::default();
+        let pwms = FakePwms::default();
+        pwms.turn_off();
+        pins.leave_as_output(26);
+        hat_with(&pins, &pwms).all_off().unwrap();
+        assert_eq!(pins.log(), ["26 Output", "26 Released"]);
+        assert!(pwms.log().is_empty());
+    }
+
+    #[test]
+    fn all_off_stops_the_pwm_after_a_pin_fails_and_says_what_the_pin_said() {
+        let pins = FakePins::default();
+        let pwms = FakePwms::default();
+        let hat = hat_with(&pins, &pwms);
+        pins.leave_as_output(5);
+        let light = hat.output(&Place::new(SocketId::D5, Wire::First)).unwrap();
+        assert_eq!(
+            hat.all_off(),
+            Err(HardwareError::SocketBusy {
+                socket: "D5".into()
+            })
+        );
+        assert_eq!(pwms.log(), ["open 0", "stop", "stop", "closed"]);
+        drop(light);
+    }
+
+    #[test]
+    fn all_off_says_when_the_pwm_wont_stop_after_turning_off_the_pins() {
+        let pins = FakePins::default();
+        let pwms = FakePwms::default();
+        pwms.fail();
+        pins.leave_as_output(26);
+        assert_eq!(
+            hat_with(&pins, &pwms).all_off(),
+            Err(HardwareError::PinFailed {
+                socket: "PWM".into(),
+                detail: "unplugged".into()
+            })
+        );
+        assert_eq!(pins.log(), ["26 Output", "26 Released"]);
     }
 
     #[test]
