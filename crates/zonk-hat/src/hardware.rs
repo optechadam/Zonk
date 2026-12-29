@@ -204,11 +204,14 @@ impl I2cDevice for LinuxI2CDevice {
 fn answer(result: Result<u16, LinuxI2CError>) -> Answer {
     match result {
         Ok(value) => Answer::Value(value),
-        Err(LinuxI2CError::Errno(libc::ETIMEDOUT)) => Answer::TimedOut,
-        // No chip took the address. The Pi 4's driver says EIO; other drivers say EREMOTEIO or
-        // ENXIO.
-        Err(LinuxI2CError::Errno(libc::EIO | libc::EREMOTEIO | libc::ENXIO)) => Answer::Nobody,
-        Err(fault) => Answer::Fault(fault.to_string()),
+        // Reads fail with an error number; plain writes fail with an I/O error that holds one.
+        Err(error) => {
+            let code = match &error {
+                LinuxI2CError::Errno(code) => Some(*code),
+                LinuxI2CError::Io(io) => io.raw_os_error(),
+            };
+            Answer::from_os(code, error.to_string())
+        }
     }
 }
 

@@ -982,13 +982,11 @@ impl Render<'_, '_> {
         let mut shown: Option<Shown> = None;
         let folder: Vec<&str> = self.file.split('/').collect();
         let folder = folder.split_last().map_or(&[][..], |(_, folder)| folder);
+        // Where each newline is, so an event's line is a search and not a count from the top.
+        // Events don't always come in the order of their places, so a running count won't do.
+        let newlines: Vec<usize> = markdown.match_indices('\n').map(|(at, _)| at).collect();
         for (event, place) in Parser::new_ext(markdown, options).into_offset_iter() {
-            let line = self.first_line
-                + markdown
-                    .get(..place.start)
-                    .unwrap_or_default()
-                    .matches('\n')
-                    .count();
+            let line = self.first_line + newlines.partition_point(|&at| at < place.start);
             if let Some((kept, _)) = sample.as_mut() {
                 let ended = matches!(event, Event::End(TagEnd::CodeBlock));
                 kept.push(event);
@@ -1692,6 +1690,60 @@ mod tests {
         ]);
         let (_, notes) = read_now(&notes).unwrap();
         assert_eq!(notes[0].line, 5);
+    }
+
+    #[test]
+    fn problems_after_a_table_and_a_nested_list_keep_their_lines() {
+        let lesson = "| a | b |\n|---|---|\n| 1 | 2 |\n\n- one\n  - two\n    - three\n\n![[Gone.png]]\n\n[[Nowhere]]\n\n```zonk\nfly to the moon\n```\n\nLast words [[Also nowhere]]";
+        let notes = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("Day/Lesson.md", lesson),
+        ]);
+        let (_, notes) = read_now(&notes).unwrap();
+        let lines: Vec<(&str, usize)> = notes
+            .iter()
+            .map(|note| (note.file.as_str(), note.line))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                ("Day/Lesson.md", 9),
+                ("Day/Lesson.md", 11),
+                ("Day/Lesson.md", 14),
+                ("Day/Lesson.md", 17),
+            ],
+            "{notes:?}"
+        );
+    }
+
+    #[test]
+    fn an_empty_note_and_one_with_no_newline_at_the_end_are_read() {
+        let notes = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("Day/Empty.md", ""),
+            ("Day/Short.md", "No newline [[Nowhere]]"),
+        ]);
+        let (pathway, notes) = read_now(&notes).unwrap();
+        assert_eq!(pathway.tabs[0].lessons.len(), 2);
+        let lines: Vec<usize> = notes.iter().map(|note| note.line).collect();
+        assert_eq!(lines, [1]);
+    }
+
+    #[test]
+    fn a_note_of_many_lines_is_read_quickly() {
+        let lesson: String = (0..20_000)
+            .map(|line| format!("[[Nowhere {line}]]\n"))
+            .collect();
+        let notes = files(&[
+            ("Pathway.md", "---\ntitle: T\n---\n"),
+            ("Day/Long.md", &lesson),
+        ]);
+        let started = std::time::Instant::now();
+        let (_, notes) = read_now(&notes).unwrap();
+        let took = started.elapsed();
+        assert_eq!(notes.len(), 20_000);
+        assert_eq!(notes[19_999].line, 20_000);
+        assert!(took < std::time::Duration::from_secs(3), "{took:?}");
     }
 
     #[test]

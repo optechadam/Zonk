@@ -182,9 +182,11 @@ impl Bench {
     }
 
     pub(crate) async fn wait_for_log(&self, id: &str, kind: EntryKind) {
-        let log = store(&self.app).log(&project(id)).unwrap();
+        let store = store(&self.app);
+        let id = project(id);
         let has_it = async || {
-            log.newest(100)
+            store
+                .newest_lines(&id, 100)
                 .unwrap()
                 .iter()
                 .any(|line| line.kind == kind)
