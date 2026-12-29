@@ -877,23 +877,38 @@ pub(crate) fn read(
     Ok((pathway, problems))
 }
 
+/// Reads a version of one to three plain numbers, such as `0.5` or `1.0.0`, as three numbers.
+fn version_numbers(version: &str) -> Option<[u64; 3]> {
+    let mut numbers = [0; 3];
+    let mut parts = version.split('.');
+    for (slot, part) in numbers.iter_mut().zip(parts.by_ref()) {
+        *slot = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+/// Reads Zonk's own version as three numbers, leaving out anything from the first `-` or `+`,
+/// so a release candidate such as `1.0.0-rc.1` counts as 1.0.0.
+fn zonk_numbers(has: &str) -> Option<[u64; 3]> {
+    let numbers = has.split(['-', '+']).next().unwrap_or(has);
+    version_numbers(numbers)
+}
+
 /// Refuses a pathway that wants a newer Zonk than `has`.
 fn check_version(wants: &str, line: usize, has: &str) -> Result<(), PathwayFault> {
-    let numbers = |version: &str| -> Option<Vec<u64>> {
-        let parts: Vec<Option<u64>> = version.split('.').map(|part| part.parse().ok()).collect();
-        let parts: Option<Vec<u64>> = parts.into_iter().collect();
-        parts.filter(|parts| (1..=3).contains(&parts.len()))
-    };
-    let padded = |mut parts: Vec<u64>| {
-        parts.resize(3, 0);
-        parts
-    };
-    let wanted = numbers(wants).ok_or_else(|| PathwayFault::BadVersion {
+    let wanted = version_numbers(wants).ok_or_else(|| PathwayFault::BadVersion {
         line,
         found: wants.to_owned(),
     })?;
-    let here = numbers(has).unwrap_or_default();
-    if padded(wanted) > padded(here) {
+    // Zonk's version comes from the build, and a test checks that it always reads.
+    let here = zonk_numbers(has).unwrap_or_else(|| {
+        tracing::warn!(
+            version = has,
+            "Zonk's own version isn't numbers; counting it as 0.0.0"
+        );
+        [0; 3]
+    });
+    if wanted > here {
         return Err(PathwayFault::NewerZonk {
             wants: wants.to_owned(),
             has: has.to_owned(),
@@ -1767,6 +1782,77 @@ mod tests {
             let text = format!("---\ntitle: T\nzonk: {fine}\n---\n");
             assert!(read_now(&about(&text)).is_ok(), "{fine}");
         }
+    }
+
+    /// A pathway that wants Zonk `wants`, read on a Pi with Zonk `has`.
+    fn read_on(has: &str, wants: &str) -> Result<(), PathwayFault> {
+        let text = format!("---\ntitle: T\nzonk: {wants}\n---\n");
+        let files = files(&[("Pathway.md", &text), ("Day/Lesson.md", "Words.\n")]);
+        read(&files, &samples(), has).map(|_| ())
+    }
+
+    #[test]
+    fn a_release_candidate_of_zonk_counts_as_its_numbers() {
+        for (has, fine, newer) in [
+            (
+                "1.0.0-rc.1",
+                &["0.5", "1", "1.0.0"][..],
+                &["1.0.1", "1.1"][..],
+            ),
+            ("1.0.0+build.5", &["0.5", "1", "1.0.0"], &["1.0.1", "1.1"]),
+            (
+                "1.2.0-beta.2+x",
+                &["0.5", "1", "1.2", "1.2.0"],
+                &["1.2.1", "1.3", "2"],
+            ),
+        ] {
+            for wants in fine {
+                assert_eq!(read_on(has, wants), Ok(()), "{has} with {wants}");
+            }
+            for wants in newer {
+                assert_eq!(
+                    read_on(has, wants),
+                    Err(PathwayFault::NewerZonk {
+                        wants: (*wants).to_owned(),
+                        has: has.to_owned(),
+                    }),
+                    "{has} with {wants}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_pathway_that_names_a_release_candidate_is_refused() {
+        for wants in ["1.0.0-rc.1", "1.0.0+build.5", "1.0-rc", "-1", "1.0.0-"] {
+            assert_eq!(
+                read_on("2.0.0", wants),
+                Err(PathwayFault::BadVersion {
+                    line: 3,
+                    found: wants.to_owned(),
+                }),
+                "{wants}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_version_zonk_is_built_with_reads_as_numbers() {
+        assert!(zonk_numbers(ZONK).is_some(), "{ZONK}");
+        assert_eq!(zonk_numbers("1.0.0-rc.1"), Some([1, 0, 0]));
+        assert_eq!(zonk_numbers("1.2.0-beta.2+x"), Some([1, 2, 0]));
+        assert_eq!(zonk_numbers("0.4"), Some([0, 4, 0]));
+        assert_eq!(zonk_numbers("soon"), None);
+        assert_eq!(zonk_numbers("-rc.1"), None);
+        // If it ever didn't read, it would count as 0.0.0, and the log would say so.
+        assert_eq!(read_on("soon", "0"), Ok(()));
+        assert_eq!(
+            read_on("soon", "0.1"),
+            Err(PathwayFault::NewerZonk {
+                wants: "0.1".into(),
+                has: "soon".into(),
+            })
+        );
     }
 
     #[test]
