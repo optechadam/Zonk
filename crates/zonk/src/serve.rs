@@ -31,10 +31,10 @@ use crate::{
 /// own, so two leave the Pi 4's other cores to the projects.
 const WEB_THREADS: usize = 2;
 
-/// Serves the editor. Ctrl+C or systemd stops it.
-pub fn run(options: Options) -> Result<(), ZonkError> {
+/// Serves the editor with the machine's settings, changed by the options. Ctrl+C or systemd stops
+/// it.
+pub fn run(options: Options, mut machine: Machine) -> Result<(), ZonkError> {
     logging::set_up(Notes::All);
-    let mut machine = Machine::read(options.config.as_deref())?;
     machine.address = options.address.unwrap_or(machine.address);
     machine.port = options.port.unwrap_or(machine.port);
     let password = options

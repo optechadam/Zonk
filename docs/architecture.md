@@ -670,10 +670,11 @@ On Raspberry Pi's kernel a pin keeps its level after a program exits, so a kille
 
 A bad project or setting must never need a terminal to fix.
 
-- systemd always restarts Zonk.
+- systemd restarts Zonk whenever it ends: after 1 second at first, and when it keeps ending, as when another program has the port, after longer each time, up to 30 seconds. The wait goes back to 1 second only when the Pi starts or someone starts Zonk by hand, because systemd counts restarts since then.
+- The one exception is a `/etc/zonk/zonk.toml`, or options after `zonk serve`, that can't be used. Zonk exits with code 78, and the service ends as failed with the message last in its log, because starting again would only end the same way. That file is changed in a terminal anyway, and `sudo systemctl restart zonk` starts Zonk again. Every other failure exits with code 1.
 - After two failures within a minute, or three within half an hour, Zonk starts without any startup projects. They start again once half an hour has gone by with no failure. The status page says so and names them.
-- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
-- With a missing or broken settings file, Zonk uses the last good settings and shows what is wrong.
+- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder, and a failure when it starts again, so systemd's wait counts towards the time between failures. With waits of up to 30 seconds, a project that keeps ending Zonk is held back at the same start as with waits of 1 second, or at most one start later once the waits are at their longest. Tests in `starts.rs` work this out from the waits in `zonk.service`. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
+- With a missing or broken `settings.toml`, Zonk uses the last good settings and shows what is wrong.
 
 ## Web
 
