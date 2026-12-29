@@ -9,7 +9,7 @@ use std::{
 use zonk_board::{Board, MemoryBoard};
 use zonk_errors::ZonkError;
 use zonk_modules::Modules;
-use zonk_runner::{Recorder, Runner, record};
+use zonk_runner::{NotSafeLogged, Recorder, Runner, record};
 use zonk_store::{ProjectId, Store};
 use zonk_wire::api::PageId;
 
@@ -75,8 +75,8 @@ fn build(
     pathways: Vec<PathwayFiles>,
 ) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let sockets = board.sockets();
-    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets);
-    let recorder = record(runner.listen(), Arc::clone(store), || {})?;
+    let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, || {});
+    let recorder = record(runner.listen(), Arc::clone(store), NotSafeLogged::default())?;
     let setup = Setup {
         name: NAME.into(),
         access,

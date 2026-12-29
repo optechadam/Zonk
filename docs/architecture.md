@@ -658,7 +658,7 @@ If the bus is stuck, digital sockets keep working and the message says "I can't 
 | What happens | What turns things off |
 |---|---|
 | Stop, or a project ends | The board, for that project's outputs. Each output's thread confirms |
-| An output doesn't confirm | The process exits, so systemd runs `zonk all-off` |
+| An output doesn't confirm | The process exits, so systemd runs `zonk all-off`. The run tells the program straight away, not through the log, and the log gets 2 seconds at most to save the line that says so. A log that is behind or a slow card can't keep the output on for longer |
 | A project's thread fails | The supervisor makes that project's outputs safe and reports it. Others continue |
 | A board thread fails | The process exits, so `zonk all-off` runs |
 | The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |

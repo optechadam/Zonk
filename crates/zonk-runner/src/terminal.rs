@@ -156,7 +156,7 @@ mod tests {
         let sockets = board.sockets();
         let modules = Modules::read(&[], &sockets);
         let board: Arc<dyn Board> = Arc::new(board.clone());
-        let runner = Runner::new(Ok(board), modules, &sockets);
+        let runner = Runner::new(Ok(board), modules, &sockets, || {});
         let events = runner.listen();
         (runner, events)
     }
