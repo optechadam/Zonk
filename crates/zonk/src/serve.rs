@@ -406,7 +406,9 @@ mod tests {
         let not_safe = when_not_safe(logged, limit, move || ended.send(()).unwrap());
         not_safe();
         was_ended.try_recv().unwrap();
-        let log = store.log(&id).unwrap().newest(1).unwrap();
+        // Another store on the same folder holds no lines, so it sees only what is in the file.
+        let on_card = Store::open(folder.path()).unwrap();
+        let log = on_card.newest_lines(&id, 1).unwrap();
         assert_eq!(log[0].kind, EntryKind::NotSafe);
         drop(events);
         recorder.finish();
