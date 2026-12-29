@@ -228,6 +228,64 @@ fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
     browser.wait_for_words("Stopped.");
 }
 
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn step_offers_to_stop_a_project_that_has_a_socket_it_needs() {
+    let browser = Browser::logged_in();
+    let blocks = started(&[light("light", "on"), wait("wait", 600.0)]);
+    browser.open_project("Alarm", &blocks);
+    browser.click("#run");
+    browser.wait_for("return document.querySelector('#state').textContent.startsWith('Running')");
+    browser.open_project("Doorbell", &blocks);
+    browser.wait_for_words("1 other project is running");
+    browser.click("#debugger");
+    panel_says(&browser, "Not running. Press Step");
+    browser.press("Step");
+    browser.wait_for_words("Alarm");
+    // The same help ZONK! gives: stop the other project, and this one starts paused.
+    browser.press("Stop that project");
+    paused_on(&browser, "light");
+    panel_says(&browser, "Paused before: turn button light D16 on");
+    browser.wait_for("return !document.querySelector('#notices').textContent.includes('Alarm')");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn step_pressed_twice_starts_one_run_and_zonk_waits_for_it() {
+    let browser = Browser::logged_in();
+    browser.open_project("Lights", &started(&[light("first", "on")]));
+    browser.click("#debugger");
+    panel_says(&browser, "Not running. Press Step");
+    // Each start reaches the Pi a second late, so there is time to press again before it answers.
+    browser.run(
+        "window.zonkStarts = 0;
+         const fetched = window.fetch;
+         window.fetch = async (path, options) => {
+             if (options?.method === 'POST' && String(path).endsWith('/run')) {
+                 window.zonkStarts += 1;
+                 await new Promise((done) => setTimeout(done, 1000));
+             }
+             return fetched(path, options);
+         };
+         const step = [...document.querySelectorAll('#debugger-panel button')]
+             .find((button) => button.textContent.trim() === 'Step');
+         step.click();
+         step.click();",
+    );
+    // While Step starts the project, ZONK! looks pressed, and pressing it starts nothing more.
+    browser.wait_for("return document.querySelector('#run').classList.contains('is-starting');");
+    browser.wait_for("return document.querySelector('#state').textContent === 'Starting';");
+    browser.run("document.querySelector('#run').click();");
+    paused_on(&browser, "first");
+    browser.wait_for("return !document.querySelector('#run').classList.contains('is-starting');");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(browser.run("return window.zonkStarts;"), json!(1));
+    assert!(
+        browser.board.told().is_empty(),
+        "it is paused before the light"
+    );
+}
+
 /// What the debugger says, which of its buttons are on, and how many blocks have the paused mark.
 pub(crate) fn debugger_shows(browser: &Browser) -> Json {
     browser.run(

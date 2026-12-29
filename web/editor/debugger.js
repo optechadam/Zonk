@@ -3,7 +3,7 @@
 // functions it is in. Breakpoints are set from a block's menu and kept in this browser, not in
 // the project.
 
-import { post, project } from "./api.js";
+import { post } from "./api.js";
 import { kept } from "./kept.js";
 import { button, make } from "./page.js";
 import { SidePanel } from "./side.js";
@@ -89,12 +89,13 @@ export class DebuggerPanel {
   #slowed;
 
   /**
-   * `blocks` is the block area. `fail(error)` shows what went wrong, `beforeStart()` saves the
-   * blocks before Step starts a project, and `opened()` asks for it to be opened, for a breakpoint.
+   * `blocks` is the block area. `fail(error)` shows what went wrong, `start()` starts the project
+   * paused before its first block, the way ZONK! starts it, and `opened()` asks for it to be
+   * opened, for a breakpoint.
    * `slowed(seconds)` hears the wait before each block in slow motion, or null, whenever it
    * changes, so Rev can run at the same pace.
    */
-  constructor(blocks, { fail, beforeStart, opened, slowed = () => {} }) {
+  constructor(blocks, { fail, start, opened, slowed = () => {} }) {
     this.#opened = opened;
     this.#slowed = slowed;
     this.#blocks = blocks;
@@ -109,12 +110,8 @@ export class DebuggerPanel {
     this.#state = make("p", { class: "debug-state", role: "status" });
     this.#pause = button("Pause", act(() => this.#ask("pause")));
     this.#step = button("Step", act(async () => {
-      if (this.#isRunning()) {
-        await this.#ask("step");
-      } else {
-        await beforeStart();
-        await post(project(this.#project, "/run"), { step: true, breakpoints: this.#blocks.breakpoints, slow: this.slow });
-      }
+      if (this.#isRunning()) await this.#ask("step");
+      else await start();
     }));
     this.#stepOver = button("Step over", act(() => this.#ask("step-over")));
     this.#stepOver.title = "Does the next block. A function it uses runs all at once.";
