@@ -19,7 +19,7 @@ use std::{
 };
 
 use super::{
-    pwm_dma::{Block, Hardware, MEMORY_BYTES, Opener, PAGE, Register, dma_memory_start},
+    pwm_dma::{Block, Hardware, MEMORY_BYTES, Opener, PAGE, Register, Registers, dma_memory_start},
     signal::Chip,
 };
 
@@ -38,57 +38,89 @@ pub(crate) struct ThisPi;
 
 impl Opener for ThisPi {
     fn open(&self) -> Result<(Box<dyn Hardware>, Chip), String> {
-        let read = |path: &str| fs::read(path).map_err(|error| format!("{path}: {error}"));
-        let ranges = read("/proc/device-tree/soc/ranges")?;
-        let compatible = read("/proc/device-tree/compatible").unwrap_or_default();
-        let chip = Chip::find(&ranges, &compatible)?;
-        let memory = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .custom_flags(libc::O_SYNC)
-            .open("/dev/mem")
-            .map_err(|error| format!("/dev/mem: {error}"))?;
-        let mailbox = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open("/dev/vcio")
-            .map_err(|error| format!("/dev/vcio: {error}"))?;
-        let map = |block: Block| {
-            Mapped::new(&memory, chip.peripherals + block.offset(), PAGE)
-                .map_err(|error| format!("mapping the {block:?} registers: {error}"))
-        };
-        let [gpio, pwm, clock, dma] = [
-            map(Block::Gpio)?,
-            map(Block::Pwm)?,
-            map(Block::Clock)?,
-            map(Block::Dma)?,
-        ];
-        let dma_memory = DmaMemory::new(&memory, mailbox, chip.memory_flags)
+        let chip = find_chip()?;
+        let memory = open_memory()?;
+        let registers = PiRegisters::new(&memory, &chip)?;
+        let dma_memory = DmaMemory::new(&memory, open_mailbox()?, chip.memory_flags)
             .map_err(|error| format!("memory for the DMA: {error}"))?;
         Ok((
             Box::new(PiHardware {
-                gpio,
-                pwm,
-                clock,
-                dma,
+                registers,
                 dma_memory,
             }),
             chip,
         ))
     }
+
+    fn registers(&self) -> Result<Box<dyn Registers>, String> {
+        let chip = find_chip()?;
+        Ok(Box::new(PiRegisters::new(&open_memory()?, &chip)?))
+    }
+
+    fn release(&self, handle: u32) -> Result<(), String> {
+        let mailbox = open_mailbox()?;
+        // It may never have been locked, if the helper ended as it was given the memory.
+        drop(ask(&mailbox, UNLOCK, &[handle]));
+        match ask(&mailbox, RELEASE, &[handle]) {
+            Ok(0) => Ok(()),
+            Ok(answer) => Err(format!(
+                "the firmware answered {answer:#x} when given back memory {handle:#x}"
+            )),
+            Err(error) => Err(format!("giving back memory {handle:#x}: {error}")),
+        }
+    }
 }
 
-/// The registers and the DMA's memory.
+/// Which chip this Pi has, and where its peripherals are.
+fn find_chip() -> Result<Chip, String> {
+    let read = |path: &str| fs::read(path).map_err(|error| format!("{path}: {error}"));
+    let ranges = read("/proc/device-tree/soc/ranges")?;
+    let compatible = read("/proc/device-tree/compatible").unwrap_or_default();
+    Chip::find(&ranges, &compatible)
+}
+
+/// The Pi's memory, read and written past every cache.
+fn open_memory() -> Result<File, String> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_SYNC)
+        .open("/dev/mem")
+        .map_err(|error| format!("/dev/mem: {error}"))
+}
+
+/// The firmware's mailbox, which hands out memory for the DMA.
+fn open_mailbox() -> Result<File, String> {
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/vcio")
+        .map_err(|error| format!("/dev/vcio: {error}"))
+}
+
+/// The blocks of registers, each a page.
 #[derive(Debug)]
-struct PiHardware {
+struct PiRegisters {
     gpio: Mapped,
     pwm: Mapped,
     clock: Mapped,
     dma: Mapped,
-    dma_memory: DmaMemory,
 }
 
-impl PiHardware {
+impl PiRegisters {
+    fn new(memory: &File, chip: &Chip) -> Result<Self, String> {
+        let map = |block: Block| {
+            Mapped::new(memory, chip.peripherals + block.offset(), PAGE)
+                .map_err(|error| format!("mapping the {block:?} registers: {error}"))
+        };
+        Ok(Self {
+            gpio: map(Block::Gpio)?,
+            pwm: map(Block::Pwm)?,
+            clock: map(Block::Clock)?,
+            dma: map(Block::Dma)?,
+        })
+    }
+
     fn block(&self, block: Block) -> &Mapped {
         match block {
             Block::Gpio => &self.gpio,
@@ -99,7 +131,7 @@ impl PiHardware {
     }
 }
 
-impl Hardware for PiHardware {
+impl Registers for PiRegisters {
     fn read(&self, register: Register) -> u32 {
         let (block, offset) = register.place();
         self.block(block).read(offset)
@@ -109,7 +141,26 @@ impl Hardware for PiHardware {
         let (block, offset) = register.place();
         self.block(block).write(offset, value);
     }
+}
 
+/// The registers and the DMA's memory.
+#[derive(Debug)]
+struct PiHardware {
+    registers: PiRegisters,
+    dma_memory: DmaMemory,
+}
+
+impl Registers for PiHardware {
+    fn read(&self, register: Register) -> u32 {
+        self.registers.read(register)
+    }
+
+    fn write(&mut self, register: Register, value: u32) {
+        self.registers.write(register, value);
+    }
+}
+
+impl Hardware for PiHardware {
     fn fill(&mut self, words: &[u32]) -> Result<(), String> {
         let mapped = &self.dma_memory.mapped;
         if 4 * words.len() > mapped.bytes {
@@ -128,6 +179,10 @@ impl Hardware for PiHardware {
 
     fn bus_address(&self) -> u32 {
         self.dma_memory.bus
+    }
+
+    fn memory_handle(&self) -> u32 {
+        self.dma_memory.handle
     }
 }
 

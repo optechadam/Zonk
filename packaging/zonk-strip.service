@@ -19,6 +19,9 @@ User=root
 Group=zonk
 RuntimeDirectory=zonk-strip
 RuntimeDirectoryMode=0750
+# Kept when it restarts, for the file that says how to put back the PWM if it ended badly. It is
+# in memory, so it is gone when the Pi restarts, as the PWM is fresh then too.
+RuntimeDirectoryPreserve=restart
 UMask=0007
 CapabilityBoundingSet=CAP_SYS_RAWIO
 NoNewPrivileges=yes

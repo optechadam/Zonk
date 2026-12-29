@@ -264,6 +264,8 @@ grep -qx 'Group=zonk' "$root/usr/lib/systemd/system/zonk-strip.service" ||
     fail "the zonk group can't reach the strip helper"
 grep -qx 'RuntimeDirectoryMode=0750' "$root/usr/lib/systemd/system/zonk-strip.service" ||
     fail "the strip helper's folder isn't kept to its group"
+grep -qx 'RuntimeDirectoryPreserve=restart' "$root/usr/lib/systemd/system/zonk-strip.service" ||
+    fail "the strip helper's folder is lost when it restarts, so the PWM can't be put back"
 # The teacher's folders for module files and pathways are made on the SD card.
 for folder in modules pathways; do
     grep 'mkdir -p' "$root/DEBIAN/postinst" | grep -qw "/boot/firmware/zonk/$folder" ||
