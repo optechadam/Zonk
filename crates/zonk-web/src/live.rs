@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{
-        Query, State,
+        State,
         ws::{Message, WebSocket, WebSocketUpgrade},
     },
     response::Response,
@@ -19,7 +19,7 @@ use zonk_wire::{
 
 use zonk_app::PAGE_GONE;
 
-use crate::site::Site;
+use crate::{answer::Asked, site::Site};
 
 /// A page looks again when something it shows may have changed, at most this often.
 const LOOK_EVERY: Duration = Duration::from_millis(100);
@@ -34,7 +34,7 @@ pub(crate) struct Who {
 
 pub(crate) async fn connect(
     State(app): State<Arc<Site>>,
-    Query(who): Query<Who>,
+    Asked(who): Asked<Who>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
     let upgrade = upgrade.max_message_size(LONGEST_MESSAGE);

@@ -59,7 +59,7 @@ The engine doesn't know whether a browser is connected. Running headless is the 
 | `zonk-wire` | What a running project is doing now, and what the API takes and sends, as the JSON pages get: the types and serde, no I/O | Any other Zonk crate |
 | `zonk-blocks` | Every block and drawer in the form the editor reads, and the reader of blocks written as text, as the guides and lessons write them | GPIO, the web, the runner |
 | `zonk-app` | What Zonk does with projects for whoever is using it: open, save, run, stop, checkpoints, the trash, editing by one page at a time, and what starts with the Pi | GPIO, the web: no axum and no server of its own |
-| `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO |
+| `zonk-web` | Web server, class code, editor files, reading and checking pathways. Its `Site` holds the app and adds what only pages need | GPIO, the engine outside its tests: it runs projects through `zonk-app` |
 | `zonk` | Startup, settings, command line | |
 | `zonk-lessons` | A program for a teacher's own computer that checks a pathway, `zonk-lessons check`, as `zonk lessons check` does on a Pi. Builds for Windows, macOS and Linux | GPIO, `zonk-hat` |
 | `zonk-pi-test` | A program for another computer that checks a build on a real Pi: it runs each check in `checks/` through the same requests as the editor, compares what Zonk printed and showed, asks a person what the part did, and removes its own projects. Not in the Pi's package | Every Zonk crate but `zonk-errors` and `zonk-wire`, outside its tests |
@@ -434,7 +434,7 @@ What "print" writes goes to the run console, a panel under the blocks. It is nev
 
 - Each run keeps its newest 100 printed lines and a count of every line, in what live updates carry. A page adds the lines it hasn't shown yet, and keeps at most 1,000.
 - Each run starts with an empty console. The last run's lines stay until the next one starts.
-- "print" is limited to 50 lines a second. Past that, one line says some were left out.
+- "print" is limited to 50 lines a second. Past that, one line says some were left out. A question from "ask", and the line saying an answer isn't a number, are always printed and aren't counted: a stack waits for a person after each one, so they can't flood the console.
 - `zonk run` runs the file through the same runner as the editor, so it has the same leases, the same recovery from a crashed thread and the same words. It writes each event in the terminal as `zonk_runner::watch` gives it: printed lines as they are, log lines set in a little, and a problem with a second line for its block and details. If something can't be turned off at the end, it says so and fails with "Something may still be on. Try: zonk all-off".
 
 **Ask.** "ask" and "ask for a number" are value blocks, like Python's `input()`: the stack prints the question, waits, and the block gives the answer, a string or a number. The question and the answer are each cut to 200 letters, a console line. While it waits, the stack is `asking` to the debugger and is busy on that block, and live updates carry the oldest question still waiting as `inside.asking`: `{ "text": ..., "number": true }`. `POST /api/runs/{run}/answer` takes `{ "text": "..." }` for that question; questions are answered in the order they were asked, and an answer when nothing asks is left out. The answer goes into the console under the question. For a number, an answer that isn't one is followed by a line saying so, and the question stays. Only the stack that asked waits, so a run where nothing else is due is `Next::Asking`: its time goes on, and the answer wakes its thread. Stop, or the stack starting again, ends the wait. A project that starts with the Pi waits until someone opens it and answers. The page shows a line to type in under the console's lines while a question waits, unless it is only looking. A new question opens the console and flashes the line, and the line takes the typing if ZONK! was the last thing pressed. `zonk run` reads answers from the terminal, one a line, and doesn't print them again; if nothing is left to answer, it stops.
@@ -636,7 +636,7 @@ A strip, stick or ring of WS2813 LEDs goes in the PWM socket. Its colors cross a
 | Module | `modules/led_strip.toml` | Three blocks: set one LED, set all, off. `leds = 255`, so one module works for any length; an LED past the end of a shorter strip lights nothing, as on the hardware | Module tests |
 | Driver | `zonk-modules/src/drivers/led_strip.rs` | Keeps the color of every LED for the run, changes the ones a block sets, and sends the whole list each time. An LED number that isn't a whole number from 0 to `leds` − 1 is an error a kid can read. Stop, an error or the end of a run sends all dark | The in-memory board |
 | Board trait | `zonk-board`: `Strip::show` | Shows a list of colors in place of what was there, and returns once they are lit | The in-memory board |
-| Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends | A helper on a test socket |
+| Client | `zonk-hat/src/strip/client.rs` | Connects to the helper when a project starts using the strip, sends colors, waits up to 3 seconds for the answer, and hangs up when the run ends. If the connection is lost, as when the helper restarts, the next colors connect again and send the whole strip, every LED past them dark; if that fails too, the block says `strip_unavailable` and the next one tries again. A sentence from the helper is passed on without connecting again | A helper on a test socket, and one that stops and starts again |
 | Messages | `zonk-hat/src/strip/message.rs` | Colors out: the number of LEDs, then red, green and blue bytes. Answer back: one byte for shown, or failed with a sentence for the log | Round trips, and damaged or cut-off messages |
 | Helper | `zonk-hat/src/strip/helper.rs` and `zonk/src/strip_helper.rs` | Listens on the socket, serves one project at a time, and makes another wait a second before it is told the strip is busy. Takes the PWM with the first colors and gives it back, dark, when the project hangs up | A fake `Lights` |
 | Signal | `zonk-hat/src/strip/signal.rs` | Turns colors into the PWM's words: 3 PWM bits for each LED bit (100 for 0, 110 for 1), green, red, blue, highest bit first, then 320 µs low so they show | Exact bit patterns |
@@ -658,7 +658,7 @@ If the bus is stuck, digital sockets keep working and the message says "I can't 
 | What happens | What turns things off |
 |---|---|
 | Stop, or a project ends | The board, for that project's outputs. Each output's thread confirms |
-| An output doesn't confirm | The process exits, so systemd runs `zonk all-off` |
+| An output doesn't confirm | The process exits, so systemd runs `zonk all-off`. The run tells the program straight away, not through the log, and the log gets 2 seconds at most to save the line that says so. A log that is behind or a slow card can't keep the output on for longer |
 | A project's thread fails | The supervisor makes that project's outputs safe and reports it. Others continue |
 | A board thread fails | The process exits, so `zonk all-off` runs |
 | The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |
@@ -670,10 +670,11 @@ On Raspberry Pi's kernel a pin keeps its level after a program exits, so a kille
 
 A bad project or setting must never need a terminal to fix.
 
-- systemd always restarts Zonk.
+- systemd restarts Zonk whenever it ends: after 1 second at first, and when it keeps ending, as when another program has the port, after longer each time, up to 30 seconds. The wait goes back to 1 second only when the Pi starts or someone starts Zonk by hand, because systemd counts restarts since then.
+- The one exception is a `/etc/zonk/zonk.toml`, or options after `zonk serve`, that can't be used. Zonk exits with code 78, and the service ends as failed with the message last in its log, because starting again would only end the same way. That file is changed in a terminal anyway, and `sudo systemctl restart zonk` starts Zonk again. Every other failure exits with code 1.
 - After two failures within a minute, or three within half an hour, Zonk starts without any startup projects. They start again once half an hour has gone by with no failure. The status page says so and names them.
-- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
-- With a missing or broken settings file, Zonk uses the last good settings and shows what is wrong.
+- A failure is an end without everything being turned off first. Zonk notes each start and each good end in its data folder, and a failure when it starts again, so systemd's wait counts towards the time between failures. With waits of up to 30 seconds, a project that keeps ending Zonk is held back at the same start as with waits of 1 second, or at most one start later once the waits are at their longest. Tests in `starts.rs` work this out from the waits in `zonk.service`. Times count from when the Pi turned on, because its date can jump. Pulling the plug doesn't count as a failure, because kids do that all the time.
+- With a missing or broken `settings.toml`, Zonk uses the last good settings and shows what is wrong.
 
 ## Web
 

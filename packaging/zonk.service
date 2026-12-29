@@ -5,8 +5,8 @@ Documentation=https://github.com/optechadam/Zonk
 Wants=zonk-strip.service
 After=zonk-name.service zonk-strip.service
 RequiresMountsFor=/var/lib/zonk /boot/firmware
-# However often it ends, it is started again. Zonk itself stops starting projects if they are what
-# ends it.
+# However often it ends, it is started again, unless its settings can't be used. Zonk itself stops
+# starting projects if they are what ends it.
 StartLimitIntervalSec=0
 
 [Service]
@@ -15,7 +15,15 @@ ExecStart=/usr/bin/zonk serve
 # On a Pi, a pin keeps its level after a program ends. This runs after every stop and every crash.
 ExecStopPost=/usr/bin/zonk all-off
 Restart=always
+# Zonk exits with 78 when /etc/zonk/zonk.toml or its options can't be used. Starting again would
+# only say the same thing, so it stays stopped until someone runs: sudo systemctl restart zonk
+RestartPreventExitStatus=78
+# The first restart is after 1 second. When it keeps ending, as when another program has the port,
+# each wait is longer, up to 30 seconds. They go back to 1 second when the Pi starts, or when
+# someone starts Zonk by hand.
 RestartSec=1
+RestartSteps=10
+RestartMaxDelaySec=30
 TimeoutStartSec=60
 TimeoutStopSec=20
 # Zonk says that all is well every 5 seconds. Without that it is stuck, and is ended at once.

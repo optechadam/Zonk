@@ -105,6 +105,20 @@ pub(crate) enum Answer {
     Fault(String),
 }
 
+impl Answer {
+    /// What a failed ask means, from the system's error number if there is one, with what the
+    /// system said for a fault.
+    pub(crate) fn from_os(code: Option<i32>, detail: String) -> Self {
+        match code {
+            Some(libc::ETIMEDOUT) => Self::TimedOut,
+            // No chip took the address. The Pi 4's driver says EIO; other drivers say EREMOTEIO
+            // or ENXIO.
+            Some(libc::EIO | libc::EREMOTEIO | libc::ENXIO) => Self::Nobody,
+            Some(_) | None => Self::Fault(detail),
+        }
+    }
+}
+
 /// A way to ask. `BusUnavailable` if the bus is off.
 pub(crate) trait I2c: fmt::Debug + Send {
     fn read_byte(&mut self, address: I2cAddress) -> Result<Answer, HardwareError>;
@@ -646,6 +660,46 @@ mod tests {
             bus.heard(at(0x04), Answer::Nobody);
         });
         assert_eq!(notes.lines().count(), 3, "{notes}");
+    }
+
+    #[test]
+    fn the_systems_error_number_says_what_a_failed_ask_means() {
+        for code in [libc::EIO, libc::EREMOTEIO, libc::ENXIO] {
+            assert_eq!(Answer::from_os(Some(code), "no".into()), Answer::Nobody);
+        }
+        assert_eq!(
+            Answer::from_os(Some(libc::ETIMEDOUT), "slow".into()),
+            Answer::TimedOut
+        );
+        assert_eq!(
+            Answer::from_os(Some(libc::EBUSY), "Device or resource busy".into()),
+            Answer::Fault("Device or resource busy".into())
+        );
+        assert_eq!(
+            Answer::from_os(None, "something else".into()),
+            Answer::Fault("something else".into())
+        );
+    }
+
+    #[test]
+    fn a_write_nobody_takes_is_not_logged_but_a_fault_is_once() {
+        let nobody = Answer::from_os(Some(libc::EREMOTEIO), "Remote I/O error".into());
+        let mut quiet = bus(&[], nobody);
+        let (written, notes) = logged(|| quiet.write(at(0x62), &[0x00, 0x00]));
+        assert_eq!(written, Ok(Answer::Nobody));
+        assert_eq!(notes, "");
+
+        let fault = Answer::from_os(Some(libc::EBUSY), "Device or resource busy".into());
+        let mut failing = bus(&[], fault.clone());
+        let (written, notes) = logged(|| {
+            let first = failing.write(at(0x62), &[0x00, 0x00]);
+            let second = failing.write(at(0x62), &[0x00, 0x00]);
+            (first, second)
+        });
+        assert_eq!(written, (Ok(fault.clone()), Ok(fault)));
+        assert_eq!(notes.lines().count(), 1, "{notes}");
+        assert!(notes.contains("the I2C bus failed"), "{notes}");
+        assert!(notes.contains("Device or resource busy"), "{notes}");
     }
 
     #[test]
