@@ -4,106 +4,44 @@
 
 use std::{
     env,
-    ffi::OsString,
     io::{self, Write},
-    path::Path,
     process::ExitCode,
 };
 
 use zonk_board::Sockets;
-use zonk_errors::{CommandError, ZonkError, words};
-use zonk_modules::module_files_in;
-use zonk_web::check_pathway;
+use zonk_errors::{
+    ZonkError,
+    command::{about, end, help_line, read_words, say, wrong},
+    words,
+};
+use zonk_web::{CheckWords, check_typed};
 
 /// Where the help's explanations start.
 const ABOUT_AT: usize = 30;
 
+/// What `zonk-lessons check` says when it is typed wrong.
+const SENTENCES: CheckWords = CheckWords {
+    not_a_pathway: words::LESSONS_NOT_A_PATHWAY,
+    unknown_option: words::lessons_unknown_option,
+};
+
 fn main() -> ExitCode {
-    let done = read_words(env::args_os().skip(1)).and_then(|typed| {
-        let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
-        run(&typed, &mut io::stdout())
-    });
-    match done {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{}\n  {error}", error.message());
-            ExitCode::FAILURE
-        }
-    }
+    end(
+        read_words(env::args_os().skip(1), words::LESSONS_WORD_NOT_TEXT).and_then(|typed| {
+            let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
+            run(&typed, &mut io::stdout())
+        }),
+    )
 }
 
 /// Does what the words typed after `zonk-lessons` ask, and writes what it finds to `out`.
 fn run(typed: &[&str], out: &mut impl Write) -> Result<(), ZonkError> {
     match typed {
-        [] => say(out, &format!("{}\n\n{}", about(), help())),
+        [] => say(out, &format!("{}\n\n{}", about("zonk-lessons"), help())),
         [.., "-h" | "--help"] | ["help"] => say(out, &help()),
-        ["check", rest @ ..] => {
-            let (pathway, modules) = read_check(rest)?;
-            let (lines, problems) = check(Path::new(pathway), modules.map(Path::new))?;
-            for line in lines {
-                say(out, &line)?;
-            }
-            if problems == 0 {
-                Ok(())
-            } else {
-                Err(CommandError::PathwayProblems { count: problems }.into())
-            }
-        }
-        _ => Err(wrong(words::LESSONS_TRY_HELP.into())),
+        ["check", rest @ ..] => check_typed(rest, &Sockets::base_hat(), &SENTENCES, out),
+        _ => Err(wrong(words::LESSONS_TRY_HELP)),
     }
-}
-
-/// A command typed wrong, with what to type instead.
-fn wrong(hint: String) -> ZonkError {
-    CommandError::BadCommand { hint }.into()
-}
-
-/// The pathway and the modules folder typed after `zonk-lessons check`.
-fn read_check<'a>(typed: &[&'a str]) -> Result<(&'a str, Option<&'a str>), ZonkError> {
-    let (mut pathway, mut modules) = (None, None);
-    let mut rest = typed.iter().copied();
-    while let Some(word) = rest.next() {
-        if let Some(folder) = word.strip_prefix("--modules=") {
-            modules = Some(folder);
-        } else if word == "-m" || word == "--modules" {
-            modules = Some(rest.next().ok_or_else(|| wrong(words::type_after(word)))?);
-        } else if word.starts_with('-') {
-            return Err(wrong(words::lessons_unknown_option(word)));
-        } else if pathway.replace(word).is_some() {
-            return Err(wrong(words::LESSONS_NOT_A_PATHWAY.into()));
-        }
-    }
-    let pathway = pathway.ok_or_else(|| wrong(words::LESSONS_NOT_A_PATHWAY.into()))?;
-    Ok((pathway, modules))
-}
-
-/// What is wrong with the pathway at `path`, a line for each problem, and how many there are,
-/// with the module files in `modules` as well as the built-in ones.
-fn check(path: &Path, modules: Option<&Path>) -> Result<(Vec<String>, usize), ZonkError> {
-    let (files, unreadable) = modules.map(module_files_in).unwrap_or_default();
-    check_pathway(path, &files, &unreadable, &Sockets::base_hat())
-        .ok_or_else(|| wrong(words::LESSONS_NOT_A_PATHWAY.into()))
-}
-
-/// The words typed after `zonk-lessons`. A word that isn't text, which a file name can be, is
-/// a mistake like any other.
-fn read_words(typed: impl Iterator<Item = OsString>) -> Result<Vec<String>, ZonkError> {
-    typed
-        .map(|word| {
-            word.into_string()
-                .map_err(|_not_text| wrong(words::LESSONS_WORD_NOT_TEXT.into()))
-        })
-        .collect()
-}
-
-/// Version, license and source address.
-fn about() -> String {
-    format!(
-        "zonk-lessons {}\nLicense: {}\nSource: {}",
-        env!("CARGO_PKG_VERSION"),
-        env!("CARGO_PKG_LICENSE"),
-        env!("CARGO_PKG_REPOSITORY"),
-    )
 }
 
 /// What each command and option does, one to a line, laid out as `zonk help` is.
@@ -113,23 +51,15 @@ fn help() -> String {
         ("  -m, --modules <folder>", words::HELP_MODULES),
         ("zonk-lessons help", words::HELP_HELP),
     ]
-    .map(|(typed, about)| format!("{typed:ABOUT_AT$}{about}"))
+    .map(|(typed, about)| help_line(typed, about, ABOUT_AT))
     .join("\n")
-}
-
-/// Writes a line.
-fn say(out: &mut impl Write, text: &str) -> Result<(), ZonkError> {
-    writeln!(out, "{text}").map_err(|error| {
-        CommandError::PrintFailed {
-            detail: error.to_string(),
-        }
-        .into()
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use zonk_errors::CommandError;
 
     use super::*;
 
@@ -269,7 +199,7 @@ use = "ring.turned_on"
 
     #[test]
     fn words_typed_wrong_say_what_to_type_instead() {
-        let hint = |hint: &str| Err(wrong(hint.into()));
+        let hint = |hint: &str| Err(wrong(hint));
         assert_eq!(ran(&["look"]).1, hint(words::LESSONS_TRY_HELP));
         assert_eq!(ran(&["check"]).1, hint(words::LESSONS_NOT_A_PATHWAY));
         assert_eq!(
@@ -291,25 +221,6 @@ use = "ring.turned_on"
             ran(&["check", readme.to_str().unwrap()]).1,
             hint(words::LESSONS_NOT_A_PATHWAY)
         );
-    }
-
-    #[test]
-    fn words_are_read_unless_one_isnt_text() {
-        let typed = ["check", "week.zip"].map(OsString::from);
-        assert_eq!(
-            read_words(typed.into_iter()),
-            Ok(vec!["check".to_owned(), "week.zip".to_owned()])
-        );
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStringExt;
-
-            let broken = [OsString::from("check"), OsString::from_vec(vec![0xff])];
-            assert_eq!(
-                read_words(broken.into_iter()),
-                Err(wrong(words::LESSONS_WORD_NOT_TEXT.into()))
-            );
-        }
     }
 
     /// Output that can't be written to.

@@ -3,15 +3,13 @@
 
 use std::{io::Write, path::Path, sync::atomic::AtomicBool};
 
-use zonk_errors::{CommandError, ZonkError};
+use zonk_errors::{
+    ZonkError,
+    command::{about, help_line, say, wrong},
+};
 
 use crate::{
-    PiTestError,
-    check::read_checks,
-    person::{Terminal, say},
-    report::Verdict,
-    run::run_checks,
-    words,
+    PiTestError, check::read_checks, person::Terminal, report::Verdict, run::run_checks, words,
 };
 
 /// The environment variable the class code is read from.
@@ -19,6 +17,9 @@ pub const CLASS_CODE_VARIABLE: &str = "ZONK_CLASS_CODE";
 
 /// Where the help's explanations start.
 const ABOUT_AT: usize = 44;
+
+/// What the program is called, as it is typed.
+const PROGRAM: &str = "zonk-pi-test";
 
 /// What the words typed ask for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,16 +39,11 @@ pub enum Command<'a> {
     },
 }
 
-/// A command typed wrong, with what to type instead.
-fn wrong(hint: String) -> ZonkError {
-    CommandError::BadCommand { hint }.into()
-}
-
 /// Reads the words typed after `zonk-pi-test`.
 ///
 /// # Errors
 ///
-/// [`CommandError::BadCommand`] if they aren't a Pi's address and a folder of checks.
+/// [`zonk_errors::CommandError::BadCommand`] if they aren't a Pi's address and a folder of checks.
 pub fn read_command<'a>(typed: &[&'a str]) -> Result<Command<'a>, ZonkError> {
     match typed {
         [] => return Ok(Command::About),
@@ -71,19 +67,8 @@ pub fn read_command<'a>(typed: &[&'a str]) -> Result<Command<'a>, ZonkError> {
             folder,
             questions,
         }),
-        _ => Err(wrong(words::NEEDS_PI_AND_CHECKS.into())),
+        _ => Err(wrong(words::NEEDS_PI_AND_CHECKS)),
     }
-}
-
-/// Version, license and source address.
-#[must_use]
-pub fn about() -> String {
-    format!(
-        "zonk-pi-test {}\nLicense: {}\nSource: {}",
-        env!("CARGO_PKG_VERSION"),
-        env!("CARGO_PKG_LICENSE"),
-        env!("CARGO_PKG_REPOSITORY"),
-    )
 }
 
 /// What can be typed, one to a line, laid out as `zonk help` is.
@@ -94,7 +79,7 @@ pub fn help() -> String {
         ("  --no-questions", words::HELP_NO_QUESTIONS),
         ("zonk-pi-test help", words::HELP_HELP),
     ]
-    .map(|(typed, about)| format!("{typed:ABOUT_AT$}{about}"))
+    .map(|(typed, about)| help_line(typed, about, ABOUT_AT))
     .join("\n");
     format!("{lines}\n{}", words::HELP_CLASS_CODE)
 }
@@ -137,7 +122,7 @@ pub fn run(
     stop: &AtomicBool,
 ) -> Result<(), ZonkError> {
     let (address, folder, questions) = match read_command(typed)? {
-        Command::About => return say(out, &format!("{}\n\n{}", about(), help())),
+        Command::About => return say(out, &format!("{}\n\n{}", about(PROGRAM), help())),
         Command::Help => return say(out, &help()),
         Command::Check {
             address,

@@ -4,7 +4,8 @@
 //!
 //! Each area has its own error type, in the crate that owns it. Each implements [`Problem`] and
 //! travels inside a [`ZonkError`]. The errors no one area owns are here: [`ProjectError`],
-//! [`Internal`], and [`CommandError`] for the programs typed in a terminal.
+//! [`Internal`], and [`CommandError`] for the programs typed in a terminal, beside the pieces
+//! those programs share in [`command`].
 //!
 //! The other sentences people read are in [`words`].
 
@@ -12,7 +13,7 @@ use std::{fmt, sync::Arc};
 
 use thiserror::Error;
 
-mod command;
+pub mod command;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod testing;
 pub mod words;

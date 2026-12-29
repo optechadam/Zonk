@@ -57,3 +57,38 @@ fn a_pi_that_isnt_there_ends_it_with_an_error_that_never_shows_the_class_code() 
     assert!(!errors.contains("rocket"), "{errors}");
     assert!(!fine);
 }
+
+/// Such a word is turned down with this program's own sentence, which names `zonk-pi-test`.
+#[cfg(unix)]
+#[test]
+fn a_word_that_isnt_text_names_zonk_pi_test_help() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let done = Command::new(env!("CARGO_BIN_EXE_zonk-pi-test"))
+        .args([OsStr::new("zonk.local"), OsStr::from_bytes(b"checks-\xff")])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(done.stderr).unwrap(),
+        "I don't understand that. One of the words isn't text I can read. Try: zonk-pi-test help\n  \
+         bad_command hint=\"One of the words isn't text I can read. Try: zonk-pi-test help\"\n"
+    );
+    assert!(done.stdout.is_empty());
+    assert!(!done.status.success());
+}
+
+#[test]
+fn alone_it_says_its_version_license_and_source_then_the_help() {
+    let (said, errors, fine) = zonk_pi_test(&[]);
+    let (help, _, _) = zonk_pi_test(&["help"]);
+    assert_eq!(
+        said,
+        format!(
+            "zonk-pi-test {}\nLicense: AGPL-3.0-or-later\nSource: https://github.com/optechadam/Zonk\n\n{help}",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert_eq!(errors, "");
+    assert!(fine);
+}

@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use zonk_errors::{CommandError, ZonkError};
+use zonk_errors::{ZonkError, command::say};
 
 use crate::{check::Check, words};
 
@@ -89,21 +89,6 @@ impl<T: FnMut() -> Option<String>, W: Write> Terminal<T, W> {
             self.say(again)?;
         }
     }
-}
-
-/// Writes a line.
-///
-/// # Errors
-///
-/// [`CommandError::PrintFailed`] if it can't be written.
-pub fn say(out: &mut impl Write, text: &str) -> Result<(), ZonkError> {
-    let written = writeln!(out, "{text}").and_then(|()| out.flush());
-    written.map_err(|error| {
-        CommandError::PrintFailed {
-            detail: error.to_string(),
-        }
-        .into()
-    })
 }
 
 impl<T: FnMut() -> Option<String>, W: Write> Person for Terminal<T, W> {

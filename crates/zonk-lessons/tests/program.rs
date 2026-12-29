@@ -51,3 +51,22 @@ fn problems_end_the_program_with_an_error() {
     );
     assert!(!fine);
 }
+
+/// Such a word is turned down with this program's own sentence, which names `zonk-lessons`.
+#[cfg(unix)]
+#[test]
+fn a_word_that_isnt_text_names_zonk_lessons_help() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let done = Command::new(env!("CARGO_BIN_EXE_zonk-lessons"))
+        .args([OsStr::new("check"), OsStr::from_bytes(b"week-\xff.zip")])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(done.stderr).unwrap(),
+        "I don't understand that. One of the words isn't text I can read. Try: zonk-lessons help\n  \
+         bad_command hint=\"One of the words isn't text I can read. Try: zonk-lessons help\"\n"
+    );
+    assert!(done.stdout.is_empty());
+    assert!(!done.status.success());
+}

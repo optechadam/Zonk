@@ -11,7 +11,10 @@ use std::{
     },
 };
 
-use zonk_errors::{CommandError, ZonkError};
+use zonk_errors::{
+    ZonkError,
+    command::{end, read_words},
+};
 use zonk_pi_test::{
     PiTestError,
     command::{CLASS_CODE_VARIABLE, class_code, run},
@@ -20,21 +23,11 @@ use zonk_pi_test::{
 };
 
 fn main() -> ExitCode {
-    match checked() {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("{}\n  {error}", error.message());
-            ExitCode::FAILURE
-        }
-    }
+    end(checked())
 }
 
 fn checked() -> Result<(), ZonkError> {
-    let typed = env::args_os().skip(1).map(|word| word.into_string());
-    let typed: Result<Vec<String>, _> = typed.collect();
-    let typed = typed.map_err(|_not_text| CommandError::BadCommand {
-        hint: words::WORD_NOT_TEXT.into(),
-    })?;
+    let typed = read_words(env::args_os().skip(1), words::WORD_NOT_TEXT)?;
     let typed: Vec<&str> = typed.iter().map(String::as_str).collect();
     // Ctrl+C only asks to stop, so the project that is running is stopped and removed first.
     let stop = Arc::new(AtomicBool::new(false));

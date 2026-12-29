@@ -1,14 +1,13 @@
 //! `zonk lessons check`: reads a teacher's pathway as the Pi would, with the same limits, and
 //! says what is wrong with it, so it can be fixed before it goes on the SD card. It needs no Pi.
 
-use std::path::Path;
+use std::io;
 
-use zonk_errors::{CommandError, ZonkError, words};
+use zonk_errors::{ZonkError, command::wrong, words};
 use zonk_hat::Hat;
-use zonk_modules::module_files_in;
-use zonk_web::check_pathway;
+use zonk_web::{CheckWords, check_typed};
 
-use crate::{options::Flag, say};
+use crate::options::Flag;
 
 /// The options of `zonk lessons check`.
 pub const FLAGS: [Flag; 1] = [Flag {
@@ -18,247 +17,60 @@ pub const FLAGS: [Flag; 1] = [Flag {
     about: words::HELP_MODULES,
 }];
 
+/// What `zonk lessons check` says when it is typed wrong.
+const SENTENCES: CheckWords = CheckWords {
+    not_a_pathway: words::NOT_A_PATHWAY,
+    unknown_option: words::unknown_option,
+};
+
 /// Checks the pathway named after `check`, and prints what is wrong with it.
 pub fn run(typed: &[&str]) -> Result<(), ZonkError> {
-    let (pathway, modules) = read_typed(typed)?;
-    let (lines, problems) = check(Path::new(pathway), modules.map(Path::new))?;
-    for line in lines {
-        say(&line)?;
-    }
-    if problems == 0 {
-        Ok(())
-    } else {
-        Err(CommandError::PathwayProblems { count: problems }.into())
-    }
-}
-
-/// The pathway and the modules folder typed after `zonk lessons`.
-fn read_typed<'a>(typed: &[&'a str]) -> Result<(&'a str, Option<&'a str>), ZonkError> {
-    let wrong = |hint: String| ZonkError::from(CommandError::BadCommand { hint });
-    let Some((&"check", rest)) = typed.split_first() else {
-        return Err(wrong(words::TRY_HELP.into()));
-    };
-    let (mut pathway, mut modules) = (None, None);
-    let mut rest = rest.iter().copied();
-    while let Some(word) = rest.next() {
-        if let Some(folder) = word.strip_prefix("--modules=") {
-            modules = Some(folder);
-        } else if word == "-m" || word == "--modules" {
-            modules = Some(rest.next().ok_or_else(|| wrong(words::type_after(word)))?);
-        } else if word.starts_with('-') {
-            return Err(wrong(words::unknown_option(word)));
-        } else if pathway.replace(word).is_some() {
-            return Err(wrong(words::NOT_A_PATHWAY.into()));
+    match typed {
+        ["check", rest @ ..] => {
+            check_typed(rest, &Hat::all_sockets(), &SENTENCES, &mut io::stdout())
         }
+        _ => Err(wrong(words::TRY_HELP)),
     }
-    let pathway = pathway.ok_or_else(|| wrong(words::NOT_A_PATHWAY.into()))?;
-    Ok((pathway, modules))
-}
-
-/// What is wrong with the pathway at `path`, a line for each problem, and how many there are.
-/// Its samples are read with the built-in modules and the module files in `modules`. A pathway
-/// with nothing wrong gets one line that says how much it has.
-fn check(path: &Path, modules: Option<&Path>) -> Result<(Vec<String>, usize), ZonkError> {
-    let (files, unreadable) = modules.map(module_files_in).unwrap_or_default();
-    check_pathway(path, &files, &unreadable, &Hat::all_sockets()).ok_or_else(|| {
-        CommandError::BadCommand {
-            hint: words::NOT_A_PATHWAY.into(),
-        }
-        .into()
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
 
+    use zonk_errors::CommandError;
+
     use super::*;
 
-    /// A folder with a pathway in it, with these notes, and a modules folder beside it.
-    fn vault(notes: &[(&str, &str)]) -> tempfile::TempDir {
+    #[test]
+    fn a_good_pathway_passes_and_a_broken_one_fails_with_how_many() {
         let folder = tempfile::tempdir().unwrap();
-        for (path, text) in notes {
-            let path = folder.path().join("Week").join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
-        }
-        fs::create_dir_all(folder.path().join("modules")).unwrap();
-        folder
-    }
-
-    const ABOUT: (&str, &str) = ("Pathway.md", "---\ntitle: Week\n---\n");
-
-    fn checked(folder: &tempfile::TempDir, modules: bool) -> (Vec<String>, usize) {
-        let modules = modules.then(|| folder.path().join("modules"));
-        check(&folder.path().join("Week"), modules.as_deref()).unwrap()
-    }
-
-    #[test]
-    fn a_good_pathway_says_how_much_it_has() {
-        let folder = vault(&[
-            ABOUT,
-            (
-                "1 Day/1 One.md",
-                "```zonk\nwhen started\n  wait [1] seconds\n```\n",
-            ),
-            ("1 Day/2 Two.md", "Words.\n"),
-            ("2 Day/Three.md", "Words.\n"),
-        ]);
+        let week = folder.path().join("Week");
+        fs::create_dir_all(week.join("Day")).unwrap();
+        fs::write(week.join("Pathway.md"), "---\ntitle: Week\n---\n").unwrap();
+        fs::write(week.join("Day/One.md"), "Words.\n").unwrap();
+        assert_eq!(run(&["check", week.to_str().unwrap()]), Ok(()));
+        fs::write(week.join("Day/One.md"), "See [[Nowhere]].").unwrap();
         assert_eq!(
-            checked(&folder, false),
-            (
-                vec!["No problems found in 2 tabs and 3 lessons.".to_owned()],
-                0
-            )
-        );
-        assert_eq!(
-            run(&["check", folder.path().join("Week").to_str().unwrap()]),
-            Ok(())
+            run(&["check", week.to_str().unwrap()]),
+            Err(CommandError::PathwayProblems { count: 1 }.into())
         );
     }
 
     #[test]
-    fn each_problem_has_its_file_and_line_and_the_check_fails() {
-        let folder = vault(&[
-            ABOUT,
-            (
-                "Day/One.md",
-                "Go to [[Nowhere]].\n\n```zonk\nfly away\n```\n",
-            ),
-        ]);
+    fn words_typed_wrong_say_what_to_type_in_zonk() {
+        let hint = |hint: &str| Err(wrong(hint));
+        assert_eq!(run(&["check"]), hint(words::NOT_A_PATHWAY));
         assert_eq!(
-            checked(&folder, false),
-            (
-                vec![
-                    "Day/One.md, line 1: the link [[Nowhere]] goes to no lesson".to_owned(),
-                    "Day/One.md, line 4: the block sample stays text, because no block has these words".to_owned(),
-                ],
-                2
-            )
-        );
-        let path = folder.path().join("Week");
-        let error = run(&["check", path.to_str().unwrap()]).unwrap_err();
-        assert_eq!(
-            error,
-            ZonkError::from(CommandError::PathwayProblems { count: 2 })
-        );
-        assert_eq!(
-            error.message(),
-            "I found 2 problems in the pathway. Fix them, then check it again."
-        );
-        let broken = vault(&[("Day/One.md", "Words.\n")]);
-        assert_eq!(
-            checked(&broken, false),
-            (
-                vec![
-                    "I can't read this pathway: there is no Pathway.md at the top of the pathway."
-                        .to_owned()
-                ],
-                1
-            )
-        );
-    }
-
-    /// A module file for a part with one block of its own.
-    const DOORBELL: &str = r#"schema = 1
-id = "doorbell"
-name = "doorbell"
-sockets = "digital"
-icon = "button"
-tested = false
-
-[signals]
-ring = { type = "digital_in", pin = 1, pull = "down" }
-
-[[blocks]]
-id = "when_rings"
-category = "events"
-text = "when doorbell {socket} rings"
-use = "ring.turned_on"
-"#;
-
-    #[test]
-    fn a_sample_can_use_a_module_from_the_modules_folder() {
-        let folder = vault(&[
-            ABOUT,
-            (
-                "Day/One.md",
-                "```zonk\nwhen doorbell [D16] rings\n  wait [1] seconds\n```\n",
-            ),
-        ]);
-        let (lines, problems) = checked(&folder, true);
-        assert_eq!(problems, 1, "{lines:?}");
-        fs::write(folder.path().join("modules/doorbell.toml"), DOORBELL).unwrap();
-        assert_eq!(
-            checked(&folder, true).1,
-            0,
-            "{:?}",
-            checked(&folder, true).0
-        );
-        assert_eq!(checked(&folder, false).1, 1);
-        // A module file with a mistake is a problem too.
-        let newer = DOORBELL
-            .replace("schema = 1", "schema = 9")
-            .replace("doorbell", "bell");
-        fs::write(folder.path().join("modules/broken.toml"), newer).unwrap();
-        let (lines, problems) = checked(&folder, true);
-        assert_eq!(problems, 1, "{lines:?}");
-        assert_eq!(lines, ["broken.toml: schema must be 1, not 9"]);
-    }
-
-    #[test]
-    fn a_zip_is_checked_the_same_way_and_other_files_are_refused() {
-        let folder = tempfile::tempdir().unwrap();
-        let readme = folder.path().join("readme.txt");
-        fs::write(&readme, "Not a pathway.").unwrap();
-        let not_a_pathway = Err(ZonkError::from(CommandError::BadCommand {
-            hint: words::NOT_A_PATHWAY.into(),
-        }));
-        assert_eq!(check(&readme, None), not_a_pathway);
-        assert_eq!(check(Path::new("/"), None), not_a_pathway);
-        let zip = folder.path().join("Week.zip");
-        fs::write(&zip, "not a zip").unwrap();
-        let (lines, problems) = check(&zip, None).unwrap();
-        assert_eq!(problems, 1);
-        assert!(
-            lines[0].starts_with("I can't read this pathway: it isn't a zip that Zonk can open"),
-            "{lines:?}"
-        );
-    }
-
-    #[test]
-    fn what_is_typed_names_the_pathway_and_the_modules() {
-        assert_eq!(read_typed(&["check", "week.zip"]), Ok(("week.zip", None)));
-        for typed in [
-            &["check", "week.zip", "-m", "mods"][..],
-            &["check", "--modules", "mods", "week.zip"],
-            &["check", "--modules=mods", "week.zip"],
-        ] {
-            assert_eq!(
-                read_typed(typed),
-                Ok(("week.zip", Some("mods"))),
-                "{typed:?}"
-            );
-        }
-        let hint = |hint: &str| {
-            Err(ZonkError::from(CommandError::BadCommand {
-                hint: hint.into(),
-            }))
-        };
-        assert_eq!(read_typed(&["check"]), hint(words::NOT_A_PATHWAY));
-        assert_eq!(
-            read_typed(&["check", "a.zip", "b.zip"]),
+            run(&["check", "a.zip", "b.zip"]),
             hint(words::NOT_A_PATHWAY)
         );
         assert_eq!(
-            read_typed(&["check", "a.zip", "-m"]),
+            run(&["check", "a.zip", "-m"]),
             hint(&words::type_after("-m"))
         );
-        assert_eq!(
-            read_typed(&["check", "-x"]),
-            hint(&words::unknown_option("-x"))
-        );
-        assert_eq!(read_typed(&["look"]), hint(words::TRY_HELP));
-        assert_eq!(read_typed(&[]), hint(words::TRY_HELP));
+        assert_eq!(run(&["check", "-x"]), hint(&words::unknown_option("-x")));
+        assert_eq!(run(&["check", "/"]), hint(words::NOT_A_PATHWAY));
+        assert_eq!(run(&["look"]), hint(words::TRY_HELP));
+        assert_eq!(run(&[]), hint(words::TRY_HELP));
     }
 }

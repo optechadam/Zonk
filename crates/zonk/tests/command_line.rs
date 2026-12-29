@@ -57,6 +57,56 @@ fn a_word_that_isnt_text_is_explained_and_fails() {
     }
 }
 
+/// Each program in a terminal turns down such a word with a sentence of its own.
+#[test]
+fn a_word_that_isnt_text_names_zonk_help() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+
+    let output = Command::new(env!("CARGO_BIN_EXE_zonk"))
+        .arg(OsStr::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "I don't understand that. One of the words isn't text I can read. Try: zonk help\n  \
+         bad_command hint=\"One of the words isn't text I can read. Try: zonk help\"\n"
+    );
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn without_words_it_says_its_version_license_and_source_word_for_word() {
+    let output = zonk(&[]).unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "zonk {}\nLicense: AGPL-3.0-or-later\nSource: https://github.com/optechadam/Zonk\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+}
+
+/// `zonk-lessons check`, on a teacher's computer, says the same lines for this pathway, word
+/// for word: its own program test has them too.
+#[test]
+fn lessons_check_says_each_problem_and_fails_with_how_many() {
+    let folder = tempfile::tempdir().unwrap();
+    let week = folder.path().join("Week");
+    fs::create_dir_all(week.join("Day")).unwrap();
+    fs::write(week.join("Pathway.md"), "---\ntitle: Week\n---\n").unwrap();
+    fs::write(week.join("Day/One.md"), "See [[Nowhere]].").unwrap();
+    let output = zonk(&["lessons", "check", week.to_str().unwrap()]).unwrap();
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "Day/One.md, line 1: the link [[Nowhere]] goes to no lesson\n"
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "I found 1 problem in the pathway. Fix them, then check it again.\n  pathway_problems count=1\n"
+    );
+    assert_eq!(output.status.code(), Some(1));
+}
+
 /// Both ways of stopping it: Ctrl+C, and the signal that systemd sends.
 #[test]
 fn serve_opens_the_editor_until_it_is_stopped() {
