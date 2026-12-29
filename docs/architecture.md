@@ -603,6 +603,7 @@ The Grove 16 x 2 LCD (white on blue) and the Grove LCD RGB Backlight both have 2
 - Stop clears the text and turns the backlight off. Showing text after a clear turns the backlight back on, in its last color.
 - With the RGB screen's blocks and a plain screen, text still works. Only a color block says the screen has no color light.
 - Both screens answer at `0x3E`, so one is plugged in at a time, and the screen is leased like a socket.
+- A screen that is unplugged and plugged back in has lost its settings and text. When a write to it fails, the thread forgets the setup and does it again, with every line and the light, once the screen answers. Once a second it also sends the screen a command that changes nothing, so a screen pulled out while its text stayed the same is found too.
 - The setup steps, the waits and the backlight registers come from Seeed's library. They haven't been tried on a screen yet. `zonk test screen` and `zonk test color screen` check them on the Pi.
 
 ### LED strips

@@ -73,6 +73,8 @@ const WHITE: (u8, u8, u8) = (255, 255, 255);
 const CLEAR_LIMIT: Duration = Duration::from_millis(500);
 /// Changes are written at most 5 times a second.
 const BETWEEN_WRITES: Duration = Duration::from_millis(200);
+/// How often the screen is checked, so one that was unplugged and plugged back in is set up again.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 /// What the screen should show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,19 +290,23 @@ struct Writer {
 
 impl Writer {
     /// Writes changes at most every `BETWEEN_WRITES`, so a tight loop can't flood the bus. Looks
-    /// again every second anyway, which sets up a screen that was plugged in late.
+    /// again every second anyway, which sets up a screen that was plugged in late, and checks
+    /// that the screen is still there.
     fn run(&mut self, inbox: &Receiver<Command>) {
         let mut next_write = Instant::now();
+        let mut next_check = Instant::now() + CHECK_EVERY;
         let mut held = false;
         loop {
-            let limit = if held {
-                next_write.saturating_duration_since(Instant::now())
-            } else {
-                Duration::from_secs(1)
-            };
-            match inbox.recv_timeout(limit) {
+            let until = if held { next_write } else { next_check };
+            match inbox.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok(Command::Look) if Instant::now() < next_write => held = true,
                 Ok(Command::Look) | Err(RecvTimeoutError::Timeout) => {
+                    // Timed by the clock, not by a quiet second, so a loop showing the same
+                    // text over and over still has its screen checked.
+                    if Instant::now() >= next_check {
+                        self.check();
+                        next_check = Instant::now() + CHECK_EVERY;
+                    }
                     if let Err(problem) = self.catch_up() {
                         *lock(&self.problem) = Some(problem);
                     }
@@ -322,8 +328,29 @@ impl Writer {
         }
     }
 
-    /// Writes whatever differs from what it should show.
+    /// Sends a set-up screen a command that changes nothing. If it isn't taken, the screen was
+    /// unplugged, so its setup is forgotten and done again once it answers.
+    fn check(&mut self) {
+        if self.written.is_some() && Talk(&self.bus).command(DISPLAY_ON).is_err() {
+            self.written = None;
+        }
+    }
+
+    /// Writes whatever differs from what it should show. A write that isn't taken may mean the
+    /// screen was unplugged, which loses its settings and text, so it is set up and written in
+    /// full again once it answers.
     fn catch_up(&mut self) -> Result<(), HardwareError> {
+        let done = self.write_changes();
+        if let Err(problem) = &done
+            && !matches!(problem, HardwareError::NoBacklight { .. })
+        {
+            self.written = None;
+        }
+        done
+    }
+
+    /// Sets up the screen if it isn't yet, then writes the lines and light that changed.
+    fn write_changes(&mut self) -> Result<(), HardwareError> {
         let wanted = lock(&self.wanted).clone();
         let mut talk = Talk(&self.bus);
         let written = match self.written.as_mut() {
@@ -689,6 +716,170 @@ mod tests {
         screen.clear().unwrap();
         let light = sent_to(&fake.take_written(), LIGHT_V5);
         assert!(light.contains(&vec![0x06, 255]), "white: {light:?}");
+    }
+
+    /// The commands sent to the text chip, without the byte that says a command follows.
+    fn commands(written: &[(I2cAddress, Vec<u8>)]) -> Vec<u8> {
+        sent_to(written, TEXT)
+            .iter()
+            .filter(|bytes| bytes.first() == Some(&COMMAND_NEXT))
+            .filter_map(|bytes| bytes.get(1).copied())
+            .collect()
+    }
+
+    /// Waits up to 3 seconds for the screen to be set up and shown again, and gives everything
+    /// that was written meanwhile.
+    fn set_up_again(fake: &FakeBus, keep_showing: Option<&mut Lcd>) -> Vec<(I2cAddress, Vec<u8>)> {
+        let mut written = Vec::new();
+        let mut screen = keep_showing;
+        let until = Instant::now() + Duration::from_secs(3);
+        loop {
+            written.extend(fake.take_written());
+            if commands(&written).contains(&TWO_LINES) && letters(&written).contains("Hello") {
+                return written;
+            }
+            assert!(Instant::now() < until, "not set up again: {written:?}");
+            if let Some(screen) = screen.as_deref_mut() {
+                // A project that keeps showing the same text. A problem the thread found is
+                // given once, which is fine here.
+                screen.show(1, "Hello").unwrap_or_default();
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_screen_plugged_back_in_after_a_failed_write_is_set_up_and_shown_again() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let mut screen = screens(&fake)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
+        screen.show(1, "Hello").unwrap();
+        screen.settle().unwrap();
+        fake.silence(true);
+        screen.show(2, "Bye").unwrap();
+        assert_eq!(
+            screen.settle(),
+            Err(HardwareError::ScreenMissing {
+                socket: "I2C".into()
+            })
+        );
+        fake.silence(false);
+        fake.take_written();
+        screen.settle().unwrap();
+        let written = set_up_again(&fake, None);
+        assert_eq!(
+            &commands(&written)[..7],
+            [0x28, 0x28, 0x28, 0x28, 0x0C, 0x01, 0x06]
+        );
+        let shown = letters(&written);
+        assert!(
+            shown.contains("Hello") && shown.contains("Bye"),
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_screen_unplugged_and_plugged_back_in_with_the_same_text_is_shown_again() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let mut screen = screens(&fake)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
+        screen.show(1, "Hello").unwrap();
+        screen.settle().unwrap();
+        fake.silence(true);
+        // Nothing changes, and within a second the thread finds the screen gone.
+        let until = Instant::now() + Duration::from_secs(3);
+        while lock(&screen.problem).is_none() {
+            assert!(Instant::now() < until, "the missing screen wasn't noticed");
+            thread::sleep(Duration::from_millis(20));
+        }
+        fake.silence(false);
+        fake.take_written();
+        set_up_again(&fake, None);
+        assert_eq!(
+            screen.show(1, "Hello"),
+            Err(HardwareError::ScreenMissing {
+                socket: "I2C".into()
+            }
+            .into()),
+            "the next block still hears it went missing"
+        );
+    }
+
+    #[test]
+    fn a_screen_replugged_while_a_loop_shows_the_same_text_is_shown_again() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let mut screen = screens(&fake)
+            .add(&Place::new(SocketId::I2C, Wire::First), false)
+            .unwrap();
+        screen.show(1, "Hello").unwrap();
+        screen.settle().unwrap();
+        fake.silence(true);
+        // Each show asks the thread to look, so it never waits a whole second for nothing.
+        let until = Instant::now() + Duration::from_secs(3);
+        while screen.show(1, "Hello").is_ok() {
+            assert!(Instant::now() < until, "the missing screen wasn't noticed");
+            thread::sleep(Duration::from_millis(20));
+        }
+        fake.silence(false);
+        fake.take_written();
+        set_up_again(&fake, Some(&mut screen));
+    }
+
+    #[test]
+    fn the_color_light_is_set_again_after_the_screen_comes_back() {
+        for (address, red_register) in [(LIGHT_V5, 0x06), (LIGHT_V4, 0x04)] {
+            let fake = FakeBus::default();
+            fake.listen(TEXT);
+            fake.listen(address);
+            let mut screen = screens(&fake)
+                .add(&Place::new(SocketId::I2C, Wire::First), true)
+                .unwrap();
+            screen.color(10, 20, 30).unwrap();
+            screen.show(1, "Hello").unwrap();
+            screen.settle().unwrap();
+            fake.silence(true);
+            screen.show(2, "Bye").unwrap();
+            assert!(screen.settle().is_err(), "{address}");
+            fake.silence(false);
+            fake.take_written();
+            screen.settle().unwrap();
+            let written = set_up_again(&fake, None);
+            let light = sent_to(&written, address);
+            assert!(
+                light.contains(&vec![red_register, 10]),
+                "{address}: {light:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_screen_that_keeps_answering_is_set_up_once_with_no_extra_text() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        fake.listen(LIGHT_V5);
+        let mut screen = screens(&fake)
+            .add(&Place::new(SocketId::I2C, Wire::First), true)
+            .unwrap();
+        screen.show(1, "Hello").unwrap();
+        screen.settle().unwrap();
+        fake.take_written();
+        thread::sleep(Duration::from_millis(2_300));
+        screen.show(1, "Hello").unwrap();
+        screen.settle().unwrap();
+        let written = fake.take_written();
+        let commands = commands(&written);
+        assert!(!commands.is_empty(), "the screen is checked");
+        assert!(
+            commands.iter().all(|command| *command == DISPLAY_ON),
+            "only checked: {written:?}"
+        );
+        assert_eq!(letters(&written), "", "no text written again");
+        assert_eq!(sent_to(&written, LIGHT_V5), Vec::<Vec<u8>>::new());
     }
 
     #[test]
