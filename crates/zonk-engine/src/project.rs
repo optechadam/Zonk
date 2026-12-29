@@ -4,11 +4,10 @@ use std::{any::Any, collections::BTreeMap, thread};
 
 use serde::{Deserialize, de::Error as _};
 use serde_json::{Deserializer, Map, Value as Json};
-use zonk_errors::{Internal, ProjectError, ZonkError};
+use zonk_errors::{Internal, MOST_PROJECT_BYTES, ProjectError, ZonkError};
 
 use crate::{BlockError, value::Type};
 
-const MOST_BYTES: usize = 1_000_000;
 const MOST_LEVELS: usize = 2_000;
 const MOST_BLOCKS: usize = 1_000;
 const LONGEST_STACK: usize = 500;
@@ -263,7 +262,7 @@ fn too_big(detail: String) -> ZonkError {
 
 /// Checks length and nesting without nesting anything itself, so no project can exhaust it.
 fn check_size(text: &str) -> Result<(), ZonkError> {
-    if text.len() > MOST_BYTES {
+    if text.len() > MOST_PROJECT_BYTES {
         return Err(too_big(format!("{} bytes", text.len())));
     }
     let (mut levels, mut in_text, mut escaped) = (0_usize, false, false);
@@ -684,8 +683,23 @@ mod tests {
     }
 
     #[test]
+    fn a_project_as_big_as_the_limit_is_read_and_one_byte_more_is_refused() {
+        let empty = r#"{"blocks":{"blocks":[]}}"#;
+        let padded = |bytes: usize| format!("{empty}{}", " ".repeat(bytes - empty.len()));
+        let at_the_limit = padded(MOST_PROJECT_BYTES);
+        assert_eq!(Project::read(&at_the_limit).map(|_| ()), Ok(()));
+        let over = padded(MOST_PROJECT_BYTES + 1);
+        assert_eq!(
+            Project::read(&over)
+                .map(|_| ())
+                .map_err(|error| error.code()),
+            Err("project_too_big")
+        );
+    }
+
+    #[test]
     fn a_huge_file_is_refused_before_it_is_read() {
-        let text = " ".repeat(MOST_BYTES + 1);
+        let text = " ".repeat(MOST_PROJECT_BYTES + 1);
         assert!(matches!(
             Project::read(&text)
                 .as_ref()

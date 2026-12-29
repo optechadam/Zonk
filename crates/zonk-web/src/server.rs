@@ -7,12 +7,14 @@ use std::{
 
 use axum::{Router, extract::DefaultBodyLimit, middleware};
 use tokio::net::TcpListener;
-use zonk_errors::ZonkError;
+use zonk_errors::{MOST_PROJECT_BYTES, ZonkError};
 
 use crate::{WebError, answer, api, files, guard, site::Site};
 
-/// A project can be 1 MB. The rest is for what is sent along with it.
-const LARGEST_REQUEST: usize = 1_100_000;
+/// Room in a request for what is sent along with a project, such as the page and its revision.
+const ROOM_AROUND_A_PROJECT: usize = 100_000;
+/// The biggest request: the biggest project, with room for what is sent along with it.
+const LARGEST_REQUEST: usize = MOST_PROJECT_BYTES + ROOM_AROUND_A_PROJECT;
 
 /// Every page and API call.
 pub fn router(app: Arc<Site>) -> Router {

@@ -2,6 +2,7 @@
 
 use axum::http::{Method, StatusCode};
 use serde_json::json;
+use zonk_errors::MOST_PROJECT_BYTES;
 use zonk_web::testing::lose_page;
 
 use crate::bench::{bench, project};
@@ -59,6 +60,35 @@ async fn a_project_is_made_saved_renamed_and_deleted() {
             .status,
         404
     );
+}
+
+/// Blocks this many bytes long, filled out by a string in them.
+fn blocks_of(bytes: usize) -> String {
+    let (start, end) = (r#"{"pad":""#, r#""}"#);
+    format!(
+        "{start}{}{end}",
+        "x".repeat(bytes - start.len() - end.len())
+    )
+}
+
+#[tokio::test]
+async fn a_project_as_big_as_the_limit_fits_in_one_save_and_one_byte_more_is_too_big() {
+    let bench = bench().await;
+    let id = bench.project("Alarm", "{}").await;
+    let path = format!("/api/projects/{id}");
+    let opened = bench
+        .post(&format!("{path}/open"), json!({ "page": "a" }))
+        .await;
+    assert_eq!(opened.code(), "ok");
+    let fits = bench
+        .save(&id, "a", 1, &blocks_of(MOST_PROJECT_BYTES))
+        .await;
+    assert_eq!(fits.code(), "ok");
+    assert_eq!(fits.json()["revision"], 2);
+    let over = bench
+        .save(&id, "a", 2, &blocks_of(MOST_PROJECT_BYTES + 1))
+        .await;
+    assert_eq!(over.code(), "project_too_big");
 }
 
 #[tokio::test]

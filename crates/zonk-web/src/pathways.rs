@@ -14,6 +14,7 @@ use serde_json::{Value as Json, json};
 use thiserror::Error;
 use zonk_blocks::{Samples, editor_blocks};
 use zonk_board::Sockets;
+use zonk_errors::{MOST_PROJECT_BYTES, MOST_PROJECT_MEGABYTES};
 use zonk_modules::Modules;
 
 use crate::{
@@ -25,9 +26,6 @@ use crate::{
 const ABOUT: &str = "Pathway.md";
 /// The Zonk that reads the pathway.
 const ZONK: &str = env!("CARGO_PKG_VERSION");
-
-/// The most a starter project can hold, the same as a project a kid saves.
-const MOST_PROJECT_BYTES: usize = 1_000_000;
 
 /// A pathway as the SD card or a zip gives it: its ID, the file or folder name, and its notes,
 /// pictures and starter projects, by path inside the vault, with `/` between folders.
@@ -54,7 +52,7 @@ pub fn is_project(path: &str) -> bool {
 /// project, with its blocks under `workspace`, or only the blocks.
 fn starter_blocks(text: &str) -> Result<String, String> {
     if text.len() > MOST_PROJECT_BYTES {
-        return Err("it is bigger than 1 MB".into());
+        return Err(format!("it is bigger than {MOST_PROJECT_MEGABYTES} MB"));
     }
     let read: Json = serde_json::from_str(text)
         .map_err(|error| format!("it isn't a saved project ({error})"))?;
@@ -1428,7 +1426,9 @@ mod tests {
             cut_short.starts_with("it isn't a saved project ("),
             "{cut_short}"
         );
-        let big = format!("{{\"a\":\"{}\"}}", "x".repeat(MOST_PROJECT_BYTES));
+        let at_the_limit = padded_to(r#"{"a":1}"#, MOST_PROJECT_BYTES);
+        assert_eq!(starter_blocks(&at_the_limit), Ok(r#"{"a":1}"#.into()));
+        let big = padded_to(r#"{"a":1}"#, MOST_PROJECT_BYTES + 1);
         assert_eq!(starter_blocks(&big), Err("it is bigger than 1 MB".into()));
         for (name, project) in [
             ("Blink.json", true),
@@ -1439,6 +1439,11 @@ mod tests {
         ] {
             assert_eq!(is_project(name), project, "{name}");
         }
+    }
+
+    /// Some JSON with spaces after it, so it is this many bytes long.
+    fn padded_to(json: &str, bytes: usize) -> String {
+        format!("{json}{}", " ".repeat(bytes - json.len()))
     }
 
     #[test]
