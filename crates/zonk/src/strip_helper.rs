@@ -13,10 +13,13 @@ use crate::{
     logging::{self, Notes},
 };
 
-/// Lights strips until it is stopped.
+/// Lights strips until it is stopped. First puts the PWM back as Linux had it, if the helper
+/// before this one ended while a strip had it.
 pub fn run() -> Result<(), ZonkError> {
     logging::set_up(Notes::All);
-    serve(&Helper::new(PwmDma::on_this_pi()), Path::new(STRIP_SOCKET))
+    let strip = PwmDma::on_this_pi();
+    strip.recover();
+    serve(&Helper::new(strip), Path::new(STRIP_SOCKET))
 }
 
 /// Listens at this path and lights strips for whoever connects. Darkens them when stopped.

@@ -7,14 +7,23 @@
 //! through [`Hardware`]; only `pi.rs` reaches the real ones.
 //!
 //! Before taking the PWM, it saves what Linux had set, and puts it back when the strip is let go,
-//! so a servo on the same socket works again afterwards.
+//! so a servo on the same socket works again afterwards. What it saved is also kept in a file
+//! while the strip has the hardware, so if the helper ends badly, the next one puts it back.
 
-use std::{thread, time::Duration};
+use std::{
+    fs,
+    io::ErrorKind,
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
 
 use zonk_board::Rgb;
+use zonk_util::files::{Readers, write_whole};
 
 use super::{
     helper::Lights,
+    saved::Saved,
     signal::{self, Chip},
 };
 
@@ -148,28 +157,42 @@ impl Register {
     }
 }
 
-/// The registers and the DMA's memory, taken for as long as this is kept.
-pub(crate) trait Hardware: Send {
+/// The registers, mapped for as long as this is kept.
+pub(crate) trait Registers: Send {
     fn read(&self, register: Register) -> u32;
     fn write(&mut self, register: Register, value: u32);
-    /// Copies these words to the start of the memory the DMA reads, so it sees them.
-    fn fill(&mut self, words: &[u32]) -> Result<(), String>;
-    /// Where that memory starts, as the DMA sees it.
-    fn bus_address(&self) -> u32;
     /// Waits about this long.
     fn pause(&self, time: Duration) {
         thread::sleep(time);
     }
 }
 
+/// The registers and the DMA's memory, taken for as long as this is kept.
+pub(crate) trait Hardware: Registers {
+    /// Copies these words to the start of the memory the DMA reads, so it sees them.
+    fn fill(&mut self, words: &[u32]) -> Result<(), String>;
+    /// Where that memory starts, as the DMA sees it.
+    fn bus_address(&self) -> u32;
+    /// The firmware's handle for that memory, kept so it can be given back if the helper ends
+    /// badly.
+    fn memory_handle(&self) -> u32;
+}
+
 /// Finds the chip and takes the hardware.
 pub(crate) trait Opener: Send {
     fn open(&self) -> Result<(Box<dyn Hardware>, Chip), String>;
+    /// Only the registers, to put back what a helper that ended badly had changed.
+    fn registers(&self) -> Result<Box<dyn Registers>, String>;
+    /// Gives the firmware back the memory with this handle, which a helper that ended badly was
+    /// given.
+    fn release(&self, handle: u32) -> Result<(), String>;
 }
 
 /// Lights a strip on the PWM socket. Takes the hardware with the first colors.
 pub struct PwmDma {
     opener: Box<dyn Opener>,
+    /// The file that keeps what Linux had set while a strip has the hardware.
+    kept: PathBuf,
     taken: Option<Taken>,
 }
 
@@ -183,30 +206,74 @@ impl std::fmt::Debug for PwmDma {
 }
 
 impl PwmDma {
-    pub(crate) fn new(opener: impl Opener + 'static) -> Self {
+    /// A strip that keeps what Linux had set in this file while it has the hardware.
+    pub(crate) fn new(opener: impl Opener + 'static, kept: impl Into<PathBuf>) -> Self {
         Self {
             opener: Box::new(opener),
+            kept: kept.into(),
             taken: None,
         }
     }
 
+    /// Puts back what Linux had set, if a helper before this one ended while a strip had the
+    /// hardware: it stops the DMA, writes back the PWM, its clock and pin 12, and gives the
+    /// firmware back its memory. A kept file that can't be trusted is removed, and nothing is
+    /// written from it. Does nothing if there is no file. What happened goes in the log.
+    pub fn recover(&self) {
+        if let Err(detail) = self.put_back_kept() {
+            tracing::warn!(detail, "the PWM couldn't be put back as Linux had it");
+        }
+    }
+
+    /// Puts back what the kept file says, if there is one, and removes it. Fails, and leaves
+    /// the file for another try, only if the registers can't be reached.
+    fn put_back_kept(&self) -> Result<(), String> {
+        let saved = match fs::read(&self.kept) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(error) => Err(error.to_string()),
+            Ok(bytes) => String::from_utf8(bytes)
+                .map_err(|error| error.to_string())
+                .and_then(|text| Saved::from_text(&text)),
+        };
+        let saved = match saved {
+            Ok(saved) => saved,
+            Err(detail) => {
+                tracing::warn!(
+                    detail,
+                    path = %self.kept.display(),
+                    "a file left by the strip helper can't be trusted, so nothing is put back from it"
+                );
+                forget(&self.kept);
+                return Ok(());
+            }
+        };
+        let mut registers = self.opener.registers()?;
+        put_back(registers.as_mut(), &saved);
+        if let Err(detail) = self.opener.release(saved.memory()) {
+            tracing::warn!(
+                detail,
+                "the firmware's memory for the DMA wasn't given back"
+            );
+        }
+        forget(&self.kept);
+        tracing::info!("the PWM was put back as Linux had it, after the strip helper ended badly");
+        Ok(())
+    }
+
     fn take(&self) -> Result<Taken, String> {
+        // A file still here means what Linux had set was never put back. Taking the hardware
+        // over it would save the strip's settings as Linux's.
+        self.put_back_kept()?;
         let (hardware, chip) = self.opener.open()?;
         if hardware.read(Register::DmaStatus) & DMA_ACTIVE != 0 {
             return Err(format!(
                 "DMA channel {DMA_CHANNEL} is in use by something else"
             ));
         }
-        let saved = [
-            Register::PinFunctions,
-            Register::PwmControl,
-            Register::PwmDma,
-            Register::PwmRange,
-            Register::PwmData,
-            Register::ClockControl,
-            Register::ClockDivisor,
-        ]
-        .map(|register| (register, hardware.read(register)));
+        let saved = Saved::read(hardware.as_ref(), hardware.memory_handle());
+        // Kept before any register is changed, so it is always Linux's settings.
+        write_whole(&self.kept, saved.to_text().as_bytes(), Readers::Owner)
+            .map_err(|error| format!("{}: {error}", self.kept.display()))?;
         let mut taken = Taken {
             hardware,
             chip,
@@ -215,9 +282,21 @@ impl PwmDma {
         };
         if let Err(detail) = taken.start() {
             taken.give_back();
+            drop(taken);
+            forget(&self.kept);
             return Err(detail);
         }
         Ok(taken)
+    }
+}
+
+/// Removes the kept file, once what it says is put back. One that is already gone is fine.
+fn forget(kept: &Path) {
+    match fs::remove_file(kept) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            tracing::warn!(%error, path = %kept.display(), "the strip helper's file wasn't removed");
+        }
+        _ => {}
     }
 }
 
@@ -239,6 +318,9 @@ impl Lights for PwmDma {
                 tracing::warn!(detail, "the strip couldn't be darkened");
             }
             taken.give_back();
+            // The firmware has its memory back before the file that names it goes.
+            drop(taken);
+            forget(&self.kept);
         }
     }
 }
@@ -248,35 +330,12 @@ struct Taken {
     hardware: Box<dyn Hardware>,
     chip: Chip,
     /// What Linux had set, to put back.
-    saved: [(Register, u32); 7],
+    saved: Saved,
     /// The most LEDs sent colors, so all of them are darkened.
     leds: usize,
 }
 
 impl Taken {
-    fn saved(&self, register: Register) -> u32 {
-        self.saved
-            .iter()
-            .find_map(|&(saved, value)| (saved == register).then_some(value))
-            .unwrap_or_default()
-    }
-
-    /// Looks until `done` says so, or gives up with this sentence.
-    fn wait(
-        &self,
-        stuck: &str,
-        done: impl Fn(u32) -> Result<bool, String>,
-        register: Register,
-    ) -> Result<(), String> {
-        for _ in 0..LOOKS {
-            if done(self.hardware.read(register))? {
-                return Ok(());
-            }
-            self.hardware.pause(SHORT);
-        }
-        Err(stuck.into())
-    }
-
     /// Turns pin 12 over to the PWM, sets its clock for the LEDs and has it send from its queue
     /// whenever the DMA fills it.
     fn start(&mut self) -> Result<(), String> {
@@ -286,14 +345,15 @@ impl Taken {
             functions & !PIN_12_FUNCTION | PIN_12_PWM,
         );
         self.write(Register::PwmControl, 0);
-        self.stop_clock()?;
+        stop_clock(self.hardware.as_mut())?;
         self.write(Register::ClockDivisor, PASSWORD | self.chip.divisor() << 12);
         self.write(Register::ClockControl, PASSWORD | CLOCK_FROM_OSCILLATOR);
         self.write(
             Register::ClockControl,
             PASSWORD | CLOCK_FROM_OSCILLATOR | CLOCK_ON,
         );
-        self.wait(
+        wait(
+            self.hardware.as_ref(),
             "the PWM's clock didn't start",
             |control| Ok(control & CLOCK_BUSY != 0),
             Register::ClockControl,
@@ -306,19 +366,8 @@ impl Taken {
         Ok(())
     }
 
-    fn stop_clock(&mut self) -> Result<(), String> {
-        self.write(Register::ClockControl, PASSWORD | CLOCK_KILL);
-        self.wait(
-            "the PWM's clock didn't stop",
-            |control| Ok(control & CLOCK_BUSY == 0),
-            Register::ClockControl,
-        )
-    }
-
-    /// Writes a register, then gives it a moment, as the PWM and its clock need.
     fn write(&mut self, register: Register, value: u32) {
-        self.hardware.write(register, value);
-        self.hardware.pause(SHORT);
+        settle(self.hardware.as_mut(), register, value);
     }
 
     /// Sends these colors and waits until they are lit.
@@ -337,7 +386,8 @@ impl Taken {
         self.hardware.write(Register::DmaOrders, start);
         self.hardware.write(Register::DmaDebug, DMA_CLEAR_ERRORS);
         self.hardware.write(Register::DmaStatus, DMA_GO);
-        self.wait(
+        wait(
+            self.hardware.as_ref(),
             "the DMA didn't finish sending the colors",
             |status| {
                 if status & DMA_ERROR != 0 {
@@ -351,35 +401,81 @@ impl Taken {
         Ok(())
     }
 
-    /// Stops the DMA and puts back what Linux had set: the PWM, its clock and pin 12.
+    /// Stops the DMA and puts back what Linux had set.
     fn give_back(&mut self) {
-        self.write(Register::DmaStatus, DMA_RESET);
-        self.write(Register::PwmControl, 0);
-        self.write(Register::PwmDma, self.saved(Register::PwmDma));
-        if let Err(detail) = self.stop_clock() {
-            tracing::warn!(detail, "the PWM's clock may not be as Linux left it");
-        }
-        let clock =
-            self.saved(Register::ClockControl) & CLOCK_SETTINGS & !(CLOCK_KILL | CLOCK_BUSY);
-        self.write(
-            Register::ClockDivisor,
-            PASSWORD | self.saved(Register::ClockDivisor) & CLOCK_SETTINGS,
-        );
-        self.write(Register::ClockControl, PASSWORD | clock & !CLOCK_ON);
-        if clock & CLOCK_ON != 0 {
-            self.write(Register::ClockControl, PASSWORD | clock);
-        }
-        self.write(Register::PwmRange, self.saved(Register::PwmRange));
-        self.write(Register::PwmData, self.saved(Register::PwmData));
-        self.write(Register::PwmControl, self.saved(Register::PwmControl));
-        // Only pin 12: the others may have changed since.
-        let functions = self.hardware.read(Register::PinFunctions);
-        let pin_12 = self.saved(Register::PinFunctions) & PIN_12_FUNCTION;
-        self.write(
-            Register::PinFunctions,
-            functions & !PIN_12_FUNCTION | pin_12,
-        );
+        put_back(self.hardware.as_mut(), &self.saved);
     }
+}
+
+/// Writes a register, then gives it a moment, as the PWM and its clock need.
+fn settle(registers: &mut dyn Registers, register: Register, value: u32) {
+    registers.write(register, value);
+    registers.pause(SHORT);
+}
+
+/// Looks until `done` says so, or gives up with this sentence.
+fn wait(
+    registers: &dyn Registers,
+    stuck: &str,
+    done: impl Fn(u32) -> Result<bool, String>,
+    register: Register,
+) -> Result<(), String> {
+    for _ in 0..LOOKS {
+        if done(registers.read(register))? {
+            return Ok(());
+        }
+        registers.pause(SHORT);
+    }
+    Err(stuck.into())
+}
+
+fn stop_clock(registers: &mut dyn Registers) -> Result<(), String> {
+    settle(registers, Register::ClockControl, PASSWORD | CLOCK_KILL);
+    wait(
+        registers,
+        "the PWM's clock didn't stop",
+        |control| Ok(control & CLOCK_BUSY == 0),
+        Register::ClockControl,
+    )
+}
+
+/// Stops the DMA and puts back what Linux had set: the PWM, its clock and pin 12.
+fn put_back(registers: &mut dyn Registers, saved: &Saved) {
+    settle(registers, Register::DmaStatus, DMA_RESET);
+    settle(registers, Register::PwmControl, 0);
+    settle(registers, Register::PwmDma, saved.get(Register::PwmDma));
+    if let Err(detail) = stop_clock(registers) {
+        tracing::warn!(detail, "the PWM's clock may not be as Linux left it");
+    }
+    let clock = saved.get(Register::ClockControl) & CLOCK_SETTINGS & !(CLOCK_KILL | CLOCK_BUSY);
+    settle(
+        registers,
+        Register::ClockDivisor,
+        PASSWORD | saved.get(Register::ClockDivisor) & CLOCK_SETTINGS,
+    );
+    settle(
+        registers,
+        Register::ClockControl,
+        PASSWORD | clock & !CLOCK_ON,
+    );
+    if clock & CLOCK_ON != 0 {
+        settle(registers, Register::ClockControl, PASSWORD | clock);
+    }
+    settle(registers, Register::PwmRange, saved.get(Register::PwmRange));
+    settle(registers, Register::PwmData, saved.get(Register::PwmData));
+    settle(
+        registers,
+        Register::PwmControl,
+        saved.get(Register::PwmControl),
+    );
+    // Only pin 12: the others may have changed since.
+    let functions = registers.read(Register::PinFunctions);
+    let pin_12 = saved.get(Register::PinFunctions) & PIN_12_FUNCTION;
+    settle(
+        registers,
+        Register::PinFunctions,
+        functions & !PIN_12_FUNCTION | pin_12,
+    );
 }
 
 #[cfg(test)]
@@ -389,11 +485,21 @@ mod tests {
         sync::{Arc, Mutex},
     };
 
+    use std::os::unix::fs::PermissionsExt;
+
+    use tempfile::TempDir;
     use zonk_util::sync::lock;
 
     use super::*;
 
     const BUS: u32 = 0xC123_4000;
+    /// The firmware's handle for the DMA's memory.
+    const HANDLE: u32 = 7;
+
+    /// Where a strip keeps what Linux had set, in a folder of the test's own.
+    fn kept(folder: &TempDir) -> PathBuf {
+        folder.path().join("linux-pwm")
+    }
 
     /// What Linux had set before: the clock from PLLD at 100 MHz for the servo, pin 12 the PWM's,
     /// and pins 16 and 17 as outputs.
@@ -420,6 +526,10 @@ mod tests {
         dma_fails: bool,
         dma_in_use: bool,
         memory_words: Option<usize>,
+        /// How often only the registers were taken, to put them back.
+        registers_taken: u32,
+        released: Vec<u32>,
+        release_fails: bool,
     }
 
     #[derive(Debug, Clone, Default)]
@@ -459,7 +569,7 @@ mod tests {
         }
     }
 
-    impl Hardware for Fake {
+    impl Registers for Fake {
         fn read(&self, register: Register) -> u32 {
             let state = self.state();
             let value = state.registers.get(&register).copied().unwrap_or_default();
@@ -494,6 +604,10 @@ mod tests {
             state.registers.insert(register, kept);
         }
 
+        fn pause(&self, _time: Duration) {}
+    }
+
+    impl Hardware for Fake {
         fn fill(&mut self, words: &[u32]) -> Result<(), String> {
             let mut state = self.state();
             if words.len() > state.memory_words.unwrap_or(MEMORY_BYTES / 4) {
@@ -507,13 +621,29 @@ mod tests {
             BUS
         }
 
-        fn pause(&self, _time: Duration) {}
+        fn memory_handle(&self) -> u32 {
+            HANDLE
+        }
     }
 
     impl Opener for Fake {
         fn open(&self) -> Result<(Box<dyn Hardware>, Chip), String> {
             self.state().opened += 1;
             Ok((Box::new(self.clone()), Chip::PI_4))
+        }
+
+        fn registers(&self) -> Result<Box<dyn Registers>, String> {
+            self.state().registers_taken += 1;
+            Ok(Box::new(self.clone()))
+        }
+
+        fn release(&self, handle: u32) -> Result<(), String> {
+            let mut state = self.state();
+            state.released.push(handle);
+            if state.release_fails {
+                return Err("the firmware answered 0x80000001".into());
+            }
+            Ok(())
         }
     }
 
@@ -524,6 +654,14 @@ mod tests {
         fn open(&self) -> Result<(Box<dyn Hardware>, Chip), String> {
             Err("/dev/mem: Permission denied".into())
         }
+
+        fn registers(&self) -> Result<Box<dyn Registers>, String> {
+            Err("/dev/mem: Permission denied".into())
+        }
+
+        fn release(&self, _handle: u32) -> Result<(), String> {
+            Err("/dev/vcio: Permission denied".into())
+        }
     }
 
     const SKY: Rgb = Rgb::new(0, 128, 255);
@@ -531,7 +669,8 @@ mod tests {
     #[test]
     fn the_first_colors_turn_pin_12_and_the_pwm_over_to_the_strip() {
         let fake = Fake::new();
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         assert_eq!(format!("{strip:?}"), "PwmDma { taken: false, .. }");
         strip.show(&[SKY]).unwrap();
         assert_eq!(format!("{strip:?}"), "PwmDma { taken: true, .. }");
@@ -569,7 +708,8 @@ mod tests {
     #[test]
     fn the_dma_is_given_the_colors_with_orders_to_feed_them_to_the_pwm() {
         let fake = Fake::new();
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         strip.show(&[SKY, Rgb::OFF]).unwrap();
         let colors = signal::words(&[SKY, Rgb::OFF], Chip::PI_4.pwm_hz());
         let bytes = u32::try_from(4 * colors.len()).unwrap();
@@ -590,7 +730,8 @@ mod tests {
     #[test]
     fn later_colors_use_the_hardware_already_taken() {
         let fake = Fake::new();
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         strip.show(&[SKY]).unwrap();
         strip.show(&[Rgb::OFF, SKY]).unwrap();
         assert_eq!(fake.state().opened, 1);
@@ -601,7 +742,8 @@ mod tests {
     #[test]
     fn letting_go_darkens_every_led_lit_and_puts_back_what_linux_had_set() {
         let fake = Fake::new();
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         strip.show(&[SKY, SKY, SKY]).unwrap();
         strip.show(&[SKY]).unwrap();
         // Linux sets pin 17 to an input while the strip has the PWM.
@@ -646,7 +788,8 @@ mod tests {
         let fake = Fake::with(|state| {
             state.registers.insert(Register::ClockControl, 0x06);
         });
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         strip.show(&[SKY]).unwrap();
         strip.let_go();
         assert_eq!(fake.register(Register::ClockControl), 0x06);
@@ -658,7 +801,8 @@ mod tests {
     #[test]
     fn a_dma_channel_in_use_is_left_alone() {
         let fake = Fake::with(|state| state.dma_in_use = true);
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         assert_eq!(
             strip.show(&[SKY]),
             Err("DMA channel 10 is in use by something else".into())
@@ -670,7 +814,8 @@ mod tests {
     #[test]
     fn a_clock_that_won_t_start_gives_everything_back() {
         let fake = Fake::with(|state| state.clock_stuck = true);
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         assert_eq!(
             strip.show(&[SKY]),
             Err("the PWM's clock didn't start".into())
@@ -686,7 +831,8 @@ mod tests {
     #[test]
     fn a_dma_that_fails_says_so_and_the_strip_can_still_be_let_go() {
         let fake = Fake::with(|state| state.dma_fails = true);
-        let mut strip = PwmDma::new(fake.clone());
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
         let error = strip.show(&[SKY]).unwrap_err();
         assert_eq!(
             error,
@@ -702,7 +848,8 @@ mod tests {
     #[test]
     fn colors_that_don_t_fit_the_dma_s_memory_are_refused() {
         let fake = Fake::with(|state| state.memory_words = Some(20));
-        let mut strip = PwmDma::new(fake);
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake, kept(&folder));
         let error = strip.show(&[SKY]).unwrap_err();
         assert!(error.ends_with("words won't fit"), "{error}");
     }
@@ -739,7 +886,8 @@ mod tests {
 
     #[test]
     fn without_the_hardware_it_says_why_and_takes_nothing() {
-        let mut strip = PwmDma::new(NoPi);
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(NoPi, kept(&folder));
         assert_eq!(
             strip.show(&[SKY]),
             Err("/dev/mem: Permission denied".into())
@@ -770,5 +918,192 @@ mod tests {
             Block::Pwm.offset() + 0x18 + 0x7E00_0000,
             u64::from(PWM_QUEUE)
         );
+    }
+
+    /// The registers Linux had set, checked against what is in the fake's registers now. Pin 12
+    /// is checked on its own, as the other pins aren't put back.
+    fn assert_linux_s(fake: &Fake) {
+        let before = linux();
+        for register in [
+            Register::PwmControl,
+            Register::PwmDma,
+            Register::PwmRange,
+            Register::PwmData,
+            Register::ClockControl,
+            Register::ClockDivisor,
+        ] {
+            assert_eq!(fake.register(register), before[&register], "{register:?}");
+        }
+        assert_eq!(
+            fake.register(Register::PinFunctions) & PIN_12_FUNCTION,
+            PIN_12_PWM
+        );
+    }
+
+    /// A strip that took the hardware, then a helper that ended without letting it go.
+    fn ended_badly(fake: &Fake, folder: &TempDir) {
+        let mut strip = PwmDma::new(fake.clone(), kept(folder));
+        strip.show(&[SKY]).unwrap();
+        drop(strip);
+        assert_eq!(fake.register(Register::PwmRange), 32);
+        fake.state().written.clear();
+    }
+
+    #[test]
+    fn the_next_helper_puts_back_what_linux_had_set_after_one_that_ended_badly() {
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        ended_badly(&fake, &folder);
+        assert!(kept(&folder).exists());
+        PwmDma::new(fake.clone(), kept(&folder)).recover();
+        assert_linux_s(&fake);
+        // The DMA was stopped first, the firmware got its memory back, and no new memory or
+        // hardware was taken.
+        assert_eq!(
+            fake.state().written.first(),
+            Some(&(Register::DmaStatus, DMA_RESET))
+        );
+        assert_eq!(fake.state().released, [HANDLE]);
+        assert_eq!(fake.state().opened, 1);
+        assert_eq!(fake.state().registers_taken, 1);
+        assert!(!kept(&folder).exists());
+    }
+
+    #[test]
+    fn after_putting_back_a_strip_taken_and_let_go_again_puts_back_linux_s_values() {
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        ended_badly(&fake, &folder);
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
+        strip.recover();
+        strip.show(&[SKY]).unwrap();
+        strip.let_go();
+        assert_linux_s(&fake);
+        assert!(!kept(&folder).exists());
+    }
+
+    #[test]
+    fn a_strip_that_takes_the_hardware_again_first_puts_back_a_kept_file() {
+        // As when the helper couldn't reach the registers as it started.
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        ended_badly(&fake, &folder);
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
+        strip.show(&[SKY]).unwrap();
+        assert_eq!(fake.state().released, [HANDLE]);
+        strip.let_go();
+        assert_linux_s(&fake);
+    }
+
+    #[test]
+    fn what_linux_had_set_is_kept_before_any_register_is_changed() {
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        let path = kept(&folder);
+        let mut strip = PwmDma::new(fake.clone(), &path);
+        // Nothing is kept until the hardware is taken.
+        assert!(!path.exists());
+        strip.show(&[SKY]).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let saved = Saved::from_text(&text).unwrap();
+        assert_eq!(saved.memory(), HANDLE);
+        for (register, value) in linux() {
+            assert_eq!(saved.get(register), value, "{register:?}");
+        }
+        // Only root reads it, so nothing else can change what is written to the registers.
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn a_clean_let_go_leaves_no_file_and_a_start_without_one_writes_no_register() {
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake.clone(), kept(&folder));
+        strip.show(&[SKY]).unwrap();
+        strip.let_go();
+        assert!(!kept(&folder).exists());
+        assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 0);
+        fake.state().written.clear();
+        PwmDma::new(fake.clone(), kept(&folder)).recover();
+        assert!(fake.state().written.is_empty());
+        assert_eq!(fake.state().registers_taken, 0);
+        assert!(fake.state().released.is_empty());
+    }
+
+    #[test]
+    fn a_strip_that_couldn_t_start_leaves_no_file() {
+        let fake = Fake::with(|state| state.clock_stuck = true);
+        let folder = TempDir::new().unwrap();
+        let mut strip = PwmDma::new(fake, kept(&folder));
+        strip.show(&[SKY]).unwrap_err();
+        assert!(!kept(&folder).exists());
+    }
+
+    #[test]
+    fn a_damaged_or_half_written_file_is_removed_and_nothing_is_written_from_it() {
+        let whole = Saved::read(&Fake::new(), HANDLE).to_text();
+        let half = whole.get(..whole.len() / 2).unwrap();
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        let path = kept(&folder);
+        for damaged in [
+            &b""[..],
+            half.as_bytes(),
+            b"not what it should be\n",
+            whole.replace("linux-pwm 1", "linux-pwm 0").as_bytes(),
+            &[0xFF, 0xFE, 0x00],
+        ] {
+            fs::write(&path, damaged).unwrap();
+            PwmDma::new(fake.clone(), &path).recover();
+            assert!(!path.exists(), "{damaged:?}");
+        }
+        let state = fake.state();
+        assert!(state.written.is_empty());
+        assert_eq!(state.registers_taken, 0);
+        assert!(state.released.is_empty());
+    }
+
+    #[test]
+    fn a_kept_file_is_left_for_later_when_the_registers_can_t_be_reached() {
+        let folder = TempDir::new().unwrap();
+        let path = kept(&folder);
+        fs::write(&path, Saved::read(&Fake::new(), HANDLE).to_text()).unwrap();
+        let mut strip = PwmDma::new(NoPi, &path);
+        strip.recover();
+        assert!(path.exists());
+        // A strip isn't lit over it, so what Linux had set is never lost.
+        assert_eq!(
+            strip.show(&[SKY]),
+            Err("/dev/mem: Permission denied".into())
+        );
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn memory_the_firmware_won_t_take_back_doesn_t_stop_the_rest_being_put_back() {
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        ended_badly(&fake, &folder);
+        fake.state().release_fails = true;
+        PwmDma::new(fake.clone(), kept(&folder)).recover();
+        assert_linux_s(&fake);
+        assert_eq!(fake.state().released, [HANDLE]);
+        assert!(!kept(&folder).exists());
+    }
+
+    #[test]
+    fn a_strip_whose_file_can_t_be_written_takes_nothing() {
+        let fake = Fake::new();
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("gone").join("linux-pwm");
+        let mut strip = PwmDma::new(fake.clone(), &path);
+        let error = strip.show(&[SKY]).unwrap_err();
+        assert!(
+            error.starts_with(&format!("{}: ", path.display())),
+            "{error}"
+        );
+        assert!(fake.state().written.is_empty());
+        assert!(format!("{strip:?}").contains("taken: false"));
     }
 }
