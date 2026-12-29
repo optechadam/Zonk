@@ -823,6 +823,38 @@ fn after_a_deleted_project_comes_back_or_goes_for_good_the_focus_stays_in_the_li
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn emptying_the_deleted_projects_leaves_the_focus_on_new_project() {
+    let browser = Browser::logged_in();
+    for name in ["Alarm", "Bell", "Kept"] {
+        let id = browser.store.create(name, "{}").unwrap().id;
+        if name != "Kept" {
+            browser.store.delete(&id).unwrap();
+        }
+    }
+    browser.press("Pick a project");
+    browser.wait_for(
+        "const summary = document.querySelector('dialog[open] summary');
+         return !!summary?.checkVisibility() && summary.getBoundingClientRect().height > 0;",
+    );
+    browser.click("dialog[open] summary");
+    assert_eq!(deleted_shown(&browser), json!(["Bell", "Alarm"]));
+    // The keyboard gives the button the focus before it is pressed, and it hides itself with the
+    // rest of the part once the deleted projects are gone.
+    browser.run(
+        "const empty = [...document.querySelectorAll('dialog[open] details button')]
+             .find((button) => button.textContent === 'Empty deleted projects');
+         empty.focus();
+         empty.click();",
+    );
+    browser.wait_for_words("Every deleted project will be gone from this Pi.");
+    browser.press("Empty them");
+    browser.wait_for("return document.querySelectorAll('dialog').length === 1");
+    browser.wait_for("return document.querySelector('dialog[open] details').hidden;");
+    assert_eq!(focused(&browser), json!([null, "New project", true]));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_project_is_saved_to_a_file_from_the_list() {
     let browser = Browser::logged_in();
     let workspace = started(&[light("light", "on")]);
