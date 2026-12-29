@@ -13,6 +13,7 @@ publish = false
 zonk-app = { path = "crates/zonk-app" }
 zonk-blocks = { path = "crates/zonk-blocks" }
 zonk-board = { path = "crates/zonk-board" }
+zonk-drawers = { path = "crates/zonk-drawers" }
 zonk-engine = { path = "crates/zonk-engine" }
 zonk-errors = { path = "crates/zonk-errors" }
 zonk-hat = { path = "crates/zonk-hat" }

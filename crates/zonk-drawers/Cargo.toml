@@ -1,0 +1,11 @@
+[package]
+name = "zonk-drawers"
+description = "The drawers of blocks in the editor, for the engine and the brand's colors"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
