@@ -80,7 +80,8 @@ impl Teacher {
     /// that could are, along with what is wrong.
     ///
     /// A Pi that never had settings is open to everyone who can reach it. With settings that were
-    /// never readable it stays locked, because they may ask for a class code.
+    /// never readable it stays locked, because they may ask for a class code. An empty file counts
+    /// as one that can't be read.
     pub fn read(machine: &Machine) -> (Self, Access, Option<ZonkError>) {
         let file = machine.teacher_folder.join("settings.toml");
         let copy = machine.data_folder.join(COPY);
@@ -88,6 +89,11 @@ impl Teacher {
         let is_missing = matches!(&text, Err(error) if error.kind() == ErrorKind::NotFound);
         let text = text.map_err(|error| bad(&file, &error));
         let read = text.and_then(|text| {
+            // The file the package installs has notes in it. One with nothing in it is a save
+            // that was cut short, and may have lost a class code.
+            if text.trim().is_empty() {
+                return Err(bad(&file, &"the file is empty"));
+            }
             let teacher: Self = toml::from_str(&text).map_err(|error| bad(&file, &error))?;
             Ok((text, teacher))
         });
@@ -245,6 +251,41 @@ mod tests {
         fs::write(&file, "name = \"zonk-07\"").unwrap();
         let (_, access, problem) = Teacher::read(&machine);
         assert!(access == Access::Open && problem.is_none());
+    }
+
+    /// A save that was cut short on the card leaves a file with nothing in it.
+    #[test]
+    fn an_empty_settings_file_does_not_take_the_class_code_away() {
+        let (_folder, machine) = machine();
+        let file = machine.teacher_folder.join("settings.toml");
+        fs::write(&file, "class_code = \"rocket\"\n").unwrap();
+        let rocket = Access::Code("rocket".into());
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == rocket && problem.is_none());
+        for empty in ["", " \n\t\r\n"] {
+            fs::write(&file, empty).unwrap();
+            let (_, access, problem) = Teacher::read(&machine);
+            assert!(access == rocket, "{empty:?}");
+            assert!(matches!(
+                problem.as_ref().and_then(ZonkError::downcast_ref),
+                Some(ProgramError::BadSettings { .. })
+            ));
+            // The copy that worked is still there for the next start.
+            let copy = fs::read_to_string(machine.data_folder.join(COPY)).unwrap();
+            assert_eq!(copy, "class_code = \"rocket\"\n");
+        }
+        // The file as the package installs it has only notes in it, and that isn't empty.
+        fs::write(&file, include_str!("../../../packaging/settings.toml")).unwrap();
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == Access::Open && problem.is_none());
+    }
+
+    #[test]
+    fn an_empty_settings_file_on_a_new_pi_keeps_zonk_locked() {
+        let (_folder, machine) = machine();
+        fs::write(machine.teacher_folder.join("settings.toml"), "").unwrap();
+        let (_, access, problem) = Teacher::read(&machine);
+        assert!(access == Access::Locked && problem.is_some());
     }
 
     #[test]

@@ -770,7 +770,7 @@ Who can open the editor is two separate choices:
 
 - Opening a Pi to the network is always a choice someone made. The status page and Zonk's first lines say who can reach it.
 - Wrong guesses at the class code are slowed down.
-- If the teacher's settings can't be read, the last good ones are used. If there never were good ones, the Pi is locked and the page says what to fix, because the unreadable file may ask for a class code.
+- If the teacher's settings can't be read, the last good ones are used. If there never were good ones, the Pi is locked and the page says what to fix, because the unreadable file may ask for a class code. A settings file with nothing in it counts as one that can't be read: a save that was cut short leaves one, and it may have lost a class code.
 - `Host` and `Origin` are checked with or without a class code, so another website open in the same browser can't reach Zonk.
 - The cookie is `HttpOnly` and `SameSite=Strict`.
 - `Host` must be an IP address, the Pi's name, or that name with a number the network added. `Origin` must match `Host`, for WebSockets too. The referrer policy is `same-origin`: `no-referrer` would also hide the origin of a closing page's goodbye, which would then be refused.
