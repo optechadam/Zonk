@@ -24,6 +24,7 @@ My club week.zip
 ```
 
 - **Pathway.md**, at the top of the vault, says what the pathway is. Its properties, Obsidian's front matter, give its `title` and `author`, and may give its `license`, the oldest Zonk it works with as `zonk`, such as `"0.5"`, and the IDs of the modules it needs as `modules`, such as `[buzzer, led_button]`. Its text is shown above the first tab.
+- **The `zonk` property** takes one to three plain numbers with dots between them, such as `"1"`, `"0.5"` or `"1.0.2"`; anything else, such as `"1.0.0-rc.1"`, is a problem, with its line. A test build of Zonk counts as its numbers, so Zonk 1.0.0-rc.1 counts as 1.0.0 and reads a pathway that wants `"1.0"`.
 - **Each folder at the top is a tab**, and each note in it is one lesson. A tab can have as many lessons as it needs, and a pathway as many tabs. Folders inside a tab's folder are only for keeping files tidy, such as pictures; their notes aren't lessons.
 - **Order and names.** A number at the start of a folder's or note's name sets the order, and isn't shown: `2 Day two` is the second tab, called "Day two". `01-Lights` and `1. Lights` work too. Without numbers, the order is alphabetical. A `title` property on a note gives it another name in the list than its file name.
 - **A tab's own words.** A note with the same name as its folder, as Obsidian's folder notes do, such as `1 Day one/Day one.md`, isn't a lesson: its text is shown at the top of the tab, such as what the day is about.
