@@ -630,6 +630,23 @@ fn the_lessons_page_asks_for_the_class_code_first() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_lessons_page_says_when_it_cant_load_and_tries_again() {
+    let browser = Browser::logged_in();
+    browser.open_cut_off("/lessons#make-music", "/api/hello");
+    browser.wait_for_words("I can't get the lessons. I can't reach the Pi.");
+    browser.take_picture("lessons-page-cut-off");
+    browser.reach_again();
+    browser.press("Try again");
+    browser
+        .wait_for("return document.querySelector('.lesson-title')?.textContent === 'Make music';");
+    assert_eq!(
+        browser.run("return document.querySelectorAll('#lessons .problem').length;"),
+        json!(0)
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn a_breakpoint_opens_the_debugger_in_place_of_the_lessons() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Lessons", &started(&[light("first", "on")]));
