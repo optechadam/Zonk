@@ -550,6 +550,13 @@ impl Browser {
         self.wait_for("return document.querySelector('#run')?.disabled === false");
     }
 
+    /// What another page is told about who has a project open: `someone_else` while a page has
+    /// it open, and `nobody` once none has.
+    pub fn editor_of(&self, id: &ProjectId) -> Json {
+        let seen = zonk_web::testing::seen(&self.server.app, "another-page", Some(id.as_str()));
+        seen.unwrap()["project"]["editor"].clone()
+    }
+
     /// What is saved on the Pi, as text, because long stacks are nested too deep to read.
     pub fn saved_text(&self, id: &ProjectId) -> String {
         self.store.get(id).unwrap().workspace.get().to_owned()

@@ -35,7 +35,10 @@ let saver = null;
 let open = null;
 /** What the Pi last said about the open project. */
 let seen = null;
+/** A button that does something only once at a time is doing it. */
 let busy = false;
+/** Ends when that button is done. */
+let busyEnds = Promise.resolve();
 /** ZONK! was pressed and the Pi hasn't answered yet. */
 let starting = false;
 /** What the Pi says the open project is doing: `null`, or a key of `DOING`. */
@@ -113,17 +116,28 @@ function showFailure(key, error, actions = []) {
   notice(key, error.message, { error: true, actions });
 }
 
-/** Keeps two presses of a button from doing the same thing twice. */
+/** Shows what went wrong with something a button did. A surprise asks for a refresh. */
+function failed(error) {
+  if (!error.code) console.error(error);
+  showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page."));
+}
+
+/**
+ * Keeps two presses of a button from doing the same thing twice. A press while a project opens
+ * is let go too, because it would act on the project before.
+ */
 const once = (action) => async () => {
-  if (busy) return;
+  if (busy || openGoing) return;
   busy = true;
+  let done;
+  busyEnds = new Promise((resolve) => { done = resolve; });
   try {
     await action();
   } catch (error) {
-    if (!error.code) console.error(error);
-    showFailure("problem", error.code ? error : new Error("Something went wrong. Refresh this page."));
+    failed(error);
   } finally {
     busy = false;
+    done();
   }
 };
 
@@ -166,6 +180,36 @@ async function readProject(id, takeOver) {
     }
   }
   return { about, mine, revision, saved, changed, refused };
+}
+
+/** The open that is going on, if there is one. It ends before the next one starts. */
+let openGoing = null;
+/** The project asked for last while it waits for its turn to open, and how. */
+let openWanted = null;
+
+/**
+ * Opens a project once the open going on and a busy button are done. Of the projects asked for
+ * meanwhile, only the last is opened. `again` opens it even if it is open already, because it
+ * changed. Gives whether it was opened, and throws if it couldn't be.
+ */
+async function openLast(id, { takeOver = false, again = false } = {}) {
+  const asked = { id, takeOver, again };
+  openWanted = asked;
+  let waited = false;
+  while (openGoing || busy) {
+    waited = true;
+    await (openGoing?.catch(() => {}) ?? busyEnds);
+    if (openWanted !== asked) return false;
+  }
+  openWanted = null;
+  // The open it waited for may have opened it already.
+  if (waited && !again && open?.id === id && !(takeOver && open.elsewhere)) return true;
+  const going = openProject(id, takeOver).finally(() => {
+    if (openGoing === going) openGoing = null;
+  });
+  openGoing = going;
+  await going;
+  return true;
 }
 
 async function openProject(id, takeOver = false) {
@@ -258,15 +302,14 @@ async function openProject(id, takeOver = false) {
 
 function explainElsewhere() {
   notice("elsewhere", "This project is open somewhere else. You can look, or take over.", {
-    actions: [button("Take over", once(() => openProject(open.id, true)), "z-stop")],
+    actions: [button("Take over", () => openLast(open.id, { takeOver: true }).catch(failed), "z-stop")],
   });
 }
 
 /** Opens the same project again, because it changed somewhere else. */
 async function reopen(words) {
   try {
-    await openProject(open.id);
-    if (words) notice("changed", words);
+    if ((await openLast(open.id, { again: true })) && words) notice("changed", words);
   } catch (error) {
     showFailure("problem", error);
   }
@@ -309,7 +352,7 @@ async function choose() {
   } finally {
     choosing = false;
   }
-  if (chosen) await once(() => openProject(chosen))();
+  if (chosen) await openLast(chosen).catch(failed);
   else if (chosen === "") leave();
   else if (!open) welcome();
 }
@@ -370,7 +413,7 @@ async function startRun() {
 /** Opens a project a lesson just made, once the one that is open is saved. */
 async function openMade(id) {
   await saveAll();
-  await openProject(id);
+  await openLast(id);
 }
 
 async function saveAll() {
@@ -471,17 +514,17 @@ function showProblems(before, now) {
 
 /** Notices when another page changed the project, or took it over. */
 function noticeOthers({ editor, revision }) {
-  if (busy) return;
+  if (busy || openGoing || openWanted) return;
   if (open.canChange && editor === "someone_else") {
-    once(() => reopen())();
+    reopen();
   } else if (open.canChange && editor === "nobody") {
-    // Zonk was restarted, so it forgot who is editing.
+    // Zonk was restarted, so it forgot who is editing. Opening again waits until this is done.
     once(async () => {
       const { editor: now } = await post(project(open.id, "/open"), { page });
-      if (now !== "you") await reopen();
+      if (now !== "you") reopen();
     })();
   } else if (!open.canChange && (revision !== open.revision || (open.elsewhere && editor === "nobody"))) {
-    once(() => reopen())();
+    reopen();
   }
 }
 
@@ -660,7 +703,8 @@ async function start() {
   side.add(lessons.frame, { id: "lessons" });
   at("checkpoints").addEventListener("click", once(async () => {
     await saveAll();
-    if (await chooseCheckpoint(open.id, open.canChange)) await openProject(open.id);
+    // Opening waits until this button is done, so it isn't waited for here.
+    if (await chooseCheckpoint(open.id, open.canChange)) openLast(open.id, { again: true }).catch(failed);
   }));
   new ResizeObserver(() => blocks.resize()).observe(at("blocks"));
   addEventListener("pagehide", () => {
@@ -671,7 +715,7 @@ async function start() {
   const last = location.hash.slice(1) || kept.get(LAST);
   if (last) {
     try {
-      await openProject(last);
+      await openLast(last);
       return;
     } catch (error) {
       if (error.code !== "project_missing") showFailure("problem", error);
