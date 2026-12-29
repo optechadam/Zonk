@@ -60,6 +60,20 @@ printf 'dtparam=i2c_arm=on\n\n[all]\n# Zonk: keeps socket D5 quiet while the Pi 
 "$boot" add "$config" > /dev/null
 [ "$(grep -c '^gpio=5,6=pd$' "$config")" = 1 ] || fail "an update added D5 twice"
 grep -qx 'dtoverlay=pwm,pin=12,func=4' "$config" || fail "an update didn't add the PWM"
+# Removing the package takes the lines out while the script that does it is still there. An update
+# leaves them.
+mkdir -p "$root/boot/firmware"
+cp "$work/before.txt" "$root/boot/firmware/config.txt"
+"$boot" add "$root/boot/firmware/config.txt" > /dev/null
+DPKG_ROOT=$root "$root/DEBIAN/prerm" upgrade 1.2.4
+grep -qx 'gpio=5,6=pd' "$root/boot/firmware/config.txt" || fail "an update took the lines out of config.txt"
+DPKG_ROOT=$root "$root/DEBIAN/prerm" remove
+cmp -s "$root/boot/firmware/config.txt" "$work/before.txt" || fail "removing the package left its lines in config.txt"
+# A Pi with no config.txt can still remove the package.
+rm "$root/boot/firmware/config.txt"
+DPKG_ROOT=$root "$root/DEBIAN/prerm" remove
+# What runs after the files are removed can't use one of them.
+! grep -q '/usr/share/zonk' "$root/DEBIAN/postrm" || fail "postrm uses a file that is gone by then"
 "$boot" add "$work/missing.txt"
 [ ! -e "$work/missing.txt" ] || fail "a missing config.txt was made"
 ! "$boot" sideways "$config" 2>/dev/null || fail "a wrong action was accepted"
