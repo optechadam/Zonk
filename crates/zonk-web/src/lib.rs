@@ -8,6 +8,7 @@ mod files;
 mod guard;
 mod lessons;
 mod live;
+mod markdown;
 mod pathways;
 mod server;
 mod site;
