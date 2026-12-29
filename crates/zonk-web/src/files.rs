@@ -271,6 +271,79 @@ mod tests {
         );
     }
 
+    /// The colors written as numbers in a file: `#` and 3, 4, 6 or 8 hex digits, or `rgb(`,
+    /// `rgba(`, `hsl(` or `hsla(`. A name that starts with `#`, such as `#add-part`, isn't one,
+    /// and neither is a character written as `&#123;`.
+    fn colors_in(text: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let pieces: Vec<&str> = text.split('#').collect();
+        for pair in pieces.windows(2) {
+            let [before, after] = pair else { continue };
+            if before.ends_with('&') {
+                continue;
+            }
+            let name: String = after
+                .chars()
+                .take_while(|letter| letter.is_ascii_alphanumeric() || "-_".contains(*letter))
+                .collect();
+            let hex = name.chars().all(|letter| letter.is_ascii_hexdigit());
+            if hex && [3, 4, 6, 8].contains(&name.len()) {
+                found.push(format!("#{name}"));
+            }
+        }
+        let lower = text.to_ascii_lowercase();
+        for call in ["rgb(", "rgba(", "hsl(", "hsla("] {
+            found.extend(lower.match_indices(call).map(|(_, call)| call.to_owned()));
+        }
+        found
+    }
+
+    #[test]
+    fn colors_written_as_numbers_are_found() {
+        let found = colors_in(
+            "a{fill:#fff} b{stroke:#14161f} <path fill=\"#2EC4B6\"/> c{color:#ffcc0080} \
+             d{color:#abcd} e{color:rgb(1, 2, 3)} f{color:RGBA(1,2,3,.5)} g{color:hsl(1 2% 3%)}",
+        );
+        assert_eq!(
+            found,
+            [
+                "#fff",
+                "#14161f",
+                "#2EC4B6",
+                "#ffcc0080",
+                "#abcd",
+                "rgb(",
+                "rgba(",
+                "hsl("
+            ]
+        );
+        let names = "#runner{} #add-part{} #face_2{} #blocks{} &#123; #12345 #1234567 # #fade-in";
+        assert_eq!(colors_in(names), Vec::<String>::new());
+    }
+
+    /// Every color of the editor comes from `brand/tokens.json`, through the variables in
+    /// `brand/tokens.css`, so changing a token changes it everywhere.
+    #[test]
+    fn the_editor_writes_no_color_as_a_number() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/editor");
+        let mut read = 0;
+        let mut numbers = BTreeMap::new();
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let colors = colors_in(&fs::read_to_string(&path).unwrap());
+            read += 1;
+            if !colors.is_empty() {
+                numbers.insert(path.file_name().unwrap().to_owned(), colors);
+            }
+        }
+        assert!(read > 10, "only {read} files were read");
+        assert_eq!(
+            numbers,
+            BTreeMap::new(),
+            "use the variables of brand/tokens.css"
+        );
+    }
+
     #[test]
     fn base64_is_right_for_every_length() {
         let known = [

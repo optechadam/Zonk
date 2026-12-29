@@ -298,7 +298,7 @@ small{font-size:15px;color:var(--ink-muted)}
 .blocklyToolbox{min-width:140px;height:calc(100% - var(--keep-open))!important}
 #keep-open{position:absolute;left:0;bottom:0;z-index:71;width:140px;height:var(--keep-open);border-top:2px solid var(--line);background:var(--surface-tint)}
 #keep-open:focus-visible{outline-offset:-3px}
-.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:#14161f!important}
+.injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > text.blocklyDropdownText{fill:var(--on-bright)!important}
 .zonk-part{fill:var(--on-deep)}
 .zonk-part.is-bright{fill:var(--on-bright)}
 .zonk-part mask{mask-type:alpha}
@@ -311,7 +311,8 @@ small{font-size:15px;color:var(--ink-muted)}
 .zonk-grow:hover .zonk-grow-ring{fill:var(--grow);fill-opacity:.2}
 .zonk-grow-sign{fill:none;stroke:var(--grow);stroke-width:2;stroke-linecap:round}
 .zonk-grow .zonk-grow-words{fill:var(--grow)}
-:is(#blocks,.lesson-blocks-drawn) .zonk-socket text{fill:#14161f!important;font-family:var(--font-code);font-weight:500}
+.zonk-socket > .blocklyFieldRect{fill:var(--socket);stroke:var(--night)}
+:is(#blocks,.lesson-blocks-drawn) .zonk-socket text{fill:var(--night)!important;font-family:var(--font-code);font-weight:500}
 .injectionDiv :is(.events_blocks,.hat_blocks,.control_blocks,.logic_blocks,.lights_blocks,.sensors_blocks,.screen_blocks) > g > image,.injectionDiv .zonk-socket image{filter:invert(1)}
 .blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-deep)!important}
 .is-bright .blocklyToolboxSelected .blocklyToolboxCategoryLabel,.is-bright.blocklyToolboxSelected .blocklyToolboxCategoryLabel{color:var(--on-bright)!important}
@@ -384,6 +385,11 @@ small{font-size:15px;color:var(--ink-muted)}
 #runner:not(.is-shown){visibility:hidden}
 #runner svg{width:62px;height:55px}
 #runner .frame-two{opacity:0}
+/* He is a blaze block with white eyes, a yellow tongue and teal shoes, the sensors color. */
+#runner .body{fill:var(--blaze)}
+#runner .eye{fill:var(--on-deep)}
+#runner .tongue{fill:var(--yellow)}
+#runner .shoe{fill:var(--cat-sensors)}
 #runner.is-moving .frame-one{animation:zonk-stride var(--stride) steps(1,end) infinite}
 #runner.is-moving .frame-two{animation:zonk-stride var(--stride) steps(1,end) calc(var(--stride) / -2) infinite}
 @keyframes zonk-stride{0%{opacity:1}50%{opacity:0}}
