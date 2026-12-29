@@ -1,6 +1,6 @@
 //! Whether the page can be read and used by everyone.
 
-use serde_json::json;
+use serde_json::{Value as Json, json};
 
 use crate::{browser::Browser, light, number, started};
 
@@ -323,4 +323,61 @@ fn the_top_bar_fits_on_one_row_at_1280_wide_with_a_long_name() {
     browser.click("#run");
     browser.wait_for("return document.querySelector('#running').dataset.state === 'keeping_on'");
     on_one_row(&browser, "While it runs");
+}
+
+/// The colors of a socket badge and of a list's words on a bright block, and of each part of
+/// Rev beside ZONK!, as the page draws them.
+const DRAWN_COLORS: &str = "
+    const block = Blockly.getMainWorkspace().getBlockById('light');
+    const socket = block.getField('SOCKET').getSvgRoot();
+    const look = (element) => getComputedStyle(element);
+    const rev = [...document.querySelectorAll('#runner svg *')]
+        .filter((part) => part.tagName !== 'g')
+        .map((part) => [part.tagName, look(part).fill, look(part).stroke]);
+    return {
+        badge: [look(socket.querySelector('rect')).fill, look(socket.querySelector('rect')).stroke],
+        socket_words: look(socket.querySelector('text')).fill,
+        state_words: look(block.getField('STATE').getSvgRoot().querySelector('text')).fill,
+        rev,
+    };";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn colors_from_the_brand_are_drawn_the_same_in_light_and_dark() {
+    for dark in [false, true] {
+        let browser = Browser::logged_in_with(dark);
+        browser.open_project("Colors", &started(&[light("light", "on")]));
+        browser.wait_for("return document.querySelector('#runner').classList.contains('is-shown')");
+        let (night, white, none) = ("rgb(20, 22, 31)", "rgb(255, 255, 255)", "none");
+        let (teal, blaze, yellow) = ("rgb(46, 196, 182)", "rgb(255, 77, 26)", "rgb(255, 204, 0)");
+        let limb = json!(["path", none, night]);
+        let shoe = json!(["path", teal, none]);
+        // Each frame has two arms, two legs and two shoes, then the body, eyes and mouth.
+        let frame = [&limb, &limb, &limb, &limb, &shoe, &shoe];
+        let mut rev: Vec<&Json> = frame.iter().chain(frame.iter()).copied().collect();
+        let face = [
+            json!(["path", blaze, none]),
+            json!(["ellipse", white, none]),
+            json!(["ellipse", white, none]),
+            json!(["circle", night, none]),
+            json!(["circle", night, none]),
+            json!(["path", night, none]),
+            json!(["path", yellow, none]),
+        ];
+        rev.extend(&face);
+        assert_eq!(
+            browser.run(DRAWN_COLORS),
+            json!({
+                "badge": [white, night],
+                "socket_words": night,
+                "state_words": night,
+                "rev": rev,
+            }),
+            "dark: {dark}"
+        );
+        browser.take_picture(&format!(
+            "brand-colors-{}",
+            if dark { "dark" } else { "light" }
+        ));
+    }
 }
