@@ -201,6 +201,27 @@ mod tests {
 
     use super::*;
 
+    /// The number a page script exports under this name, as `export const NAME = 40;`.
+    fn exported_number(script: &str, name: &str) -> Option<usize> {
+        let start = format!("export const {name} = ");
+        let line = script.lines().find_map(|line| line.strip_prefix(&start))?;
+        line.strip_suffix(';')?.parse().ok()
+    }
+
+    #[test]
+    fn the_pages_longest_project_name_is_the_stores() {
+        let page = include_str!("../../../web/editor/page.js");
+        assert_eq!(
+            exported_number(page, "LONGEST_NAME"),
+            Some(zonk_store::LONGEST_NAME)
+        );
+        // The check reads only the line it means.
+        assert_eq!(exported_number("export const A = 7;\n", "A"), Some(7));
+        assert_eq!(exported_number("export const A = 7;\n", "B"), None);
+        assert_eq!(exported_number("export const A = seven;\n", "A"), None);
+        assert_eq!(exported_number("const A = 7;\n", "A"), None);
+    }
+
     #[test]
     fn every_file_of_the_editor_is_served() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

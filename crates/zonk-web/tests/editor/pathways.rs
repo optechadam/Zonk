@@ -350,6 +350,35 @@ fn with_starter() -> PathwayFiles {
     files
 }
 
+/// A lesson title longer than a project's name can be.
+const LONG_TITLE: &str = "Make a light blink on and off again and again";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_lesson_with_a_long_title_makes_a_project_with_a_name_the_pi_takes() {
+    let mut files = with_starter();
+    files.notes.push((
+        format!("Try it/3 {LONG_TITLE}.md"),
+        "---\nstarter: Blink.json\n---\nBlink for a long time.\n".into(),
+    ));
+    let browser = Browser::logged_in_with_pathways(vec![files], false);
+    browser.open_project("Mine", &started(&[]));
+    browser.click("#lessons");
+    lesson_says(&browser, "Hello Zonk");
+    pick(&browser, "A taster");
+    browser.press(LONG_TITLE);
+    lesson_says(&browser, "Blink for a long time.");
+    browser.press("Start from this project");
+    let cut: String = LONG_TITLE.chars().take(zonk_store::LONGEST_NAME).collect();
+    let wanted = cut.trim_end().to_owned();
+    assert!(LONG_TITLE.chars().count() > zonk_store::LONGEST_NAME);
+    lesson_says(
+        &browser,
+        &format!("I made a new project called {wanted}. It's open now."),
+    );
+    assert_eq!(project_names(&browser), [wanted.as_str(), "Mine"]);
+}
+
 /// The names of the projects on the Pi, in order.
 fn project_names(browser: &Browser) -> Vec<String> {
     let mut names: Vec<String> = browser

@@ -15,6 +15,6 @@ pub use error::StoreError;
 pub use error::every_error;
 pub use id::ProjectId;
 pub use log::{Entry, EntryKind};
-pub use project::{Project, Summary};
+pub use project::{LONGEST_NAME, Project, Summary};
 pub use stamp::Stamp;
 pub use store::Store;
