@@ -641,6 +641,7 @@ impl Allowance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::list::{Item, Items};
 
     fn world() -> World {
         World::new(vec![Value::number(1.0)], 3, 1)
@@ -785,5 +786,44 @@ mod tests {
         world.answered("Sam".into());
         assert_eq!(world.take_reports(), [Report::Answered("Sam".into())]);
         assert!(world.take_reports().is_empty());
+    }
+
+    /// Where a list's items are kept in memory, to tell a shared list from a copy.
+    fn kept_at(value: &Value) -> Option<*const f64> {
+        match value.as_list().map(List::items) {
+            Some(Items::Numbers(numbers)) => Some(numbers.as_ptr()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn reading_a_list_variable_shares_its_items_and_changing_it_leaves_the_copies_alone() {
+        let numbers = [Value::number(1.0), Value::number(2.0)];
+        let list = Value::List(List::of(Item::Number, &numbers).unwrap());
+        let empty = Value::List(List::empty(Item::Number));
+        let mut world = World::new(vec![list.clone(), empty], 3, 1);
+
+        let read = world.variable(0).unwrap();
+        let kept = kept_at(world.variables().first().unwrap());
+        assert!(kept.is_some());
+        assert_eq!(kept_at(&read), kept, "reading copies no items");
+        world.set_variable(1, read.clone()).unwrap();
+        assert_eq!(kept_at(world.variables().get(1).unwrap()), kept);
+
+        world
+            .list_mut(0)
+            .unwrap()
+            .push(&Value::number(3.0))
+            .unwrap();
+        assert_eq!(read, list, "the value read is as it was");
+        assert_eq!(world.variable(1), Ok(list), "the other variable too");
+        assert_eq!(world.variable(0).unwrap().to_string(), "[1, 2, 3]");
+        let changed = kept_at(world.variables().first().unwrap());
+        assert_ne!(changed, kept, "the changed list has its own items");
+
+        // The changed items are the variable's alone, so changing them again copies nothing.
+        world.list_mut(0).unwrap().set(0, &Value::number(9.0));
+        assert_eq!(kept_at(world.variables().first().unwrap()), changed);
+        assert_eq!(world.variable(0).unwrap().to_string(), "[9, 2, 3]");
     }
 }

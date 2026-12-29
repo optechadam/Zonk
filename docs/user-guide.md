@@ -1119,6 +1119,8 @@ You can also save a checkpoint yourself and give it a name, such as "works great
 
 If the page can't reach the Pi, keep building. Your blocks are safe in your web browser, and Zonk sends them when the Pi is back.
 
+If the Pi can't save your blocks, the top says "Not saved yet" and a message over your blocks says why and what to try, such as splitting a project that has grown too big. Your blocks stay safe in your web browser meanwhile. The message goes away once a save works.
+
 ## Copy, rename and delete
 
 - **Copy blocks:** click a block, then press Ctrl and C together. Everything below it comes too. Ctrl and V pastes it, even in another project. You can also right-click a block, or hold your finger on it, and pick **Duplicate**.

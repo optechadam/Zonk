@@ -127,6 +127,21 @@ pub(crate) fn print(text: &str) -> String {
     block("zonk_print", "print", "", &slot("TEXT", &shadow))
 }
 
+/// A block that gives these words, longer than one text block may hold, as two text blocks
+/// joined together.
+pub(crate) fn long_text(words: &str) -> String {
+    let half = words.chars().count() / 2;
+    let left: String = words.chars().take(half).collect();
+    let right: String = words.chars().skip(half).collect();
+    let text = |id: &str, words: &str| block("zonk_text", id, &format!(r#""TEXT":"{words}""#), "");
+    let inputs = format!(
+        "{},{}",
+        slot("A", &text("left", &left)),
+        slot("B", &text("right", &right))
+    );
+    block("zonk_join", "join", "", &inputs)
+}
+
 pub(crate) fn light(state: &str) -> String {
     let fields = format!(r#""SOCKET":"D16","STATE":"{state}""#);
     block("mod:led_button:set_light", "light", &fields, "")

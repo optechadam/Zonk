@@ -12,7 +12,7 @@ use std::{
 };
 
 use zonk_board::HardwareError;
-use zonk_board::{Dimmer, MOST_DEGREES, MOST_PERCENT, Place, Servo, Wire};
+use zonk_board::{Dimmer, MOST_DEGREES, MOST_PERCENT, Place, Servo, SocketId, Wire};
 use zonk_util::sync::lock;
 
 use crate::socket::Socket;
@@ -68,6 +68,22 @@ impl Servos {
     /// Takes a socket to dim what is in it. Only the PWM socket's first wire has a channel.
     pub(crate) fn dimmer(&self, place: &Place) -> Result<Dimmed, HardwareError> {
         self.take(place, "dimmer").map(Dimmed)
+    }
+
+    /// Stops the PWM socket's pulses, which a process that was killed leaves running, and gives
+    /// the channel back. A PWM that isn't turned on has nothing to stop. `SocketBusy` if a part
+    /// here still has it.
+    pub(crate) fn all_off(&self) -> Result<(), HardwareError> {
+        match self.take(&Place::new(SocketId::PWM, Wire::First), "servo") {
+            // Taking the channel stops its pulses and says if that fails. Dropping it gives it
+            // back.
+            Ok(_channel) => Ok(()),
+            Err(HardwareError::PwmOff { detail, .. }) => {
+                tracing::info!(detail, "no PWM to stop");
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// Takes a socket's channel for a part, called `module` if it can't have it.
@@ -199,8 +215,6 @@ fn on_for(percent: f64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use zonk_board::SocketId;
-
     use zonk_errors::Problem;
 
     use super::*;
@@ -390,6 +404,24 @@ mod tests {
         assert_eq!(pwms.log(), ["open 0", "closed", "open 0", "closed"]);
         pwms.mend();
         assert!(servos.add(&place).is_ok());
+    }
+
+    #[test]
+    fn all_off_leaves_a_servo_that_is_still_held_alone() {
+        let pwms = FakePwms::default();
+        let servos = Servos::new(pwms.clone());
+        let mut arm = servos.add(&Place::new(SocketId::PWM, Wire::First)).unwrap();
+        arm.turn(90.0).unwrap();
+        assert_eq!(
+            servos.all_off(),
+            Err(HardwareError::SocketBusy {
+                socket: "PWM".into()
+            })
+        );
+        assert_eq!(pwms.log(), ["open 0", "stop", "20000 1500"]);
+        drop(arm);
+        servos.all_off().unwrap();
+        assert!(servos.add(&Place::new(SocketId::PWM, Wire::First)).is_ok());
     }
 
     #[test]

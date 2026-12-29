@@ -2,7 +2,7 @@
 
 How Zonk is built and why. Block choices and behavior are in [blocks.md](blocks.md).
 
-Status: second draft, revised after an adversarial review. The engine, module files, drivers for the first three modules, the web editor, starting with the Pi and the package are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
+Status: second draft, revised after an adversarial review. The engine, module files, drivers for every part in [blocks.md](blocks.md), the web editor, starting with the Pi and the package are built. What has been tried on a Pi 4 is under [Tried on a Pi](#tried-on-a-pi). Claims marked **[test]** must be proven at the milestone named.
 
 ## Goals and limits
 
@@ -174,7 +174,7 @@ Each instruction keeps its Blockly block ID for highlighting and errors.
 
 ### Values
 
-A value is a number (`f64`), a string, a boolean, or a list of one of those, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string, false or an empty list. A list holds items of one type, at most 1,000 of them, and is copied whenever it is put somewhere, so two variables never share one. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design, and [lists.md](lists.md) the design for lists and the "for" loop, which are being built; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
+A value is a number (`f64`), a string, a boolean, or a list of one of those, and its type never changes. Each variable has a type, saved with it in the project, and starts at 0, an empty string, false or an empty list. A list holds items of one type, at most 1,000 of them, and is copied whenever it is put somewhere, so two variables never share one. Variables saved without a type are numbers. Nothing changes type without a block, and a string is at most 10,000 letters. The compiler checks types before anything runs, so a running script never meets a value of the wrong type. [types.md](types.md) has the design, and [lists.md](lists.md) the design for lists and the "for" loop; conversions, comparisons and allowed ranges are in [blocks.md](blocks.md).
 
 ### Scheduling
 
@@ -301,6 +301,7 @@ There is no unsaved state for a kid to lose. Autosave keeps the latest blocks; c
 
 - A change is kept in the browser a third of a second after the last change, and at once when ZONK! is pressed or the page closes. It is sent to the Pi two seconds after the last change. The editor shows "Saved" or "Saving".
 - If the Pi or Wi-Fi drops out, the browser's copy is sent when the connection returns.
+- If the Pi answers a save with an error, the editor shows "Not saved yet" and the Pi's message over the blocks until a save works. A project too big to save waits for the next change, or for ZONK!, as the same blocks would be refused again. For other errors it tries again, waiting longer each time, up to a minute. The browser's copy stays meanwhile.
 
 **Checkpoints** are full copies of a project that a kid can go back to. One is made:
 
@@ -661,10 +662,10 @@ If the bus is stuck, digital sockets keep working and the message says "I can't 
 | An output doesn't confirm | The process exits, so systemd runs `zonk all-off`. The run tells the program straight away, not through the log, and the log gets 2 seconds at most to save the line that says so. A log that is behind or a slow card can't keep the output on for longer |
 | A project's thread fails | The supervisor makes that project's outputs safe and reports it. Others continue |
 | A board thread fails | The process exits, so `zonk all-off` runs |
-| The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |
+| The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop. It turns off every pin left as an output and stops the PWM socket's pulses |
 | The program hangs | systemd's watchdog. Zonk answers it only if every running project and the log writer have checked in. After 20 seconds without an answer it is ended and started again |
 
-On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run. This was seen on the Pi.
+On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run. This was seen on the Pi. The Pi's PWM keeps pulsing too, so a servo keeps pushing and a dimmed light stays on. `all-off` takes the PWM socket's channel, stops it and gives it back; a Pi whose PWM isn't turned on yet has nothing to stop. It tries the pins and the PWM, then reports the first that failed.
 
 ### Staying reachable
 
@@ -789,7 +790,7 @@ Who can open the editor is two separate choices:
 | Blocks in one stack | 500. The editor suggests splitting at 200 |
 | JSON nesting | 2,000 levels |
 | Scripts running in one project | 200, then a clear error |
-| Text value length | 200 characters |
+| Text value length | 200 characters. More is a mistake shown on the text block |
 | Saved projects | 200 |
 
 ## Setup and settings
@@ -856,6 +857,11 @@ On a Pi 4 with the Base HAT, Debian 13 and no other work, in December 2026:
 | The same sensor from its blocks, with a person | They gave the temperature and humidity |
 | Grove servo in the PWM socket, at the sockets' 3.3 V, with pulses of 0.6 to 2.4 ms written to the PWM files by hand, and a person | It turned to the middle, each end and back |
 | `zonk test servo PWM` on the same servo | It ran without errors and gave the PWM back. Nobody watched the arm yet |
+| The same servo from its blocks, with a person | It turned |
+| Grove LED, with a person | It worked |
+| Knob (Grove rotary angle sensor), with a person | It worked, read through the analog chip |
+| An LCD screen, with a person | It worked |
+| Morse on the buzzer, with a person | It played |
 | Turning the Pi off and on, twice, with a project set to start with it | It started by itself each time, about 11 seconds after power came on |
 | Two projects set to start with the Pi, both using the buzzer on D5 | The first one switched on started. The second didn't, and its log named the first |
 | A buzzer on D5 while the Pi starts | It sounded until Zonk took the pin, because the Pi pulls pins 0 to 8 up as it turns on |

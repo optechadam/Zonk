@@ -2,7 +2,7 @@
 
 What Zonk takes from Scratch, what it leaves out, and why. The survey covers every block in the default palettes of Scratch 3 and TurboWarp, plus Scratch's Music extension, read from their source code in December 2026. TurboWarp's default palette adds only `while` and an `online?` block that Scratch's newer editor also has.
 
-Status: second draft, revised after an adversarial review.
+Status: built. Every block here is in the editor, apart from those under [Later, without sprites](#later-without-sprites) and the thermal camera.
 
 ## First version
 
@@ -135,7 +135,7 @@ Kids work out the dots and dashes. Zonk handles the timing.
 
 ## More parts
 
-Each comes with Zonk as a module file. They work in the tests. Only the light sensor, moisture sensor, relay and temperature and humidity sensor have been tried on a Pi so far. The servo turned on the Pi from its block.
+Each comes with Zonk as a module file. They work in the tests. A person has tried these on a Pi from their blocks: the LED, the relay, the servo, an LCD screen, the light, moisture and knob sensors, and the temperature and humidity sensor. The others haven't been tried on a Pi yet. [Tried on a Pi](architecture.md#tried-on-a-pi) has the details.
 
 | Drawer | Block | Part |
 |---|---|---|
@@ -252,6 +252,8 @@ Zonk follows Scratch unless this table says otherwise, so what kids already know
 | Distance in inches | The reading in cm divided by 2.54. Each block has its own choice, so both can be used in one project |
 | Tempo | Changes tunes only. "Play note" and Morse code are in seconds |
 
+A block works out its spaces in the order it shows them, left to right. It shows when a space does something, such as asking a question: the left one asks first.
+
 ## Allowed values
 
 Anything outside these ranges is moved to the nearest allowed value, so a typing slip can't freeze or crash a project.
@@ -267,5 +269,7 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Distance to compare with | 0 to 350 cm, or the same in inches |
 | Log text and printed text | 200 characters a line |
 | Decimal places in "format" | 0 to 10 |
+
+A text block holds 200 letters at most. One with more is a mistake shown on that block before the project runs, not cut short: make it shorter, or join two strings.
 
 One limit stops the script instead: a string longer than 10,000 letters, such as `"ha" × 1000000000`, stops it with a message, so it can't fill the Pi's memory.

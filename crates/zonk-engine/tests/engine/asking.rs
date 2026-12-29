@@ -11,7 +11,7 @@ use zonk_engine::{
     },
 };
 
-use crate::blocks::{around, print};
+use crate::blocks::{around, long_text, print};
 
 fn text(words: &str) -> String {
     block("zonk_text", "t", &format!(r#""TEXT":{words:?}"#), "")
@@ -146,8 +146,13 @@ fn an_answer_when_nothing_asks_is_left_out_and_stop_ends_the_wait() {
 
 #[test]
 fn a_long_question_or_answer_is_cut_to_one_console_line() {
-    let long = "a".repeat(250);
-    let mut bench = Bench::new(&[when_started_as("top", &[log(&ask("a", &long))])]);
+    let question = block(
+        "zonk_ask",
+        "a",
+        "",
+        &slot("QUESTION", &long_text(&"a".repeat(250))),
+    );
+    let mut bench = Bench::new(&[when_started_as("top", &[log(&question)])]);
     assert_eq!(bench.until(100), Next::Asking);
     bench.answer_at(100, &"b".repeat(250));
     assert_eq!(bench.until(200), Next::Finished);
@@ -198,8 +203,13 @@ fn a_question_is_printed_even_when_the_seconds_prints_are_used_up() {
 
 #[test]
 fn a_question_printed_past_the_seconds_prints_is_still_cut_to_one_console_line() {
-    let long = "a".repeat(250);
-    let asks = when_started_as("top", &[wait(0.7), log(&ask("a", &long))]);
+    let long = block(
+        "zonk_ask",
+        "a",
+        "",
+        &slot("QUESTION", &long_text(&"a".repeat(250))),
+    );
+    let asks = when_started_as("top", &[wait(0.7), log(&long)]);
     let mut bench = Bench::new(&[noisy(), asks]);
     bench.until(900);
     let last = bench.printed().last().map(|line| line.len());
@@ -304,4 +314,53 @@ fn the_question_must_be_a_string_and_the_answer_has_its_type() {
         problem(&[log(&block("zonk_ask", "a", "", ""))]),
         Err(BlockError::EmptySlot)
     );
+}
+
+/// A block that splits what another block gives at each comma.
+fn split_at_commas(text: &str) -> String {
+    let comma = block("zonk_text", "comma", r#""TEXT":",""#, "");
+    let inputs = format!("{},{}", slot("TEXT", text), slot("BY", &comma));
+    block("zonk_split", "split", "", &inputs)
+}
+
+/// Runs a stack that logs what `value` gives, answering each question in turn, and gives back
+/// the console and the log.
+fn answered_in_turn(value: &str, answers: &[&str]) -> (Vec<String>, Vec<String>) {
+    let mut bench = Bench::new(&[when_started_as("top", &[log(value)])]);
+    let mut millis = 0;
+    for answer in answers {
+        millis += 100;
+        assert_eq!(bench.until(millis), Next::Asking);
+        bench.answer_at(millis, answer);
+    }
+    assert_eq!(bench.until(millis + 100), Next::Finished);
+    let owned = |lines: Vec<&str>| lines.into_iter().map(str::to_owned).collect();
+    (owned(bench.console()), owned(bench.lines()))
+}
+
+#[test]
+fn position_of_works_out_its_item_before_its_list() {
+    let inputs = format!(
+        "{},{}",
+        slot("ITEM", &ask("item", "Which?")),
+        slot("LIST", &split_at_commas(&ask("list", "Which list?")))
+    );
+    let position = block("zonk_list_position", "position", "", &inputs);
+    let (console, lines) = answered_in_turn(&position, &["b", "a,b,c"]);
+    assert_eq!(console, ["Which?", "b", "Which list?", "a,b,c"]);
+    // Positions count from 0.
+    assert_eq!(lines, ["1"]);
+}
+
+#[test]
+fn join_with_works_out_its_list_before_its_string() {
+    let inputs = format!(
+        "{},{}",
+        slot("LIST", &split_at_commas(&ask("list", "Which list?"))),
+        slot("WITH", &ask("with", "Between them?"))
+    );
+    let joined = block("zonk_list_to_string", "joined", "", &inputs);
+    let (console, lines) = answered_in_turn(&joined, &["a,b", " and "]);
+    assert_eq!(console, ["Which list?", "a,b", "Between them?", " and "]);
+    assert_eq!(lines, ["a and b"]);
 }

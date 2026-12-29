@@ -2,7 +2,7 @@
 
 How Zonk gives every value a type, and why. The blocks themselves are in [blocks.md](blocks.md), and how Zonk is built is in [architecture.md](architecture.md).
 
-Status: built. Everything here was agreed, apart from the plan for functions, which come later.
+Status: built, functions included. [functions.md](functions.md) has the design of functions.
 
 ## Why
 
