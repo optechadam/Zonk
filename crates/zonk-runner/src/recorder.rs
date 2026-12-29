@@ -3,7 +3,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         mpsc::{Receiver, RecvTimeoutError},
     },
     thread,
@@ -12,6 +12,7 @@ use std::{
 
 use zonk_errors::ZonkError;
 use zonk_store::{EntryKind, Store, StoreError};
+use zonk_util::sync::lock;
 
 use crate::Event;
 
@@ -23,7 +24,7 @@ const WRITE_EVERY: Duration = Duration::from_secs(5);
 pub struct Recorder(thread::JoinHandle<()>);
 
 impl Recorder {
-    /// Whether it is still there to notice an output that stays on.
+    /// Whether it is still there to write the logs.
     #[must_use]
     pub fn is_well(&self) -> bool {
         !self.0.is_finished()
@@ -37,21 +38,45 @@ impl Recorder {
     }
 }
 
-/// Starts writing events to the logs. `not_safe` is called when an output may be stuck on.
+/// Whether the log writer has written a line that says an output may still be on, so that Zonk
+/// can give it a moment before it ends. Each clone gives the same answer.
+#[derive(Debug, Clone, Default)]
+pub struct NotSafeLogged(Arc<(Mutex<bool>, Condvar)>);
+
+impl NotSafeLogged {
+    /// Waits, for `limit` at most, until such a line was written, or the card failed to take it.
+    /// Returns whether it was.
+    #[must_use]
+    pub fn wait(&self, limit: Duration) -> bool {
+        let (logged, written) = &*self.0;
+        let waited = written.wait_timeout_while(lock(logged), limit, |logged| !*logged);
+        let (logged, _timed_out) = waited.unwrap_or_else(PoisonError::into_inner);
+        *logged
+    }
+
+    fn mark(&self) {
+        let (logged, written) = &*self.0;
+        *lock(logged) = true;
+        written.notify_all();
+    }
+}
+
+/// Starts writing events to the logs. `logged` is marked once a line that says an output may
+/// still be on has been written.
 pub fn record(
     events: Receiver<Event>,
     store: Arc<Store>,
-    not_safe: impl Fn() + Send + 'static,
+    logged: NotSafeLogged,
 ) -> Result<Recorder, ZonkError> {
     let thread = thread::Builder::new()
         .name("logs".into())
-        .spawn(move || write_all(&events, &store, &not_safe));
+        .spawn(move || write_all(&events, &store, &logged));
     thread
         .map(Recorder)
         .map_err(|error| StoreError::failed("the thread that writes logs", error).into())
 }
 
-fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
+fn write_all(events: &Receiver<Event>, store: &Store, logged: &NotSafeLogged) {
     let mut write_at: Option<Instant> = None;
     loop {
         let event = write_at.map_or_else(
@@ -93,8 +118,9 @@ fn write_all(events: &Receiver<Event>, store: &Store, not_safe: &dyn Fn()) {
         } else if write_at.is_none() {
             write_at = Instant::now().checked_add(WRITE_EVERY);
         }
+        // It is written at once, above.
         if stuck {
-            not_safe();
+            logged.mark();
         }
     }
 }
@@ -137,8 +163,8 @@ mod tests {
         let store = Arc::new(Store::open(folder.path()).unwrap());
         let id = store.create("Alarm", "{}").unwrap().id;
         let (sender, events) = channel();
-        let (stuck, was_stuck) = channel();
-        let recorder = record(events, Arc::clone(&store), move || stuck.send(()).unwrap());
+        let logged = NotSafeLogged::default();
+        let recorder = record(events, Arc::clone(&store), logged.clone());
         sender.send(event(id.as_str(), EntryKind::Started)).unwrap();
         // Printed lines are only for whoever watches, so they never reach the log.
         sender.send(event(id.as_str(), EntryKind::Printed)).unwrap();
@@ -147,23 +173,26 @@ mod tests {
         sender.send(event("tune:page", EntryKind::Wrote)).unwrap();
         let gone = ProjectId::random().unwrap();
         sender.send(event(gone.as_str(), EntryKind::Wrote)).unwrap();
+        // Nothing has said an output may be on, so whoever waits for it gives up.
+        assert!(!logged.wait(Duration::from_millis(50)));
         sender.send(event(id.as_str(), EntryKind::NotSafe)).unwrap();
-        was_stuck.recv_timeout(PATIENCE).unwrap();
-        // "Not safe" is written before Zonk is told, so the log has it already, with the line
+        assert!(logged.wait(PATIENCE));
+        // "Not safe" is written before it is marked, so the log has it already, with the line
         // held before it. That it is written at once is shown by this, not by how soon it came.
-        let log = store.log(&id).unwrap();
-        assert_eq!(log.newest(10).unwrap().len(), 2);
+        // The same folder opened again has only what is on the card, not the lines held.
+        let saved = || {
+            let again = Store::open(folder.path()).unwrap();
+            again.newest_lines(&id, 10).unwrap()
+        };
+        assert_eq!(saved().len(), 2);
         sender.send(event(id.as_str(), EntryKind::Wrote)).unwrap();
         let recorder = recorder.unwrap();
         assert!(recorder.is_well());
+        // It stays marked, for every clone.
+        assert!(logged.clone().wait(Duration::ZERO));
         drop(sender);
         recorder.finish();
-        let kinds: Vec<EntryKind> = log
-            .newest(10)
-            .unwrap()
-            .into_iter()
-            .map(|e| e.kind)
-            .collect();
+        let kinds: Vec<EntryKind> = saved().into_iter().map(|e| e.kind).collect();
         assert_eq!(
             kinds,
             [EntryKind::Started, EntryKind::NotSafe, EntryKind::Wrote]

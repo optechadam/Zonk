@@ -45,11 +45,11 @@ sudo dpkg -i zonk_0.4.0_arm64.deb
 
 It turns on I2C for the analog and I2C sockets, and adds two lines to `/boot/firmware/config.txt`: one keeps a buzzer on `D5` quiet while the Pi starts, and one lets a servo use the `PWM` socket. Restart the Pi once for those to work.
 
-To update Zonk, install a newer package the same way. Projects and settings stay. `sudo dpkg -r zonk` removes the program and leaves the projects in `/var/lib/zonk`.
+To update Zonk, install a newer package the same way. Projects and settings stay. An update starts Zonk's services again, except one that was turned off, which stays off. `sudo dpkg -r zonk` removes the program and leaves the projects in `/var/lib/zonk`. Installing it again later keeps a turned-off service off; `sudo dpkg --purge zonk` forgets that, and its settings in `/etc/zonk` too.
 
 ### Zonk runs as a service
 
-The package installs Zonk as a systemd service called `zonk`. There's no program to open: it starts as soon as it's installed, and again every time the Pi turns on, before anyone logs in. It serves the editor on port 80 and runs the projects, so a project set to "Run when the Pi turns on" works with no screen or keyboard. If it ever stops, systemd starts it again within a second.
+The package installs Zonk as a systemd service called `zonk`. There's no program to open: it starts as soon as it's installed, and again every time the Pi turns on, before anyone logs in. It serves the editor on port 80 and runs the projects, so a project set to "Run when the Pi turns on" works with no screen or keyboard. If it ever stops, systemd starts it again, within a second at first. If it keeps stopping, systemd waits longer each time, up to 30 seconds. The wait is back to a second once the Pi restarts or Zonk is started by hand.
 
 The service runs as its own user, `zonk`, which may use only the pins, I2C, the network and its own folder, `/var/lib/zonk`, where projects, checkpoints and logs are kept. A second service, `zonk-strip`, lights strips of LEDs such as the LED ring. Their timing needs the Pi's memory directly, so that small helper does it and the main service never gets that access. Its settings are in `/etc/zonk/zonk.toml`, and the Pi's name and class code in `zonk/settings.toml` on the boot partition. See the [teacher guide](docs/teacher-guide.md) for both.
 
@@ -60,7 +60,11 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 | Read what the LED strip helper says | `sudo journalctl -u zonk-strip` |
 | Restart it, after changing `/etc/zonk/zonk.toml` | `sudo systemctl restart zonk` |
 | Stop it until the next start, to free the pins | `sudo systemctl stop zonk` |
+| Turn it off, so it doesn't start with the Pi or after an update | `sudo systemctl disable --now zonk` |
+| Turn it on again | `sudo systemctl enable --now zonk` |
 | Check the parts plugged in, with the service stopped | `zonk test` |
+
+If `/etc/zonk/zonk.toml` has a mistake in it, Zonk stops and isn't started again, because it would only stop again. `systemctl status zonk` says `failed`, and its last lines say what is wrong, such as `I can't read the settings in /etc/zonk/zonk.toml.` with the details under it. Fix the file, then run `sudo systemctl restart zonk`.
 
 ## What it does
 
@@ -92,7 +96,7 @@ The service runs as its own user, `zonk`, which may use only the pins, I2C, the 
 - **Locked down to start with:** only the Pi itself can open the editor until you let other computers in with one setting. A class code keeps classmates out of each other's projects.
 - **Settings on the SD card:** the Pi's name and class code are in a file you can change from any computer, so a forgotten code is easy to fix.
 - **A status page** shows every project running on a Pi and the sockets each one uses, lets you stop them, and lists anything to fix, such as a mistake in a settings file.
-- **Start order** lists the projects that start with the Pi, says which ones won't start and why, and lets you take them off. If a project makes Zonk end twice within a minute, Zonk starts without it.
+- **Start order** lists the projects that start with the Pi, says which ones won't start and why, and lets you take them off. If a project makes Zonk end twice within a minute, or three times within half an hour, Zonk starts without it.
 - **Logs and the debugger** for helping a student who is stuck: look back at what happened, keep a copy, or step through the blocks together.
 - **Deleted projects come back:** Zonk keeps the last 20.
 - **Private:** projects and logs stay on the Pi, and students don't enter a name, email address or password.

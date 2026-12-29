@@ -15,6 +15,9 @@ export function make(tag, settings = {}, ...inside) {
 export const button = (words, onclick, look = "z-plain") =>
   make("button", { type: "button", class: `z-btn ${look}`, onclick }, words);
 
+/** How many dialogs have opened, so each heading has its own id. */
+let dialogs = 0;
+
 /** Opens a dialog. `fill(close)` gives what goes in it. Returns what `close` was given. */
 export function dialog(title, fill, { wide = false } = {}) {
   return new Promise((done) => {
@@ -23,7 +26,10 @@ export function dialog(title, fill, { wide = false } = {}) {
       answer = value;
       box.close();
     };
-    const heading = make("h2", { id: "dialog-title" }, title);
+    // Dialogs open on top of each other, and each is named by its own heading.
+    dialogs += 1;
+    const titleId = `dialog-title-${dialogs}`;
+    const heading = make("h2", { id: titleId }, title);
     // A press outside closes it like Escape does, never like OK. Both the press and the
     // letting go must be outside, so dragging out of a name being picked doesn't close it.
     let pressedOutside = false;
@@ -37,7 +43,7 @@ export function dialog(title, fill, { wide = false } = {}) {
       "dialog",
       {
         class: wide ? "box is-wide" : "box",
-        "aria-labelledby": "dialog-title",
+        "aria-labelledby": titleId,
         onclose() {
           box.remove();
           done(answer);

@@ -4,6 +4,10 @@ set -e
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
 fi
+# Forgets which services were turned off, so installing again turns them all on.
+if [ "$1" = purge ] && command -v deb-systemd-helper >/dev/null; then
+    deb-systemd-helper purge zonk-name.service zonk-strip.service zonk.service >/dev/null
+fi
 # Kids' work is never removed along with the program.
 if [ "$1" = purge ] && [ -d /var/lib/zonk ]; then
     echo "Projects are still in /var/lib/zonk. If nobody needs them, delete that folder."

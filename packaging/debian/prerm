@@ -4,9 +4,10 @@ set -e
 # dpkg sets this when it installs into another folder. packaging/test.sh does too.
 root=${DPKG_ROOT:-}
 
-# An upgrade leaves it running. It is restarted once the new version is in place.
+# An upgrade leaves them running. They are started again once the new version is in place. Removing
+# stops them, and keeps whether each is turned on for when it is installed again; purging forgets.
 if [ "$1" = remove ] && [ -z "$root" ] && [ -d /run/systemd/system ]; then
-    systemctl disable --now --quiet zonk.service zonk-strip.service zonk-name.service
+    deb-systemd-invoke stop zonk.service zonk-strip.service zonk-name.service
 fi
 # Here and not after the files are removed, because the script that does it is one of them.
 if [ "$1" = remove ]; then

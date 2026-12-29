@@ -38,7 +38,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
    sudo dpkg -i zonk_0.4.0_arm64.deb
    ```
 
-   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
+   Zonk starts right away, and again each time the Pi turns on. To update it, do the same with a newer package. Projects and settings stay, and if you turned Zonk off, it stays off. Zonk runs as a service, so there is no program to open; the [README](../README.md#zonk-runs-as-a-service) says how to look after it.
 2. **Name each Pi.** Use names such as `zonk-07`, and put a matching label on it. Turn the Pi off, put its SD card in any computer, and open `zonk/settings.toml`. Take away the `#` in front of the name and change it:
 
    ```toml
@@ -52,7 +52,7 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
    address = "0.0.0.0"
    ```
 
-   Then run `sudo systemctl restart zonk`.
+   Then run `sudo systemctl restart zonk`. If the file has a mistake in it, Zonk stops and the editor doesn't open. `systemctl status zonk` then says `failed`, and its last lines say what is wrong. Fix the file and run `sudo systemctl restart zonk` again.
 4. **Decide on a class code.** Without one, anyone on your network can open, change and delete the projects on that Pi. To ask for a code, use this line in `zonk/settings.toml` on the SD card:
 
    ```toml
@@ -234,7 +234,7 @@ Zonk saves as students work and keeps earlier copies, so closing the page or los
 
 Projects set to **Run when the Pi turns on** start by themselves, using the version last started with ZONK!. **Start order**, at the bottom of the editor, lists them in the order they start, says which ones won't start and why, and lets you take them off. Check it before passing a Pi to another student.
 
-If Zonk ends by surprise twice within a minute, it starts without those projects, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
+If Zonk ends by surprise twice within a minute, or three times within half an hour, it starts without those projects until half an hour has gone by with no surprise, so that a project can't lock anyone out. The status page says so and names them. Run them one at a time to find the one that causes it.
 
 Removing Zonk with `sudo apt remove zonk` leaves the projects on the card, in `/var/lib/zonk`.
 

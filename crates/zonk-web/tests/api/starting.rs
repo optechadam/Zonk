@@ -36,9 +36,7 @@ async fn projects_start_with_the_pi_as_they_last_ran() {
     assert!(told.contains(&"D5 on".to_owned()), "{told:?}");
     let started = || {
         let log = store(&bench.app)
-            .log(&project(&same))
-            .unwrap()
-            .newest(100)
+            .newest_lines(&project(&same), 100)
             .unwrap();
         let mut lines = log.iter();
         lines.any(|line| line.text == "Started because the Pi turned on.")
@@ -73,8 +71,9 @@ async fn a_project_that_cannot_start_with_the_pi_says_why() {
     let problems = bench.get("/api/status").await.json()["problems"].to_string();
     assert!(problems.contains("I couldn't start Never. Press ZONK!"));
     assert!(problems.contains("I couldn't start Second. First is using"));
-    let log = store(&bench.app).log(&project(&ids[1])).unwrap();
-    let last = log.newest(1).unwrap();
+    let last = store(&bench.app)
+        .newest_lines(&project(&ids[1]), 1)
+        .unwrap();
     assert!(last[0].text.starts_with("I couldn't start Second."));
     let off = json!({ "on": false });
     let path = format!("/api/projects/{}/start-with-pi", ids[1]);

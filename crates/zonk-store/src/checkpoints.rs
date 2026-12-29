@@ -12,7 +12,7 @@ use serde::{
     de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, Visitor},
 };
 use serde_json::value::RawValue;
-use zonk_util::log::log_failure;
+use zonk_util::{files::make_folder, log::log_failure};
 
 use crate::{
     StoreError,
@@ -373,7 +373,13 @@ impl Checkpoints {
             }
             return Ok(number);
         }
-        fs::create_dir_all(&self.0).map_err(|error| failed(&self.0, error))?;
+        // The first checkpoint makes the folder, synced so a power cut can't lose it.
+        match make_folder(&self.0) {
+            Err(error) if error.kind() != ErrorKind::AlreadyExists => {
+                return Err(failed(&self.0, error));
+            }
+            _ => {}
+        }
         let number = self
             .entries()?
             .last()
