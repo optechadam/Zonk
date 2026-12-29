@@ -605,3 +605,145 @@ fn a_project_is_saved_to_a_file_from_the_list() {
     // Saving it changes nothing: the project is still open and still listed once.
     assert_eq!(browser.store.list().len(), 1);
 }
+
+/// Holds back the Pi's answers to requests whose address ends with `ending`, until
+/// `let_answers_go`. The Pi has the request at once; only the page waits.
+fn hold_answers(browser: &Browser, ending: &str) {
+    browser.run(&format!(
+        "const real = window.fetch;
+         window.held = [];
+         window.fetch = (address, ...rest) => {{
+             const answer = real(address, ...rest);
+             if (!String(address).endsWith({})) return answer;
+             return answer.then((reply) => new Promise((done) => window.held.push(() => done(reply))));
+         }};",
+        json!(ending)
+    ));
+}
+
+/// Lets the answers held back so far go on to the page.
+fn let_answers_go(browser: &Browser) {
+    browser.run("window.held.splice(0).forEach((go) => go());");
+}
+
+/// Picks a project in My projects and presses Open.
+fn pick(browser: &Browser, name: &str) {
+    browser.click("#projects");
+    browser.wait_for(&format!(
+        "const rows = [...document.querySelectorAll('dialog[open] .item')];
+         const row = rows.find((row) => row.querySelector('strong')?.textContent === {});
+         row?.click();
+         return !!row;",
+        json!(name)
+    ));
+    browser.press("Open");
+}
+
+/// The open project's name, and whether the block with this ID is on the page.
+fn shown(browser: &Browser, block: &str) -> Json {
+    browser.run(&format!(
+        "return [document.querySelector('#name').textContent,
+                 !!Blockly.getMainWorkspace().getBlockById({})];",
+        json!(block)
+    ))
+}
+
+/// A moment for the page to do anything it was going to do.
+const A_MOMENT: &str = "await new Promise((done) => setTimeout(done, 500));";
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_project_picked_last_opens_when_the_pi_is_slow_to_open_the_first() {
+    let browser = Browser::logged_in();
+    let alarm = browser
+        .store
+        .create("Alarm", &started(&[light("alarm", "on")]).to_string());
+    let alarm = alarm.unwrap().id;
+    let clock = browser
+        .store
+        .create("Clock", &started(&[light("clock", "off")]).to_string());
+    let clock = clock.unwrap().id;
+    browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    hold_answers(&browser, &format!("/{alarm}/open"));
+    pick(&browser, "Alarm");
+    browser.wait_for("return window.held.length === 1");
+    pick(&browser, "Clock");
+    browser.run(A_MOMENT);
+    // The page still shows the project before until the Pi has answered for Alarm.
+    assert_eq!(shown(&browser, "light"), json!(["Doorbell", true]));
+    let_answers_go(&browser);
+    browser.wait_for("return document.querySelector('#name').textContent === 'Clock'");
+    browser.run(A_MOMENT);
+    assert_eq!(shown(&browser, "clock"), json!(["Clock", true]));
+    assert_eq!(shown(&browser, "alarm")[1], false);
+    assert_eq!(
+        browser.run("return location.hash.slice(1)"),
+        json!(clock.to_string())
+    );
+    browser.until("only Clock is open", || {
+        browser.editor_of(&alarm) == "nobody" && browser.editor_of(&clock) == "someone_else"
+    });
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_picked_while_zonk_is_starting_opens_once_it_has_started() {
+    let browser = Browser::logged_in();
+    browser
+        .store
+        .create("Alarm", &started(&[light("alarm", "off")]).to_string())
+        .unwrap();
+    let doorbell = started(&[light("light", "on"), wait("wait", 600.0)]);
+    browser.open_project("Doorbell", &doorbell);
+    hold_answers(&browser, "/run");
+    // Pressed twice quickly, it still starts one run.
+    browser.click("#run");
+    browser.click("#run");
+    browser.wait_for("return window.held.length === 1");
+    pick(&browser, "Alarm");
+    browser.run(A_MOMENT);
+    assert_eq!(shown(&browser, "light"), json!(["Doorbell", true]));
+    let_answers_go(&browser);
+    browser.wait_for("return document.querySelector('#name').textContent === 'Alarm'");
+    assert_eq!(shown(&browser, "alarm"), json!(["Alarm", true]));
+    browser.run(A_MOMENT);
+    assert_eq!(browser.board.told(), ["D16 on"], "one run started");
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_a_lesson_made_while_another_opens_ends_up_open() {
+    let browser = Browser::logged_in();
+    let alarm = browser
+        .store
+        .create("Alarm", &started(&[light("alarm", "on")]).to_string());
+    let alarm = alarm.unwrap().id;
+    let made = browser
+        .store
+        .create("Lesson", &started(&[light("made", "off")]).to_string());
+    let made = made.unwrap().id;
+    let doorbell = browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    hold_answers(&browser, &format!("/{alarm}/open"));
+    pick(&browser, "Alarm");
+    browser.wait_for("return window.held.length === 1");
+    // The lessons in a tab of their own made a project, and ask this page to open it. The page
+    // hears it before this listener does, because its listener was there first.
+    browser.run(&format!(
+        "const ear = new BroadcastChannel('zonk-lessons');
+         const heard = new Promise((done) => ear.addEventListener('message', done, {{ once: true }}));
+         new BroadcastChannel('zonk-lessons').postMessage({{ open: {} }});
+         await heard;
+         ear.close();
+         {A_MOMENT}",
+        json!(made.to_string())
+    ));
+    let_answers_go(&browser);
+    browser.wait_for("return document.querySelector('#name').textContent === 'Lesson'");
+    browser.run(A_MOMENT);
+    assert_eq!(shown(&browser, "made"), json!(["Lesson", true]));
+    browser.until("only the lesson's project is open", || {
+        browser.editor_of(&made) == "someone_else"
+            && browser.editor_of(&alarm) == "nobody"
+            && browser.editor_of(&doorbell) == "nobody"
+    });
+}
