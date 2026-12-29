@@ -228,6 +228,48 @@ fn step_starts_a_project_paused_and_pause_stops_a_running_one() {
     browser.wait_for_words("Stopped.");
 }
 
+/// What the debugger says, which of its buttons are on, and how many blocks have the paused mark.
+pub(crate) fn debugger_shows(browser: &Browser) -> Json {
+    browser.run(
+        "const panel = document.querySelector('#debugger-panel');
+         return {
+             state: panel.querySelector('.debug-state').textContent,
+             on: [...panel.querySelectorAll('.debug-body > .row button')]
+                 .filter((button) => !button.disabled).map((button) => button.textContent),
+             timer: panel.querySelector('.debug-timer').textContent,
+             paused: document.querySelectorAll('.zonk-paused').length,
+         };",
+    )
+}
+
+/// What the debugger shows while the Pi can't be reached: nothing about the run, and no button on.
+pub(crate) fn away() -> Json {
+    json!({
+        "state": "I can't reach the Pi, so I can't tell what your project is doing. I'll keep trying.",
+        "on": [],
+        "timer": "I can't tell right now.",
+        "paused": 0,
+    })
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn the_debugger_says_nothing_about_the_run_when_the_pi_cant_be_reached() {
+    let mut browser = Browser::logged_in();
+    browser.open_project(
+        "Away",
+        &with_count(7.0, &[light("first", "on"), wait("wait", 600.0)]),
+    );
+    right_click(&browser, "first");
+    browser.press("Add breakpoint");
+    browser.click("#run");
+    panel_says(&browser, "Stopped at a breakpoint. Paused before: ");
+    paused_on(&browser, "first");
+    browser.stop_zonk();
+    browser.wait_for("return !!document.querySelector('[data-key=offline]')");
+    assert_eq!(debugger_shows(&browser), away());
+}
+
 /// A stack with a "wait" block and a light, each a breakpoint.
 fn two_breakpoints(dark: bool) -> Browser {
     let browser = Browser::logged_in_with(dark);

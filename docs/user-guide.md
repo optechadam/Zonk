@@ -27,7 +27,7 @@ when started
 
 Your words show in the **console**, the panel under your blocks. The console shows what your project prints while it runs. Its title opens and closes it, and you can drag its top edge to make it taller.
 
-ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell.
+ZONK! stays pressed in, and says **Starting** beside it, until the Pi answers. Rev, the Zonk runner, stands to the right of ZONK! while a project is open. While your project runs, ZONK! turns into **Stop**, the tag beside it says **Running**, and Rev runs on the spot, swinging his arms. The tag says **Paused** when the debugger pauses your project, and **Still on** when its blocks are done but a light or a sound is still on. The line at the bottom of the page says the same in more words. If the page can't reach the Pi, it doesn't say anything is running, because it can't tell. The debugger says so too and turns its buttons off, the blocks lose their marks, and the sensor readings at the bottom go away. They all come back when the Pi answers again.
 
 This project is done as soon as it has printed, so ZONK! comes back by itself. A project that keeps going, such as the doorbell you make later, runs until you press **Stop**.
 
