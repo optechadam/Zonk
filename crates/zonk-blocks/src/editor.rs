@@ -434,10 +434,24 @@ fn module_block(module: &Module, block: &BlockText, sockets: &[String]) -> Offer
     let mut numbers = Vec::new();
     let mut strings = Vec::new();
     let mut fields = Map::new();
+    let mut after_slot = false;
     for part in &block.parts {
+        let follows_slot = after_slot;
+        after_slot = matches!(part, Piece::Slot(_));
         let slot = match part {
             Piece::Words(text) => {
-                words.push_str(&escape(text));
+                // Blockly reads every digit after a `%` as the slot's number, so digits straight
+                // after a slot go in a label of their own: `{socket}2` is `%1%2`, not `%12`.
+                let digits =
+                    text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+                if digits > 0 && follows_slot {
+                    let (label, rest) = text.split_at(digits);
+                    slots.push(json!({ "type": "field_label", "text": label }));
+                    words.push_str(&format!("%{}", slots.len()));
+                    words.push_str(&escape(rest));
+                } else {
+                    words.push_str(&escape(text));
+                }
                 continue;
             }
             Piece::Slot(slot) => slot,
@@ -1564,6 +1578,70 @@ mod tests {
             .find(|found| found["type"] == "mod:lamp:set");
         assert_eq!(lamp.unwrap()["message0"], "100%% lamp %1 %2");
         assert_eq!(array(&blocks["toolbox"], "contents")[5]["name"], "Motion");
+    }
+
+    /// The page's definition of a block of a module named `lamp` whose text is this.
+    fn lamp_saying(text: &str) -> Json {
+        let file = format!(
+            r#"schema = 1
+            id = "lamp"
+            name = "lamp"
+            sockets = "digital"
+            works_at = ["3.3V"]
+            [signals]
+            light = {{ type = "digital_out", pin = 1 }}
+            [[blocks]]
+            id = "set"
+            category = "motion"
+            text = "{text}"
+            use = "light.set""#
+        );
+        let modules = Modules::read(&[("lamp.toml".into(), file)], &sockets());
+        assert!(modules.problems().is_empty(), "{:?}", modules.problems());
+        let blocks = editor_blocks(&modules, &sockets());
+        definition(&blocks, "mod:lamp:set").clone()
+    }
+
+    /// The slot numbers a block's words use, in order.
+    fn slot_numbers(message: &str) -> Vec<usize> {
+        let mut numbers = Vec::new();
+        let mut rest = message.replace("%%", "");
+        while let Some(at) = rest.find('%') {
+            rest = rest.split_off(at + 1);
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+            numbers.push(digits.parse().unwrap());
+        }
+        numbers
+    }
+
+    #[test]
+    fn a_digit_straight_after_a_slot_is_words_and_not_part_of_its_number() {
+        let lamp = lamp_saying("lamp {socket}2 {on_off}");
+        let message = lamp["message0"].as_str().unwrap();
+        assert_eq!(message, "lamp %1%2 %3");
+        assert_eq!(slot_numbers(message), [1, 2, 3]);
+        let args = array(&lamp, "args0");
+        assert_eq!(args.len(), 3);
+        assert_eq!(args[1], json!({ "type": "field_label", "text": "2" }));
+        let longer = lamp_saying("{on_off}25 times on {socket}");
+        assert_eq!(longer["message0"], "%1%2 times on %3");
+        assert_eq!(array(&longer, "args0")[1]["text"], "25");
+    }
+
+    #[test]
+    fn digits_apart_from_a_slot_stay_in_the_words() {
+        assert_eq!(
+            lamp_saying("lamp {socket} 2 {on_off}")["message0"],
+            "lamp %1 2 %2"
+        );
+        assert_eq!(
+            lamp_saying("2{socket} lamp {on_off}")["message0"],
+            "2%1 lamp %2"
+        );
+        assert_eq!(
+            lamp_saying("lamp {socket}% {on_off}")["message0"],
+            "lamp %1%% %2"
+        );
     }
 
     #[test]
