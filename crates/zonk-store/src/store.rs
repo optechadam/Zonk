@@ -491,8 +491,12 @@ impl Store {
         project.name = free_name(&known, &project.name)?;
         // Coming back from the trash shouldn't also make it run the next time the Pi turns on.
         project.start_with_pi = false;
-        move_folder(&self.trash().join(name), &self.folder_of(id))?;
-        self.write(&mut known, &mut project, Part::Settings)?;
+        // The new settings are written while it is still in the trash, and the move is one
+        // rename, so a failure or a power cut leaves it whole on one side or the other.
+        let in_trash = self.trash().join(name);
+        self.write_into(&known, &in_trash, &mut project, Part::Settings)?;
+        move_folder(&in_trash, &self.folder_of(id))?;
+        self.note_listed(&mut known, &project);
         Ok(project.summary())
     }
 
@@ -651,6 +655,19 @@ impl Store {
     /// was still one file, from before format 2, is written as two.
     fn write(&self, known: &mut Known, project: &mut Project, part: Part) -> Result<(), ZonkError> {
         let folder = self.folder_of(&project.id);
+        self.write_into(known, &folder, project, part)?;
+        self.note_listed(known, project);
+        Ok(())
+    }
+
+    /// Writes the part of a project that changed into this folder, without listing it.
+    fn write_into(
+        &self,
+        known: &Known,
+        folder: &Path,
+        project: &mut Project,
+        part: Part,
+    ) -> Result<(), ZonkError> {
         let was_one_file = project.format < FORMAT;
         let part = if was_one_file { Part::Both } else { part };
         project.format = FORMAT;
@@ -672,11 +689,15 @@ impl Store {
                 "a project's file from an older Zonk wasn't cleared away",
             );
         }
+        Ok(())
+    }
+
+    /// Lists a project as it is now, and tells whoever is waiting.
+    fn note_listed(&self, known: &mut Known, project: &Project) {
         let id = project.id.clone();
         known.projects.insert(id.clone(), project.summary());
         self.listed().insert(id, project.summary());
         self.changes.changed();
-        Ok(())
     }
 
     /// Writes one of a project's files whole, making room if the card is full.
@@ -1630,6 +1651,66 @@ mod tests {
         assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
         assert_eq!(store.get(&id).unwrap().workspace.get(), r#"{"v":1}"#);
         assert_eq!(store.undelete(&id), Err(StoreError::ProjectMissing.into()));
+    }
+
+    /// A project that starts with the Pi, deleted, with another project now called by its name.
+    fn deleted_alarm(store: &Store) -> ProjectId {
+        let id = store.create("Alarm", r#"{"v":1}"#).unwrap().id;
+        store.set_start_with_pi(&id, true).unwrap();
+        store.delete(&id).unwrap();
+        store.create("Alarm", EMPTY).unwrap();
+        id
+    }
+
+    /// Checks that a project is in the trash under this name and not listed, in this store and in
+    /// one opened again, and that nothing starts with the Pi.
+    fn still_in_the_trash(folder: &Path, store: &Store, id: &ProjectId, name: &str) {
+        for store in [store, &Store::open(folder).unwrap()] {
+            assert_eq!(names(&store.deleted().unwrap()), [name]);
+            assert!(store.list().iter().all(|project| project.id != *id));
+            assert!(store.starting_with_pi().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_project_whose_settings_cant_be_written_stays_in_the_trash() {
+        let (folder, store) = store();
+        let id = deleted_alarm(&store);
+        let in_trash = store.trash().join(store.name_in_trash(&id).unwrap());
+        let in_the_way = in_trash.join(format!("{SETTINGS_FILE}.new"));
+        fs::create_dir(&in_the_way).unwrap();
+        assert!(store.undelete(&id).is_err());
+        still_in_the_trash(folder.path(), &store, &id, "Alarm");
+        fs::remove_dir(&in_the_way).unwrap();
+        let back = store.undelete(&id).unwrap();
+        assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
+    }
+
+    #[test]
+    fn a_project_whose_folder_cant_be_moved_stays_in_the_trash() {
+        let (folder, store) = store();
+        let id = deleted_alarm(&store);
+        // A folder with something in it is in the way on every system.
+        let in_the_way = store.folder_of(&id);
+        fs::create_dir(&in_the_way).unwrap();
+        fs::write(in_the_way.join("other"), "something").unwrap();
+        assert!(store.undelete(&id).is_err());
+        // Its new settings were written in the trash, where they are safe: switched off, and a
+        // name that is free.
+        still_in_the_trash(folder.path(), &store, &id, "Alarm 2");
+        fs::remove_dir_all(&in_the_way).unwrap();
+        assert_eq!(store.undelete(&id).unwrap().name, "Alarm 2");
+    }
+
+    #[test]
+    fn a_project_out_of_the_trash_stays_switched_off_and_renamed_after_a_restart() {
+        let (folder, store) = store();
+        let id = deleted_alarm(&store);
+        store.undelete(&id).unwrap();
+        let again = Store::open(folder.path()).unwrap();
+        let back = again.summary(&id).unwrap();
+        assert_eq!((back.name.as_str(), back.start_with_pi), ("Alarm 2", false));
+        assert!(again.starting_with_pi().is_empty());
     }
 
     #[test]
