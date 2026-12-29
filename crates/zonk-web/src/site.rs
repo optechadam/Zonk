@@ -24,6 +24,9 @@ use crate::{
 pub struct Setup {
     /// This Pi's name on the network.
     pub name: String,
+    /// Other names the network gives this Pi, such as `zonk-07.lan`. Each lets the Pi in only as
+    /// it is written, without the name's number or `.local` added.
+    pub names: Vec<String>,
     /// Who may use the editor.
     pub access: Access,
     /// Whether other computers can reach it, for the status page.
@@ -44,6 +47,8 @@ pub struct Setup {
 pub struct Site {
     app: App,
     name: String,
+    /// The other names, in lowercase and without a dot at the end.
+    names: Vec<String>,
     class_code: ClassCode,
     on_network: bool,
     /// The blocks the editor offers, as JSON.
@@ -75,6 +80,7 @@ impl Site {
         Ok(Self {
             app,
             name: setup.name,
+            names: setup.names.iter().map(|name| plain_host(name)).collect(),
             class_code: ClassCode::new(setup.access, read_secret(folder)?),
             on_network: setup.on_network,
             lessons: lessons_json(&blocks),
@@ -179,7 +185,12 @@ impl Site {
         if address.parse::<IpAddr>().is_ok() {
             return true;
         }
-        let host = host.trim_end_matches('.').to_lowercase();
+        let host = plain_host(host);
+        // Names from the settings count only as they are written. Any ending at all would let a
+        // website reach the Pi under a name that website controls, such as `zonk-07.evil.example`.
+        if self.names.contains(&host) {
+            return true;
+        }
         let host = host.strip_suffix(".local").unwrap_or(&host);
         if host == "localhost" {
             return true;
@@ -192,6 +203,11 @@ impl Site {
                 || (!number.is_empty() && number.chars().all(|digit| digit.is_ascii_digit()))
         })
     }
+}
+
+/// A host name as `Site::is_called` compares it: in lowercase and without a dot at the end.
+fn plain_host(name: &str) -> String {
+    name.trim_end_matches('.').to_lowercase()
 }
 
 #[cfg(test)]

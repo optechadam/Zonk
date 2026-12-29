@@ -60,7 +60,13 @@ Put the Base HAT on only when the Pi is turned off and unplugged.
    ```
 
    It keeps classmates out of each other's projects, but it isn't strong security, so don't use a real password. To stop asking, take the line out.
-5. **Try one on your school's network.** Some schools block names that end in `.local`. If yours does, students need the Pi's number address, so ask your IT team how to find it.
+5. **Try one on your school's network.** Some schools block names that end in `.local`. Many school and home networks give each computer a name of their own instead, such as `zonk-07.lan` or `zonk-07.home.arpa`; ask your IT team what yours gives. To open the editor at that name, take away the `#` in front of this line in `/etc/zonk/zonk.toml` and put in the name:
+
+   ```toml
+   names = ["zonk-07.lan"]
+   ```
+
+   Then run `sudo systemctl restart zonk`. Each Pi needs its own name in its own file. Besides its own name, Zonk answers only to the names in the list, exactly as they are written. If a name has anything in it but letters, numbers, dashes and dots, Zonk stops and says which name. If your network gives no names, students need the Pi's number address, so ask your IT team how to find it.
 6. **Make the doorbell** from the user guide on every Pi. It checks the button and the buzzer.
 
 The Pi's name and class code are in a file on the SD card, `zonk/settings.toml`. If you forget a code, put the card in any computer and change it there. Whoever looks after the Pis can change other settings, such as the port, in `/etc/zonk/zonk.toml`.

@@ -47,7 +47,32 @@ pub fn app_with(
     access: Access,
     modules: Modules,
 ) -> Result<(Arc<Site>, Recorder), ZonkError> {
-    build(board, store, folder, access, modules, Vec::new())
+    build(
+        board,
+        store,
+        folder,
+        access,
+        modules,
+        Vec::new(),
+        Vec::new(),
+    )
+}
+
+/// [`app_on`] with no extra module files, for a Pi that the network also gives these names.
+///
+/// # Errors
+///
+/// What [`record`] or [`Site::new`] gives.
+pub fn app_with_names(
+    board: &MemoryBoard,
+    store: &Arc<Store>,
+    folder: &Path,
+    access: Access,
+    names: &[&str],
+) -> Result<(Arc<Site>, Recorder), ZonkError> {
+    let modules = Modules::read(&[], &board.sockets());
+    let names = names.iter().map(|&name| name.to_owned()).collect();
+    build(board, store, folder, access, modules, Vec::new(), names)
 }
 
 /// [`app_on`] with no extra module files, and these pathways.
@@ -63,7 +88,7 @@ pub fn app_with_pathways(
     pathways: Vec<PathwayFiles>,
 ) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let modules = Modules::read(&[], &board.sockets());
-    build(board, store, folder, access, modules, pathways)
+    build(board, store, folder, access, modules, pathways, Vec::new())
 }
 
 fn build(
@@ -73,12 +98,14 @@ fn build(
     access: Access,
     modules: Modules,
     pathways: Vec<PathwayFiles>,
+    names: Vec<String>,
 ) -> Result<(Arc<Site>, Recorder), ZonkError> {
     let sockets = board.sockets();
     let runner = Runner::new(Ok(Arc::new(board.clone())), modules, &sockets, || {});
     let recorder = record(runner.listen(), Arc::clone(store), NotSafeLogged::default())?;
     let setup = Setup {
         name: NAME.into(),
+        names,
         access,
         on_network: false,
         runner,

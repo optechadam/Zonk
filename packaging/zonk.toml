@@ -6,6 +6,10 @@
 # Who can open the editor. As it is, only this Pi can. To let in other computers on the network:
 #address = "0.0.0.0"
 
+# Other names your network gives this Pi, for a network that blocks names that end in .local.
+# The Pi's own name, that name with .local, and its number address always work.
+#names = ["zonk-07.lan"]
+
 # The port the editor is on. With another one, people have to type it after the Pi's name.
 #port = 80
 
