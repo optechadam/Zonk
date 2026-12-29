@@ -10,7 +10,7 @@
 
 import { get, post } from "./api.js";
 import { kept } from "./kept.js";
-import { bringIntoSight, button, make } from "./page.js";
+import { LONGEST_NAME, bringIntoSight, button, make } from "./page.js";
 import { namesPart } from "./pointer.js";
 import { SidePanel, sign } from "./side.js";
 
@@ -362,9 +362,6 @@ export class LessonView {
     if (focus) start.focus();
   }
 }
-
-/** The longest name a project can have. */
-const LONGEST_NAME = 40;
 
 /**
  * Makes a new project named after a lesson, from the blocks the lesson brings. A name that is

@@ -9,7 +9,8 @@ use crate::{ProjectId, StoreError, stamp::Stamp};
 /// The newest format this Zonk can write. In format 1 a project was one file; from format 2 its
 /// settings and its blocks are a file each, so changing a setting never rewrites the blocks.
 pub(crate) const FORMAT: u32 = 2;
-pub(crate) const LONGEST_NAME: usize = 40;
+/// The longest name a project can have, in letters. The pages have the same number.
+pub const LONGEST_NAME: usize = 40;
 
 /// A project and its blocks.
 #[derive(Debug, Clone, Serialize, Deserialize)]

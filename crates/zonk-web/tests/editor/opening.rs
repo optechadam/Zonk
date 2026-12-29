@@ -577,6 +577,32 @@ fn a_project_is_duplicated_from_my_projects() {
     }
 }
 
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_project_with_the_longest_name_is_duplicated_with_copy_on_the_end() {
+    let browser = Browser::logged_in_with(false);
+    let longest = "a".repeat(zonk_store::LONGEST_NAME);
+    browser.open_project(&longest, &started(&[]));
+    browser.press(&longest);
+    browser.press("Duplicate");
+    // The name is cut to leave room for " copy", so it is as long as a name can be.
+    let end = " copy";
+    let wanted = format!("{}{end}", "a".repeat(zonk_store::LONGEST_NAME - end.len()));
+    assert_eq!(wanted.chars().count(), zonk_store::LONGEST_NAME);
+    assert_eq!(
+        browser.run("return document.querySelector('#answer').value"),
+        json!(wanted)
+    );
+    browser.type_in("#answer", "\u{e007}");
+    browser.until("the copy is saved", || {
+        browser
+            .store
+            .list()
+            .iter()
+            .any(|project| project.name == wanted)
+    });
+}
+
 /// The names under "Deleted projects" in the open list, from the top.
 fn deleted_shown(browser: &Browser) -> Json {
     browser.run(

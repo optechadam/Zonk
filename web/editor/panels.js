@@ -1,7 +1,7 @@
 // The lists that open over the blocks: projects and checkpoints.
 
 import { ask, get, page, post, project } from "./api.js";
-import { askFor, button, confirmWith, dialog, make, when } from "./page.js";
+import { LONGEST_NAME, askFor, button, confirmWith, dialog, make, when } from "./page.js";
 
 const WHY = {
   run: "When you pressed ZONK!",
@@ -64,9 +64,10 @@ export function chooseProject(current) {
               await fill();
             })),
             button("Duplicate", trying(problem, async () => {
-              // A name has room for 40 letters, so a long one is cut to leave room for " copy".
-              const start = Array.from(name).slice(0, 35).join("").trimEnd();
-              const words = await askFor(`Duplicate ${name}`, { value: `${start} copy`, done: "Make a copy" });
+              // A long name is cut to leave room for " copy".
+              const end = " copy";
+              const start = Array.from(name).slice(0, LONGEST_NAME - end.length).join("").trimEnd();
+              const words = await askFor(`Duplicate ${name}`, { value: `${start}${end}`, done: "Make a copy" });
               if (!words) return;
               await post(project(id, "/duplicate"), { name: words });
               await fill();

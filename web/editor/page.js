@@ -71,7 +71,10 @@ export function dialog(title, fill, { wide = false } = {}) {
 }
 
 /** Asks for some words. Returns them, or `null`. */
-export function askFor(title, { value = "", label = "Name", done = "OK", most = 40, check } = {}) {
+/** The longest name a project can have, as the Pi's store allows. A test keeps the two the same. */
+export const LONGEST_NAME = 40;
+
+export function askFor(title, { value = "", label = "Name", done = "OK", most = LONGEST_NAME, check } = {}) {
   return dialog(title, (close) => {
     const input = make("input", { id: "answer", maxlength: most, autofocus: true, autocomplete: "off" });
     input.value = value;
