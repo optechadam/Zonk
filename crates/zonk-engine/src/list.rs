@@ -284,7 +284,9 @@ impl List {
             (Kept::Booleans(items), Kept::Booleans(more)) => {
                 Arc::make_mut(items).extend(more.iter());
             }
-            _ => {}
+            (Kept::Numbers(_), Kept::Strings(_) | Kept::Booleans(_))
+            | (Kept::Strings(_), Kept::Numbers(_) | Kept::Booleans(_))
+            | (Kept::Booleans(_), Kept::Numbers(_) | Kept::Strings(_)) => {}
         }
         Ok(joined)
     }
@@ -629,6 +631,22 @@ mod tests {
         let half = List::of(Item::Number, &vec![Value::Number(1.0); MOST_ITEMS / 2]).unwrap();
         assert_eq!(half.joined(&half).map(|list| list.len()), Ok(MOST_ITEMS));
         assert_eq!(half.joined(&half).unwrap().joined(&second), Err(Full));
+    }
+
+    #[test]
+    fn a_list_of_another_item_type_adds_nothing_whichever_is_first() {
+        let one_of_each = [numbers(&[1.0]), strings(&["R"]), booleans(&[true])];
+        for left in &one_of_each {
+            for right in &one_of_each {
+                if left != right {
+                    assert_eq!(
+                        left.joined(right).as_ref(),
+                        Ok(left),
+                        "{left:?} and {right:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

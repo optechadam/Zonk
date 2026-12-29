@@ -231,7 +231,14 @@ impl Slot {
         match self {
             Self::Value(wanted) => fits(*wanted, gives),
             Self::AnyList => gives.is_none_or(|kind| item_of(kind).is_some()),
-            _ => false,
+            // These are fields, which no block goes in.
+            Self::Choice(_)
+            | Self::Number
+            | Self::Text
+            | Self::Variable(_)
+            | Self::Message
+            | Self::Tune
+            | Self::Code => false,
         }
     }
 }
@@ -1420,6 +1427,7 @@ impl<'a> Reader<'a> {
     fn variable_of(fills: &Fills) -> Option<&str> {
         fills.iter().find_map(|(_, filled)| match filled {
             Filled::Field(_, Some(Named::Variable(name))) => Some(name.as_str()),
+            // Picks the one slot that names a variable out of all the block's slots.
             _ => None,
         })
     }
@@ -1428,6 +1436,7 @@ impl<'a> Reader<'a> {
     fn variable_in<'fills>(fills: &'fills Fills, slot: &str) -> Option<&'fills str> {
         let value = fills.iter().find_map(|(name, filled)| match filled {
             Filled::Input(value) if name == slot => Some(value),
+            // Picks the one slot asked for out of all the block's slots.
             _ => None,
         })?;
         let kind = value.built.block.get("type").and_then(Json::as_str);
@@ -1444,6 +1453,7 @@ impl<'a> Reader<'a> {
     fn given(fills: &Fills, slot: &str) -> Option<Type> {
         fills.iter().find_map(|(name, filled)| match filled {
             Filled::Input(value) if name == slot => value.gives,
+            // Picks the one slot asked for out of all the block's slots.
             _ => None,
         })
     }
@@ -1526,6 +1536,7 @@ impl<'a> Reader<'a> {
         }
         fills.iter().find_map(|(_, filled)| match filled {
             Filled::Field(_, Some(Named::Variable(name))) => Some(name.clone()),
+            // Picks the one slot that names a variable out of all the block's slots.
             _ => None,
         })
     }

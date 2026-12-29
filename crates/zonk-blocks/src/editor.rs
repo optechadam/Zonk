@@ -4,8 +4,8 @@ use serde_json::{Map, Value as Json, json};
 use zonk_board::Sockets;
 use zonk_engine::{
     self as engine, BLOCK_WORDS, BooleanChoice, BuiltIn, Drawer, GROWS, Grows, Holds, InputKind,
-    Item, Menu, Pattern, Pick, Row, Shows, Slot, Start, StepBlock, Takes, Type, ValueBlock, Watch,
-    When, Words, names,
+    Item, Menu, Pattern, Pick, Row, Shows, Slot, Start, StartBlock, StepBlock, Takes, Type,
+    ValueBlock, Watch, When, Words, names,
 };
 use zonk_modules::{BlockText, Module, Modules, Piece};
 
@@ -297,36 +297,92 @@ fn arg(words: &Words, shows: Shows) -> Option<Json> {
 
 /// The extension of Blockly's that the page's script finishes this block with, if it has one.
 fn extension(block: BuiltIn) -> Option<&'static str> {
-    let BuiltIn::Value(value) = block else {
-        return match block {
-            BuiltIn::Step(StepBlock::For) => Some("zonk_for"),
-            BuiltIn::Step(StepBlock::SetVariable) => Some("zonk_typed_variable"),
+    match block {
+        BuiltIn::Step(step) => match step {
+            StepBlock::For => Some("zonk_for"),
+            StepBlock::SetVariable => Some("zonk_typed_variable"),
             // Each item's space gets the type of the list beside it.
-            BuiltIn::Step(
-                StepBlock::ListAdd
-                | StepBlock::ListReplace
-                | StepBlock::ListDelete
-                | StepBlock::ListClear
-                | StepBlock::ListRemove
-                | StepBlock::ListInsert,
-            ) => Some("zonk_list_items"),
-            _ => None,
-        };
-    };
-    match value {
-        ValueBlock::Compare => Some("zonk_same_type"),
-        ValueBlock::GetVariable => Some("zonk_typed_variable"),
-        ValueBlock::ListJoin => Some("zonk_list_join"),
-        ValueBlock::ListSort => Some("zonk_list_sort"),
-        ValueBlock::ListReverse => Some("zonk_list_same"),
-        ValueBlock::ListItem
-        | ValueBlock::ListLength
-        | ValueBlock::ListIsEmpty
-        | ValueBlock::ListContains
-        | ValueBlock::ListPosition
-        | ValueBlock::ListLast
-        | ValueBlock::ListRandom => Some("zonk_list_items"),
-        _ => None,
+            StepBlock::ListAdd
+            | StepBlock::ListReplace
+            | StepBlock::ListDelete
+            | StepBlock::ListClear
+            | StepBlock::ListRemove
+            | StepBlock::ListInsert => Some("zonk_list_items"),
+            StepBlock::Broadcast
+            | StepBlock::BroadcastWait
+            | StepBlock::Wait
+            | StepBlock::WaitUntil
+            | StepBlock::Repeat
+            | StepBlock::RepeatWhileUntil
+            | StepBlock::Forever
+            | StepBlock::If
+            | StepBlock::Switch
+            | StepBlock::Stop
+            | StepBlock::ChangeVariable
+            | StepBlock::Print
+            | StepBlock::Log
+            | StepBlock::ResetTimer
+            | StepBlock::SetTempo
+            | StepBlock::SetMorseDot
+            | StepBlock::Call
+            | StepBlock::SetInput
+            | StepBlock::ChangeInput
+            | StepBlock::Return
+            | StepBlock::ReturnValue => None,
+        },
+        BuiltIn::Value(value) => match value {
+            ValueBlock::Compare => Some("zonk_same_type"),
+            ValueBlock::GetVariable => Some("zonk_typed_variable"),
+            ValueBlock::ListJoin => Some("zonk_list_join"),
+            ValueBlock::ListSort => Some("zonk_list_sort"),
+            ValueBlock::ListReverse => Some("zonk_list_same"),
+            ValueBlock::ListItem
+            | ValueBlock::ListLength
+            | ValueBlock::ListIsEmpty
+            | ValueBlock::ListContains
+            | ValueBlock::ListPosition
+            | ValueBlock::ListLast
+            | ValueBlock::ListRandom => Some("zonk_list_items"),
+            ValueBlock::Math
+            | ValueBlock::Remainder
+            | ValueBlock::WholePart
+            | ValueBlock::Round
+            | ValueBlock::Random
+            | ValueBlock::NumberAsString
+            | ValueBlock::Format
+            | ValueBlock::Join
+            | ValueBlock::StringTimes
+            | ValueBlock::Length
+            | ValueBlock::Lowercase
+            | ValueBlock::AsNumber
+            | ValueBlock::Boolean
+            | ValueBlock::And
+            | ValueBlock::Or
+            | ValueBlock::Not
+            | ValueBlock::Contains
+            | ValueBlock::IsNumber
+            | ValueBlock::BooleanAsString
+            | ValueBlock::Ask
+            | ValueBlock::AskNumber
+            | ValueBlock::Timer
+            | ValueBlock::Number
+            | ValueBlock::Text
+            | ValueBlock::CallValue
+            | ValueBlock::Input
+            | ValueBlock::List
+            | ValueBlock::Split
+            | ValueBlock::ListToString
+            | ValueBlock::Letters
+            | ValueBlock::Letter
+            | ValueBlock::ListSum
+            | ValueBlock::ListAverage
+            | ValueBlock::ListSmallest
+            | ValueBlock::ListLargest
+            | ValueBlock::Numbers => None,
+        },
+        BuiltIn::Starts(
+            StartBlock::WhenStarted | StartBlock::WhenReceived | StartBlock::Function,
+        ) => None,
     }
 }
 
@@ -339,7 +395,89 @@ fn starts_as(block: BuiltIn) -> Json {
         // The list block comes with one space. "+" adds more, and its menu picks what it holds.
         BuiltIn::Value(ValueBlock::List) => number_list(&[0.0]),
         // One "if": "+" adds an else if, and "+ else" adds the else.
-        _ => json!({}),
+        BuiltIn::Step(StepBlock::If) => json!({}),
+        // The rest start as they are. Only the blocks the page draws are asked.
+        BuiltIn::Starts(
+            StartBlock::WhenStarted | StartBlock::WhenReceived | StartBlock::Function,
+        )
+        | BuiltIn::Step(
+            StepBlock::Broadcast
+            | StepBlock::BroadcastWait
+            | StepBlock::Wait
+            | StepBlock::WaitUntil
+            | StepBlock::Repeat
+            | StepBlock::RepeatWhileUntil
+            | StepBlock::Forever
+            | StepBlock::Stop
+            | StepBlock::SetVariable
+            | StepBlock::ChangeVariable
+            | StepBlock::Print
+            | StepBlock::Log
+            | StepBlock::ResetTimer
+            | StepBlock::SetTempo
+            | StepBlock::SetMorseDot
+            | StepBlock::Call
+            | StepBlock::SetInput
+            | StepBlock::ChangeInput
+            | StepBlock::Return
+            | StepBlock::ReturnValue
+            | StepBlock::ListAdd
+            | StepBlock::ListReplace
+            | StepBlock::ListDelete
+            | StepBlock::ListClear
+            | StepBlock::ListRemove
+            | StepBlock::ListInsert
+            | StepBlock::For,
+        )
+        | BuiltIn::Value(
+            ValueBlock::Math
+            | ValueBlock::Remainder
+            | ValueBlock::WholePart
+            | ValueBlock::Round
+            | ValueBlock::Random
+            | ValueBlock::NumberAsString
+            | ValueBlock::Format
+            | ValueBlock::Join
+            | ValueBlock::StringTimes
+            | ValueBlock::Length
+            | ValueBlock::Lowercase
+            | ValueBlock::AsNumber
+            | ValueBlock::Boolean
+            | ValueBlock::Compare
+            | ValueBlock::And
+            | ValueBlock::Or
+            | ValueBlock::Not
+            | ValueBlock::Contains
+            | ValueBlock::IsNumber
+            | ValueBlock::BooleanAsString
+            | ValueBlock::GetVariable
+            | ValueBlock::Ask
+            | ValueBlock::AskNumber
+            | ValueBlock::Timer
+            | ValueBlock::Number
+            | ValueBlock::Text
+            | ValueBlock::CallValue
+            | ValueBlock::Input
+            | ValueBlock::ListItem
+            | ValueBlock::ListLength
+            | ValueBlock::ListIsEmpty
+            | ValueBlock::ListContains
+            | ValueBlock::ListJoin
+            | ValueBlock::ListPosition
+            | ValueBlock::ListLast
+            | ValueBlock::ListRandom
+            | ValueBlock::Split
+            | ValueBlock::ListToString
+            | ValueBlock::Letters
+            | ValueBlock::Letter
+            | ValueBlock::ListSum
+            | ValueBlock::ListAverage
+            | ValueBlock::ListSmallest
+            | ValueBlock::ListLargest
+            | ValueBlock::ListSort
+            | ValueBlock::ListReverse
+            | ValueBlock::Numbers,
+        ) => json!({}),
     }
 }
 
@@ -413,7 +551,16 @@ fn limit(block: &BlockText) -> Json {
             block.readings.get(field).and_then(|found| found.range),
         ),
         // The driver check lets only such a block have a limit.
-        _ => (0, None),
+        Pattern::When(When {
+            watch: Watch::TurnsTrue,
+            ..
+        })
+        | Pattern::ForATime(_)
+        | Pattern::Tune(_)
+        | Pattern::Morse(_)
+        | Pattern::Do(_)
+        | Pattern::Give(_)
+        | Pattern::Remembered(_) => (0, None),
     };
     let mut limit = Map::new();
     limit.insert("type".into(), json!("field_number"));
@@ -445,6 +592,7 @@ fn limits(block: &BlockText) -> Option<Json> {
     }
     let units = block.slots.iter().find_map(|slot| match slot {
         Slot::Units(units) => Some(units),
+        // Picks the one slot of units out of all the block's slots.
         _ => None,
     })?;
     let ranges: Map<String, Json> = units

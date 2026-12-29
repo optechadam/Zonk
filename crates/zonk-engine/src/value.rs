@@ -436,7 +436,10 @@ impl Value {
             (Self::String(left), Self::String(right)) => Some(left.cmp(right)),
             (Self::Boolean(left), Self::Boolean(right)) => Some(left.cmp(right)),
             (Self::List(left), Self::List(right)) => (left == right).then_some(Ordering::Equal),
-            _ => None,
+            (Self::Number(_), Self::String(_) | Self::Boolean(_) | Self::List(_))
+            | (Self::String(_), Self::Number(_) | Self::Boolean(_) | Self::List(_))
+            | (Self::Boolean(_), Self::Number(_) | Self::String(_) | Self::List(_))
+            | (Self::List(_), Self::Number(_) | Self::String(_) | Self::Boolean(_)) => None,
         }
     }
 }
@@ -1063,5 +1066,33 @@ mod tests {
         );
         assert_eq!(number(5.0).compare(&string("5")), None);
         assert_eq!(string("true").compare(&Value::Boolean(true)), None);
+    }
+
+    #[test]
+    fn values_of_different_types_dont_compare() {
+        let one_of_each = [
+            number(1.0),
+            string("1"),
+            Value::Boolean(true),
+            Value::List(List::empty(Item::Number)),
+        ];
+        // Naming every type here means a new one needs a value above.
+        let place_of = |value: &Value| match value.kind() {
+            Type::Number => 0,
+            Type::String => 1,
+            Type::Boolean => 2,
+            Type::List(_) => 3,
+        };
+        assert_eq!(one_of_each.each_ref().map(place_of), [0, 1, 2, 3]);
+        for (place, left) in one_of_each.iter().enumerate() {
+            for (other, right) in one_of_each.iter().enumerate() {
+                let compared = left.compare(right);
+                if place == other {
+                    assert_eq!(compared, Some(Ordering::Equal), "{left:?}");
+                } else {
+                    assert_eq!(compared, None, "{left:?} and {right:?}");
+                }
+            }
+        }
     }
 }

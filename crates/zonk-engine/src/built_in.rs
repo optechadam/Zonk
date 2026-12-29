@@ -923,7 +923,7 @@ const fn by_page(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
+    use std::{cell::Cell, collections::BTreeSet};
 
     use super::*;
     use crate::{
@@ -1051,7 +1051,13 @@ mod tests {
                 &[block("zonk_log", "below", "", &number("TEXT", 1.0))],
             ));
         }
-        let text = project(&stacks).replacen(
+        Program::read(&with_functions(&stacks), &catalog())
+    }
+
+    /// A project of these stacks, with the functions `f` and `g` and the variables of these
+    /// examples.
+    fn with_functions(stacks: &[String]) -> String {
+        project(stacks).replacen(
             '{',
             r#"{"zonk_functions":[
                 {"id":"f","name":"f","inputs":[{"id":"x","name":"x","type":"Number"}],"gives":"Number"},
@@ -1061,8 +1067,7 @@ mod tests {
                 {"id":"ListOfString","name":"strs","type":"ListOfString"},
                 {"id":"ListOfBoolean","name":"bools","type":"ListOfBoolean"}],"#,
             1,
-        );
-        Program::read(&text, &catalog())
+        )
     }
 
     /// Blocks one under the other, or an empty `wait` if there are none.
@@ -1182,6 +1187,112 @@ mod tests {
                     panic!("{} {pick:?}: {problem:?}", built_in.kind());
                 }
             }
+        }
+    }
+
+    /// Reads a project whose function `f`, which gives a number back, has only these blocks.
+    /// `Ok` if it always returns, or the problem found if not.
+    fn only_in_f(blocks: &str) -> Result<(), (BlockError, Option<String>)> {
+        let call = block(
+            "zonk_call",
+            "call_f",
+            r#""FUNCTION":"f""#,
+            &number("IN_x", 1.0),
+        );
+        let define = with_next(
+            &block("zonk_function", "f", r#""FUNCTION":"f""#, ""),
+            &[blocks.to_owned()],
+        );
+        let stacks = [when_started(&[call]), define];
+        Program::read(&with_functions(&stacks), &catalog())
+            .map(|_| ())
+            .map_err(|problem| (block_error(&problem.error), problem.block))
+    }
+
+    /// The step blocks with a space for blocks inside them.
+    fn holding_blocks() -> Vec<StepBlock> {
+        let holds = |built_in: BuiltIn| built_in.slots().iter().any(|&(_, t)| t == Takes::Stack);
+        BuiltIn::ALL
+            .into_iter()
+            .filter(|&built_in| holds(built_in))
+            .map(|built_in| match built_in {
+                BuiltIn::Step(step) => step,
+                BuiltIn::Starts(_) | BuiltIn::Value(_) => {
+                    panic!("{} holds blocks but isn't a step", built_in.kind())
+                }
+            })
+            .collect()
+    }
+
+    /// The block, with `inside` in the spaces for blocks `which` picks and its other slots
+    /// filled to fit.
+    fn holding(step: StepBlock, inside: &str, which: impl Fn(usize) -> bool) -> String {
+        let spaces = Cell::new(0);
+        example(step.into(), None, |_, takes| {
+            if takes != Takes::Stack {
+                return fitting(takes);
+            }
+            let space = spaces.replace(spaces.get() + 1);
+            if which(space) {
+                Some(inside.to_owned())
+            } else {
+                fitting(takes)
+            }
+        })
+    }
+
+    #[test]
+    fn a_return_or_stop_inside_each_block_that_holds_blocks_counts_as_the_design_says() {
+        // For each block that holds blocks: whether a function whose only return is inside it
+        // always returns, with a return in each of its spaces for blocks and with one in only
+        // the first; and whether a "stop this loop" in each of its spaces leaves a forever
+        // around it. A loop can run its blocks no times, and a stop inside a loop stops that
+        // loop. An "if" returns only when its else does too. A switch with no cases always
+        // runs its default.
+        let design = [
+            (StepBlock::Repeat, false, false, false),
+            (StepBlock::RepeatWhileUntil, false, false, false),
+            (StepBlock::Forever, true, true, false),
+            (StepBlock::If, true, false, true),
+            (StepBlock::Switch, true, true, true),
+            (StepBlock::For, false, false, false),
+        ];
+        assert_eq!(
+            holding_blocks(),
+            design.map(|(step, ..)| step),
+            "a new block that holds blocks needs a line here"
+        );
+        let missing = Err((
+            BlockError::MissingReturn {
+                function: "f".into(),
+                kind: Type::Number,
+            },
+            Some("f".to_owned()),
+        ));
+        let read = |returns: bool| if returns { Ok(()) } else { missing.clone() };
+        let give = block("zonk_return_value", "give", "", &number("VALUE", 1.0));
+        let stop_loop = block("zonk_stop", "stop", r#""WHAT":"loop""#, "");
+        for (step, every, first, leaves) in design {
+            let kind = step.kind();
+            let it = holding(step, &give, |_| true);
+            assert_eq!(
+                only_in_f(&it),
+                read(every),
+                "{kind} with a return in each space"
+            );
+            let it = holding(step, &give, |space| space == 0);
+            assert_eq!(
+                only_in_f(&it),
+                read(first),
+                "{kind} with one in the first space"
+            );
+            let it = holding(step, &stop_loop, |_| true);
+            let forever = block("zonk_forever", "forever", "", &slot("DO", &it));
+            assert_eq!(
+                only_in_f(&forever),
+                read(!leaves),
+                "{kind} with a stop in each space, in a forever"
+            );
         }
     }
 

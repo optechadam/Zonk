@@ -189,32 +189,10 @@ impl<'a> Compiler<'a> {
         while let Some(place) = next {
             let block = self.block(place)?;
             let ends = match BuiltIn::from_kind(&block.kind) {
-                Some(BuiltIn::Step(StepBlock::Return) | BuiltIn::Step(StepBlock::ReturnValue)) => {
-                    true
-                }
-                Some(BuiltIn::Step(StepBlock::Forever)) => {
-                    !self.leaves_loop(block.inputs.get(names::DO).copied())?
-                }
-                Some(BuiltIn::Step(StepBlock::Stop)) => {
-                    matches!(picked(block), Ok(StopChoice::This | StopChoice::All))
-                }
-                // Only with an else: without one, it goes past when nothing is true.
-                Some(BuiltIn::Step(StepBlock::If)) => {
-                    let mut every = true;
-                    for stack in if_stacks(block) {
-                        every = every && self.always_returns(stack)?;
-                    }
-                    every
-                }
-                // Only with a default: without one, a value no case matches goes past it.
-                Some(BuiltIn::Step(StepBlock::Switch)) => {
-                    let mut every = true;
-                    for stack in switch_stacks(block) {
-                        every = every && self.always_returns(stack)?;
-                    }
-                    every
-                }
-                _ => false,
+                Some(BuiltIn::Step(step)) => self.step_returns(step, block)?,
+                // A module's block holds no blocks and goes on to the next. Other shapes never
+                // go in a stack.
+                Some(BuiltIn::Starts(_) | BuiltIn::Value(_)) | None => false,
             };
             if ends {
                 return Ok(true);
@@ -224,6 +202,55 @@ impl<'a> Compiler<'a> {
         Ok(false)
     }
 
+    /// Whether a step block never lets its stack go on past it without a return.
+    fn step_returns(&self, step: StepBlock, block: &Block) -> Outcome<bool> {
+        Ok(match step {
+            StepBlock::Return | StepBlock::ReturnValue => true,
+            StepBlock::Forever => !self.leaves_loop(block.inputs.get(names::DO).copied())?,
+            StepBlock::Stop => matches!(picked(block), Ok(StopChoice::This | StopChoice::All)),
+            // Only with an else: without one, it goes past when nothing is true.
+            StepBlock::If => {
+                let mut every = true;
+                for stack in if_stacks(block) {
+                    every = every && self.always_returns(stack)?;
+                }
+                every
+            }
+            // Only with a default: without one, a value no case matches goes past it.
+            StepBlock::Switch => {
+                let mut every = true;
+                for stack in switch_stacks(block) {
+                    every = every && self.always_returns(stack)?;
+                }
+                every
+            }
+            // These loops can run their blocks no times at all, so a return inside them
+            // might never be reached.
+            StepBlock::Repeat | StepBlock::RepeatWhileUntil | StepBlock::For => false,
+            // These hold no blocks, and go on to the next.
+            StepBlock::Broadcast
+            | StepBlock::BroadcastWait
+            | StepBlock::Wait
+            | StepBlock::WaitUntil
+            | StepBlock::SetVariable
+            | StepBlock::ChangeVariable
+            | StepBlock::Print
+            | StepBlock::Log
+            | StepBlock::ResetTimer
+            | StepBlock::SetTempo
+            | StepBlock::SetMorseDot
+            | StepBlock::Call
+            | StepBlock::SetInput
+            | StepBlock::ChangeInput
+            | StepBlock::ListAdd
+            | StepBlock::ListReplace
+            | StepBlock::ListDelete
+            | StepBlock::ListClear
+            | StepBlock::ListRemove
+            | StepBlock::ListInsert => false,
+        })
+    }
+
     /// Whether a loop's blocks can stop it with "stop this loop". One inside a loop inside it
     /// stops only that loop.
     fn leaves_loop(&self, first: Option<usize>) -> Outcome<bool> {
@@ -231,24 +258,9 @@ impl<'a> Compiler<'a> {
         while let Some(place) = next {
             let block = self.block(place)?;
             let leaves = match BuiltIn::from_kind(&block.kind) {
-                Some(BuiltIn::Step(StepBlock::Stop)) => {
-                    matches!(picked(block), Ok(StopChoice::Loop))
-                }
-                Some(BuiltIn::Step(StepBlock::If)) => {
-                    let mut any = false;
-                    for stack in if_stacks(block) {
-                        any = any || self.leaves_loop(stack)?;
-                    }
-                    any
-                }
-                Some(BuiltIn::Step(StepBlock::Switch)) => {
-                    let mut any = false;
-                    for stack in switch_stacks(block) {
-                        any = any || self.leaves_loop(stack)?;
-                    }
-                    any
-                }
-                _ => false,
+                Some(BuiltIn::Step(step)) => self.step_leaves_loop(step, block)?,
+                // A module's block holds no blocks. Other shapes never go in a stack.
+                Some(BuiltIn::Starts(_) | BuiltIn::Value(_)) | None => false,
             };
             if leaves {
                 return Ok(true);
@@ -256,6 +268,55 @@ impl<'a> Compiler<'a> {
             next = block.next;
         }
         Ok(false)
+    }
+
+    /// Whether a step block can stop the loop around it with "stop this loop".
+    fn step_leaves_loop(&self, step: StepBlock, block: &Block) -> Outcome<bool> {
+        Ok(match step {
+            StepBlock::Stop => matches!(picked(block), Ok(StopChoice::Loop)),
+            StepBlock::If => {
+                let mut any = false;
+                for stack in if_stacks(block) {
+                    any = any || self.leaves_loop(stack)?;
+                }
+                any
+            }
+            StepBlock::Switch => {
+                let mut any = false;
+                for stack in switch_stacks(block) {
+                    any = any || self.leaves_loop(stack)?;
+                }
+                any
+            }
+            // A "stop this loop" inside one of these stops that loop, not the one outside.
+            StepBlock::Repeat
+            | StepBlock::RepeatWhileUntil
+            | StepBlock::Forever
+            | StepBlock::For => false,
+            // These hold no blocks. A return leaves the function, not just the loop.
+            StepBlock::Broadcast
+            | StepBlock::BroadcastWait
+            | StepBlock::Wait
+            | StepBlock::WaitUntil
+            | StepBlock::SetVariable
+            | StepBlock::ChangeVariable
+            | StepBlock::Print
+            | StepBlock::Log
+            | StepBlock::ResetTimer
+            | StepBlock::SetTempo
+            | StepBlock::SetMorseDot
+            | StepBlock::Call
+            | StepBlock::SetInput
+            | StepBlock::ChangeInput
+            | StepBlock::Return
+            | StepBlock::ReturnValue
+            | StepBlock::ListAdd
+            | StepBlock::ListReplace
+            | StepBlock::ListDelete
+            | StepBlock::ListClear
+            | StepBlock::ListRemove
+            | StepBlock::ListInsert => false,
+        })
     }
 
     /// The function a block uses, and its number. The first use puts it on the list to read.
@@ -1493,6 +1554,7 @@ fn command(block: &Block, found: &ModuleBlock, name: &str) -> Outcome<Arc<Comman
 fn change(block: &Block, found: &ModuleBlock) -> Outcome<Option<Change>> {
     let units = found.slots.iter().find_map(|slot| match slot {
         Slot::Units(units) => Some(units),
+        // Picks the one slot of units out of all the block's slots.
         _ => None,
     });
     let Some(units) = units else {
