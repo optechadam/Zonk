@@ -20,7 +20,8 @@ const SAVED_WORDS = {
   saved: "Saved",
   saving: "Saving",
   offline: "Not saved yet. I can't reach the Pi, so I'll keep trying.",
-  failed: "Not saved yet. I'll keep trying.",
+  // The notice over the blocks says why, and what to try.
+  failed: "Not saved yet.",
 };
 
 let blocks;
@@ -223,9 +224,12 @@ async function openProject(id, takeOver = false) {
       revision,
       send: async (from, next) =>
         (await ask("PUT", project(id), { page, revision: from, workspace: next })).revision,
-      show: (state) => {
+      show: (state, error) => {
         at("saved").textContent = SAVED_WORDS[state];
         at("saved").classList.toggle("problem", state === "offline" || state === "failed");
+        // What the Pi said stays while the next try is on its way, and goes once it is untrue.
+        if (state === "failed") notice("not-saved", error.message, { error: true });
+        else if (state !== "saving") hide("not-saved");
       },
       lost: (error) => {
         const act = () => {

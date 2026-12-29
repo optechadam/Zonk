@@ -301,6 +301,7 @@ There is no unsaved state for a kid to lose. Autosave keeps the latest blocks; c
 
 - A change is kept in the browser a third of a second after the last change, and at once when ZONK! is pressed or the page closes. It is sent to the Pi two seconds after the last change. The editor shows "Saved" or "Saving".
 - If the Pi or Wi-Fi drops out, the browser's copy is sent when the connection returns.
+- If the Pi answers a save with an error, the editor shows "Not saved yet" and the Pi's message over the blocks until a save works. A project too big to save waits for the next change, or for ZONK!, as the same blocks would be refused again. For other errors it tries again, waiting longer each time, up to a minute. The browser's copy stays meanwhile.
 
 **Checkpoints** are full copies of a project that a kid can go back to. One is made:
 
@@ -789,7 +790,7 @@ Who can open the editor is two separate choices:
 | Blocks in one stack | 500. The editor suggests splitting at 200 |
 | JSON nesting | 2,000 levels |
 | Scripts running in one project | 200, then a clear error |
-| Text value length | 200 characters |
+| Text value length | 200 characters. More is a mistake shown on the text block |
 | Saved projects | 200 |
 
 ## Setup and settings

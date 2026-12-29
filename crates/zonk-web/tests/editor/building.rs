@@ -137,6 +137,26 @@ fn changes_survive_losing_the_pi_and_closing_the_page() {
 
 #[test]
 #[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn a_save_the_pi_refuses_says_why_until_a_save_works() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Huge", &started(&[light("light", "on")]));
+    let note = "Blockly.getMainWorkspace().getBlockById('light').setCommentText";
+    browser.run(&format!("{note}('x'.repeat(1_200_000))"));
+    browser.wait_for_words("This project is too big for me. Try splitting it into two projects.");
+    browser.wait_for("return document.querySelector('#saved').textContent === 'Not saved yet.'");
+    browser.take_picture("too-big");
+    assert!(!browser.saved_text(&id).contains("xxx"));
+    browser.run(&format!("{note}(null)"));
+    browser.wait_for("return document.querySelector('#saved').textContent === 'Saved'");
+    assert_eq!(
+        browser.run("return document.querySelector('#notices [data-key=\"not-saved\"]')"),
+        Json::Null
+    );
+    assert!(browser.saved(&id).to_string().contains("\"on\""));
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
 fn variables_and_messages_get_names() {
     let browser = Browser::logged_in();
     let id = browser.open_project("Names", &json!({}));

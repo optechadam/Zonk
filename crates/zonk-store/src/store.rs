@@ -434,6 +434,10 @@ impl Store {
 
     /// Moves a project to the trash, which keeps the last 20.
     pub fn delete(&self, id: &ProjectId) -> Result<(), ZonkError> {
+        // A log line being written keeps a file open in the folder, and Windows can't move a
+        // folder with an open file in it. The log's lock comes before `known`, as in `save_held`.
+        let file = self.log_file(id);
+        let _writing = lock(&file);
         let mut known = self.known();
         check_known(&known, id)?;
         let trash = names_in(&self.trash())?;
@@ -585,9 +589,11 @@ impl Store {
     /// Adds one line to a project's log and saves it at once. `ProjectMissing` if there is no
     /// such project.
     pub fn write_line(&self, id: &ProjectId, entry: Entry) -> Result<(), ZonkError> {
-        let log = self.log(id)?;
         let file = self.log_file(id);
         let writing = lock(&file);
+        // Looked for with the log held, so a project deleted meanwhile is missing, not a file
+        // that can't be written.
+        let log = self.log(id)?;
         log.add(&[entry])?;
         // Counted before the file is let go, so a page that reads the line knows it is new.
         *self.unsaved().added.entry(id.to_owned()).or_default() += 1;
@@ -1063,6 +1069,60 @@ mod tests {
 
     fn names(list: &[Summary]) -> Vec<&str> {
         list.iter().map(|project| project.name.as_str()).collect()
+    }
+
+    /// Long enough for a delete that isn't waiting to have moved the folder.
+    const A_WHILE: std::time::Duration = std::time::Duration::from_millis(300);
+
+    #[test]
+    fn a_delete_waits_for_a_log_line_being_written_to_its_folder() {
+        let (_folder, store) = store();
+        let id = store.create("Doorbell", EMPTY).unwrap().id;
+        let file = store.log_file(&id);
+        let writing = lock(&file);
+        std::thread::scope(|scope| {
+            let deleting = scope.spawn(|| store.delete(&id));
+            std::thread::sleep(A_WHILE);
+            assert!(!deleting.is_finished(), "the delete waits for the log");
+            assert!(store.folder_of(&id).exists());
+            drop(writing);
+            assert_eq!(deleting.join().unwrap(), Ok(()));
+        });
+        assert!(!store.folder_of(&id).exists());
+        assert_eq!(store.deleted().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn lines_and_deletes_at_the_same_time_leave_the_log_whole_in_the_trash() {
+        let (_folder, store) = store();
+        for round in 0..5 {
+            let id = store
+                .create(&format!("Doorbell {round}"), EMPTY)
+                .unwrap()
+                .id;
+            store.hold(&id, line("held"));
+            let both = std::sync::Barrier::new(3);
+            std::thread::scope(|scope| {
+                let writing = scope.spawn(|| {
+                    both.wait();
+                    store.write_line(&id, line("written"))
+                });
+                let saving = scope.spawn(|| {
+                    both.wait();
+                    store.save_held()
+                });
+                both.wait();
+                assert_eq!(store.delete(&id), Ok(()), "round {round}");
+                // A line is written before the delete or found the project missing, never a
+                // file that couldn't be written.
+                match writing.join().unwrap() {
+                    Ok(()) => {}
+                    Err(error) => assert_eq!(error, StoreError::ProjectMissing.into()),
+                }
+                assert_eq!(saving.join().unwrap(), []);
+            });
+            assert!(!store.folder_of(&id).exists(), "round {round}");
+        }
     }
 
     fn line(text: &str) -> Entry {
