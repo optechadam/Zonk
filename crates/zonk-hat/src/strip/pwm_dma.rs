@@ -22,6 +22,10 @@ use super::{
 pub(crate) const DMA_CHANNEL: usize = 10;
 /// The bytes of memory the DMA reads: its orders, then the colors.
 pub(crate) const MEMORY_BYTES: usize = 4096;
+/// The bytes in a page of the Pi's memory, the smallest piece that can be mapped.
+pub(crate) const PAGE: usize = 4096;
+/// The top two bits of a bus address say how the processor's caches see it.
+const BUS_TO_PHYSICAL: u32 = !0xC000_0000;
 /// The words of the DMA's orders, at the start of its memory.
 const ORDERS: usize = 8;
 /// Where the PWM's queue is, as the DMA sees it.
@@ -65,6 +69,24 @@ const DMA_CLEAR_ERRORS: u32 = 7;
 /// Each order: read memory word by word, write to the PWM's queue when it asks, and wait to hear
 /// each write was done.
 const DMA_TO_PWM: u32 = 1 << 26 | 5 << 16 | 1 << 8 | 1 << 6 | 1 << 3;
+
+/// Where the DMA's memory starts in the Pi's memory, from the bus address the firmware locked it
+/// at. The helper maps that place and writes to it as root, so an address of nothing, or one that
+/// isn't the start of a page, is refused with what the firmware answered.
+pub(crate) fn dma_memory_start(bus: u32) -> Result<u64, String> {
+    let start = bus & BUS_TO_PHYSICAL;
+    if start == 0 {
+        return Err(format!(
+            "the firmware locked it at {bus:#x}, which is no address"
+        ));
+    }
+    if !usize::try_from(start).is_ok_and(|start| start.is_multiple_of(PAGE)) {
+        return Err(format!(
+            "the firmware locked it at {bus:#x}, which isn't the start of a page"
+        ));
+    }
+    Ok(u64::from(start))
+}
 
 /// The blocks of registers that are mapped, each a page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -683,6 +705,36 @@ mod tests {
         let mut strip = PwmDma::new(fake);
         let error = strip.show(&[SKY]).unwrap_err();
         assert!(error.ends_with("words won't fit"), "{error}");
+    }
+
+    #[test]
+    fn the_dma_s_memory_starts_where_the_firmware_locked_it_less_the_cache_bits() {
+        assert_eq!(dma_memory_start(BUS), Ok(0x0123_4000));
+        assert_eq!(dma_memory_start(0x3EAF_F000), Ok(0x3EAF_F000));
+    }
+
+    #[test]
+    fn a_dma_memory_address_of_nothing_is_refused() {
+        for bus in [0, 0x4000_0000, 0x8000_0000, 0xC000_0000] {
+            assert_eq!(
+                dma_memory_start(bus),
+                Err(format!(
+                    "the firmware locked it at {bus:#x}, which is no address"
+                )),
+            );
+        }
+    }
+
+    #[test]
+    fn a_dma_memory_address_inside_a_page_is_refused() {
+        for bus in [0x1, 0xC000_0004, 0x0123_4800, 0xC123_4FFF] {
+            assert_eq!(
+                dma_memory_start(bus),
+                Err(format!(
+                    "the firmware locked it at {bus:#x}, which isn't the start of a page"
+                )),
+            );
+        }
     }
 
     #[test]
