@@ -117,8 +117,7 @@ impl Problem for StoreError {
         match self {
             Self::ProjectMissing => "I can't find this project. It may have been deleted.".into(),
             Self::CheckpointMissing => {
-                "That checkpoint is gone, because newer ones took its place. Pick another one."
-                    .into()
+                "I can't find that checkpoint any more. Pick another one.".into()
             }
             Self::NameTaken { name } => {
                 format!("You already have a project called {name}. Try another name.")
@@ -131,7 +130,7 @@ impl Problem for StoreError {
                 "I couldn't use the SD card. Keep this page open and tell your teacher.".into()
             }
             Self::StorageFull { .. } => {
-                "The SD card is full. Keep this page open and delete a project you don't need."
+                "The SD card is full. Keep this page open and empty the deleted projects in My projects."
                     .into()
             }
             Self::ProjectChanged => {

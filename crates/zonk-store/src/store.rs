@@ -340,13 +340,18 @@ impl Store {
         on
     }
 
-    /// A project as it was when ZONK! was last pressed. `NeverRun` if it never was.
+    /// A project as it was when ZONK! was last pressed. `NeverRun` if it never was, or if that
+    /// version is gone or can't be read: pressing ZONK! again is what helps then too.
     pub fn last_run(&self, id: &ProjectId) -> Result<Project, ZonkError> {
         let known = self.known();
         check_known(&known, id)?;
         let project = self.read(id)?;
         let number = project.last_run.ok_or(StoreError::NeverRun)?;
-        let workspace = self.checkpoints_of(id).get(number)?.workspace;
+        let workspace = match self.checkpoints_of(id).get(number) {
+            Ok(saved) => saved.workspace,
+            Err(StoreError::CheckpointMissing) => return Err(StoreError::NeverRun.into()),
+            Err(other) => return Err(other.into()),
+        };
         Ok(Project {
             workspace,
             ..project
@@ -1458,11 +1463,27 @@ mod tests {
             Some(StoreError::ProjectMissing.into())
         );
         let copy = store.checkpoints_of(id).path(ran).unwrap();
-        fs::write(copy, "{").unwrap();
+        fs::write(&copy, "{").unwrap();
+        // A damaged or missing version gives the advice that helps: press ZONK! again.
+        assert_eq!(store.last_run(id).err(), Some(StoreError::NeverRun.into()));
+        fs::remove_file(&copy).unwrap();
+        assert_eq!(store.last_run(id).err(), Some(StoreError::NeverRun.into()));
+        // Going back to it is still refused as a checkpoint that isn't there.
         assert_eq!(
-            store.last_run(id).err(),
+            store.go_back(id, ran).err(),
             Some(StoreError::CheckpointMissing.into())
         );
+    }
+
+    #[test]
+    fn a_full_card_points_at_the_deleted_projects_not_at_deleting_one() {
+        let full = StoreError::StorageFull {
+            what: "a project".into(),
+            cause: std::io::Error::from(std::io::ErrorKind::StorageFull),
+        };
+        let message = zonk_errors::Problem::message(&full);
+        assert!(message.contains("empty the deleted projects"), "{message}");
+        assert!(!message.contains("delete a project"), "{message}");
     }
 
     #[test]
