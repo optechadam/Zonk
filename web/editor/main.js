@@ -12,6 +12,7 @@ import { chooseCheckpoint, chooseProject, chooseStarts } from "./panels.js";
 import { LESSON_CHANNEL, Pointer } from "./pointer.js";
 import { NEEDS_CHANGE, Saver, forget, leftToSend, unsent } from "./saving.js";
 import { Side } from "./side.js";
+import { RunningState } from "./state.js";
 import { editTune, useNotes } from "./tunes.js";
 
 const at = (id) => document.getElementById(id);
@@ -33,27 +34,12 @@ let side;
 let saver = null;
 /** The open project: its ID, name, and whether this page may change it and why not. */
 let open = null;
-/** What the Pi last said about the open project. */
-let seen = null;
+/** Whether the open project runs, as the Pi says. */
+const state = new RunningState();
 /** A button that does something only once at a time is doing it. */
 let busy = false;
 /** Ends when that button is done. */
 let busyEnds = Promise.resolve();
-/** ZONK! was pressed and the Pi hasn't answered yet. */
-let starting = false;
-/** What the Pi says the open project is doing: `null`, or a key of `DOING`. */
-let doing = null;
-
-const DOING = { running: "Running", paused: "Paused", keeping_on: "Keeping things on" };
-
-/** Whether ZONK! is Stop now: the project runs, as the Pi says. */
-const canStop = () => !starting && doing !== null;
-
-/**
- * Shows on ZONK! and the tag beside it whether it was pressed and whether the project runs,
- * only as the Pi says. While it runs, ZONK! is Stop. The status line at the bottom says it to
- * screen readers.
- */
 /** Rev's stride in a normal run, in seconds: the same as `--stride` in editor.css. */
 const STRIDE = 0.36;
 
@@ -72,19 +58,21 @@ function showName(name) {
   at("projects").title = name;
 }
 
-function showRunning() {
+/**
+ * Shows on ZONK! and the tag beside it whether it was pressed and whether the project runs,
+ * only as the Pi says. While it runs, ZONK! is Stop. The status line at the bottom says it to
+ * screen readers. `view` is what `state` gave.
+ */
+function showRunning(view) {
   const run = at("run");
-  // While ZONK! is pressed the page doesn't know the new run yet, so it isn't Stop until then:
-  // Stop would stop the run before.
-  run.classList.toggle("is-starting", starting);
-  run.classList.toggle("is-stop", canStop());
-  run.querySelector(".words").textContent = canStop() ? "Stop" : "ZONK!";
+  run.classList.toggle("is-starting", view.starting);
+  run.classList.toggle("is-stop", view.stop);
+  run.querySelector(".words").textContent = view.stop ? "Stop" : "ZONK!";
   // He stands beside ZONK! while a project is open. The welcome has its own runner.
-  at("runner").classList.toggle("is-shown", open !== null);
-  at("runner").classList.toggle("is-moving", !starting && doing === "running");
-  const state = starting ? "starting" : doing ?? "";
-  const tag = at("running");
-  tag.dataset.state = state;
+  at("runner").classList.toggle("is-shown", view.shown);
+  at("runner").classList.toggle("is-moving", view.moving);
+  at("running").dataset.state = view.tag;
+  if (view.words !== null) at("state").textContent = view.words;
 }
 
 /** Shows a message over the blocks. One with the same `key` takes the place of an older one. */
@@ -237,14 +225,13 @@ async function openProject(id, takeOver = false) {
   const { damaged, missing, long, moved } = await blocks.load(saved);
   const canChange = mine && !about.read_only && !damaged;
   open = { id, name: about.name, revision, canChange, elsewhere: !mine };
-  seen = null;
   blocks.setReadOnly(!canChange);
   kept.set(LAST, id);
   history.replaceState(null, "", `#${id}`);
   showName(about.name);
   document.title = `${about.name} - Zonk`;
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = false;
-  showRunning();
+  showRunning(state.opened(id));
   at("undo").disabled = at("redo").disabled = !canChange;
   // It is saved in the project, which an older Zonk can't change. Like the name, it is the
   // project's own, so a page that is only looking can't flip it.
@@ -327,7 +314,7 @@ function leave(words) {
   showName("My projects");
   at("saved").textContent = "";
   for (const part of document.querySelectorAll(".needs-project")) part.disabled = true;
-  showRunning();
+  showRunning(state.closed());
   at("start-with-pi").setAttribute("aria-checked", false);
   live.watch(null);
   consolePanel.watch(null);
@@ -374,15 +361,11 @@ function welcome() {
 
 /** Starts the open project. With `step`, it starts paused before its first block, as Step does. */
 async function run({ step = false } = {}) {
-  starting = true;
-  at("state").textContent = "Starting";
-  showRunning();
+  showRunning(state.pressed());
   try {
     await startRun({ step });
   } finally {
-    starting = false;
-    showRunning();
-    if (at("state").textContent === "Starting") at("state").textContent = DOING[doing] ?? "";
+    showRunning(state.answered());
   }
 }
 
@@ -399,13 +382,13 @@ async function startRun({ step }) {
     });
     if (warning) showStartWarning(warning, clash);
     // Pressed until the page hears about the new run too, so Stop stops that one.
-    await until(() => seen?.project?.live?.run === started);
+    await until(() => state.seen?.project?.live?.run === started);
   } catch (error) {
     if (error.holder === null) throw error;
     showFailure("clash", error, [
       button("Stop that project", once(async () => {
         await post(`/api/runs/${error.holder}/stop`);
-        await until(() => !seen?.running.some((other) => other.run === error.holder));
+        await until(() => !state.seen?.running.some((other) => other.run === error.holder));
         await run({ step });
       }), "z-stop"),
     ]);
@@ -456,41 +439,19 @@ async function openStarts() {
   if (found) at("start-with-pi").setAttribute("aria-checked", found.start_with_pi);
 }
 
-const isActive = (now) => ["running", "keeping_on"].includes(now?.phase);
-
-/** The open project as the Pi sees it now, if this message is about it. */
-const mine = (now) => (open && now.project?.id === open.id ? now.project : null);
-
 function show(now) {
-  const before = seen;
-  seen = now;
+  const before = state.seen;
+  const current = state.mine(now);
+  const view = state.heard(now, { waiting: saver?.waiting ?? false });
   hide("offline");
-  const current = now.project;
-  const others = now.running.filter((other) => other.project !== open?.id).length;
-  let state = others === 0 ? "" : `${others} other ${others === 1 ? "project is" : "projects are"} running`;
-  if (!open || current?.id !== open.id) {
-    if (open && !current && now.asked === open.id) leave("This project was deleted.");
-    at("state").textContent = starting ? "Starting" : state;
-    doing = null;
-    showRunning();
+  if (!current) {
+    if (view.deleted) leave("This project was deleted.");
+    showRunning(view);
     at("readings").replaceChildren();
     return;
   }
-  const running = isActive(current.live);
-  document.body.classList.toggle("is-running", running);
-  if (running) {
-    state = current.live.phase === "keeping_on" ? "Keeping things on" : "Running";
-    if (current.live.inside?.paused) state = "Paused";
-  } else if (current.live) {
-    state = current.live.ended ?? (current.live.phase === "stopped" ? "Stopped." : "Finished.");
-  }
-  doing = running ? (current.live.inside?.paused ? "paused" : current.live.phase) : null;
-  showRunning();
-  if (starting) state = "Starting";
-  at("state").textContent = state;
-  if (!starting && running && (current.ran_revision !== current.revision || saver?.waiting)) {
-    at("state").textContent = "The Pi is running an earlier version. Press Stop, then ZONK!, to run your newest blocks.";
-  }
+  document.body.classList.toggle("is-running", view.active);
+  showRunning(view);
   blocks.showBusy(current.live?.blocks ?? []);
   showReadings(current.live?.readings ?? []);
   showProblems(before?.project?.live, current.live);
@@ -536,10 +497,8 @@ function noticeOthers({ editor, revision }) {
  * The next live update shows it all again.
  */
 function forgetTheRun() {
-  doing = null;
-  showRunning();
+  showRunning(state.lost());
   document.body.classList.remove("is-running");
-  at("state").textContent = "";
   blocks.showBusy([]);
   showReadings([]);
   // An answer to an "ask" block couldn't be sent.
@@ -628,7 +587,7 @@ async function start() {
     changed: (workspace) => {
       saver?.changed(workspace);
       // Changed blocks stop a run on the Pi, so they go at once, not a moment later.
-      if (starting || doing !== null) saver?.flush().catch(() => {});
+      if (state.starting || state.doing !== null) saver?.flush().catch(() => {});
     },
     openTune: (field, id) => openTune(field, id),
     refused: (words) => notice("refused", words),
@@ -653,17 +612,17 @@ async function start() {
   // Each part of the page hears what the Pi sees, in this order.
   live.on("seen", show);
   live.on("seen", (now) => {
-    const current = mine(now);
+    const current = state.mine(now);
     if (!current) return;
     logHeard(current.log_lines);
     consolePanel.heard(current.live);
   });
-  live.on("seen", (now) => debuggerPanel?.heard(mine(now)?.live ?? null));
+  live.on("seen", (now) => debuggerPanel?.heard(state.mine(now)?.live ?? null));
   at("projects").disabled = false;
   at("projects").addEventListener("click", choose);
   at("undo").addEventListener("click", () => blocks.undo());
   at("redo").addEventListener("click", () => blocks.redo());
-  at("run").addEventListener("click", once(() => (canStop() ? post(`/api/runs/${seen.project.live.run}/stop`) : run())));
+  at("run").addEventListener("click", once(() => (state.canStop ? post(`/api/runs/${state.seen.project.live.run}/stop`) : run())));
   at("start-with-pi").addEventListener("click", once(switchStart));
   at("starts").addEventListener("click", () => openStarts().catch((error) => showFailure("problem", error)));
   at("log").addEventListener("click", () => showLog(open.id, (id) => blocks.find(id)));
