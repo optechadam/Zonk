@@ -662,10 +662,10 @@ If the bus is stuck, digital sockets keep working and the message says "I can't 
 | An output doesn't confirm | The process exits, so systemd runs `zonk all-off`. The run tells the program straight away, not through the log, and the log gets 2 seconds at most to save the line that says so. A log that is behind or a slow card can't keep the output on for longer |
 | A project's thread fails | The supervisor makes that project's outputs safe and reports it. Others continue |
 | A board thread fails | The process exits, so `zonk all-off` runs |
-| The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop |
+| The service stops, crashes or is killed | systemd runs `zonk all-off` after every stop. It turns off every pin left as an output and stops the PWM socket's pulses |
 | The program hangs | systemd's watchdog. Zonk answers it only if every running project and the log writer have checked in. After 20 seconds without an answer it is ended and started again |
 
-On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run. This was seen on the Pi.
+On Raspberry Pi's kernel a pin keeps its level after a program exits, so a killed process leaves lights on until `all-off` has run. This was seen on the Pi. The Pi's PWM keeps pulsing too, so a servo keeps pushing and a dimmed light stays on. `all-off` takes the PWM socket's channel, stops it and gives it back; a Pi whose PWM isn't turned on yet has nothing to stop. It tries the pins and the PWM, then reports the first that failed.
 
 ### Staying reachable
 
