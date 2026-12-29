@@ -343,6 +343,23 @@ pub struct Trying {
     pub run: RunId,
 }
 
+/// Why the Pi said no to a request, as every refusal's body has it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// The error's short name, which pages and tests check.
+    pub code: String,
+    /// The words for the student.
+    pub message: String,
+    /// Blockly's ID for the block the problem is on, if one is to blame. Sent as `null` when
+    /// there is none.
+    #[serde(default)]
+    pub block: Option<String>,
+    /// The run that has what was asked for, when something else got there first. Sent as `null`
+    /// when there is none.
+    #[serde(default)]
+    pub holder: Option<RunId>,
+}
+
 #[cfg(test)]
 mod tests {
     use std::fmt::Debug;
@@ -390,6 +407,43 @@ mod tests {
             refused::<Page>(json!({ "page": name }));
         }
         refused::<PageId>(json!(7));
+    }
+
+    #[test]
+    fn a_refusal_names_its_block_and_holder_or_sends_null() {
+        let plain = Refusal {
+            code: "project_missing".into(),
+            message: "I can't find that project.".into(),
+            block: None,
+            holder: None,
+        };
+        pin(
+            &plain,
+            json!({
+                "code": "project_missing",
+                "message": "I can't find that project.",
+                "block": null,
+                "holder": null,
+            }),
+        );
+        let clash = Refusal {
+            code: "socket_busy".into(),
+            message: "D5 is busy.".into(),
+            block: Some("b7".into()),
+            holder: Some(RunId::new(3)),
+        };
+        pin(
+            &clash,
+            json!({
+                "code": "socket_busy",
+                "message": "D5 is busy.",
+                "block": "b7",
+                "holder": 3,
+            }),
+        );
+        let without = json!({ "code": "project_missing", "message": "I can't find that project." });
+        assert_eq!(serde_json::from_value::<Refusal>(without).unwrap(), plain);
+        refused::<Refusal>(json!({ "message": "No code." }));
     }
 
     #[test]

@@ -7,10 +7,12 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::json;
 use zonk_errors::{Kind, ProjectError, ZonkError};
 use zonk_runner::{Caller, Refused};
-use zonk_wire::{RunId, api::PageId};
+use zonk_wire::{
+    RunId,
+    api::{PageId, Refusal},
+};
 
 use crate::WebError;
 
@@ -23,6 +25,18 @@ pub(crate) struct Failure {
     error: ZonkError,
     block: Option<String>,
     holder: Option<RunId>,
+}
+
+impl Failure {
+    /// What the page is told.
+    fn refusal(&self) -> Refusal {
+        Refusal {
+            code: self.error.code().into(),
+            message: self.error.message(),
+            block: self.block.clone(),
+            holder: self.holder,
+        }
+    }
 }
 
 impl From<ZonkError> for Failure {
@@ -55,13 +69,7 @@ impl IntoResponse for Failure {
     fn into_response(self) -> Response {
         let status = status(&self.error);
         tracing::info!(error = %self.error, block = self.block, "refused");
-        let body = json!({
-            "code": self.error.code(),
-            "message": self.error.message(),
-            "block": self.block,
-            "holder": self.holder,
-        });
-        (status, axum::Json(body)).into_response()
+        (status, axum::Json(self.refusal())).into_response()
     }
 }
 
@@ -276,6 +284,55 @@ mod tests {
         fn kind(&self) -> Kind {
             self.0
         }
+    }
+
+    /// The status and body a failure is answered with.
+    async fn answered(failure: Failure) -> (StatusCode, Refusal) {
+        let answer = failure.into_response();
+        let status = answer.status();
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_failure_is_answered_with_its_refusal() {
+        let plain = Failure::from(ZonkError::from(StoreError::ProjectMissing));
+        assert_eq!(
+            answered(plain).await,
+            (
+                StatusCode::NOT_FOUND,
+                Refusal {
+                    code: "project_missing".into(),
+                    message: ZonkError::from(StoreError::ProjectMissing).message(),
+                    block: None,
+                    holder: None,
+                }
+            )
+        );
+        let busy = ZonkError::from(HardwareError::SocketBusy {
+            socket: "D5".into(),
+        });
+        let refused = Refused {
+            problem: zonk_engine::Problem {
+                error: busy.clone(),
+                block: Some("b7".into()),
+            },
+            holder: Some(RunId::new(3)),
+        };
+        assert_eq!(
+            answered(Failure::from(refused)).await,
+            (
+                StatusCode::CONFLICT,
+                Refusal {
+                    code: busy.code().into(),
+                    message: busy.message(),
+                    block: Some("b7".into()),
+                    holder: Some(RunId::new(3)),
+                }
+            )
+        );
     }
 
     #[test]
