@@ -29,7 +29,10 @@ class FieldKeepsChoice extends Blockly.FieldDropdown {
   }
 }
 
-/** The socket something is plugged into, as a white badge like the label on the board. */
+/**
+ * The socket something is plugged into, as a white badge like the label on the board. Its
+ * colors are set in editor.css, from the brand's tokens, over the ones Blockly gives it.
+ */
 class FieldSocket extends FieldKeepsChoice {
   constructor(options, config) {
     super(() => options, (socket) => `${socket} (not on this Pi)`, config);
@@ -42,12 +45,6 @@ class FieldSocket extends FieldKeepsChoice {
   initView() {
     super.initView();
     this.fieldGroup_?.classList.add("zonk-socket");
-  }
-
-  applyColour() {
-    super.applyColour();
-    this.borderRect_?.setAttribute("fill", "#ffffff");
-    this.borderRect_?.setAttribute("stroke", "#14161f");
   }
 }
 

@@ -4,6 +4,10 @@ import { kept } from "./kept.js";
 
 const SEND_AFTER = 2000;
 const TRY_AGAIN_AFTER = 3000;
+/** The longest wait between tries while the Pi keeps failing to save. */
+const LONGEST_WAIT = 60000;
+/** What the Pi says of blocks that it won't take until they change, so trying again can't help. */
+const NEEDS_CHANGE = ["project_too_big"];
 const key = (id) => `unsent:${id}`;
 
 /** Changes that a page couldn't send before it closed. `null` if there are none. */
@@ -34,6 +38,12 @@ export function leftToSend(left, revision, workspace) {
 /** Forgets changes that the Pi has by now. */
 export const forget = (id, storage = kept) => storage.remove(key(id));
 
+/** Calls `action` after `wait` milliseconds. Gives a function that cancels it. */
+function startTimer(action, wait) {
+  const timer = setTimeout(action, wait);
+  return () => clearTimeout(timer);
+}
+
 /** Saves one project's blocks. */
 export class Saver {
   #id;
@@ -42,8 +52,11 @@ export class Saver {
   #show;
   #lost;
   #storage;
+  #startTimer;
+  #cancelTimer = () => {};
+  /** How many tries in a row the Pi failed, other than for being out of reach. */
+  #failures = 0;
   #latest = null;
-  #timer = null;
   #sending = null;
   #onWay = null;
   /** Blocks that were sent with no answer back, so the Pi may or may not have them. */
@@ -51,16 +64,18 @@ export class Saver {
   #closed = false;
 
   /**
-   * `send(revision, workspace)` gives the new revision. `show` gets "saved", "saving" or
-   * "offline". `lost(error)` is called when this page may no longer save.
+   * `send(revision, workspace)` gives the new revision. `show(state, error)` gets "saved",
+   * "saving", or "offline" or "failed" with the error. `lost(error)` is called when this page may
+   * no longer save. `timer(action, wait)` is how it waits, and gives a function that cancels it.
    */
-  constructor({ id, revision, send, show, lost, storage = kept }) {
+  constructor({ id, revision, send, show, lost, storage = kept, timer = startTimer }) {
     this.#id = id;
     this.#revision = revision;
     this.#send = send;
     this.#show = show;
     this.#lost = lost;
     this.#storage = storage;
+    this.#startTimer = timer;
     show("saved");
   }
 
@@ -83,7 +98,7 @@ export class Saver {
 
   /** Sends what is left, and waits for it. Throws if it can't be sent. */
   async flush() {
-    clearTimeout(this.#timer);
+    this.#cancelTimer();
     while (this.waiting && !this.#closed) {
       await (this.#sending ?? this.#start());
     }
@@ -92,12 +107,12 @@ export class Saver {
   /** Stops saving, for when another project opens. Unsent changes stay in the browser. */
   close() {
     this.#closed = true;
-    clearTimeout(this.#timer);
+    this.#cancelTimer();
   }
 
   #later(wait) {
-    clearTimeout(this.#timer);
-    this.#timer = setTimeout(() => {
+    this.#cancelTimer();
+    this.#cancelTimer = this.#startTimer(() => {
       // Nobody waits for this one, and the state on the page already shows what went wrong.
       this.flush().catch(() => {});
     }, wait);
@@ -131,11 +146,29 @@ export class Saver {
         this.#lost(error);
         throw error;
       }
+      if (NEEDS_CHANGE.includes(error.code)) {
+        // The Pi answered, so it hasn't got these blocks. They wait for a change, which goes in
+        // their place, or for ZONK!, which sends them again and shows why it can't.
+        this.#onWay = null;
+        this.#unsure = null;
+        this.#latest ??= workspace;
+        this.#keep(this.#latest);
+        this.#show("failed", error);
+        throw error;
+      }
       this.#unsure = workspace;
-      this.#show(error.code === "offline" ? "offline" : "failed", error);
-      this.#later(TRY_AGAIN_AFTER);
+      if (error.code === "offline") {
+        this.#show("offline", error);
+        this.#later(TRY_AGAIN_AFTER);
+      } else {
+        // Something went wrong on the Pi. Trying again may help, but not every few seconds.
+        this.#show("failed", error);
+        this.#later(Math.min(TRY_AGAIN_AFTER * 2 ** this.#failures, LONGEST_WAIT));
+        this.#failures += 1;
+      }
       throw error;
     }
+    this.#failures = 0;
     if (this.#latest === null) {
       forget(this.#id, this.#storage);
       if (!this.#closed) this.#show("saved");

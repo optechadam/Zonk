@@ -716,7 +716,9 @@ fn the_not_safe_line_is_in_the_log_by_the_time_zonk_has_waited_for_it() {
     let recorder = record(bench.runner.listen(), Arc::clone(&store), logged).unwrap();
     leave_a_light_on(&bench, id.as_str());
     bench.not_safe.recv_timeout(PATIENCE).unwrap();
-    let log = store.log(&id).unwrap().newest(10).unwrap();
+    // Another store on the same folder holds no lines, so it sees only what is in the file.
+    let on_card = Store::open(folder.path()).unwrap();
+    let log = on_card.newest_lines(&id, 10).unwrap();
     let kinds: Vec<EntryKind> = log.iter().map(|entry| entry.kind).collect();
     assert_eq!(kinds[..2], [EntryKind::Started, EntryKind::NotSafe]);
     bench.runner.shut_down().unwrap();

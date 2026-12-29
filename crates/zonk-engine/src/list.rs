@@ -1,7 +1,11 @@
 //! A list: several values of one type, in order. A list is a value like any other, so putting
 //! one in a variable or a function makes a copy, and two names never share one list.
+//!
+//! A copy shares its items with the list it came from until one of the two changes, so reading
+//! a list variable doesn't copy every item. Changing a list whose items are shared gives it its
+//! own items first.
 
-use std::fmt;
+use std::{fmt, sync::Arc};
 
 use crate::value::{Type, Value};
 
@@ -73,23 +77,24 @@ pub enum Items<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct List(Kept);
 
-/// One vector for each item type, so a list can't hold two types.
+/// One vector for each item type, so a list can't hold two types. Copies share the vector until
+/// one changes it.
 #[derive(Debug, Clone, PartialEq)]
 enum Kept {
-    Numbers(Vec<f64>),
-    Strings(Vec<String>),
-    Booleans(Vec<bool>),
+    Numbers(Arc<Vec<f64>>),
+    Strings(Arc<Vec<String>>),
+    Booleans(Arc<Vec<bool>>),
 }
 
 impl List {
     /// A list with nothing in it.
     #[must_use]
-    pub const fn empty(item: Item) -> Self {
-        Self(match item {
-            Item::Number => Kept::Numbers(Vec::new()),
-            Item::String => Kept::Strings(Vec::new()),
-            Item::Boolean => Kept::Booleans(Vec::new()),
-        })
+    pub fn empty(item: Item) -> Self {
+        match item {
+            Item::Number => Self(Kept::Numbers(Arc::new(Vec::new()))),
+            Item::String => Self(Kept::Strings(Arc::new(Vec::new()))),
+            Item::Boolean => Self(Kept::Booleans(Arc::new(Vec::new()))),
+        }
     }
 
     /// A list of these values, in order. [`Full`] if there are more than [`MOST_ITEMS`].
@@ -110,7 +115,7 @@ impl List {
             }
             kept.push(item);
         }
-        Ok(Self(Kept::Strings(kept)))
+        Ok(Self(Kept::Strings(Arc::new(kept))))
     }
 
     /// The type of its items.
@@ -125,7 +130,7 @@ impl List {
 
     /// How many items it has.
     #[must_use]
-    pub const fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         match &self.0 {
             Kept::Numbers(items) => items.len(),
             Kept::Strings(items) => items.len(),
@@ -135,7 +140,7 @@ impl List {
 
     /// Whether it has no items.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
@@ -173,13 +178,13 @@ impl List {
     /// Puts a value in place of the item at a position. False if there is no such item.
     pub fn set(&mut self, position: usize, value: &Value) -> bool {
         match &mut self.0 {
-            Kept::Numbers(items) => items
+            Kept::Numbers(items) => Arc::make_mut(items)
                 .get_mut(position)
                 .map(|item| *item = value.as_number()),
-            Kept::Strings(items) => items
+            Kept::Strings(items) => Arc::make_mut(items)
                 .get_mut(position)
                 .map(|item| value.as_str().clone_into(item)),
-            Kept::Booleans(items) => items
+            Kept::Booleans(items) => Arc::make_mut(items)
                 .get_mut(position)
                 .map(|item| *item = value.as_boolean()),
         }
@@ -193,9 +198,9 @@ impl List {
             return false;
         }
         match &mut self.0 {
-            Kept::Numbers(items) => drop(items.remove(position)),
-            Kept::Strings(items) => drop(items.remove(position)),
-            Kept::Booleans(items) => drop(items.remove(position)),
+            Kept::Numbers(items) => drop(Arc::make_mut(items).remove(position)),
+            Kept::Strings(items) => drop(Arc::make_mut(items).remove(position)),
+            Kept::Booleans(items) => drop(Arc::make_mut(items).remove(position)),
         }
         true
     }
@@ -203,9 +208,9 @@ impl List {
     /// Takes out every item.
     pub fn clear(&mut self) {
         match &mut self.0 {
-            Kept::Numbers(items) => items.clear(),
-            Kept::Strings(items) => items.clear(),
-            Kept::Booleans(items) => items.clear(),
+            Kept::Numbers(items) => Arc::make_mut(items).clear(),
+            Kept::Strings(items) => Arc::make_mut(items).clear(),
+            Kept::Booleans(items) => Arc::make_mut(items).clear(),
         }
     }
 
@@ -240,9 +245,11 @@ impl List {
         }
         let position = position.min(self.len());
         match &mut self.0 {
-            Kept::Numbers(items) => items.insert(position, value.as_number()),
-            Kept::Strings(items) => items.insert(position, value.as_str().to_owned()),
-            Kept::Booleans(items) => items.insert(position, value.as_boolean()),
+            Kept::Numbers(items) => Arc::make_mut(items).insert(position, value.as_number()),
+            Kept::Strings(items) => {
+                Arc::make_mut(items).insert(position, value.as_str().to_owned());
+            }
+            Kept::Booleans(items) => Arc::make_mut(items).insert(position, value.as_boolean()),
         }
         Ok(())
     }
@@ -251,11 +258,14 @@ impl List {
     pub fn remove_all(&mut self, value: &Value) {
         // A value of another type is never equal to an item.
         match &mut self.0 {
-            Kept::Numbers(items) => items.retain(|item| Value::Number(*item) != *value),
-            Kept::Strings(items) => {
-                items.retain(|item| !matches!(value, Value::String(gone) if gone == item));
+            Kept::Numbers(items) => {
+                Arc::make_mut(items).retain(|item| Value::Number(*item) != *value);
             }
-            Kept::Booleans(items) => items.retain(|item| Value::Boolean(*item) != *value),
+            Kept::Strings(items) => Arc::make_mut(items)
+                .retain(|item| !matches!(value, Value::String(gone) if gone == item)),
+            Kept::Booleans(items) => {
+                Arc::make_mut(items).retain(|item| Value::Boolean(*item) != *value);
+            }
         }
     }
 
@@ -267,9 +277,13 @@ impl List {
         }
         let mut joined = self.clone();
         match (&mut joined.0, &other.0) {
-            (Kept::Numbers(items), Kept::Numbers(more)) => items.extend(more),
-            (Kept::Strings(items), Kept::Strings(more)) => items.extend(more.iter().cloned()),
-            (Kept::Booleans(items), Kept::Booleans(more)) => items.extend(more),
+            (Kept::Numbers(items), Kept::Numbers(more)) => Arc::make_mut(items).extend(more.iter()),
+            (Kept::Strings(items), Kept::Strings(more)) => {
+                Arc::make_mut(items).extend(more.iter().cloned());
+            }
+            (Kept::Booleans(items), Kept::Booleans(more)) => {
+                Arc::make_mut(items).extend(more.iter());
+            }
             _ => {}
         }
         Ok(joined)
@@ -283,9 +297,9 @@ impl List {
             return Err(Full);
         }
         match &mut self.0 {
-            Kept::Numbers(items) => items.push(value.as_number()),
-            Kept::Strings(items) => items.push(value.as_str().to_owned()),
-            Kept::Booleans(items) => items.push(value.as_boolean()),
+            Kept::Numbers(items) => Arc::make_mut(items).push(value.as_number()),
+            Kept::Strings(items) => Arc::make_mut(items).push(value.as_str().to_owned()),
+            Kept::Booleans(items) => Arc::make_mut(items).push(value.as_boolean()),
         }
         Ok(())
     }
@@ -394,6 +408,43 @@ mod tests {
         copy.push(&Value::Number(2.0)).unwrap();
         assert_eq!(first, numbers(&[1.0]));
         assert_eq!(copy, numbers(&[1.0, 2.0]));
+    }
+
+    /// Where a list's items are kept in memory, to tell a shared list from a copy.
+    fn kept_at(list: &List) -> *const u8 {
+        match list.items() {
+            Items::Numbers(items) => items.as_ptr().cast(),
+            Items::Strings(items) => items.as_ptr().cast(),
+            Items::Booleans(items) => items.as_ptr().cast(),
+        }
+    }
+
+    #[test]
+    fn a_copy_of_a_list_shares_its_items_until_one_of_them_changes() {
+        let lists = [
+            numbers(&[1.0, 2.0]),
+            strings(&["R", "G"]),
+            booleans(&[true, false]),
+        ];
+        for list in lists {
+            let copy = list.clone();
+            assert_eq!(kept_at(&copy), kept_at(&list), "{list}");
+            let changes: [fn(&mut List); 6] = [
+                |list| assert!(list.set(0, &list.get(1).unwrap())),
+                |list| assert!(list.remove(0)),
+                List::clear,
+                |list| list.insert(0, &list.get(1).unwrap()).unwrap(),
+                |list| list.remove_all(&list.get(1).unwrap()),
+                |list| list.push(&list.get(0).unwrap()).unwrap(),
+            ];
+            for change in changes {
+                let mut changed = list.clone();
+                change(&mut changed);
+                assert_ne!(changed, list, "{list}");
+                assert_eq!(list, copy, "{list}");
+                assert_eq!(kept_at(&copy), kept_at(&list), "{list}");
+            }
+        }
     }
 
     #[test]

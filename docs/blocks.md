@@ -268,4 +268,6 @@ Anything outside these ranges is moved to the nearest allowed value, so a typing
 | Log text and printed text | 200 characters a line |
 | Decimal places in "format" | 0 to 10 |
 
+A text block holds 200 letters at most. One with more is a mistake shown on that block before the project runs, not cut short: make it shorter, or join two strings.
+
 One limit stops the script instead: a string longer than 10,000 letters, such as `"ha" × 1000000000`, stops it with a message, so it can't fill the Pi's memory.

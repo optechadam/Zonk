@@ -107,6 +107,12 @@ pub enum BlockError {
         /// What was found.
         found: String,
     },
+    /// A text block holds more letters than a string may start with.
+    #[error("text_too_long most={most}")]
+    TextTooLong {
+        /// The most letters.
+        most: usize,
+    },
     /// A block divided by zero.
     #[error("divided_by_zero")]
     DividedByZero,
@@ -377,6 +383,7 @@ impl zonk_errors::Problem for BlockError {
             Self::MissingTune => "missing_tune",
             Self::BadTune { .. } => "bad_tune",
             Self::BadMorse { .. } => "bad_morse",
+            Self::TextTooLong { .. } => "text_too_long",
             Self::DividedByZero => "divided_by_zero",
             Self::NotSentYet { .. } => "not_sent_yet",
             Self::WrongType { .. } => "wrong_type",
@@ -451,6 +458,9 @@ impl zonk_errors::Problem for BlockError {
             Self::BadMorse { found } => {
                 format!("{found} isn't Morse code. Use dots, dashes, spaces and slashes.")
             }
+            Self::TextTooLong { most } => format!(
+                "This text has more than {most} letters. Make it shorter, or join two strings."
+            ),
             Self::DividedByZero => "I can't divide by zero. Check the number after the ÷.".into(),
             Self::NotSentYet { says, .. } => says.to_string(),
             Self::WrongType { needs, found } => format!(
@@ -673,6 +683,7 @@ pub fn every_error() -> Vec<BlockError> {
             detail: "ERRNO 5".into(),
         },
         BadMorse { found: "S".into() },
+        TextTooLong { most: 200 },
         DividedByZero,
         NotSentYet {
             sent_by: "turn".into(),

@@ -3,7 +3,7 @@
 // with this Pi's blocks, as in the editor.
 
 import { get } from "./api.js";
-import { make } from "./page.js";
+import { button, make } from "./page.js";
 import { LessonView, startFrom } from "./lessons.js";
 import { LESSON_CHANNEL } from "./pointer.js";
 
@@ -45,18 +45,32 @@ const pointer = {
   },
 };
 
-const hello = await get("/api/hello");
-if (hello.logged_in) {
-  // The editor's tab, if it is open, opens the new project.
-  const start = async (lesson) => {
-    const made = await startFrom(lesson);
-    channel.postMessage({ open: made.id });
-    return `I made a new project called ${made.name}. Look for it in Zonk's tab, or in My projects.`;
-  };
-  const view = new LessonView(place, { moved, draw: await blocksForSamples(), pointer, start });
-  addEventListener("popstate", () => view.show(slugHere()));
-  await view.show(slugHere());
-} else {
-  place.replaceChildren(make("p", {}, "Open Zonk and type the class code first. Then the lessons open here."),
-    make("a", { class: "z-btn z-stop", href: "/" }, "Open Zonk"));
+/** Opens the lessons, or says that it can't, with a button to try again. */
+async function open() {
+  let hello;
+  try {
+    hello = await get("/api/hello");
+  } catch (error) {
+    console.error(error);
+    place.replaceChildren(
+      make("p", { class: "problem", role: "alert" }, `I can't get the lessons. ${error.message}`),
+      button("Try again", open));
+    return;
+  }
+  if (hello.logged_in) {
+    // The editor's tab, if it is open, opens the new project.
+    const start = async (lesson) => {
+      const made = await startFrom(lesson);
+      channel.postMessage({ open: made.id });
+      return `I made a new project called ${made.name}. Look for it in Zonk's tab, or in My projects.`;
+    };
+    const view = new LessonView(place, { moved, draw: await blocksForSamples(), pointer, start });
+    addEventListener("popstate", () => view.show(slugHere()));
+    await view.show(slugHere());
+  } else {
+    place.replaceChildren(make("p", {}, "Open Zonk and type the class code first. Then the lessons open here."),
+      make("a", { class: "z-btn z-stop", href: "/" }, "Open Zonk"));
+  }
 }
+
+await open();
