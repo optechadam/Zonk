@@ -3,6 +3,8 @@
 use std::{fs, time::Instant};
 
 use serde_json::{Value as Json, json};
+use zonk_errors::MOST_PROJECT_BYTES;
+use zonk_store::ProjectId;
 use zonk_web::Access;
 
 use crate::{browser::Browser, light, number, started, wait};
@@ -398,6 +400,84 @@ fn a_second_page_can_look_or_take_over() {
     browser.wait_for(
         "return Blockly.getMainWorkspace().getBlockById('light').getFieldValue('STATE') === 'off'",
     );
+}
+
+/// Keeps blocks in the browser as a page that closed before it could send them would.
+fn leave_unsent(browser: &Browser, id: &ProjectId, workspace: &Json) {
+    let revision = browser.store.get(id).unwrap().revision;
+    let left = json!({ "revision": revision, "workspace": workspace }).to_string();
+    browser.run(&format!(
+        "localStorage.setItem({}, {});",
+        json!(format!("zonk:unsent:{id}")),
+        json!(left)
+    ));
+}
+
+fn still_unsent(browser: &Browser, id: &ProjectId) -> bool {
+    let key = json!(format!("zonk:unsent:{id}"));
+    browser.run(&format!("return localStorage.getItem({key}) !== null")) == json!(true)
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn blocks_left_too_big_to_save_give_way_to_what_the_pi_has() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    browser.go("/status");
+    let mut big = started(&[light("light", "off")]);
+    big["room"] = json!("x".repeat(MOST_PROJECT_BYTES));
+    leave_unsent(&browser, &id, &big);
+    browser.reopen(&id);
+    browser.wait_for_words("I couldn't save your last changes. This project is too big for me.");
+    assert_eq!(
+        browser
+            .run("return Blockly.getMainWorkspace().getBlockById('light').getFieldValue('STATE')"),
+        "on"
+    );
+    assert!(!still_unsent(&browser, &id));
+    assert!(!browser.saved_text(&id).contains("xxxx"));
+    // They are not sent again, so the next open says nothing about them.
+    browser.reopen(&id);
+    assert_eq!(
+        browser.run("return document.querySelector('[data-key=\"not-saved\"]') === null"),
+        true
+    );
+    assert_eq!(
+        browser.run("return document.querySelector('#saved').textContent"),
+        "Saved"
+    );
+}
+
+#[test]
+#[ignore = "needs Firefox and geckodriver: just test-editor"]
+fn blocks_left_unsent_while_the_pi_is_out_of_reach_stop_the_open_and_are_kept() {
+    let browser = Browser::logged_in();
+    let id = browser.open_project("Doorbell", &started(&[light("light", "on")]));
+    browser.go("/status");
+    leave_unsent(&browser, &id, &started(&[light("light", "off")]));
+    // The project opens, but the blocks left behind can't be sent.
+    let before = browser.pages();
+    browser.run(&format!(
+        "const opened = window.open({}, '_blank');
+         const real = opened.fetch.bind(opened);
+         opened.fetch = (asked, options) => options?.method === 'PUT'
+             ? Promise.reject(new TypeError('cut off'))
+             : real(asked, options);",
+        json!(format!("/#{id}"))
+    ));
+    browser.until("the page opens", || browser.pages().len() > before.len());
+    let opened = browser
+        .pages()
+        .into_iter()
+        .find(|page| !before.contains(page));
+    browser.use_page(&opened.unwrap());
+    browser.wait_for_words("I can't reach the Pi.");
+    assert_eq!(
+        browser.run("return document.querySelector('#run').disabled"),
+        true
+    );
+    assert!(still_unsent(&browser, &id));
+    assert!(browser.saved_text(&id).contains(r#""STATE":"on""#));
 }
 
 #[test]

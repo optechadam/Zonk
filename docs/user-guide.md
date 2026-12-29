@@ -1121,6 +1121,8 @@ If the page can't reach the Pi, keep building. Your blocks are safe in your web 
 
 If the Pi can't save your blocks, the top says "Not saved yet" and a message over your blocks says why and what to try, such as splitting a project that has grown too big. Your blocks stay safe in your web browser meanwhile. The message goes away once a save works.
 
+If you close the page while your project is too big to save, those last changes can't be saved. Next time, the project opens as the Pi last saved it, and a message says your last changes weren't saved and why.
+
 ## Copy, rename and delete
 
 - **Copy blocks:** click a block, then press Ctrl and C together. Everything below it comes too. Ctrl and V pastes it, even in another project. You can also right-click a block, or hold your finger on it, and pick **Duplicate**.
