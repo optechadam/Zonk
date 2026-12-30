@@ -52,6 +52,10 @@ sentences! {
     LINES_LEFT_OUT = "I left out some lines, because there were too many.";
     /// The first line of `zonk run`.
     RUNNING_IN_THE_TERMINAL = "Running. Press Ctrl+C to stop.";
+    /// `zonk run`, when the blocks are done but a part is still on, so the run goes on until it is
+    /// stopped.
+    STILL_ON_IN_THE_TERMINAL =
+        "Your blocks are done, but something is still on. Press Ctrl+C to stop it.";
 
     // What to type instead, after "I don't understand that."
 

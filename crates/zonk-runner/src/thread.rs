@@ -134,6 +134,7 @@ impl<D: Devices> Job<D> {
         let mut before = BTreeSet::new();
         let mut clock = Clock::start();
         let mut was = None;
+        let mut keeping_on = false;
         loop {
             let next = self.run.advance(clock.now(), &mut self.devices);
             // For troubleshooting: when the run pauses, goes on, waits or ends. Waits for another
@@ -165,6 +166,13 @@ impl<D: Devices> Job<D> {
                 Next::KeepingOn => (None, Phase::KeepingOn),
                 Next::Finished => return None,
             };
+            // Said once each time it starts keeping things on, after the lines that came before.
+            let now_keeping_on = phase == Phase::KeepingOn;
+            if now_keeping_on && !keeping_on {
+                let text = words::STILL_ON_IN_THE_TERMINAL.into();
+                audience.tell(self.event(began, EventKind::KeepingOn, text));
+            }
+            keeping_on = now_keeping_on;
             // Waits until the project needs to run again, and shows what it does meanwhile.
             loop {
                 let now = began.elapsed();

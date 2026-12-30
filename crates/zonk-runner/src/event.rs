@@ -52,6 +52,10 @@ pub enum EventKind {
     /// A line printed in the console. It is for whoever is watching the run, and is never kept
     /// in a log.
     Printed,
+    /// Its blocks are done, but a part is still on, so it runs until it is stopped. Its words are
+    /// for a terminal: the log never keeps it, and the editor shows "Still on" from the run's
+    /// phase.
+    KeepingOn,
 }
 
 /// Who asked for something: to start a project or to stop one. It goes in the detail of the
