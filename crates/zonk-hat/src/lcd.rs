@@ -47,6 +47,10 @@ const TWO_LINES_WAITS: [Duration; 4] = [
     Duration::ZERO,
     Duration::ZERO,
 ];
+/// A text chip answers on the bus as soon as it has power, but ignores commands for this long.
+/// Seeed's library waits this long before setting it up. It matters when a screen is plugged back
+/// in: it is found at once, and set up then it would stay blank while Zonk thinks it shows text.
+const POWER_UP: Duration = Duration::from_millis(50);
 /// The display on, with no cursor and no blinking.
 const DISPLAY_ON: u8 = 0x0C;
 /// Clears the display, which takes the chip up to 2 ms.
@@ -423,8 +427,11 @@ impl Talk<'_> {
 }
 
 /// Sets up the text chip, and finds the light chip if there should be one. The steps and waits
-/// are the ones in Seeed's own library.
+/// are the ones in Seeed's own library, the wait for the chip to power up included.
 fn set_up(talk: &mut Talk<'_>, backlight: bool) -> Result<Written, HardwareError> {
+    // Asked first, so a screen that isn't there costs no wait.
+    talk.command(TWO_LINES)?;
+    thread::sleep(POWER_UP);
     for wait in TWO_LINES_WAITS {
         talk.command(TWO_LINES)?;
         thread::sleep(wait);
@@ -530,7 +537,11 @@ mod tests {
             .filter(|bytes| bytes.first() == Some(&0x80))
             .filter_map(|bytes| bytes.get(1).copied())
             .collect();
-        assert_eq!(&commands[..7], [0x28, 0x28, 0x28, 0x28, 0x0C, 0x01, 0x06]);
+        // The first is the question whether it is there, before it is given time to power up.
+        assert_eq!(
+            &commands[..8],
+            [0x28, 0x28, 0x28, 0x28, 0x28, 0x0C, 0x01, 0x06]
+        );
         let shown = letters(&written);
         assert!(shown.starts_with("Hello"), "{shown:?}");
         assert!(shown.ends_with(&" ".repeat(WIDTH)), "cleared at the end");
@@ -715,6 +726,32 @@ mod tests {
         assert!(light.contains(&vec![0x06, 255]), "white: {light:?}");
     }
 
+    #[test]
+    fn a_screen_that_answers_is_given_time_to_power_up_before_it_is_set_up() {
+        let fake = FakeBus::default();
+        fake.listen(TEXT);
+        let bus = Mutex::new(fake.bus());
+        let started = Instant::now();
+        set_up(&mut Talk(&bus), false).unwrap();
+        // A screen plugged back in answers on the bus before it takes commands, and would stay
+        // blank if it were set up at once.
+        assert!(started.elapsed() >= POWER_UP, "{:?}", started.elapsed());
+        let sent = commands(&fake.take_written());
+        assert_eq!(sent.get(..5), Some(&[TWO_LINES; 5][..]), "{sent:?}");
+    }
+
+    #[test]
+    fn a_missing_screen_is_said_by_the_first_command_of_the_set_up() {
+        let fake = FakeBus::default();
+        let bus = Mutex::new(fake.bus());
+        assert_eq!(
+            set_up(&mut Talk(&bus), false).unwrap_err(),
+            HardwareError::ScreenMissing {
+                socket: "I2C".into()
+            }
+        );
+    }
+
     /// The commands sent to the text chip, without the byte that says a command follows.
     fn commands(written: &[(I2cAddress, Vec<u8>)]) -> Vec<u8> {
         sent_to(written, TEXT)
@@ -767,8 +804,8 @@ mod tests {
         screen.settle().unwrap();
         let written = set_up_again(&fake, None);
         assert_eq!(
-            &commands(&written)[..7],
-            [0x28, 0x28, 0x28, 0x28, 0x0C, 0x01, 0x06]
+            &commands(&written)[..8],
+            [0x28, 0x28, 0x28, 0x28, 0x28, 0x0C, 0x01, 0x06]
         );
         let shown = letters(&written);
         assert!(
