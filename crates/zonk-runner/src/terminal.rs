@@ -22,6 +22,7 @@ pub fn terminal_line(event: &Event) -> Option<String> {
         EventKind::Printed
         | EventKind::LinesSkipped
         | EventKind::SensorBack
+        | EventKind::KeepingOn
         | EventKind::Stopped
         | EventKind::Finished => Some(event.text.clone()),
         // Lines for the log are set in a little, apart from the project's own output.
@@ -90,6 +91,7 @@ pub fn watch(
             | EventKind::SensorBack
             | EventKind::Wrote
             | EventKind::LinesSkipped
+            | EventKind::KeepingOn
             | EventKind::Printed => {}
         }
     }
@@ -98,6 +100,7 @@ pub fn watch(
 #[cfg(test)]
 mod tests {
     use std::{
+        cell::Cell,
         collections::BTreeSet,
         sync::{Arc, mpsc::channel},
         time::SystemTime,
@@ -105,6 +108,7 @@ mod tests {
 
     use zonk_board::{Board, MemoryBoard};
     use zonk_engine::fixtures::started;
+    use zonk_errors::words;
     use zonk_modules::Modules;
 
     use super::*;
@@ -130,6 +134,7 @@ mod tests {
             EventKind::Printed,
             EventKind::LinesSkipped,
             EventKind::SensorBack,
+            EventKind::KeepingOn,
             EventKind::Stopped,
             EventKind::Finished,
         ] {
@@ -323,6 +328,79 @@ mod tests {
         assert_eq!(lines[1], "Stopped.");
     }
 
+    /// Watches a project, stopping it once it has looked around this many times after saying that
+    /// something is still on, or after two seconds if it never says so.
+    fn stopped_after_still_on(
+        runner: &Runner,
+        events: &Receiver<Event>,
+        looks: u32,
+    ) -> (Watched, Vec<String>) {
+        let said = Cell::new(false);
+        let mut looked_since = 0;
+        let began = Instant::now();
+        let mut lines = Vec::new();
+        let watched = watch(
+            events,
+            &RunOf::Terminal,
+            &mut |line| {
+                said.set(said.get() || line == words::STILL_ON_IN_THE_TERMINAL);
+                lines.push(line.to_owned());
+                Ok(())
+            },
+            &mut || {
+                if said.get() {
+                    looked_since += 1;
+                }
+                if looked_since > looks || began.elapsed() > Duration::from_secs(2) {
+                    runner
+                        .stop_project(&RunOf::Terminal, StoppedBy::Stop, &Caller::Terminal)
+                        .unwrap();
+                }
+            },
+        );
+        (watched.unwrap(), lines)
+    }
+
+    #[test]
+    fn blocks_that_end_with_a_light_on_say_so_once_and_ctrl_c_still_stops_them() {
+        let board = MemoryBoard::new();
+        let (runner, events) = runner(&board);
+        let light = r#"{"type":"mod:led_button:set_light","id":"light",
+            "fields":{"SOCKET":"D16","STATE":"on"}}"#;
+        start(&runner, &RunOf::Terminal, &started(light));
+        // It looks around a few times after the line, so a line said on every look would show.
+        let (watched, lines) = stopped_after_still_on(&runner, &events, 3);
+        assert_eq!(
+            watched,
+            Watched {
+                finished: false,
+                not_safe: false
+            }
+        );
+        assert_eq!(lines, [words::STILL_ON_IN_THE_TERMINAL, "Stopped."]);
+        assert_eq!(board.told(), ["D16 on", "D16 off"]);
+    }
+
+    #[test]
+    fn blocks_that_end_with_nothing_on_never_say_something_is_still_on() {
+        let board = MemoryBoard::new();
+        let (runner, events) = runner(&board);
+        let on_and_off = r#"{"type":"mod:led_button:set_light","id":"on",
+            "fields":{"SOCKET":"D16","STATE":"on"},"next":{"block":
+            {"type":"mod:led_button:set_light","id":"off",
+            "fields":{"SOCKET":"D16","STATE":"off"}}}}"#;
+        start(&runner, &RunOf::Terminal, &started(on_and_off));
+        let (watched, lines) = stopped_after_still_on(&runner, &events, 3);
+        assert_eq!(
+            watched,
+            Watched {
+                finished: true,
+                not_safe: false
+            }
+        );
+        assert_eq!(lines, ["Finished."]);
+    }
+
     #[test]
     fn only_the_end_of_a_run_ends_the_watch_whatever_kinds_of_line_come_first() {
         let (sender, events) = channel::<Event>();
@@ -333,6 +411,7 @@ mod tests {
             (EventKind::Wrote, "wrote"),
             (EventKind::LinesSkipped, "lines_skipped"),
             (EventKind::Printed, "printed"),
+            (EventKind::KeepingOn, "keeping_on"),
             (EventKind::Finished, "finished"),
             // The watch has ended by now, so this one is never shown.
             (EventKind::Printed, "printed"),
@@ -364,6 +443,7 @@ mod tests {
             "wrote",
             "lines_skipped",
             "printed",
+            "keeping_on",
             "finished",
         ];
         assert_eq!(lines, shown);

@@ -225,6 +225,36 @@ mod tests {
     }
 
     #[test]
+    fn blocks_done_with_a_light_on_say_how_to_stop_and_ctrl_c_stops_them() {
+        let board = MemoryBoard::new();
+        let (sender, heard) = channel();
+        let mut lines = Vec::new();
+        let result = play(
+            &started(LIGHT),
+            1,
+            Arc::new(board.clone()),
+            &heard,
+            &mut |line| {
+                if line == words::STILL_ON_IN_THE_TERMINAL {
+                    sender.send(Heard::Stop).unwrap();
+                }
+                lines.push(line.to_owned());
+                Ok(())
+            },
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(
+            lines,
+            [
+                words::RUNNING_IN_THE_TERMINAL,
+                words::STILL_ON_IN_THE_TERMINAL,
+                "Stopped."
+            ]
+        );
+        assert_eq!(board.told(), ["D16 on", "D16 off"]);
+    }
+
+    #[test]
     fn everything_is_turned_off_even_if_nothing_can_be_shown() {
         let board = MemoryBoard::new();
         let (_sender, stopped) = channel();

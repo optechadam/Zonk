@@ -146,6 +146,8 @@ fn log_line(event: Event) -> Option<Entry> {
         EventKind::LinesSkipped => EntryKind::LinesSkipped,
         // What is printed is for whoever watches, never for the log.
         EventKind::Printed => return None,
+        // Only a terminal shows it. The log says how the run ends, when it does.
+        EventKind::KeepingOn => return None,
     };
     Some(Entry {
         seconds: event.seconds,
@@ -257,6 +259,10 @@ mod tests {
         assert_eq!((bare.detail, bare.block), (None, None));
         assert_eq!(bare.text, "Started");
         assert_eq!(log_line(event(&RunOf::Terminal, EventKind::Printed)), None);
+        assert_eq!(
+            log_line(event(&RunOf::Terminal, EventKind::KeepingOn)),
+            None
+        );
     }
 
     #[test]

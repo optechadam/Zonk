@@ -394,14 +394,23 @@ fn renaming_a_project_that_is_not_running_changes_nothing() {
 #[test]
 fn zonk_again_replaces_the_run_and_keeps_its_sockets() {
     let bench = bench();
+    // Each run is waited for until it keeps its light on, so the events come in one order.
     let first = bench.start("a", &started(&light("D16"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     let second = bench.start("a", &started(&light("D16"))).unwrap();
+    bench.wait_for("a", |live| live.phase == Phase::KeepingOn);
     assert_ne!(first, second);
     assert_eq!(bench.runner.running().len(), 1);
     let kinds: Vec<EventKind> = bench.kinds().into_iter().map(|(_, kind)| kind).collect();
     assert_eq!(
         kinds,
-        [EventKind::Started, EventKind::Stopped, EventKind::Started]
+        [
+            EventKind::Started,
+            EventKind::KeepingOn,
+            EventKind::Stopped,
+            EventKind::Started,
+            EventKind::KeepingOn
+        ]
     );
 }
 
